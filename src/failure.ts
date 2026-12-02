@@ -8,6 +8,8 @@ import { QUOTA_RE } from "./quota.js";
  */
 export type FailureKind =
   | "quota"
+  | "billing"
+  | "session_not_found"
   | "invalid_model"
   | "unauthenticated"
   | "network"
@@ -24,6 +26,10 @@ export interface FailurePolicy {
 
 const POLICY: Record<FailureKind, FailurePolicy> = {
   quota: { failover: true, retryOnce: false },
+  // The organisation's prepaid wallet pays for every model, so moving to the
+  // next model in the chain buys nothing; nor is it a per-model cooldown.
+  billing: { failover: false, retryOnce: false },
+  session_not_found: { failover: false, retryOnce: false },
   invalid_model: { failover: false, retryOnce: false },
   unauthenticated: { failover: false, retryOnce: false },
   network: { failover: false, retryOnce: false },
@@ -46,6 +52,12 @@ export function policyFor(kind: FailureKind): FailurePolicy {
  * parser's "unexpected EOF" is not worth repeating.
  */
 const PATTERNS: [FailureKind, RegExp][] = [
+  // agy >= 1.5.20 refuses an unknown --conversation up front instead of
+  // silently answering from a new conversation.
+  ["session_not_found", /\bconversation "[^"\n]*" not found\b|\btrajectory not found\b/i],
+  // agy >= 1.5.17. Before it, an empty Gemini Enterprise prepaid wallet was
+  // reported as an exhausted model quota and could not be told apart.
+  ["billing", /prepaid (?:balance is insufficient|wallet is empty)/i],
   ["invalid_model", /invalid model selection|is not recognized as a known model/i],
   ["quota", QUOTA_RE],
   [
@@ -57,6 +69,26 @@ const PATTERNS: [FailureKind, RegExp][] = [
     /dial tcp|no such host|connection refused|connection reset|network is unreachable|i\/o timeout|TLS handshake|:\s*EOF\s*$|ENOTFOUND|ECONNRESET|ETIMEDOUT/im,
   ],
 ];
+
+/**
+ * What the caller can do about a failure agy's own text does not explain.
+ * Appended to the message, never in place of agy's words.
+ */
+const GUIDANCE: Partial<Record<FailureKind, string>> = {
+  session_not_found:
+    "agy has no conversation with that id on this machine, so nothing was run. The id may " +
+    "come from another agy profile or app, or the conversation was removed (for example by " +
+    "`agy conversations clean`). Start a new delegation and re-send the context.",
+  billing:
+    "The organization's prepaid balance pays for every model, so no other model was tried. " +
+    "Ask an administrator to add funds; `agy usage` shows the account's quota.",
+};
+
+/** agy's message, followed by what to do about it where that is not obvious. */
+function withGuidance(kind: FailureKind, message: string): string {
+  const hint = GUIDANCE[kind];
+  return hint && !message.includes(hint) ? `${message}\n\n${hint}` : message;
+}
 
 /** The kind implied by a message, or undefined when nothing matches. */
 export function classifyMessage(text: string): FailureKind | undefined {
@@ -120,6 +152,19 @@ function kindOfDetails(details: AgyErrorDetails | undefined): FailureKind | unde
 }
 
 /**
+ * Kinds agy names in words for exactly one condition. They outrank a status
+ * code: an empty prepaid wallet may still carry RESOURCE_EXHAUSTED, and failing
+ * over on it would only spend the next model's attempt on the same refusal.
+ */
+const SPECIFIC_KINDS: ReadonlySet<FailureKind> = new Set(["session_not_found", "billing"]);
+
+function kindOf(text: string, structured: FailureKind | undefined): FailureKind {
+  const fromText = classifyMessage(text);
+  if (fromText && SPECIFIC_KINDS.has(fromText)) return fromText;
+  return structured ?? fromText ?? "agy_error";
+}
+
+/**
  * The failure a finished run represents, or null when it produced a real answer.
  * A run with denied actions is *not* a failure — it answered, just with less
  * authority than it wanted; the caller is told about the denials separately.
@@ -136,12 +181,17 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
           ? `agy ended early (${envelope.finishedReason}).`
           : envelope.response) ||
         `agy status ${envelope.status}`;
-      return { kind: structuredKind ?? classifyMessage(text) ?? "agy_error", message: text.trim() };
+      const kind = kindOf(text, structuredKind);
+      return { kind, message: withGuidance(kind, text.trim()) };
     }
     if (exitCode !== 0) {
+      const kind = kindOf(stderr, structuredKind);
       return {
-        kind: structuredKind ?? classifyMessage(stderr) ?? "agy_error",
-        message: stderr.trim() || `agy exited with code ${exitCode} after reporting a response.`,
+        kind,
+        message: withGuidance(
+          kind,
+          stderr.trim() || `agy exited with code ${exitCode} after reporting a response.`,
+        ),
       };
     }
     if (!envelope.response.trim()) {
@@ -158,10 +208,8 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
   // No envelope: agy is older than --output-format json, or died before printing one.
   const text = stderr.trim();
   if (exitCode !== 0) {
-    return {
-      kind: structuredKind ?? classifyMessage(text) ?? "agy_error",
-      message: text || `agy exited with code ${exitCode}.`,
-    };
+    const kind = kindOf(text, structuredKind);
+    return { kind, message: withGuidance(kind, text || `agy exited with code ${exitCode}.`) };
   }
   return null;
 }

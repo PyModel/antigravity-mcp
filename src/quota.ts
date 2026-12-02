@@ -92,7 +92,10 @@ export class QuotaError extends Error {
   ) {
     const who = model ?? "agy's default model";
     const when = info.resetText ? ` Quota resets in ${info.resetText}.` : "";
-    super(`Quota exhausted for ${who} (RESOURCE_EXHAUSTED 429).${when}`);
+    super(
+      `Quota exhausted for ${who} (RESOURCE_EXHAUSTED 429).${when} ` +
+        "agy_status (or `agy usage`) shows the account quota left for each model group.",
+    );
     this.name = "QuotaError";
     this.resetSeconds = info.resetSeconds;
     this.resetText = info.resetText;

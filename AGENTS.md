@@ -23,14 +23,16 @@ Include the goal, constraints, working directory, and actual verification comman
 
 ## Select a model and preserve the session
 
-Call `agy_status` to inspect the available account models and saved choice. Use
+Call `agy_status` to inspect the available account models, the account quota
+(`agy usage`), and the saved choice. Use
 `set_model` for a choice the user has authorized, or pass a model for one call.
 Gemini 4 Neon Medium is `gemini-4-neon-medium` when listed. Availability and effort
 variants come from the account's inventory; do not infer them from a plan name.
 
 Pass `cwd` explicitly and use `dirs` for additional roots. Keep returned session
 IDs and use `follow_up` for corrections. If the response reports `SESSION NOT
-RESUMED`, provide the necessary context again. Grant writes only with `write: true`
+RESUMED` or fails with `conversation "<id>" not found`, provide the necessary
+context again in a new delegation. Grant writes only with `write: true`
 when the task calls for changes. Use separate worktrees for parallel writable tasks.
 
 ## Verify results and failures

@@ -390,9 +390,10 @@ export const TOOLS: ToolDef[] = [
     name: "agy_status",
     description:
       "What this bridge has spent and what it can still do: tokens by model, live quota " +
-      "cooldowns, runs in flight, the resolved model chain per tool, the user's set_model " +
-      "choice, the models agy offers, warm sessions, and the agy version and flags detected " +
-      "at startup. Check this before a large fan-out, or to list models before set_model.",
+      "cooldowns, the account quota left per model group (`agy usage`, agy 1.5.22+), runs in " +
+      "flight, the resolved model chain per tool, the user's set_model choice, the models agy " +
+      "offers, warm sessions, and the agy version and flags detected at startup. Check this " +
+      "before a large fan-out, or to list models before set_model.",
     schema: z.object({}),
     privilege: "read-only",
     kind: "status",

@@ -5,11 +5,13 @@
 Report issues against the current source or latest published release. Fixes land in the current
 source; older release lines are not maintained.
 
-The project is transitioning to `@pymodel/antigravity-mcp`. As of November 21, 2026, that npm name
-has not been published; the existing [`@pymodel/claude-agy-mcp` package remains at 3.1.0](https://www.npmjs.com/package/@pymodel/claude-agy-mcp/v/3.1.0). Source
-changes and tests in this repository do not mean those fixes are present in a published package.
-After the first release under the new name, its latest release becomes the supported release
-channel. Include the package name, version, or source commit when reporting an issue.
+The supported release channel is [`@pymodel/antigravity-mcp`](https://www.npmjs.com/package/@pymodel/antigravity-mcp).
+The legacy [`@pymodel/claude-agy-mcp`](https://www.npmjs.com/package/@pymodel/claude-agy-mcp) package
+is no longer maintained. Releases are published by this repository's Release workflow through npm
+trusted publishing, so each version carries a provenance attestation linking it to the commit and
+workflow run that built it; `npm audit signatures` verifies it. Source changes and tests in this
+repository are not present in a package until a release includes them. Include the package name,
+version, or source commit when reporting an issue.
 
 ## Reporting a vulnerability
 

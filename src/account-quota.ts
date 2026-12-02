@@ -1,0 +1,201 @@
+import { execFile } from "node:child_process";
+/**
+ * The account-wide quota `agy usage` reports (agy >= 1.5.22): the same check as
+ * `agy -p "/usage"`, answered without starting a conversation or spending quota.
+ *
+ * Models share these limits by group, so a group at 0% means every model in it
+ * is exhausted until the reset, whatever the per-model cooldowns say.
+ */
+export const USAGE_MIN_VERSION = "1.5.22";
+
+export interface QuotaBucket {
+  /** "Weekly Limit Remaining", "Five Hour Limit Remaining", … */
+  name: string;
+  /** "weekly", "5h", … */
+  window?: string;
+  /** 0..1, or undefined when agy reported no figure. */
+  remainingFraction?: number;
+  /** ISO timestamp of the next refresh. */
+  resetTime?: string;
+  /** agy reports a limit that does not currently apply as disabled. */
+  disabled: boolean;
+}
+
+export interface QuotaGroup {
+  name: string;
+  /** agy's own sentence naming the models in the group. */
+  description?: string;
+  buckets: QuotaBucket[];
+}
+
+export type AccountQuota =
+  { available: true; groups: QuotaGroup[] } | { available: false; reason: string };
+
+/** True when `version` (e.g. "1.5.22", "agy 1.6.0-beta") is at least `min`. */
+export function versionAtLeast(version: string, min: string): boolean {
+  const parse = (v: string) => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number);
+  const have = parse(version);
+  const need = parse(min);
+  if (!have || !need) return false;
+  for (let i = 0; i < 3; i++) {
+    if (have[i]! !== need[i]!) return have[i]! > need[i]!;
+  }
+  return true;
+}
+
+const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+const asString = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+function bucketOf(raw: unknown): QuotaBucket | undefined {
+  const b = asRecord(raw);
+  const name = asString(b?.name);
+  if (!b || !name) return undefined;
+  const fraction = typeof b.remaining_fraction === "number" ? b.remaining_fraction : undefined;
+  return {
+    name,
+    ...(asString(b.window) ? { window: asString(b.window) } : {}),
+    ...(fraction !== undefined && Number.isFinite(fraction)
+      ? { remainingFraction: Math.min(1, Math.max(0, fraction)) }
+      : {}),
+    ...(asString(b.reset_time) ? { resetTime: asString(b.reset_time) } : {}),
+    disabled: b.disabled === true,
+  };
+}
+
+/**
+ * Reads the JSON `agy usage --json` prints: an envelope whose
+ * `command.data.groups` carries the structured quota. Returns undefined for
+ * anything else, so a changed format degrades to "unavailable", never to a
+ * wrong figure.
+ */
+export function parseAccountQuota(stdout: string): AccountQuota | undefined {
+  let envelope: Record<string, unknown> | undefined;
+  try {
+    envelope = asRecord(JSON.parse(stdout.trim()));
+  } catch {
+    return undefined;
+  }
+  if (!envelope) return undefined;
+  if (envelope.status !== undefined && envelope.status !== "SUCCESS") {
+    const why =
+      asString(envelope.error) ?? asString(envelope.response) ?? `status ${envelope.status}`;
+    return { available: false, reason: why.trim() };
+  }
+  const groups = asRecord(asRecord(envelope.command)?.data)?.groups;
+  if (!Array.isArray(groups)) return undefined;
+  const parsed: QuotaGroup[] = [];
+  for (const raw of groups) {
+    const g = asRecord(raw);
+    const name = asString(g?.name);
+    if (!g || !name) continue;
+    const buckets = Array.isArray(g.buckets)
+      ? g.buckets.map(bucketOf).filter((b): b is QuotaBucket => b !== undefined)
+      : [];
+    parsed.push({
+      name,
+      ...(asString(g.description) ? { description: asString(g.description) } : {}),
+      buckets,
+    });
+  }
+  return { available: true, groups: parsed };
+}
+
+export type UsageExec = (
+  args: string[],
+) => Promise<{ stdout: string; stderr: string; code: number | null }>;
+
+const realExec =
+  (agyPath: string): UsageExec =>
+  (args) =>
+    new Promise((resolve) => {
+      const child = execFile(
+        agyPath,
+        args,
+        { timeout: 15_000, maxBuffer: 1024 * 1024 },
+        (err, stdout, stderr) => {
+          const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
+          resolve({
+            stdout: String(stdout ?? ""),
+            stderr: String(stderr || err?.message || ""),
+            code,
+          });
+        },
+      );
+      child.stdin?.end();
+    });
+
+/**
+ * Runs `agy usage --json`. Never throws: the status tool reports why the quota
+ * is unavailable (an older agy, an API-key session with no account quota, no
+ * sign-in) instead of failing as a whole.
+ */
+export async function readAccountQuota(
+  agyPath: string,
+  version: string,
+  exec: UsageExec = realExec(agyPath),
+): Promise<AccountQuota> {
+  if (!versionAtLeast(version, USAGE_MIN_VERSION)) {
+    return {
+      available: false,
+      reason: `agy ${version} has no \`agy usage\` (added in ${USAGE_MIN_VERSION}); run \`agy -p "/usage"\` instead`,
+    };
+  }
+  try {
+    const { stdout, stderr, code } = await exec(["usage", "--json"]);
+    const parsed = parseAccountQuota(stdout);
+    if (parsed) return parsed;
+    const why = stderr.trim().split("\n")[0] || stdout.trim().split("\n")[0];
+    return {
+      available: false,
+      reason: why
+        ? `\`agy usage --json\` exited ${code ?? "abnormally"}: ${why}`
+        : `\`agy usage --json\` printed no quota (exit ${code ?? "abnormal"})`,
+    };
+  } catch (err) {
+    return { available: false, reason: (err as Error).message };
+  }
+}
+
+function bucketLabel(b: QuotaBucket): string {
+  if (b.window === "weekly") return "weekly";
+  if (b.window === "5h") return "5-hour";
+  return b.window ?? b.name.replace(/\s*Limit Remaining$/i, "").toLowerCase();
+}
+
+/** "3d 4h 5m", like agy's own `/usage`; minutes are the finest grain shown. */
+export function formatSpan(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds / 60));
+  const [d, h, m] = [Math.floor(total / 1440), Math.floor((total % 1440) / 60), total % 60];
+  const out = [d ? `${d}d` : "", h ? `${h}h` : "", m ? `${m}m` : ""].filter(Boolean).join(" ");
+  return out || "<1m";
+}
+
+function resetIn(resetTime: string | undefined, now: number): string {
+  if (!resetTime) return "";
+  const at = Date.parse(resetTime);
+  if (!Number.isFinite(at)) return "";
+  return at > now ? `, resets in ${formatSpan((at - now) / 1000)} (${resetTime})` : "";
+}
+
+const MEMBERS_RE = /^Models within this group:\s*(.+)$/i;
+
+/** One line per group, for the status tool. */
+export function renderAccountQuota(q: AccountQuota, now = Date.now()): string[] {
+  if (!q.available) return [`account quota (agy usage): unavailable — ${q.reason}`];
+  if (!q.groups.length) return ["account quota (agy usage): agy reported no quota groups"];
+  const lines = ["account quota (agy usage; models in a group share its limits):"];
+  for (const g of q.groups) {
+    const parts = g.buckets.map((b) => {
+      if (b.disabled) return `${bucketLabel(b)} not applying`;
+      if (b.remainingFraction === undefined) return `${bucketLabel(b)} unknown`;
+      const pct = Math.round(b.remainingFraction * 100);
+      const exhausted = b.remainingFraction === 0 ? " — exhausted" : "";
+      return `${bucketLabel(b)} ${pct}% left${exhausted}${resetIn(b.resetTime, now)}`;
+    });
+    lines.push(`  ${g.name}: ${parts.join("; ") || "no limits reported"}`);
+    const members = g.description ? MEMBERS_RE.exec(g.description)?.[1] : undefined;
+    if (members) lines.push(`    shared by: ${members.replace(/\.$/, "")}`);
+  }
+  return lines;
+}

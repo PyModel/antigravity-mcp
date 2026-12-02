@@ -82,10 +82,12 @@ What the header can carry:
 
 - **`session_id`** - keep it. It is the only handle for `follow_up`. It is present only when the run
   actually reported one; the bridge never substitutes a session it did not create.
-- **A `SESSION NOT RESUMED` warning** on a `follow_up`. agy answers a conversation id it cannot find
-  from a brand-new conversation and exits 0, so without this the fork would look like a continuation.
-  The answer has none of the earlier history: re-send the context, or deliberately continue the new
-  `session_id`. Structured responses carry the same fact as `resumed: false`.
+- **A `SESSION NOT RESUMED` warning** on a `follow_up`. agy before 1.5.20 answers a conversation id
+  it cannot find from a brand-new conversation and exits 0, so without this the fork would look like
+  a continuation. The answer has none of the earlier history: re-send the context, or deliberately
+  continue the new `session_id`. Structured responses carry the same fact as `resumed: false`. agy
+  1.5.20 and later fail the call instead, with `conversation "<id>" not found`; nothing ran, so
+  start a new delegation with the context.
 - **`model`** identifies the resolved selection. Treat an explicitly reported CLI model as a
   separate observation; a request alone does not prove which model executed.
 - **`tokens`** for the call when usage was reported. Unknown usage is not zero usage.

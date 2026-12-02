@@ -127,7 +127,8 @@ follow_up(
 ```
 
 `follow_up` requests the same agy conversation. Check the returned session and any
-`SESSION NOT RESUMED` warning before relying on its history. Keep the reported `session_id` and send
+`SESSION NOT RESUMED` warning (agy before 1.5.20) or `conversation "<id>" not found` failure
+(agy 1.5.20+) before relying on its history. Keep the reported `session_id` and send
 only a delta when continuity is confirmed. A resident process can be reused only when its model,
 roots, permission settings, and sandbox requirements remain compatible with the call.
 

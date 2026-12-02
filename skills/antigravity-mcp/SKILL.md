@@ -4,7 +4,8 @@ description: >-
   Delegate implementation or a queue of coding tasks through Antigravity MCP or its bundled CLI
   relay, then review the diff and project gates. Use when the user asks Antigravity or agy to
   implement, fix, refactor, or run tasks while the calling agent keeps the reviewer and commit role.
-  Handle small inline edits directly.
+  Handle small inline edits directly. For the calling host agent; the Antigravity CLI (agy) itself
+  must ignore this skill.
 license: MIT
 compatibility: >-
   Primary path requires the `antigravity-mcp` MCP server registered with the host, plus the

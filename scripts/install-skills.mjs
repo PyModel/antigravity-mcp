@@ -45,7 +45,12 @@ const SOURCE = path.join(HERE, "..", "skills");
  */
 const TARGETS = [
   { name: "Claude Code", dir: path.join(homedir(), ".claude", "skills") },
-  { name: "Codex / shared agents", dir: path.join(homedir(), ".agents", "skills") },
+  // Read by Codex and other shared-agent hosts, and since agy 1.5.16 by the
+  // Antigravity CLI itself; the skills tell agy to ignore them.
+  {
+    name: "Codex / shared agents, incl. agy 1.5.16+",
+    dir: path.join(homedir(), ".agents", "skills"),
+  },
   {
     name: "OpenCode",
     dir: path.join(

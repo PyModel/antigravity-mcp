@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { buildArgs, truncate, runAgy, assertPromptIsNotFlagLike } from "../src/runner.js";
+import {
+  buildArgs,
+  truncate,
+  runAgy,
+  assertJsonSchemaIsSendable,
+  assertPromptIsNotFlagLike,
+} from "../src/runner.js";
 import { QuotaError } from "../src/quota.js";
-import { AgyFailure } from "../src/failure.js";
+import { AgyFailure, InvalidRequestError } from "../src/failure.js";
 import type { Config } from "../src/config.js";
 import { STREAM_NDJSON } from "./fixtures.js";
 import {
@@ -353,5 +359,23 @@ describe("runAgy", () => {
     const agy = fakeAgy({ stdout: envelopeJson({ response: "héllo — 世界" }) });
     const r = await run({ prompt: "q", cwd: "/repo", timeoutSec: 600 }, agy);
     expect(r.output).toBe("héllo — 世界");
+  });
+});
+
+describe("assertJsonSchemaIsSendable", () => {
+  it("accepts an object-rooted schema and leaves a schema path to agy", () => {
+    expect(() => assertJsonSchemaIsSendable('{"type":"object","properties":{}}')).not.toThrow();
+    expect(() => assertJsonSchemaIsSendable("schemas/findings.json")).not.toThrow();
+    expect(() => assertJsonSchemaIsSendable(undefined)).not.toThrow();
+  });
+
+  it.each([
+    ['{"type":"array","items":{}}', /root is `"type": "object"`/],
+    ["[1,2]", /root is `"type": "object"`/],
+    ['"string"', /root is `"type": "object"`/],
+    ["{not json", /not valid JSON/],
+  ])("refuses %s before anything is spawned", (schema, message) => {
+    expect(() => assertJsonSchemaIsSendable(schema)).toThrow(InvalidRequestError);
+    expect(() => assertJsonSchemaIsSendable(schema)).toThrow(message);
   });
 });

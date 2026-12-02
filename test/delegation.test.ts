@@ -341,7 +341,7 @@ describe("Delegator guards", () => {
 describe("Delegator warm sessions", () => {
   /** A resident agy that answers each written turn with a canned response. */
   function residentAgy(
-    behaviour: "answers" | "dies" | "stalls" | "unstartable" = "answers",
+    behaviour: "answers" | "dies" | "stalls" | "unstartable" | "not_found" = "answers",
     reportedId = "conv-1",
   ) {
     const written: string[] = [];
@@ -363,8 +363,14 @@ describe("Delegator warm sessions", () => {
                   event: "result",
                   result: {
                     conversation_id: reportedId,
-                    status: "SUCCESS",
-                    response: "warm answer",
+                    ...(behaviour === "not_found"
+                      ? {
+                          status: "ERROR",
+                          response: "",
+                          error: `conversation "${reportedId}" not found`,
+                          finished_reason: "error",
+                        }
+                      : { status: "SUCCESS", response: "warm answer" }),
                     num_turns: 2,
                     usage: {
                       input_tokens: 1,
@@ -391,9 +397,9 @@ describe("Delegator warm sessions", () => {
     conversationId: "conv-1",
   });
 
-  // F-05. agy answers `--conversation <unknown>` from a brand-new conversation and
-  // exits 0, only warning on the side. A resident session must not pass that fork
-  // off as the continuation the caller asked for.
+  // F-05. agy before 1.5.20 answered `--conversation <unknown>` from a brand-new
+  // conversation and exited 0, only warning on the side. A resident session must
+  // not pass that fork off as the continuation the caller asked for.
   it("reports a warm follow-up that agy forked into a new conversation", async () => {
     const resident = residentAgy("answers", "conv-new");
     const delegator = delegatorFor(
@@ -405,6 +411,21 @@ describe("Delegator warm sessions", () => {
     expect(d.warm).toBe(true);
     expect(d.sessionId).toBe("conv-new");
     expect(d.continuation).toEqual({ requested: "conv-1", resumed: false });
+    delegator.shutdown();
+  });
+
+  it("fails a warm follow-up to an unknown conversation as session_not_found, not as a sent turn", async () => {
+    const resident = residentAgy("not_found", "conv-1");
+    const delegator = delegatorFor(
+      agyWhere(),
+      { warmSessions: true },
+      { spawnSession: resident.spawnSession },
+    );
+    const err = await delegator.run(followUp()).catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: "session_not_found" });
+    expect((err as Error).message).not.toContain("Not retried");
+    expect((err as { conversationId?: string }).conversationId).toBeUndefined();
+    expect(delegator.status().spent).toBe(3);
     delegator.shutdown();
   });
 
@@ -688,6 +709,28 @@ describe("conversation continuity reporting (F-05)", () => {
       write: true,
     });
     expect(d.continuation).toBeUndefined();
+  });
+
+  // agy 1.5.20+ refuses an unknown --conversation before creating a session.
+  it("fails an unknown conversation once, as session_not_found, without trying another model", async () => {
+    const agy = fakeAgy({
+      envelope: {
+        status: "ERROR",
+        // Captured from agy 1.5.22: the unknown id is echoed back.
+        conversationId: "never-issued",
+        error: 'conversation "never-issued" not found',
+      },
+      exitCode: 1,
+      stderr: 'error: conversation "never-issued" not found',
+    });
+    const err = await delegatorFor(agy)
+      .run(followUp("never-issued"))
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: "session_not_found" });
+    expect((err as Error).message).toContain("Start a new delegation and re-send the context");
+    expect((err as Error).message).not.toContain("Not retried");
+    expect((err as { conversationId?: string }).conversationId).toBeUndefined();
+    expect(agy.runs).toHaveLength(1);
   });
 
   it("makes no claim for a call that did not ask to continue anything", async () => {

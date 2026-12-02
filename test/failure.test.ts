@@ -96,3 +96,38 @@ describe("policyFor", () => {
     expect(policyFor("quota").retryOnce).toBe(false);
   });
 });
+
+/** What agy 1.5.20+ prints for an unknown `--conversation`, captured from 1.5.22. */
+describe("agy 1.5.x failures with their own kinds", () => {
+  const usage =
+    '"duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,' +
+    '"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}';
+  const notFound =
+    '{"conversation_id":"","status":"ERROR","response":"","error":"conversation ' +
+    `\\"0f0f0f0f\\" not found","finished_reason":"error",${usage}}`;
+
+  it("classifies an unknown conversation id as session_not_found, with what to do", () => {
+    const f = run(notFound, 1, 'error: conversation "0f0f0f0f" not found')!;
+    expect(f.kind).toBe("session_not_found");
+    expect(f.message).toContain('conversation "0f0f0f0f" not found');
+    expect(f.message).toContain("Start a new delegation and re-send the context");
+    expect(run("", 1, 'error: conversation "0f0f0f0f" not found')?.kind).toBe("session_not_found");
+  });
+
+  it("does not fail over or cool down an empty organisation prepaid wallet", () => {
+    const text =
+      "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.";
+    // Even beside a RESOURCE_EXHAUSTED status, the wallet message is the more specific fact.
+    const f = run("", 3, `${text}\nAGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}`)!;
+    expect(f.kind).toBe("billing");
+    expect(f.message).toContain("no other model was tried");
+    expect(policyFor("billing").failover).toBe(false);
+    expect(classifyMessage("Organization prepaid wallet is empty")).toBe("billing");
+  });
+
+  it("leaves an ordinary exhausted model as quota", () => {
+    expect(classifyMessage("You have exhausted your quota on this model. RESOURCE_EXHAUSTED")).toBe(
+      "quota",
+    );
+  });
+});

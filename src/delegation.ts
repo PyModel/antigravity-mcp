@@ -18,8 +18,10 @@ import {
   type ModelPreference,
   type PreferenceStore,
 } from "./preferences.js";
+import { readAccountQuota, type AccountQuota } from "./account-quota.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
 import {
+  assertJsonSchemaIsSendable,
   assertPromptIsSendable,
   runAgy,
   type AgyProcess,
@@ -95,8 +97,9 @@ export interface Delegation {
   /**
    * Whether a continuation actually continued.
    *
-   * agy answers `--conversation <id>` for an id it cannot find from a brand-new
-   * conversation, exits 0, and only warns on the side. Present only when the call
+   * agy before 1.5.20 answered `--conversation <id>` for an id it could not find
+   * from a brand-new conversation, exited 0, and only warned on the side; 1.5.20
+   * and later fail with `session_not_found` instead. Present only when the call
    * asked to continue a conversation *and* agy reported which one answered:
    * `resumed: false` means the answer carries none of the history the caller
    * believes it is continuing. Absent means there is nothing to claim.
@@ -140,6 +143,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   cooldowns?: CooldownRegistry;
   /** Fingerprints the working tree; injected so tests need no real filesystem. */
   snapshot?: (cwd: string) => Promise<TreeSnapshot>;
+  /** Reads `agy usage`; injected so tests need no real agy. */
+  accountQuota?: () => Promise<AccountQuota>;
 }
 
 /** One model to try, already reconciled with the effort agy will accept for it. */
@@ -286,6 +291,18 @@ export class Delegator {
             }),
       },
     };
+  }
+
+  /**
+   * The account-wide quota `agy usage` reports, for the status tool. Costs no
+   * model quota, and never throws: an unavailable quota carries its reason.
+   */
+  accountQuota(): Promise<AccountQuota> {
+    if (this.deps.accountQuota) return this.deps.accountQuota();
+    if (this.caps.notInstalled) {
+      return Promise.resolve({ available: false, reason: "agy is not installed" });
+    }
+    return readAccountQuota(this.cfg.agyPath, this.caps.version);
   }
 
   /** The models agy offers, or null when the listing could not be read. */
@@ -459,6 +476,7 @@ export class Delegator {
     // Before the model gate, the queue and the fingerprint: a prompt agy can
     // never receive should cost nothing.
     assertPromptIsSendable(prompt);
+    assertJsonSchemaIsSendable(req.jsonSchema);
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
@@ -744,12 +762,19 @@ export class Delegator {
         failure.usage = envelope.usage;
         failure.usageKnown = envelope.usageKnown;
         failure.partialOutput = envelope.response;
-        failure.conversationId = envelope.conversationId ?? conversationId;
+        if (failure.kind !== "session_not_found") {
+          failure.conversationId = envelope.conversationId ?? conversationId;
+        }
         failure.finishedReason = envelope.finishedReason;
         failure.numTurns = envelope.numTurns;
         failure.deniedActions = envelope.deniedActions;
         failure.structuredOutput = envelope.structuredOutput;
         await this.warm.invalidate(conversationId);
+        // agy refused the id before creating a session, so no turn ran. Its
+        // usage is already recorded above; the bare failure carries none.
+        if (failure.kind === "session_not_found") {
+          throw new AgyFailure(failure.kind, failure.message);
+        }
         throw new NotRepeatedError(failure, "retried");
       } catch (err) {
         if (err instanceof WarmTimeout) {

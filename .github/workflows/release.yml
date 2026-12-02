@@ -3,21 +3,119 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Publish an existing release tag (for example v1.0.0) to npm and the MCP
+          Registry. Leave empty to run release-please only.
+        required: false
+        default: ""
 permissions: {}
 concurrency:
   group: release
   cancel-in-progress: false
 jobs:
   version:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
       issues: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  # npm trusted publishing (OIDC) is bound to this workflow file, release.yml:
+  # renaming the file breaks publishing until the npm trusted publisher is updated.
+  publish:
+    needs: version
+    if: >-
+      !cancelled() && (needs.version.outputs.release_created == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
+      PACKAGE: "@pymodel/antigravity-mcp"
+      MCP_PUBLISHER_VERSION: v1.8.21
+      # sha256 of mcp-publisher_linux_amd64.tar.gz, from registry_1.8.21_checksums.txt.
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+      HUSKY: "0"
+    steps:
+      - name: Validate tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag '$TAG'"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Ensure npm supports trusted publishing (>= 11.5.1)
+        run: |
+          set -euo pipefail
+          current="$(npm -v)"
+          if [ "$(printf '%s\n' 11.5.1 "$current" | sort -V | head -n1)" != 11.5.1 ]; then
+            npm install -g npm@^11.5.1
+          fi
+          npm -v
+      - run: npm ci
+      - name: Check the tag matches the package version
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          [ "v$version" = "$TAG" ] || { echo "::error::$TAG does not match package.json $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run check:release
+      - name: Publish to npm (trusted publishing, provenance)
+        run: |
+          set -euo pipefail
+          if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE@$VERSION is already on npm; skipping."
+          else
+            npm publish --access public --provenance
+          fi
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --location --silent --show-error --output "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          echo "${MCP_PUBLISHER_SHA256}  ${archive}" | sha256sum --check --strict
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive"
+          ./mcp-publisher validate server.json
+      - name: Publish to the MCP Registry (GitHub OIDC)
+        run: |
+          set -euo pipefail
+          name="$(node -p 'require("./server.json").name')"
+          url="https://registry.modelcontextprotocol.io/v0.1/servers/$(node -p 'encodeURIComponent(process.argv[1])' "$name")/versions/$VERSION"
+          if [ "$(curl --silent --output /dev/null --write-out '%{http_code}' "$url")" = 200 ]; then
+            echo "$name $VERSION is already in the MCP Registry; skipping."
+            exit 0
+          fi
+          # npm can take a moment to serve a version it just accepted, and the
+          # registry verifies the package's mcpName against npm.
+          for _ in 1 2 3 4 5 6; do
+            npm view "$PACKAGE@$VERSION" mcpName >/dev/null 2>&1 && break
+            sleep 10
+          done
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
