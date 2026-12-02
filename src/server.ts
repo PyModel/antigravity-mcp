@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
 import { loadConfig, timeoutFor, type Config } from "./config.js";
@@ -123,8 +124,9 @@ export function renderDelegation(d: Delegation, timeoutSec: number, nonce: strin
     warnings.push(
       `SESSION NOT RESUMED — you asked to continue ${d.continuation.requested}, but agy answered ` +
         `from ${d.sessionId ? `a different conversation (${d.sessionId})` : "a different conversation"}, ` +
-        `so this answer has none of that history. agy does this when it cannot find the requested ` +
-        `conversation. Re-send the context, or continue the new session deliberately.`,
+        `so this answer has none of that history. agy before 1.5.20 did this when it could not ` +
+        `find the requested conversation; newer agy fails the call instead. Re-send the context, ` +
+        `or continue the new session deliberately.`,
     );
   }
 
@@ -195,6 +197,7 @@ function renderStatus(
   available: { id: string; name: string }[] | null,
   nonce: string,
   effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
+  account?: AccountQuota,
 ): string {
   const lines: string[] = [
     `agy ${status.agyVersion}`,
@@ -232,6 +235,7 @@ function renderStatus(
   }
   lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
   for (const c of status.cooldowns) lines.push(`  ${c.model}: ${c.secondsLeft}s left`);
+  if (account) lines.push("", ...renderAccountQuota(account));
   lines.push("", "configured tool chains (selectors, not observed model use):");
   for (const tool of TOOLS) {
     if (tool.chain) lines.push(`  ${tool.name}: ${tool.chain.join(" -> ")}`);
@@ -388,7 +392,10 @@ export function createToolHandler(
     };
     try {
       if (tool.kind === "status") {
-        const available = await delegator.availableModels();
+        const [available, account] = await Promise.all([
+          delegator.availableModels(),
+          delegator.accountQuota(),
+        ]);
         return {
           content: [
             {
@@ -398,6 +405,7 @@ export function createToolHandler(
                 available,
                 nonce,
                 await delegator.effectiveRoutes(),
+                account,
               ),
             },
           ],

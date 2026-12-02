@@ -426,6 +426,44 @@ describe("createToolHandler", () => {
     expect(agy.runs).toHaveLength(0);
   });
 
+  it("reports why account quota is unavailable on an agy without `agy usage`", async () => {
+    const { handler } = handlerFor("agy_status");
+    const text = textOf(await handler({}));
+    expect(text).toContain("account quota (agy usage): unavailable — agy 1.2.0 has no `agy usage`");
+  });
+
+  it("shows the account quota agy usage reports, per model group", async () => {
+    const { cfg, delegator } = makeDelegator({
+      accountQuota: async () => ({
+        available: true,
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                name: "Weekly Limit Remaining",
+                window: "weekly",
+                remainingFraction: 0,
+                disabled: false,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    const text = textOf(await createToolHandler(toolNamed("agy_status"), cfg, delegator)({}));
+    expect(text).toContain("  Gemini Models: weekly 0% left — exhausted");
+  });
+
+  it("refuses a schema agy would reject before spawning anything", async () => {
+    const { handler, agy } = handlerFor("adversarial_review");
+    const res = await handler({ content: "x", schema: '{"type":"array"}' });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('root is `"type": "object"`');
+    expect(textOf(res)).not.toContain("strict mode");
+    expect(agy.runs).toHaveLength(0);
+  });
+
   it("says read-only runs are refused, not watched, under AGY_READ_ONLY_ENFORCEMENT=require", async () => {
     const { handler } = handlerFor("agy_status", { readOnlyEnforcement: "require" });
     const text = textOf(await handler({}));

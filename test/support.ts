@@ -1,3 +1,4 @@
+import type { AccountQuota } from "../src/account-quota.js";
 import { writeFileSync } from "node:fs";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
@@ -210,6 +211,8 @@ export interface DelegatorOptions {
   env?: Record<string, string | undefined>;
   now?: () => number;
   confinement?: Confinement;
+  /** Stands in for `agy usage --json`. */
+  accountQuota?: () => Promise<AccountQuota>;
 }
 
 /** A Delegator wired to fakes, plus the config it was built with. */
@@ -223,6 +226,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawn: opts.spawn,
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
+      ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       timing: FAST_TIMING,
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has

@@ -354,6 +354,36 @@ export function assertPromptIsSendable(prompt: string): void {
 }
 
 /**
+ * agy (since 1.4) refuses at startup, with exit 1, a `--json-schema` whose root
+ * is not `"type": "object"`, as well as plain text and bare type names. An
+ * inline schema is checked here so a bad one is rejected before any process
+ * or quota is involved, with a reason. A value that does not look like inline
+ * JSON may be a schema file path, which only agy can judge.
+ */
+export function assertJsonSchemaIsSendable(schema: string | undefined): void {
+  if (schema === undefined) return;
+  const text = schema.trim();
+  if (!/^[[{"]/.test(text)) return;
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch (err) {
+    throw new InvalidRequestError(`\`schema\` is not valid JSON: ${(err as Error).message}.`);
+  }
+  if (
+    !root ||
+    typeof root !== "object" ||
+    Array.isArray(root) ||
+    (root as Record<string, unknown>).type !== "object"
+  ) {
+    throw new InvalidRequestError(
+      '`schema` must be a JSON Schema whose root is `"type": "object"`; agy rejects any other ' +
+        "root. Wrap a list or a single value in an object property.",
+    );
+  }
+}
+
+/**
  * Why spawn failed with ENOENT or ENOTDIR. Node reports a missing working
  * directory with the same code as a missing binary, and blaming the install
  * sent people to reinstall agy over a typo in `cwd`.
@@ -795,6 +825,9 @@ export async function runAgy(
     });
     if (failure) {
       const quota = failure.kind === "quota" ? detectQuota(trailingLog) : null;
+      // agy echoes an unknown --conversation back as conversation_id; it names
+      // no conversation anyone can continue.
+      const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
       throw Object.assign(
         quota
           ? new QuotaError(req.model, quota)
@@ -804,7 +837,7 @@ export async function runAgy(
           ...(details ? { details } : {}),
           usageKnown: envelope?.usageKnown ?? false,
           ...(answer ? { partialOutput: answer } : {}),
-          ...(conversationId ? { conversationId } : {}),
+          ...(resumable ? { conversationId: resumable } : {}),
           ...(finishedReason ? { finishedReason } : {}),
           ...(envelope
             ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
