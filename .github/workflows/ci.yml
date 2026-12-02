@@ -11,6 +11,7 @@ jobs:
   suite:
     name: test (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest] }
     timeout-minutes: 15
     runs-on: ${{ matrix.os }}
@@ -31,6 +32,7 @@ jobs:
   package:
     name: package (Node ${{ matrix.node }})
     strategy:
+      fail-fast: false
       matrix: { node: [18, 24] }
     timeout-minutes: 15
     runs-on: ubuntu-latest
