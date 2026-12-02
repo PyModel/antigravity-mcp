@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/PyModel/antigravity-mcp/compare/v1.0.0...v1.1.0) (2026-12-02)
+
+
+### Features
+
+* refuse a JSON schema whose root is not an object before dispatch ([df41d20](https://github.com/PyModel/antigravity-mcp/commit/df41d206b00ee6b26f05440ce7af3132c68f55ec))
+* report an unknown follow_up session (agy 1.5.20+) as session_not_found ([df41d20](https://github.com/PyModel/antigravity-mcp/commit/df41d206b00ee6b26f05440ce7af3132c68f55ec))
+* show the account quota from `agy usage` in agy_status ([df41d20](https://github.com/PyModel/antigravity-mcp/commit/df41d206b00ee6b26f05440ce7af3132c68f55ec))
+* treat an empty organisation prepaid wallet (agy 1.5.17+) as a billing failure without failover ([df41d20](https://github.com/PyModel/antigravity-mcp/commit/df41d206b00ee6b26f05440ce7af3132c68f55ec))
+
+
+### Bug Fixes
+
+* **ci:** stop prettier failing on release-please output ([df41d20](https://github.com/PyModel/antigravity-mcp/commit/df41d206b00ee6b26f05440ce7af3132c68f55ec))
+
 ## [1.0.0](https://github.com/PyModel/antigravity-mcp/compare/v0.1.0...v1.0.0) (2026-11-22)
 
 
