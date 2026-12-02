@@ -5,6 +5,8 @@
 <p>
   <a href="https://modelcontextprotocol.io"><img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-85E0C3?style=flat&labelColor=101923"></a>
   <a href="#models-and-plan-availability"><img alt="Gemini 4 Neon" src="https://img.shields.io/badge/Gemini_4-Neon-85E0C3?style=flat&labelColor=101923"></a>
+  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3"></a>
+  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3&label=downloads"></a>
   <a href="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-85E0C3?style=flat&labelColor=101923"></a>
 </p>
@@ -16,7 +18,8 @@
   <a href="#pricing-and-cost"><b>Pricing</b></a> ·
   <a href="#tools"><b>Tools</b></a> ·
   <a href="#migration-from-claude-agy-mcp"><b>Migration</b></a> ·
-  <a href="#configuration"><b>Configuration</b></a>
+  <a href="#configuration"><b>Configuration</b></a> ·
+  <a href="#antigravity-terms-and-your-data"><b>Terms</b></a>
 </p>
 
 </div>
@@ -135,7 +138,7 @@ Other clients need local MCP stdio support. Hosts without it can use the bundled
 
 - macOS or Linux, with a coding-agent host that supports local MCP stdio.
 - Node.js 24 is recommended for development and deployments. Legacy Node.js 18 is smoke-tested for stdio with npm's default engine checks. The checked-in dependency graph includes an HTTP adapter requiring Node.js 20+, so Node.js 18 `engine-strict` installation of that graph is unsupported; fresh dependency resolution can differ.
-- [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) (`agy`) installed and authenticated for the operating-system user running the server.
+- [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) (`agy`) installed and authenticated for the operating-system user running the server. agy 1.5.22 or later is recommended: `agy_status` reads the account quota through `agy usage` (1.5.22+), and a `follow_up` to an unknown session fails at once instead of silently starting a new conversation (1.5.20+). Older builds still work with those features degraded; run `agy update` to upgrade.
 
 Your host's subscription or API key does not authenticate AGY. Model access and billing follow AGY's own account and provider settings.
 
@@ -277,7 +280,7 @@ Legacy preference and cache files are left intact. New writes and cooldown clean
 | `delegate`           | Anything else heavy (read-only unless `write: true`)                                        | `gemini-flash@latest-high` → `gemini-pro@latest-low`                         |
 | `delegate_many`      | One question to a council of models, or N sub-tasks at once                                 | `gemini-flash@latest-high` → `gemini-pro@latest-high` → `claude-opus@latest` |
 | `set_model`          | Record the user's model + tier once; every tool routes to it first                          | metadata only; no agent turn                                                 |
-| `agy_status`         | Spend, cooldowns, in-flight runs, resolved chains, agy version                              | metadata only; no agent turn                                                 |
+| `agy_status`         | Spend, cooldowns, account quota (`agy usage`), in-flight runs, resolved chains, agy version | metadata only; no agent turn                                                 |
 
 Delegating tools accept optional `cwd` (project root), `dirs` (extra workspace roots, for cross-repo or worktree-vs-base work), `model`, `effort` (`low`/`medium`/`high`/`xhigh`/`max`, when listed — see [Effort and tiers](#effort-and-tiers)), and `slash_commands` (off by default, so a hostile file in the workspace cannot steer the delegated model through your own skills). The analytical tools also accept `schema` — a JSON Schema string that makes agy return machine-readable `structuredContent` alongside the text.
 
@@ -338,7 +341,11 @@ Modern AGY versions handle transient retries internally. The bridge lets those r
 
 **A dispatched agent turn is never automatically replayed by the bridge.** Network errors, quota failures, an invalid model, and ambiguous warm-session failures can arrive after file edits or remote actions. Even an unchanged working tree or zero reported tokens does not prove replay is safe. The response preserves available partial output, session ID, usage, and terminal diagnostics so the caller can reconcile the outcome and deliberately continue. Only a warm path known to be unavailable before sending the prompt may fall back to cold execution.
 
-Automatic routes may choose another available, non-cooling model on the next independent request. Switching Gemini families does not guarantee a different quota bucket. `AGY_ON_FAILURE=strict` changes guidance to the calling agent; it does not enable or disable a hidden retry loop.
+Automatic routes may choose another available, non-cooling model on the next independent request. Switching Gemini families does not guarantee a different quota bucket.
+
+`agy_status` also shows the account quota `agy usage --json` reports (agy 1.5.22+): the same check as `agy -p "/usage"`, without starting a conversation or spending quota. agy groups models (for example all Gemini models, or Claude and GPT models), and every model in a group shares the group's weekly and five-hour limits. A group at 0% is exhausted for all its members until the reset shown, so failing over within that group cannot help. On an API-key session, which has no account quota, the status says why instead.
+
+An empty Gemini Enterprise prepaid wallet is reported by agy 1.5.17+ as `Your organization's prepaid balance is insufficient`. The bridge classifies that as a billing failure rather than quota: it does not fail over to another model or record a cooldown, because the same wallet pays for every model. `AGY_ON_FAILURE=strict` changes guidance to the calling agent; it does not enable or disable a hidden retry loop.
 
 ### Timeouts and cancellation
 
@@ -440,6 +447,8 @@ The bridge interprets the JSON envelope, process exit, current `finished_reason`
 
 Tokens reported by failed cold or resident turns count toward the process budget. Missing usage is marked unknown rather than presented as a measured zero. With a configured token budget, unknown prior usage blocks further dispatch until the operator establishes a new budget period. The budget is checked before each actual dispatch, including queued fan-out legs. It cannot predict final usage, stop an already running request at an exact dollar amount, or cover other MCP processes. `agy_status` reports local usage, not an invoice.
 
+A `follow_up` whose `session_id` agy does not know fails with `conversation "<id>" not found` on agy 1.5.20+ before any session is created. The bridge reports it as `session_not_found`; start a new delegation and re-send the context. Older agy answered such an id from a new conversation, which the response flags as `SESSION NOT RESUMED`. A `schema` must be a JSON Schema whose root is `"type": "object"`; agy rejects any other root, so the bridge refuses it before starting a run.
+
 `AGY_ON_FAILURE=strict` asks the calling agent to report the failed delegation instead of absorbing it silently. Invalid requests rejected before delegation, such as an invalid root or missing working directory, remain actionable caller errors.
 
 ## Known limitations
@@ -475,6 +484,25 @@ Deliberately not addressed, so they are not mistaken for oversights:
 - **A fan-out sharing one `session_id` runs sequentially.** agy holds a
   per-conversation lock, so concurrent turns against one conversation would corrupt it.
   Fan out across conversations for parallelism.
+
+## Antigravity terms and your data
+
+Delegated work runs through your own `agy` sign-in, so Google's [Antigravity Additional Terms of Service](https://antigravity.google/terms/), the [Google Terms of Service](https://policies.google.com/terms), and the [Google Privacy Policy](https://policies.google.com/privacy) apply to it. Accounts on Gemini Enterprise, Gemini Enterprise for Business, Google Workspace, or a business API key follow the terms their administrator accepted instead. Points that matter for delegation:
+
+- **Prompts, files, and answers are Interactions.** Google records and stores them, may use them to improve its products and models, and its employees and contractors may review them. Do not delegate confidential material you would not want reviewed. Change how this data is used in agy's settings; to request deletion, email [antigravity-support@google.com](mailto:antigravity-support@google.com).
+- **You are responsible for what an agent does.** That covers the actions agy takes, the access you grant it (`write: true`, `dirs`, `AGY_SKIP_PERMISSIONS`), and supervising its use in production. The bridge's read-only confinement and tree fingerprints reduce, but do not remove, that risk.
+- **Third-party models carry their own terms.** Choosing Claude through agy binds you to [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms).
+- **Third-party access.** Section 6 forbids using the service "in connection with products not provided by" Google and using "third party software, tools, or services to access the Service", and says this may lead to suspension of Antigravity or Gemini CLI accounts. Antigravity MCP is not provided by Google. It launches the official `agy` binary under your own session and never reads, copies, or forwards agy's credentials, but that does not settle how Google applies Section 6. Read the terms and decide whether your use is permitted; this project cannot grant that permission.
+
+## Releases
+
+Releases are automated and need no stored registry tokens:
+
+1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, this README, and the changelog.
+2. Merging that PR tags `vX.Y.Z` and creates the GitHub release.
+3. The same [Release workflow](.github/workflows/release.yml) then runs the gates and publishes `@pymodel/antigravity-mcp` to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC, with provenance), and `io.github.PyModel/antigravity-mcp` to the [MCP Registry](https://registry.modelcontextprotocol.io) with `mcp-publisher login github-oidc`.
+
+Both publish steps skip a version that is already published, so a failed run can be repeated. To publish an existing tag again, run `gh workflow run release.yml -f tag=vX.Y.Z`. npm trusts only the workflow file `release.yml` in this repository; renaming it breaks publishing until the trusted publisher on npm is updated.
 
 ## Development
 
