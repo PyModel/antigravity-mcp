@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/PyModel/antigravity-mcp/compare/v1.1.0...v1.1.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ci:** wait for npm to serve a release before registering it ([#66](https://github.com/PyModel/antigravity-mcp/issues/66)) ([b04b4be](https://github.com/PyModel/antigravity-mcp/commit/b04b4be24e4bdad09dbb66f60f2145b7b39e153c))
+
 ## [1.1.0](https://github.com/PyModel/antigravity-mcp/compare/v1.0.0...v1.1.0) (2026-12-02)
 
 
