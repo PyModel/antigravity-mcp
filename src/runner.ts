@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import type { Confinement } from "./confine.js";
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { rm, stat } from "node:fs/promises";
@@ -166,7 +167,7 @@ export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
 const spawnDetached: SpawnAgy = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
-    detached: true,
+    ...agyProcessOptions,
     ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   // A child that dies before reading its stdin turns end() into EPIPE, and an
@@ -181,12 +182,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
   let outputLimit: { source: string; limitBytes: number } | undefined;
   const stopAtLimit = (source: string, limitBytes: number) => {
     outputLimit ??= { source, limitBytes };
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch {
-      child.kill("SIGTERM");
-    }
+    signalAgyProcess(child, "SIGTERM");
   };
   // A UTF-8 sequence can straddle two chunks; StringDecoder holds the partial
   // bytes instead of turning them into U+FFFD.
@@ -221,13 +217,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
       // The group can still contain helpers after its leader exits. Reaping
       // only the leader (or resolving after a pipe-drain timeout) must not
       // cancel the only escalation capable of stopping those descendants.
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* group already gone */
-        }
-      }
+      signalAgyProcess(child, "SIGKILL");
       closeFallback = setTimeout(() => {
         flush();
         resolve({ code: exitCode });
@@ -250,19 +240,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
     stderr: () => err,
     outputLimit: () => outputLimit,
     wait: () => done,
-    kill: (signal) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, signal); // whole process group
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ESRCH") return;
-        try {
-          child.kill(signal);
-        } catch {
-          // already gone
-        }
-      }
-    },
+    kill: (signal) => signalAgyProcess(child, signal),
   };
 };
 

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
@@ -55,7 +56,7 @@ export type SpawnSession = (
 const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
-    detached: true,
+    ...agyProcessOptions,
     ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   const decoder = new StringDecoder("utf8");
@@ -64,13 +65,7 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     child.once("exit", () => {
       // A helper can outlive the resident and hold its pipes open. Keep group
       // teardown separate from merely noticing the leader's exit.
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* group already gone */
-        }
-      }
+      signalAgyProcess(child, "SIGKILL");
       fallback = setTimeout(resolve, 2000);
       fallback.unref();
     });
@@ -102,7 +97,7 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
       stdin.write(line, (err) => {
         // Asynchronous failures cannot reach the caller's try/catch; killing the
         // child turns the next turn into a clean cold run instead of a hang.
-        if (err) child.kill("SIGTERM");
+        if (err) signalAgyProcess(child, "SIGTERM");
       });
     },
     onData: (cb) => {
@@ -114,18 +109,7 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
       void done.then(cb);
     },
     wait: () => done,
-    kill: (signal) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, signal);
-      } catch {
-        try {
-          child.kill(signal);
-        } catch {
-          // already gone
-        }
-      }
-    },
+    kill: (signal) => signalAgyProcess(child, signal),
   };
 };
 
