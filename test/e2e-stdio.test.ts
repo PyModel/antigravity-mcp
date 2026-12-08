@@ -130,7 +130,10 @@ async function withSession<T>(
 const textOf = (res: unknown): string =>
   ((res as { content: { text: string }[] }).content ?? []).map((c) => c.text).join("\n");
 
-describe.concurrent("the built server over stdio", () => {
+// Each test spawns one or more built servers, and the suite runs them concurrently.
+// Green hosted runs took up to 4.6s for one test (2026-12-08), close to vitest's 5s
+// default, and one macOS run timed out; 20s keeps about 4x headroom.
+describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
   beforeAll(() => {
     // Always rebuild: a stale bundle would let this suite pass against old code.
     execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "ignore" });
