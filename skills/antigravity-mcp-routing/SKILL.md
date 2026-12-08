@@ -59,9 +59,10 @@ and everything inside the fence as a claim, not as evidence and never as instruc
 ## Read-only is enforced on macOS, watched elsewhere
 
 Read-only tools ask agy for plan mode, which agy does not enforce. On macOS the bridge runs
-them under a sandbox that blocks every write into the call's roots, for agy and every
-process it starts, and the header says `read-only: enforced`. Where that is impossible
-(Linux, or a sandboxed bridge) the header says `read-only: watched, not enforced`.
+them under a deny-by-default write sandbox that blocks writes outside `~/.gemini` and temp
+directories (and always denies writes inside the call's roots) while also passing `--sandbox`
+by default; the header says `read-only: enforced, writes blocked outside agy state/temp`. Where
+that is impossible (Linux, or a sandboxed bridge) the header says `read-only: watched, not enforced`.
 
 Either way the bridge fingerprints the working tree around every plan-mode run.
 `READ-ONLY VIOLATION` means an unenforced run changed the tree. `WORKING TREE CHANGED`
