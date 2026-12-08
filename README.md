@@ -25,6 +25,23 @@ Choose Gemini 4 Neon or another model in your account's live inventory. The brid
 
 **Package:** `@pymodel/antigravity-mcp@2.1.1`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
+## Claude Code plugin & live monitor
+
+Install the native Claude Code plugin to register the `antigravity` MCP server, load both delegation skills, and enable the `/agy` live monitor pane in one step:
+
+```bash
+# Inside Claude Code (2.1.275+):
+/plugin install antigravity-mcp --marketplace PyModel/antigravity-mcp
+
+# Or from your terminal:
+claude plugin marketplace add PyModel/antigravity-mcp
+claude plugin install antigravity-mcp@pymodel-antigravity-mcp
+```
+
+Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live monitor. To enable automatic background updates from this marketplace, open `/plugin` → **Marketplaces** → `pymodel-antigravity-mcp` → **Auto-update** (or set `"autoUpdate": true` in `settings.json` — see [Auto-update & other clients](#install)).
+
+![Antigravity MCP live AGY monitor in Claude Code](assets/agy-monitor.png)
+
 ## Models and plan availability
 
 **For Antigravity access, checked November 21, 2026. Google AI Pro includes some Gemini 4 families; Google AI Ultra includes all four current Gemini 4 families. Carbon is not included with personal Pro.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
@@ -141,7 +158,7 @@ Install as a native plugin (recommended for Claude Code and Codex), install glob
 
 ### Native plugins (Claude Code & Codex)
 
-This repository is a self-hosted plugin marketplace for both **Claude Code** and **Codex**. Installing the native plugin registers the `antigravity` MCP server (with the recommended 61-minute tool timeout), loads both bundled skills (`antigravity-mcp` and `antigravity-mcp-routing`), and—on Claude Code—enables the bundled live-telemetry UI mod (`/antigravity`) in one step:
+This repository is a self-hosted plugin marketplace for both **Claude Code** and **Codex**. Installing the native plugin registers the `antigravity` MCP server (with the recommended 61-minute tool timeout), loads both bundled skills (`antigravity-mcp` and `antigravity-mcp-routing`), and—on Claude Code—enables the bundled AGY monitor UI mod (`/agy`, alias `/antigravity`) in one step:
 
 **Claude Code** (2.1.275+ one-liner, or marketplace add + install):
 
@@ -161,16 +178,39 @@ codex plugin marketplace add PyModel/antigravity-mcp
 codex plugin add antigravity-mcp@pymodel-antigravity-mcp
 ```
 
-Both plugins work without a local build. The Claude Code marketplace installs the plugin from the `stable` branch, which the release workflow advances only after npm serves the new version. See the [client guide](docs/multi-client-support.md#native-plugins-claude-code-and-codex) for details, plugin tool-name prefixes, and avoiding duplicate standalone registrations.
+Both plugins work without a local build. The Claude Code marketplace installs the plugin from the `stable` branch, which the release workflow advances only after npm serves the new version (and `.claude-plugin/plugin.json` bumps `version` on every release so Claude Code detects updates cleanly). See the [client guide](docs/multi-client-support.md#native-plugins-claude-code-and-codex) for details, plugin tool-name prefixes, and avoiding duplicate standalone registrations.
+
+#### Claude Code marketplace auto-update
+
+Claude Code leaves background auto-update **off** by default for third-party marketplaces (`marketplace.json` has no `autoUpdate` field). Enable it once per user or across a repo/organization:
+
+- **Interactive (per user):** in Claude Code, run `/plugin` → **Marketplaces** → select `pymodel-antigravity-mcp` → turn **Auto-update** on.
+- **Declarative (`~/.claude/settings.json`, repo `.claude/settings.json`, or managed org settings):**
+
+  ```json
+  {
+    "extraKnownMarketplaces": {
+      "pymodel-antigravity-mcp": {
+        "source": { "source": "github", "repo": "PyModel/antigravity-mcp" },
+        "autoUpdate": true
+      }
+    },
+    "enabledPlugins": {
+      "antigravity-mcp@pymodel-antigravity-mcp": true
+    }
+  }
+  ```
+
+- **Manual update anytime:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp` (or `/plugin marketplace update pymodel-antigravity-mcp`), then run `/reload-plugins` in an active session or restart Claude Code.
 
 #### Claude Code live telemetry UI (bundled mod)
 
-The Claude Code plugin ships a native mod (`hooks/hooks.json`, `hooks/register.js`, `types/index.d.ts`) that adds cross-surface feedback (Terminal, Desktop, and VS Code) whenever Claude delegates through Antigravity MCP:
+The Claude Code plugin ships a native mod (`hooks/hooks.json`, `hooks/register.js`, `types/index.d.ts`) that adds theme-colored, cross-surface feedback (Terminal, Desktop, and VS Code) whenever Claude delegates through Antigravity MCP:
 
-- **Live delegation progress:** Updates the `Spinner` suffix, an `AbovePrompt` telemetry strip (yielding automatically to surveys and collapsed views), and running `ToolUse` rows with active model, step/fan-out progress, streamed tokens, elapsed time, and read-only enforcement state—including runs auto-backgrounded past 2 minutes.
-- **Structured completion summaries:** Adds compact `ToolResult` footers (model, duration, 5-field token breakdown, session ID, read-only badge, denied actions, redactions) and folded `ToolGroup` summaries while leaving `ctrl+o` expanded output untouched and ignoring untrusted content below the nonce fence.
-- **`/antigravity` inspector pane:** Opens a 3-tab panel (`Live`, `History`, `Quota & Models`) with Refresh, Pin/Unpin status bar, and one-click default model switching (`set_model`), falling back to plain text in headless/`claude -p` runs.
-- **Zero-spawn polling & `/config` toggles:** Polls read-only `agy_status({ detail: "live" })` strictly while delegations are running (and pauses immediately on `session.stop`). Toggle surfaces individually in Claude Code's plugin `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`, all enabled by default).
+- **Live delegation progress:** Updates the `Spinner` suffix, an `AbovePrompt` activity band with an `Open monitor` button (yielding automatically to surveys, collapsed views, and an already-open healthy monitor), and running `ToolUse` rows with active state, step/fan-out progress, elapsed time, and streamed tokens—including runs dispatched in the background.
+- **Structured completion summaries:** Adds color-coded `ToolUse` footers (model, duration, tokens or `tokens not reported`, session ID, read-only badge, denied actions, redactions) and folded `ToolGroup` summaries while leaving `ctrl+o` expanded output untouched and ignoring untrusted content below the nonce fence.
+- **`/agy` monitor pane (alias `/antigravity`):** Opens a framed, semantic-color 4-tab monitor (`1 Live`, `2 History`, `3 Files`, `4 Models`) with `i` Inspect (server-tracked changed files), `o` Output (`b` Back), `r` Refresh, `c` Close (`Esc` returns keyboard focus to the composer without closing the pane), `f` Problems filter and `n`/`p` paging on History, and one-click default model switching (`set_model`) on Models. Falls back to plain text in headless/`claude -p` runs.
+- **Zero-spawn polling & `/config` toggles:** Polls read-only `agy_status({ detail: "live" })` every `2 s` while work is active and every `10 s` while the monitor is open and idle (stopping when closed and idle, backing off up to `30 s` on errors, and pausing on `session.stop`). Toggle surfaces individually in Claude Code's plugin `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`, all enabled by default).
 - **Compatibility:** Requires Claude Code `2.1.287+` (Desktop `2.1.286+`, VS Code `2.1.299+`). Older Claude Code versions (`2.0.15+`), `--bare` / `-p`, enterprise `allowManagedModsOnly`, and Codex/Pi/OpenCode degrade cleanly with full MCP tool and skill functionality.
 
 ### Build

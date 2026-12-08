@@ -34,6 +34,35 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   The marketplace entry installs the plugin from this repository's `stable` branch.
   The release workflow fast-forwards `stable` to a release tag only after npm serves
   that version, so Claude Code never offers a plugin whose server is not on npm yet.
+  Because `.claude-plugin/plugin.json` bumps `version` on each release, Claude Code
+  detects updates cleanly whenever the marketplace refreshes.
+
+  **Auto-update (third-party marketplaces default to off in Claude Code):**
+  `marketplace.json` has no `autoUpdate` field; turn it on per user or via settings:
+
+  - **Interactive:** inside Claude Code, open `/plugin` → **Marketplaces** → select
+    `pymodel-antigravity-mcp` → enable **Auto-update**.
+  - **Declarative (`~/.claude/settings.json`, repo `.claude/settings.json`, or managed settings):**
+
+    ```json
+    {
+      "extraKnownMarketplaces": {
+        "pymodel-antigravity-mcp": {
+          "source": { "source": "github", "repo": "PyModel/antigravity-mcp" },
+          "autoUpdate": true
+        }
+      },
+      "enabledPlugins": {
+        "antigravity-mcp@pymodel-antigravity-mcp": true
+      }
+    }
+    ```
+
+  - **Manual update:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp`
+    (or `/plugin marketplace update pymodel-antigravity-mcp`), then `/reload-plugins`
+    to apply in-session (or restart Claude Code; new versions also load automatically
+    on next launch).
+
   The plugin's `.mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
   which prefers a local built `dist/index.js` whose dependencies resolve, falls back to a
   matching global `antigravity-mcp`, and finally runs version-pinned
@@ -44,11 +73,13 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   On **Claude Code `2.1.287+`** (Desktop `2.1.286+`, VS Code `2.1.299+`), the plugin also
   loads its bundled **Claude Code Mod** (`hooks/hooks.json`, `hooks/register.js`,
   `types/index.d.ts`), providing live `Spinner` / `AbovePrompt` / `ToolUse` progress,
-  `ToolResult` / `ToolGroup` telemetry footers, and the `/antigravity` 3-tab inspector
-  (`Live`, `History`, `Quota & Models`). Individual surfaces can be toggled under
-  `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`). Older Claude
-  Code builds, `claude -p` / `--bare`, and `allowManagedModsOnly` policies ignore or fall
-  back cleanly without affecting the MCP server or skills.
+  `ToolGroup` summaries, and the `/agy` (alias `/antigravity`) 4-tab monitor pane
+  (`1 Live`, `2 History`, `3 Files`, `4 Models`) with `i` Inspect, `o` Output, `b` Back,
+  `r` Refresh, `c` Close, `f` Problems filter, `n`/`p` pagination, and `Esc` to return
+  focus to the composer while keeping the pane open. Individual surfaces can be toggled
+  under `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`). Older
+  Claude Code builds, `claude -p` / `--bare`, and `allowManagedModsOnly` policies ignore
+  or fall back cleanly without affecting the MCP server or skills.
 
 - **Codex CLI / App:**
 
