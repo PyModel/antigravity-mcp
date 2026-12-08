@@ -24,13 +24,13 @@ import {
 import { CooldownRegistry, detectQuota, formatDuration, QuotaError } from "./quota.js";
 import {
   defaultEntryForEffort,
-  prepareFanoutLegs,
   resolveDefaultChoice,
   resolveRoute,
   resolveSelection,
   type FanoutLeg,
   type Route,
 } from "./routing.js";
+import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
 import {
   assertJsonSchemaIsSendable,
   assertPromptIsSendable,
@@ -42,6 +42,13 @@ import {
 import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
+import {
+  completedFromDelegation,
+  completedFromError,
+  LiveRunTracker,
+  type CompletedRunRecord,
+  type LiveRunSnapshot,
+} from "./live-runs.js";
 import {
   DelegationDepthError,
   ModelNotChosenError,
@@ -69,7 +76,10 @@ export {
 } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
+const AGENTS_TTL_MS = 60_000;
 const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
+
+export type DelegatorStatus = ReturnType<Delegator["status"]>;
 
 /** Compares the conversation a call asked for with the one agy says answered. */
 function continuationOf(
@@ -99,6 +109,8 @@ export class Delegator {
   private readonly conversationModels = new Map<string, string>();
   private quotaCache?: { value: AccountQuota; freshUntil: number };
   private quotaPending?: Promise<AccountQuota>;
+  private agentsCache?: { value: string[]; freshUntil: number };
+  readonly liveRuns: LiveRunTracker;
 
   constructor(
     private readonly cfg: Config,
@@ -113,6 +125,7 @@ export class Delegator {
     this.ledger = new UsageLedger(cfg.budgetTokens);
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
+    this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
   }
 
   /** Everything the `agy_status` tool reports. */
@@ -164,13 +177,45 @@ export class Delegator {
   /**
    * The account-wide quota `agy usage` reports, for the status tool. Costs no
    * model quota, and never throws: an unavailable quota carries its reason.
+   * Reuses a 60s TTL cache unless `forceRefresh` is set or an injected fake is used.
    */
-  accountQuota(): Promise<AccountQuota> {
-    if (this.deps.accountQuota) return this.deps.accountQuota();
-    if (this.caps.notInstalled) {
-      return Promise.resolve({ available: false, reason: "agy is not installed" });
+  async accountQuota(forceRefresh = false): Promise<AccountQuota> {
+    if (this.deps.accountQuota) {
+      const value = await this.deps.accountQuota();
+      this.quotaCache = {
+        value,
+        freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
+      };
+      return value;
     }
-    return readAccountQuota(this.cfg.agyPath, this.caps.version);
+    if (this.caps.notInstalled) {
+      return { available: false, reason: "agy is not installed" };
+    }
+    const now = this.deps.now?.() ?? Date.now();
+    if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
+      return this.quotaCache.value;
+    }
+    const value = await readAccountQuota(this.cfg.agyPath, this.caps.version);
+    this.quotaCache = {
+      value,
+      freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
+    };
+    return value;
+  }
+
+  /** Zero-spawn read of the last cached account quota snapshot (for live UI polling). */
+  lastAccountQuota(): AccountQuota | null {
+    return this.quotaCache?.value ?? null;
+  }
+
+  /** Live in-flight runs tracked in memory (zero subprocess spawns). */
+  activeRuns(): LiveRunSnapshot[] {
+    return this.liveRuns.activeRuns();
+  }
+
+  /** Bounded recent completed/failed run telemetry records. */
+  recentRuns(limit = 25): CompletedRunRecord[] {
+    return this.liveRuns.recentRuns(limit);
   }
 
   /**
@@ -186,15 +231,9 @@ export class Delegator {
       return this.quotaCache.value;
     }
     if (!this.quotaPending || forceRefresh) {
-      const pending = this.accountQuota()
-        .then((value) => {
-          this.quotaCache = {
-            value,
-            freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
-          };
-          return value;
-        })
-        .catch(() => undefined as unknown as AccountQuota);
+      const pending = this.accountQuota(forceRefresh).catch(
+        () => undefined as unknown as AccountQuota,
+      );
       this.quotaPending = pending;
       void pending.finally(() => {
         if (this.quotaPending === pending) this.quotaPending = undefined;
@@ -213,10 +252,16 @@ export class Delegator {
   }
 
   /** Configured `agy agents` names, or empty when unavailable/older CLI. */
-  availableAgents(): Promise<string[]> {
+  async availableAgents(forceRefresh = false): Promise<string[]> {
     if (this.deps.listAgents) return this.deps.listAgents();
-    if (this.caps.notInstalled || !this.caps.has("--agent")) return Promise.resolve([]);
-    return listAgents(this.cfg.agyPath);
+    if (this.caps.notInstalled || !this.caps.has("--agent")) return [];
+    const now = this.deps.now?.() ?? Date.now();
+    if (!forceRefresh && this.agentsCache && now < this.agentsCache.freshUntil) {
+      return this.agentsCache.value;
+    }
+    const value = await listAgents(this.cfg.agyPath);
+    this.agentsCache = { value, freshUntil: (this.deps.now?.() ?? Date.now()) + AGENTS_TTL_MS };
+    return value;
   }
 
   /**
@@ -434,33 +479,79 @@ export class Delegator {
     const roots = [req.cwd, ...this.dirsFor(req)];
     const snap = this.deps.snapshot ?? snapshotTree;
     const fingerprint = async () => combineSnapshots(await Promise.all(roots.map((r) => snap(r))));
-    return this.admission.run(
-      req.conversationId,
-      async () => {
-        // COR-M4. Re-check the budget here, inside the gate, not only before
-        // queueing: `runMany` fans every leg out at once, so all of them used to
-        // pass the pre-flight check while spend was still zero and overshoot was
-        // bounded by leg count rather than by the limit.
-        this.ledger.assertWithinBudget();
-        const before = plan ? await fingerprint() : { method: "none" as const };
-        let result: Delegation;
-        try {
-          result = await this.attemptWithInventoryRefresh(req, prompt, route);
-        } catch (err) {
-          // A plan run that wrote and then failed still wrote; the failure must
-          // not swallow the evidence.
-          if (plan && err instanceof Error && treeChanged(before, await fingerprint())) {
-            err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
+    const mode = modeFor(req.tool, req.write);
+    const parent = req.fanoutParent;
+    const startedAt = this.deps.now?.() ?? Date.now();
+    const runId = parent
+      ? parent.runId
+      : this.liveRuns.start({
+          tool: req.tool.name,
+          ...(route.candidates[0]?.model ? { model: route.candidates[0].model } : {}),
+          ...(route.candidates[0]?.effort ? { effort: route.candidates[0].effort } : {}),
+          mode,
+          ...(readOnly ? { readOnly } : {}),
+          ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+        });
+    const trackedReq: DelegationRequest = {
+      ...req,
+      onProgress: wrapTrackedProgress(req, this.liveRuns, runId),
+    };
+
+    try {
+      const finished = await this.admission.run(
+        req.conversationId,
+        async () => {
+          // COR-M4. Re-check the budget here, inside the gate, not only before
+          // queueing: `runMany` fans every leg out at once, so all of them used to
+          // pass the pre-flight check while spend was still zero and overshoot was
+          // bounded by leg count rather than by the limit.
+          this.ledger.assertWithinBudget();
+          if (parent) {
+            this.liveRuns.updateFanoutLeg(parent.runId, parent.legIndex, { state: "running" });
+          } else {
+            this.liveRuns.update(runId, { state: "running", stepType: "starting" });
           }
-          throw err;
-        }
-        if (!plan) return result;
-        const wrote = treeChanged(before, await fingerprint());
-        const watched = readOnly ? { ...result, readOnly } : result;
-        return wrote === undefined ? watched : { ...watched, wroteInReadOnlyMode: wrote };
-      },
-      req.signal,
-    );
+          const before = plan ? await fingerprint() : { method: "none" as const };
+          let result: Delegation;
+          try {
+            result = await this.attemptWithInventoryRefresh(trackedReq, prompt, route, runId);
+          } catch (err) {
+            // A plan run that wrote and then failed still wrote; the failure must
+            // not swallow the evidence.
+            if (plan && err instanceof Error && treeChanged(before, await fingerprint())) {
+              err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
+            }
+            throw err;
+          }
+          if (!plan) return result;
+          const wrote = treeChanged(before, await fingerprint());
+          const watched = readOnly ? { ...result, readOnly } : result;
+          return wrote === undefined ? watched : { ...watched, wroteInReadOnlyMode: wrote };
+        },
+        req.signal,
+      );
+      const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - startedAt);
+      const enriched: Delegation = { ...finished, runId, durationMs };
+      if (!parent) {
+        this.liveRuns.finish(runId, {
+          ...completedFromDelegation(req.tool.name, mode, enriched),
+          startedAt,
+        });
+      }
+      return enriched;
+    } catch (err) {
+      if (!parent) {
+        this.liveRuns.finish(runId, {
+          ...completedFromError(req.tool.name, mode, err, {
+            model: route.candidates[0]?.model,
+            effort: route.candidates[0]?.effort,
+            readOnly,
+          }),
+          startedAt,
+        });
+      }
+      throw err;
+    }
   }
 
   private async routeFor(req: DelegationRequest, pref: ModelPreference | null): Promise<Route> {
@@ -547,9 +638,10 @@ export class Delegator {
     req: DelegationRequest,
     prompt: string,
     route: Route,
+    runId?: string,
   ): Promise<Delegation> {
     try {
-      return await this.attempt(req, prompt, route);
+      return await this.attempt(req, prompt, route, runId);
     } catch (err) {
       const cause = err instanceof NotRepeatedError ? err.cause : err;
       if (cause instanceof AgyFailure && cause.kind === "invalid_model") this.models.invalidate();
@@ -612,12 +704,21 @@ export class Delegator {
     }
   }
 
-  private async attempt(req: DelegationRequest, prompt: string, route: Route): Promise<Delegation> {
+  private async attempt(
+    req: DelegationRequest,
+    prompt: string,
+    route: Route,
+    runId?: string,
+  ): Promise<Delegation> {
     const attempts: string[] = [];
 
     // A follow-up on a live conversation is the case a resident process is for.
     if (this.warmEligible(req)) {
       const conversationId = req.conversationId!;
+      const knownModel = this.conversationModels.get(conversationId);
+      if (runId && !req.fanoutParent) {
+        this.liveRuns.update(runId, { warm: true, ...(knownModel ? { model: knownModel } : {}) });
+      }
       try {
         this.ledger.assertWithinBudget();
         const confineTo = this.confineFor(req);
@@ -632,14 +733,19 @@ export class Delegator {
           ...(req.signal ? { signal: req.signal } : {}),
           ...(req.onProgress
             ? {
-                onProgress: (text: string) =>
-                  req.onProgress?.({ text, stepIndex: 0, stepType: "agent_response", tokens: 0 }),
+                onProgress: (text: string, meta) =>
+                  req.onProgress?.({
+                    text,
+                    stepIndex: meta?.stepIndex ?? 0,
+                    stepType: meta?.stepType || "agent_response",
+                    tokens: meta?.tokens ?? 0,
+                    ...(knownModel ? { model: knownModel } : {}),
+                  }),
               }
             : {}),
         });
         // Every observed result spent these tokens, including an error/empty
         // answer. Recording only successes made failed warm turns invisible.
-        const knownModel = this.conversationModels.get(conversationId);
         this.ledger.record(knownModel, envelope.usage, envelope.usageKnown);
         const warmStderr = envelope.stderr ?? "";
         const classified = classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
@@ -735,6 +841,13 @@ export class Delegator {
         continue;
       }
       try {
+        if (runId && !req.fanoutParent) {
+          this.liveRuns.update(runId, {
+            warm: false,
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+          });
+        }
         return await this.runOnce(req, prompt, model, effort, attempts, route.note);
       } catch (err) {
         this.recordFailedSpend(model, err);
@@ -804,7 +917,15 @@ export class Delegator {
         timeoutSec: req.timeoutSec,
         ...(req.signal ? { signal: req.signal } : {}),
         env: this.childEnv(),
-        ...(req.onProgress ? { onProgress: req.onProgress } : {}),
+        ...(req.onProgress
+          ? {
+              onProgress: (p) =>
+                req.onProgress?.({
+                  ...p,
+                  ...(model ? { model } : {}),
+                }),
+            }
+          : {}),
         ...(this.confineFor(req) ? { confineTo: this.confineFor(req) } : {}),
       },
       this.cfg,
@@ -865,41 +986,13 @@ export class Delegator {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
     }
 
-    // Resolve only the selected fan-out mode. A tasks-only call must not depend
-    // on council availability, and no explicit council may partially dispatch
-    // before a later invalid member/alias is discovered.
-    const prepared = await prepareFanoutLegs(legs, req.effort, this.models);
-    return Promise.all(
-      prepared.map(async (leg) => {
-        if (leg.automatic && !leg.model)
-          return {
-            label: leg.label,
-            error: "Not offered in the current model inventory; skipped without dispatch.",
-          };
-        try {
-          const {
-            tasks: _tasks,
-            models: _models,
-            ...singleArgs
-          } = req.args as Record<string, unknown>;
-          const delegation = await this.run({
-            ...req,
-            ...(leg.model ? { model: leg.model } : {}),
-            ...(leg.model
-              ? { modelOrigin: leg.automatic ? ("automatic" as const) : ("explicit" as const) }
-              : {}),
-            // The model is now a canonical fixed variant. Its tier was already
-            // reconciled above; a second inherited effort must not re-tier it.
-            ...(leg.model ? { effort: undefined } : {}),
-            // `!== undefined`, not truthiness: an empty task used to fall back to
-            // the joined prompt of every task, running all the others again.
-            ...(leg.prompt !== undefined ? { args: { ...singleArgs, prompt: leg.prompt } } : {}),
-          });
-          return { label: leg.label, delegation };
-        } catch (err) {
-          return { label: leg.label, error: (err as Error).message };
-        }
-      }),
-    );
+    return executeFanout({
+      req,
+      legs,
+      models: this.models,
+      liveRuns: this.liveRuns,
+      now: () => this.deps.now?.() ?? Date.now(),
+      runLeg: (legReq) => this.run(legReq),
+    });
   }
 }

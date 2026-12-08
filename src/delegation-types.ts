@@ -4,7 +4,8 @@ import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
-import type { RunnerDeps, RunProgress } from "./runner.js";
+import type { ProgressNotificationUpdate } from "./progress.js";
+import type { RunnerDeps } from "./runner.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
@@ -32,7 +33,9 @@ export interface DelegationRequest {
   sandbox?: boolean;
   timeoutSec: number;
   signal?: AbortSignal;
-  onProgress?: (p: RunProgress) => void;
+  onProgress?: (p: ProgressNotificationUpdate) => void;
+  /** Internal fan-out parent tracking for per-leg live progress. */
+  fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
 }
 
 export interface ReadOnlyState {
@@ -78,17 +81,12 @@ export interface Delegation {
    * `enforced` means agy and its children were denied writes outside allowed state/temp dirs.
    */
   readOnly?: ReadOnlyState;
-  /**
-   * Whether a continuation actually continued.
-   *
-   * agy before 1.5.20 answered `--conversation <id>` for an id it could not find
-   * from a brand-new conversation, exited 0, and only warned on the side; 1.5.20
-   * and later fail with `session_not_found` instead. Present only when the call
-   * asked to continue a conversation *and* agy reported which one answered:
-   * `resumed: false` means the answer carries none of the history the caller
-   * believes it is continuing. Absent means there is nothing to claim.
-   */
+  /** Whether a continuation actually continued. */
   continuation?: { requested: string; resumed: boolean };
+  /** Server-local run identifier matching LiveRunTracker / recentRuns. */
+  runId?: string;
+  /** Wall-clock delegation duration in milliseconds. */
+  durationMs?: number;
 }
 
 /** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */

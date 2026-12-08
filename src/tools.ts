@@ -2,6 +2,7 @@ import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { EFFORTS } from "./models.js";
+import { AGY_STATUS_OUTPUT_SCHEMA, SET_MODEL_OUTPUT_SCHEMA } from "./live-runs.js";
 import { ADVERSARIAL_CHAIN, COUNCIL_CHAIN, FAST_CHAIN, SEARCH_CHAIN } from "./routing.js";
 import type { RunMode } from "./runner.js";
 
@@ -142,6 +143,8 @@ export interface ToolDef {
   annotations: ToolAnnotations;
   /** Full input schema. The MCP SDK validates every call against it before the handler runs. */
   schema: ToolSchema;
+  /** Optional MCP outputSchema; when set, non-error calls return matching structuredContent. */
+  outputSchema?: ToolSchema;
   /** Model preference order. Omitted when the tool has no say — `follow_up` reuses its session's model. */
   chain?: string[];
   privilege: Privilege;
@@ -164,6 +167,7 @@ function defineTool<S extends ToolSchema>(def: {
   description: string;
   annotations: ToolAnnotations;
   schema: S;
+  outputSchema?: ToolSchema;
   chain?: string[];
   privilege: Privilege;
   kind?: ToolKind;
@@ -463,6 +467,7 @@ export const TOOLS: ToolDef[] = [
         .optional()
         .describe("The tier the user chose. Omit to take the tier the model name carries."),
     }),
+    outputSchema: SET_MODEL_OUTPUT_SCHEMA,
     privilege: "read-only",
     kind: "configure",
     prompt() {
@@ -484,7 +489,23 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z.object({}),
+    schema: z.object({
+      detail: z
+        .enum(["live", "full"])
+        .optional()
+        .describe(
+          '"full" (default) probes live account quota, models, and agents; "live" returns an ' +
+            "instant in-memory snapshot of active/recent runs, spend, cooldowns, and warm sessions " +
+            "with zero subprocess spawns (for UI live polling).",
+        ),
+      force_refresh: z
+        .boolean()
+        .optional()
+        .describe(
+          'In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.',
+        ),
+    }),
+    outputSchema: AGY_STATUS_OUTPUT_SCHEMA,
     privilege: "read-only",
     kind: "status",
     prompt() {
