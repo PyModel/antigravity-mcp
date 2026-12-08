@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
   "author": {
     "name": "PyModel LLC",
@@ -9,7 +9,14 @@
   "homepage": "https://github.com/PyModel/antigravity-mcp",
   "repository": "https://github.com/PyModel/antigravity-mcp",
   "license": "MIT",
-  "keywords": ["mcp", "claude-code", "antigravity", "agy", "gemini", "delegation"],
+  "keywords": [
+    "mcp",
+    "claude-code",
+    "antigravity",
+    "agy",
+    "gemini",
+    "delegation"
+  ],
   "types": "./types/index.d.ts",
   "userConfig": {
     "show_live_bar": {

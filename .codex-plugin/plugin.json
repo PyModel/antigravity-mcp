@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
   "author": {
     "name": "PyModel LLC",
@@ -9,7 +9,14 @@
   "homepage": "https://github.com/PyModel/antigravity-mcp",
   "repository": "https://github.com/PyModel/antigravity-mcp",
   "license": "MIT",
-  "keywords": ["mcp", "codex", "antigravity", "agy", "gemini", "delegation"],
+  "keywords": [
+    "mcp",
+    "codex",
+    "antigravity",
+    "agy",
+    "gemini",
+    "delegation"
+  ],
   "skills": "./skills/",
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
@@ -18,7 +25,10 @@
     "longDescription": "Connect Codex to Antigravity (agy) models over stdio MCP with bundled delegation and routing skills.",
     "developerName": "PyModel LLC",
     "category": "Developer Tools",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "websiteURL": "https://github.com/PyModel/antigravity-mcp",
     "defaultPrompt": [
       "Delegate a codebase research or adversarial code review task to Antigravity."
