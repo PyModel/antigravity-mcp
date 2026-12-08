@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { lstat, readdir, readlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
@@ -36,13 +37,32 @@ const IGNORED_DIR_ENTRIES = 1_000;
 const DEADLINE_MS = 10_000;
 const GIT_TIMEOUT_MS = DEADLINE_MS;
 
-function matchesAnyDir(full: string, dirs: readonly string[]): boolean {
-  for (const dir of dirs) {
-    if (dir.endsWith(path.sep)) {
-      if (full.startsWith(dir)) return true;
-    } else if (full === dir || full.startsWith(dir + path.sep)) {
-      return true;
+function normalizeDirPath(p: string, isWin: boolean): string {
+  const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
+  if (!isWin) return s.replace(/\/+/g, "/");
+  return s.startsWith("\\\\") ? `\\\\${s.slice(2).replace(/\\+/g, "\\")}` : s.replace(/\\+/g, "\\");
+}
+
+export function matchesAnyDir(
+  full: string,
+  dirs: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const isWin = platform === "win32";
+  const sep = isWin ? "\\" : "/";
+  const target = normalizeDirPath(full, isWin);
+  for (const rawDir of dirs) {
+    const dir = normalizeDirPath(rawDir, isWin);
+    if (!dir) continue;
+    const isRoot =
+      dir === sep || (isWin && (/^[a-z]:\\$/.test(dir) || /^\\\\[^\\]+\\[^\\]+\\?$/.test(dir)));
+    if (isRoot) {
+      const rootPrefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
+      if (target === dir || target === rootPrefix || target.startsWith(rootPrefix)) return true;
+      continue;
     }
+    const base = dir.endsWith(sep) ? dir.slice(0, -1) : dir;
+    if (target === base || target.startsWith(`${base}${sep}`)) return true;
   }
   return false;
 }
@@ -57,6 +77,7 @@ function hashGitDigest(cwd: string, args: string[]): Promise<string | undefined>
       windowsHide: true,
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    timer.unref();
     child.stdout.on("data", (d: Buffer) => hash.update(d));
     child.on("error", () => {
       clearTimeout(timer);
@@ -186,7 +207,12 @@ async function hashListed(
   const stats = await Promise.all(
     candidates.map(({ full }) =>
       lstat(full).then(
-        (st) => ({ mode: st.mode, size: st.size, mtimeMs: st.mtimeMs }),
+        async (st) => ({
+          mode: st.mode,
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          target: st.isSymbolicLink() ? await readlink(full).catch(() => "") : "",
+        }),
         () => null,
       ),
     ),
@@ -197,7 +223,11 @@ async function hashListed(
     const { rel, full } = candidates[i]!;
     const st = stats[i];
     if (!st) return "unreadable";
-    hash.update(full).update("\0").update(`${st.mode}:${st.size}:${st.mtimeMs}`).update("\0");
+    hash
+      .update(full)
+      .update("\0")
+      .update(`${st.mode}:${st.size}:${st.mtimeMs}:${st.target}`)
+      .update("\0");
     if (!rel.endsWith("/")) continue;
     if (isTopLevelSkip(root, rel)) continue;
     const inner: Budget = { seen: 0, max: IGNORED_DIR_ENTRIES, deadline: budget.deadline };
@@ -243,12 +273,17 @@ async function listOthers(root: string, selectors: string[]): Promise<string[]> 
 function hashContentsDigest(root: string, files: string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     const hash = createHash("sha256");
-    const child = spawn("git", ["--no-optional-locks", "hash-object", "--stdin-paths"], {
-      cwd: root,
-      stdio: ["pipe", "pipe", "ignore"],
-      windowsHide: true,
-    });
+    const child = spawn(
+      "git",
+      ["--no-optional-locks", "-c", "core.quotePath=false", "hash-object", "--stdin-paths"],
+      {
+        cwd: root,
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      },
+    );
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    timer.unref();
     child.stdin.on("error", () => {});
     child.stdout.on("data", (d: Buffer) => hash.update(d));
     child.on("error", () => {
@@ -292,10 +327,38 @@ async function gitSnapshot(
     ]);
     if (statusDigest === undefined) return undefined;
 
-    const byMeta = untracked.filter((f) => f.endsWith("/") || f.includes("\n"));
-    const byMetaSet = new Set(byMeta);
-    const byContent = untracked.filter((f) => !byMetaSet.has(f));
-    if (byContent.length > MAX_ENTRIES) return undefined;
+    // Route directories, control-char / leading-quote paths (which git hash-object
+    // tries to C-unquote even with core.quotePath=false), symlinks, and non-regular
+    // files (FIFOs, sockets, devices) to metadata hashing via lstat.
+    const byMeta: string[] = [];
+    const candidates: string[] = [];
+    for (const f of untracked) {
+      if (f.endsWith("/") || f.includes("\n") || f.includes("\r") || f.startsWith('"')) {
+        byMeta.push(f);
+      } else {
+        candidates.push(f);
+      }
+    }
+    if (candidates.length > MAX_ENTRIES) return undefined;
+
+    const byContent: string[] = [];
+    for (let start = 0; start < candidates.length; start += 32) {
+      if (Date.now() > budget.deadline) return undefined;
+      const batch = candidates.slice(start, start + 32);
+      const isRegular = await Promise.all(
+        batch.map((f) =>
+          lstat(path.join(root, f)).then(
+            (st) => st.isFile(),
+            () => false,
+          ),
+        ),
+      );
+      for (let i = 0; i < batch.length; i++) {
+        if (isRegular[i]) byContent.push(batch[i]!);
+        else byMeta.push(batch[i]!);
+      }
+    }
+    byMeta.sort();
 
     const diffArgs = head
       ? ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", ...skip]
@@ -349,9 +412,15 @@ export async function snapshotTree(
   given: string,
   opts: SnapshotOptions = {},
 ): Promise<TreeSnapshot> {
-  const cwd = path.resolve(given);
+  const resolved = path.resolve(given);
+  let cwd = resolved;
+  try {
+    cwd = realpathSync.native(resolved);
+  } catch {
+    // Nonexistent or unreadable path falls back to lexical resolution.
+  }
   const stateDirs = agyStateRoots();
-  if (matchesAnyDir(cwd, stateDirs)) {
+  if (confinedRoots([resolved, cwd]).some((p) => matchesAnyDir(p, stateDirs))) {
     return { method: "none", reason: "inside agy's own state directory; not fingerprinted" };
   }
   const excludedDirs = opts.excludeDirs?.length

@@ -128,12 +128,16 @@ export function sandboxProfile(shape: ProfileShape): string {
 /**
  * Generates a write-scoped Seatbelt profile: denies all writes by default, then
  * permits standard/PTY devices and base state/temp dirs, explicitly denies
- * `denyRoots` (so a workspace under `/tmp` cannot bypass `write_paths`), and
- * finally permits only explicit allowed directories (`subpath`) and files (`literal`).
+ * `denyRoots` and ancestor directory renames/unlinks (so a workspace under `/tmp`
+ * cannot escape `write_paths`), re-carves nested state dirs (`CARVE_*`) so agy
+ * still works when the workspace encloses `~`, and finally permits only explicit
+ * allowed directories (`subpath`) and files (`literal`).
  */
 export function sandboxWriteProfile(shape: {
   baseWritableDirs?: number;
   denyRoots?: number;
+  ancestors?: number;
+  carveOuts?: number;
   allowedDirs: number;
   allowedFiles: number;
 }): string {
@@ -147,6 +151,14 @@ export function sandboxWriteProfile(shape: {
     ...Array.from(
       { length: shape.denyRoots ?? 0 },
       (_, i) => `(deny file-write* (subpath (param "DENY_ROOT_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.ancestors ?? 0 },
+      (_, i) => `(deny file-write-unlink (literal (param "ANCESTOR_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.carveOuts ?? 0 },
+      (_, i) => `(allow file-write* (subpath (param "CARVE_${i}")))`,
     ),
     ...Array.from(
       { length: shape.allowedDirs },
@@ -322,6 +334,8 @@ export function sandboxConfinement(
     wrapWrite(file, args, spec) {
       const baseWritable = confinedRoots(baseWritableDirs);
       const denyRoots = spec.denyRoots?.length ? confinedRoots(spec.denyRoots) : [];
+      const ancestors = denyRoots.length ? rootAncestors(denyRoots) : [];
+      const carved = denyRoots.length ? carveOuts(denyRoots, stateDirs) : [];
       const allowedDirs = confinedRoots(spec.allowedDirs);
       const allowedFiles = confinedRoots(spec.allowedFiles);
       if (!allowedDirs.length && !allowedFiles.length) {
@@ -330,12 +344,16 @@ export function sandboxConfinement(
       const defines = [
         ...baseWritable.flatMap((p, i) => ["-D", `BASE_WRITABLE_${i}=${p}`]),
         ...denyRoots.flatMap((p, i) => ["-D", `DENY_ROOT_${i}=${p}`]),
+        ...ancestors.flatMap((p, i) => ["-D", `ANCESTOR_${i}=${p}`]),
+        ...carved.flatMap((p, i) => ["-D", `CARVE_${i}=${p}`]),
         ...allowedDirs.flatMap((p, i) => ["-D", `ALLOW_DIR_${i}=${p}`]),
         ...allowedFiles.flatMap((p, i) => ["-D", `ALLOW_FILE_${i}=${p}`]),
       ];
       const profile = sandboxWriteProfile({
         baseWritableDirs: baseWritable.length,
         denyRoots: denyRoots.length,
+        ancestors: ancestors.length,
+        carveOuts: carved.length,
         allowedDirs: allowedDirs.length,
         allowedFiles: allowedFiles.length,
       });
