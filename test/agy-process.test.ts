@@ -2,7 +2,12 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
-import { agyProcessOptions, agyProcessOptionsFor, signalAgyProcess } from "../src/agy-process.js";
+import {
+  agyProcessOptions,
+  agyProcessOptionsFor,
+  resolveWindowsSystemRoot,
+  signalAgyProcess,
+} from "../src/agy-process.js";
 
 const PARENT_SCRIPT = `
 import { spawn } from "node:child_process";
@@ -173,6 +178,30 @@ describe("signalAgyProcess", () => {
       expect(runDefault).toHaveBeenCalledWith("C:\\Windows\\System32\\taskkill.exe", [
         "/PID",
         "102",
+        "/T",
+        "/F",
+      ]);
+    });
+
+    it("rejects relative, whitespace, drive-relative, and UNC SystemRoot values", () => {
+      expect(resolveWindowsSystemRoot({ SystemRoot: "relative\\win", WINDIR: "E:\\Win" })).toBe(
+        "E:\\Win",
+      );
+      expect(resolveWindowsSystemRoot({ SystemRoot: "   ", WINDIR: "\\Windows" })).toBe(
+        "C:\\Windows",
+      );
+      expect(resolveWindowsSystemRoot({ SystemRoot: "\\\\evil\\share\\win" })).toBe("C:\\Windows");
+      expect(resolveWindowsSystemRoot({ SystemRoot: "D:\\Windows\0extra" })).toBe("C:\\Windows");
+
+      const runTaskkill = vi.fn(() => 0);
+      signalAgyProcess(fakeChild({ pid: 103 }), "SIGTERM", {
+        platform: "win32",
+        env: { SystemRoot: "relative\\win", WINDIR: "\\\\attacker\\share" },
+        runTaskkill,
+      });
+      expect(runTaskkill).toHaveBeenCalledWith("C:\\Windows\\System32\\taskkill.exe", [
+        "/PID",
+        "103",
         "/T",
         "/F",
       ]);

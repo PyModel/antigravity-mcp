@@ -36,6 +36,22 @@ const defaultKillGroup = (pid: number, signal: NodeJS.Signals): void => {
   process.kill(-pid, signal);
 };
 
+const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
+
+/**
+ * Resolves a local drive-rooted Windows directory for `System32\taskkill.exe`.
+ * Rejects empty, whitespace, relative, drive-relative (`\Windows`), and UNC
+ * (`\\host\share`) values so a malformed env var cannot resolve relative to
+ * `cwd` or over SMB.
+ */
+export function resolveWindowsSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
+  for (const raw of [env.SystemRoot, env.SYSTEMROOT, env.WINDIR, env.windir]) {
+    const trimmed = raw?.trim();
+    if (trimmed && !trimmed.includes("\0") && WINDOWS_DRIVE_ROOT.test(trimmed)) return trimmed;
+  }
+  return "C:\\Windows";
+}
+
 /**
  * Stops an agy child and its descendants. Synchronous because the `exit`
  * shutdown hook cannot await.
@@ -59,8 +75,7 @@ export function signalAgyProcess(
       return;
     }
     const env = deps.env ?? process.env;
-    const systemRoot =
-      env.SystemRoot || env.SYSTEMROOT || env.WINDIR || env.windir || "C:\\Windows";
+    const systemRoot = resolveWindowsSystemRoot(env);
     const runTaskkill = deps.runTaskkill ?? defaultRunTaskkill;
     const status = runTaskkill(win32.join(systemRoot, "System32", "taskkill.exe"), [
       "/PID",

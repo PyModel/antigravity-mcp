@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { isTopLevelSkip, snapshotTree, treeChanged } from "../src/worktree.js";
+import { gitExclusions, isTopLevelSkip, snapshotTree, treeChanged } from "../src/worktree.js";
+import { safeBackupRelPath } from "../src/write-tracker.js";
 
 let dir: string;
 
@@ -61,5 +62,29 @@ describe("snapshotTree / treeChanged", () => {
     expect(isTopLevelSkip("C:/work/repo", "packages/app/node_modules/", path.win32)).toBe(false);
     expect(isTopLevelSkip("/repo", "node_modules/", path.posix)).toBe(true);
     expect(isTopLevelSkip("/repo", "packages/app/dist/", path.posix)).toBe(false);
+  });
+
+  it("normalizes Windows git exclusion pathspecs to forward slashes and ignores other drives", () => {
+    expect(
+      gitExclusions(
+        "C:/work/repo",
+        [
+          "C:\\work\\repo\\.scratch\\tmp",
+          "C:/work/repo/.scratch/tmp",
+          "C:\\work\\repo\\..keep",
+          "D:\\other\\scratch",
+          "C:\\work\\outside",
+        ],
+        path.win32,
+      ),
+    ).toEqual(["--", ".", ":(exclude,top,literal).scratch/tmp", ":(exclude,top,literal)..keep"]);
+  });
+
+  it("sanitizes Windows drive-letter, UNC, and backslash backup paths without colons or traversal", () => {
+    expect(safeBackupRelPath("src\\a.ts")).toBe("src/a.ts");
+    expect(safeBackupRelPath("D:\\other\\file.txt")).toBe("_drive_D_/other/file.txt");
+    expect(safeBackupRelPath("\\\\server\\share\\file.txt")).toBe("_unc_/server/share/file.txt");
+    expect(safeBackupRelPath("..\\..\\outside\\file.txt")).toBe("_outside_/outside/file.txt");
+    expect(safeBackupRelPath("/etc/hosts")).toBe("_abs_/etc/hosts");
   });
 });

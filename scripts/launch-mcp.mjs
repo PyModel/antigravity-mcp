@@ -16,6 +16,72 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const DEFAULT_PACKAGE = "@pymodel/antigravity-mcp";
 const DEFAULT_BIN = "antigravity-mcp";
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
+const CMD_SHIM_RE = /\.(?:cmd|bat)$/i;
+const CMD_SAFE_ARG_RE = /^[A-Za-z0-9._:@/\\-]+$/;
+
+function resolveWindowsSystemRoot(env = process.env) {
+  for (const raw of [env.SystemRoot, env.SYSTEMROOT, env.WINDIR, env.windir]) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed && !trimmed.includes("\0") && WINDOWS_DRIVE_ROOT.test(trimmed)) return trimmed;
+  }
+  return "C:\\Windows";
+}
+
+function quoteCmdToken(token, forceQuote) {
+  if (/[\0\r\n]/.test(token)) {
+    throw new Error("Command argument contains an unsupported control character.");
+  }
+  if (token.includes('"') || token.includes("%")) {
+    throw new Error(
+      "Command argument contains '\"' or '%' which cannot be safely passed to a Windows .cmd shim.",
+    );
+  }
+  if (!forceQuote && token.length > 0 && !token.endsWith("\\") && CMD_SAFE_ARG_RE.test(token)) {
+    return token;
+  }
+  const escaped = token.replace(/(\\+)$/, "$1$1");
+  return `"${escaped}"`;
+}
+
+/**
+ * Resolves `.cmd`/`.bat` shims for Node 20.12+/24+ on Windows (where direct
+ * `spawn`/`execFileSync` throws `EINVAL`). Prefers `npx-cli.js` under
+ * `node.exe` when present; otherwise routes through `cmd.exe /d /s /c`.
+ */
+export function resolveSpawnInvocation(
+  command,
+  args,
+  {
+    platform = process.platform,
+    execPath = process.execPath,
+    env = process.env,
+    exists = existsSync,
+  } = {},
+) {
+  if (platform !== "win32" || !CMD_SHIM_RE.test(command)) {
+    return { command, args: [...args] };
+  }
+  if (path.win32.basename(command).toLowerCase() === "npx.cmd") {
+    const npxCli = path.win32.join(
+      path.win32.dirname(execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npx-cli.js",
+    );
+    if (exists(npxCli)) {
+      return { command: execPath, args: [npxCli, ...args] };
+    }
+  }
+  const cmdExe = path.win32.join(resolveWindowsSystemRoot(env), "System32", "cmd.exe");
+  const commandLine = `"${[quoteCmdToken(command, true), ...args.map((a) => quoteCmdToken(a, false))].join(" ")}"`;
+  return {
+    command: cmdExe,
+    args: ["/d", "/v:off", "/s", "/c", commandLine],
+    windowsVerbatimArguments: true,
+  };
+}
 
 export function readPluginPackageMeta(pluginRoot) {
   const pkgPath = path.join(pluginRoot, "package.json");
@@ -55,10 +121,13 @@ function hasLocalRuntime(pluginRoot) {
 
 export function probeGlobalBinaryVersion(binName, env = process.env, timeoutMs = 5_000) {
   try {
-    return execFileSync(binName, ["--version"], {
+    const resolved = resolveSpawnInvocation(binName, ["--version"], { env });
+    return execFileSync(resolved.command, resolved.args, {
       env,
       encoding: "utf8",
       timeout: timeoutMs,
+      windowsHide: true,
+      ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       ...(process.platform !== "win32" ? { killSignal: "SIGKILL" } : {}),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -99,7 +168,20 @@ export function resolveLaunchPlan({
 }
 
 function runSpawned(command, args) {
-  const child = spawn(command, args, { stdio: "inherit" });
+  let resolved;
+  try {
+    resolved = resolveSpawnInvocation(command, args);
+  } catch (err) {
+    console.error(
+      `antigravity-mcp plugin launcher failed (${command}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  }
+  const child = spawn(resolved.command, resolved.args, {
+    stdio: "inherit",
+    windowsHide: true,
+    ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+  });
   const signals =
     process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal) => {
@@ -123,7 +205,11 @@ function runSpawned(command, args) {
   child.on("exit", (code, signal) => {
     detachSignals();
     if (signal) {
-      process.kill(process.pid, signal);
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        process.exit(1);
+      }
       return;
     }
     process.exit(code ?? 0);

@@ -38,7 +38,11 @@ const GIT_TIMEOUT_MS = DEADLINE_MS;
 
 function matchesAnyDir(full: string, dirs: readonly string[]): boolean {
   for (const dir of dirs) {
-    if (full === dir || full.startsWith(dir + path.sep)) return true;
+    if (dir.endsWith(path.sep)) {
+      if (full.startsWith(dir)) return true;
+    } else if (full === dir || full.startsWith(dir + path.sep)) {
+      return true;
+    }
   }
   return false;
 }

@@ -39,18 +39,45 @@ function within(candidate: string, root: string): boolean {
  * `realpath(3)`, exactly as given; only a tail that does not exist yet — where
  * no link can be — is joined on lexically.
  */
-export function canonical(p: string, baseDir: string = process.cwd()): string {
-  const absolute = path.isAbsolute(p) ? p : `${path.resolve(baseDir)}${path.sep}${p}`;
-  const parts = absolute.split(path.sep);
-  for (let cut = parts.length; cut > 0; cut--) {
-    const head = parts.slice(0, cut).join(path.sep) || path.sep;
+export function canonicalWith(
+  p: string,
+  baseDir: string,
+  pathApi: typeof path,
+  realpathFn: (target: string) => string,
+): string {
+  const isWin = pathApi.sep === "\\";
+  const normP = isWin ? p.replaceAll("/", "\\") : p;
+  const resolvedBase = pathApi.resolve(baseDir);
+  let absolute: string;
+  if (isWin && /^\\(?!\\)/.test(normP)) {
+    const drive = /^([A-Za-z]:)/.exec(resolvedBase)?.[1] ?? "";
+    absolute = `${drive}${normP}`;
+  } else if (pathApi.isAbsolute(normP)) {
+    absolute = normP;
+  } else {
+    const basePrefix = resolvedBase.endsWith(pathApi.sep)
+      ? resolvedBase
+      : `${resolvedBase}${pathApi.sep}`;
+    absolute = `${basePrefix}${normP}`;
+  }
+  const parts = absolute.split(pathApi.sep);
+  const isUnc = isWin && parts[0] === "" && parts[1] === "";
+  const minCut = isUnc ? 4 : 1;
+  for (let cut = parts.length; cut >= minCut; cut--) {
+    const rawHead = parts.slice(0, cut).join(pathApi.sep);
+    const head =
+      isWin && cut === 1 && /^[A-Za-z]:$/.test(rawHead) ? `${rawHead}\\` : rawHead || pathApi.sep;
     try {
-      return path.resolve(realpathSync.native(head), ...parts.slice(cut));
+      return pathApi.resolve(realpathFn(head), ...parts.slice(cut));
     } catch {
       // does not exist yet; try its parent
     }
   }
-  return path.resolve(absolute);
+  return pathApi.resolve(absolute);
+}
+
+export function canonical(p: string, baseDir: string = process.cwd()): string {
+  return canonicalWith(p, baseDir, path, realpathSync.native);
 }
 
 /**
