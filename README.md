@@ -2,7 +2,7 @@
 
 <img src="assets/banner.svg" alt="Antigravity MCP — Gemini 4 Neon delegation for Pi, OpenCode, Codex, and Claude Code" width="100%">
 
-[![Gemini 4 Neon](https://img.shields.io/badge/Gemini%204-Neon-FA4340?style=flat&labelColor=3186FF)](https://github.com/PyModel/antigravity-mcp) [![npm version](https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&label=npm&labelColor=7F1D1D&color=EF4444)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Downloads](https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=flat&label=Downloads&labelColor=14532D&color=22C55E)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Stars](https://img.shields.io/github/stars/PyModel/antigravity-mcp?style=flat&label=Stars&labelColor=713F12&color=CA8A04)](https://github.com/PyModel/antigravity-mcp/stargazers) [![License](https://img.shields.io/github/license/PyModel/antigravity-mcp?style=flat&label=License&labelColor=27272A&color=52525B)](https://github.com/PyModel/antigravity-mcp/blob/main/LICENSE)
+[![Gemini 4 Neon](https://img.shields.io/badge/Gemini%204-Neon-FA4340?style=flat&labelColor=3186FF)](https://github.com/PyModel/antigravity-mcp) [![Downloads](https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=flat&label=Downloads&labelColor=101E2B&color=0D9488)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![GitHub stars](https://img.shields.io/github/stars/PyModel/antigravity-mcp.svg?style=social&label=Star&maxAge=2592000)](https://github.com/PyModel/antigravity-mcp/stargazers/) [![License](https://img.shields.io/github/license/PyModel/antigravity-mcp?style=flat&label=License&labelColor=27272A&color=52525B)](https://github.com/PyModel/antigravity-mcp/blob/main/LICENSE)
 
 <p>
   <a href="#install"><b>Install</b></a> ·
