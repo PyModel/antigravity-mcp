@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -57,6 +58,37 @@ const FAKE = [
   "} else finish();",
 ].join("\n");
 
+let templateDir = "";
+let templateRepo = "";
+let templateBin = "";
+
+beforeAll(() => {
+  templateDir = mkdtempSync(path.join(tmpdir(), "agy-relay-tpl-"));
+  templateRepo = path.join(templateDir, "repo");
+  templateBin = path.join(templateDir, "bin");
+  mkdirSync(templateRepo);
+  mkdirSync(templateBin);
+  writeFileSync(path.join(templateBin, "agy"), FAKE);
+  chmodSync(path.join(templateBin, "agy"), 0o755);
+  git(templateRepo, "init", "-q");
+  writeFileSync(path.join(templateRepo, "tracked.txt"), "initial");
+  git(templateRepo, "add", ".");
+  git(
+    templateRepo,
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "user.name=Fixture",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+});
+
+afterAll(() => {
+  if (templateDir) rmSync(templateDir, { recursive: true, force: true });
+});
+
 afterEach(() => {
   for (const pid of descendants.splice(0)) {
     try {
@@ -74,31 +106,17 @@ function git(repo: string, ...args: string[]) {
   });
 }
 
-function fixture() {
+function fixture(opts: { managed?: boolean } = {}) {
+  const managed = opts.managed !== false;
   const dir = mkdtempSync(path.join(tmpdir(), "agy-relay-test-"));
-  temporary.push(dir);
-  const repo = path.join(dir, "repo"),
-    bin = path.join(dir, "bin");
-  mkdirSync(repo);
-  mkdirSync(bin);
-  writeFileSync(path.join(bin, "agy"), FAKE);
-  chmodSync(path.join(bin, "agy"), 0o755);
-  git(repo, "init", "-q");
-  writeFileSync(path.join(repo, "tracked.txt"), "initial");
-  git(repo, "add", ".");
-  git(
-    repo,
-    "-c",
-    "user.email=fixture@example.invalid",
-    "-c",
-    "user.name=Fixture",
-    "commit",
-    "-qm",
-    "fixture",
-  );
+  if (managed) temporary.push(dir);
+  const repo = path.join(dir, "repo");
+  cpSync(templateRepo, repo, { recursive: true });
+  const bin = templateBin;
   const out = path.join(dir, "out"),
     argsPath = path.join(dir, "args.json"),
     target = path.join(dir, "ready");
+  const localChildren: ChildProcess[] = [];
   const launch = (extra: string[] = [], env: Record<string, string> = {}, cwd = repo) => {
     const child = spawn(
       process.execPath,
@@ -115,7 +133,8 @@ function fixture() {
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
-    children.push(child);
+    if (managed) children.push(child);
+    else localChildren.push(child);
     let stdout = "",
       stderr = "";
     child.stdout.on("data", (data) => {
@@ -145,7 +164,11 @@ function fixture() {
     });
     return { child, done };
   };
-  return { dir, repo, out, target, argsPath, launch };
+  const cleanup = () => {
+    for (const child of localChildren.splice(0)) if (child.exitCode === null) child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { dir, repo, out, target, argsPath, launch, cleanup };
 }
 
 async function until(check: () => boolean, timeout = 4000) {
@@ -391,32 +414,40 @@ describe("standalone relay capability selection", () => {
       .slice(1)
       .map((row) => row.split("\t")[0]!),
   )("passes listed ID %s exactly", async (id) => {
-    const f = fixture();
-    const { result, code } = await f.launch(["--model", id]).done;
-    expect(code).toBe(0);
-    expect(result).toMatchObject({ requestedModel: id, resolvedModel: id, observedModel: null });
-    const args = JSON.parse(readFileSync(f.argsPath, "utf8"));
-    expect(args[args.indexOf("--model") + 1]).toBe(id);
-    expect(args).not.toContain("--effort");
+    const f = fixture({ managed: false });
+    try {
+      const { result, code } = await f.launch(["--model", id]).done;
+      expect(code).toBe(0);
+      expect(result).toMatchObject({ requestedModel: id, resolvedModel: id, observedModel: null });
+      const args = JSON.parse(readFileSync(f.argsPath, "utf8"));
+      expect(args[args.indexOf("--model") + 1]).toBe(id);
+      expect(args).not.toContain("--effort");
+    } finally {
+      f.cleanup();
+    }
   });
 
   it("resolves an advertised xhigh sibling and records a separately observed model", async () => {
-    const f = fixture();
-    const { result, code } = await f.launch(
-      ["--model", "gemini-neon@latest", "--effort", "xhigh"],
-      {
-        RELAY_FIXTURE_RESULT:
-          '{"status":"SUCCESS","response":"done","model_id":"gemini-4-neon-xhigh"}',
-      },
-    ).done;
-    expect(code).toBe(0);
-    expect(result).toMatchObject({
-      requestedModel: "gemini-neon@latest",
-      requestedEffort: "xhigh",
-      resolvedModel: "gemini-4-neon-xhigh",
-      resolvedEffort: "xhigh",
-      observedModel: "gemini-4-neon-xhigh",
-    });
+    const f = fixture({ managed: false });
+    try {
+      const { result, code } = await f.launch(
+        ["--model", "gemini-neon@latest", "--effort", "xhigh"],
+        {
+          RELAY_FIXTURE_RESULT:
+            '{"status":"SUCCESS","response":"done","model_id":"gemini-4-neon-xhigh"}',
+        },
+      ).done;
+      expect(code).toBe(0);
+      expect(result).toMatchObject({
+        requestedModel: "gemini-neon@latest",
+        requestedEffort: "xhigh",
+        resolvedModel: "gemini-4-neon-xhigh",
+        resolvedEffort: "xhigh",
+        observedModel: "gemini-4-neon-xhigh",
+      });
+    } finally {
+      f.cleanup();
+    }
   });
 
   it.each([
@@ -425,47 +456,72 @@ describe("standalone relay capability selection", () => {
     ["gemini-neon@latest", "max"],
     ["gemini-pro-orchestrator", "high"],
   ])("rejects unlisted/conflicting effort for %s before dispatch", async (model, effort) => {
-    const f = fixture();
-    const { code, result } = await f.launch(["--model", model!, "--effort", effort!]).done;
-    expect(code).toBe(1);
-    expect(result?.status).toBe("failed");
-    expect(existsSync(f.argsPath)).toBe(false);
+    const f = fixture({ managed: false });
+    try {
+      const { code, result } = await f.launch(["--model", model!, "--effort", effort!]).done;
+      expect(code).toBe(1);
+      expect(result?.status).toBe("failed");
+      expect(existsSync(f.argsPath)).toBe(false);
+    } finally {
+      f.cleanup();
+    }
   });
 
   it("accepts max only after the inventory advertises that variant", async () => {
-    const f = fixture();
-    const { code, result } = await f.launch(["--model", "gemini-neon@latest", "--effort", "max"], {
-      RELAY_FIXTURE_MODELS: LISTING + "\nopaque-future-id\tGemini 4 Neon (Max)",
-    }).done;
-    expect(code).toBe(0);
-    expect(result?.resolvedModel).toBe("opaque-future-id");
+    const f = fixture({ managed: false });
+    try {
+      const { code, result } = await f.launch(
+        ["--model", "gemini-neon@latest", "--effort", "max"],
+        {
+          RELAY_FIXTURE_MODELS: LISTING + "\nopaque-future-id\tGemini 4 Neon (Max)",
+        },
+      ).done;
+      expect(code).toBe(0);
+      expect(result?.resolvedModel).toBe("opaque-future-id");
+    } finally {
+      f.cleanup();
+    }
   });
 
   it("rejects effort without a known model as a pre-run usage error", async () => {
-    const f = fixture();
-    const { code, result } = await f.launch(["--effort", "xhigh"]).done;
-    expect(code).toBe(2);
-    expect(result).toBe(null);
-    expect(existsSync(f.argsPath)).toBe(false);
+    const f = fixture({ managed: false });
+    try {
+      const { code, result } = await f.launch(["--effort", "xhigh"]).done;
+      expect(code).toBe(2);
+      expect(result).toBe(null);
+      expect(existsSync(f.argsPath)).toBe(false);
+    } finally {
+      f.cleanup();
+    }
   });
 
   it("uses agy --version when supported, falls back to changelog, passes --disable-slash-commands by default, and supports --slash-commands opt-in", async () => {
-    const f = fixture();
-    const first = await f.launch([], { RELAY_FIXTURE_VERSION: "1.5.26" }).done;
-    expect(first.code).toBe(0);
-    expect(first.result?.agyVersion).toBe("1.5.26");
-    expect(first.result?.slashCommands).toBe(false);
-    expect(JSON.parse(readFileSync(f.argsPath, "utf8"))).toContain("--disable-slash-commands");
+    const f = fixture({ managed: false });
+    const fLegacy = fixture({ managed: false });
+    const f2 = fixture({ managed: false });
+    try {
+      const [first, legacy, second] = await Promise.all([
+        f.launch([], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
+        fLegacy.launch([], { RELAY_FIXTURE_NO_VERSION: "1" }).done,
+        f2.launch(["--slash-commands"], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
+      ]);
+      expect(first.code).toBe(0);
+      expect(first.result?.agyVersion).toBe("1.5.26");
+      expect(first.result?.slashCommands).toBe(false);
+      expect(JSON.parse(readFileSync(f.argsPath, "utf8"))).toContain("--disable-slash-commands");
 
-    const fLegacy = fixture();
-    const legacy = await fLegacy.launch([], { RELAY_FIXTURE_NO_VERSION: "1" }).done;
-    expect(legacy.code).toBe(0);
-    expect(legacy.result?.agyVersion).toBe("1.5.14");
+      expect(legacy.code).toBe(0);
+      expect(legacy.result?.agyVersion).toBe("1.5.14");
 
-    const f2 = fixture();
-    const second = await f2.launch(["--slash-commands"], { RELAY_FIXTURE_VERSION: "1.5.26" }).done;
-    expect(second.code).toBe(0);
-    expect(second.result?.slashCommands).toBe(true);
-    expect(JSON.parse(readFileSync(f2.argsPath, "utf8"))).not.toContain("--disable-slash-commands");
+      expect(second.code).toBe(0);
+      expect(second.result?.slashCommands).toBe(true);
+      expect(JSON.parse(readFileSync(f2.argsPath, "utf8"))).not.toContain(
+        "--disable-slash-commands",
+      );
+    } finally {
+      f.cleanup();
+      fLegacy.cleanup();
+      f2.cleanup();
+    }
   });
 });
