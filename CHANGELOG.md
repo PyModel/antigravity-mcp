@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.0](https://github.com/PyModel/antigravity-mcp/compare/v2.0.0...v2.1.0) (2026-12-08)
+
+
+### Features
+
+* add bundled Claude Code mod and live run telemetry ([#80](https://github.com/PyModel/antigravity-mcp/issues/80)) ([cefd747](https://github.com/PyModel/antigravity-mcp/commit/cefd7472e8c50075403b2671488eb5e5734f60c0))
+* native Claude/Codex plugins, skills auto-link, and CI guards ([#78](https://github.com/PyModel/antigravity-mcp/issues/78)) ([c00b8e8](https://github.com/PyModel/antigravity-mcp/commit/c00b8e896f6d186626256f4e9b07e8a2bb2bd8d1))
+* resilient delegation with balanced read-only defaults ([#79](https://github.com/PyModel/antigravity-mcp/issues/79)) ([07d1692](https://github.com/PyModel/antigravity-mcp/commit/07d169214ee4dadcc36b75e34193d76385790400))
+
+
+### Bug Fixes
+
+* **mcp:** resolve M1-M18 queueing, async runs, confinement & routing ([#86](https://github.com/PyModel/antigravity-mcp/issues/86)) ([32f4960](https://github.com/PyModel/antigravity-mcp/commit/32f49606be5d45a13fd9b9bef5c944bdab786d75))
+
 ## [2.0.0](https://github.com/PyModel/antigravity-mcp/compare/v1.1.0...v2.0.0) (2026-12-08)
 
 
