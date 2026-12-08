@@ -84,17 +84,30 @@ describe("the server over MCP", () => {
     const schema = tools.find((t) => t.name === "adversarial_review")!.inputSchema;
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
       "agent",
+      "allow_duplicate",
+      "background",
+      "brief_precedence",
       "content",
       "cwd",
+      "different_family_from_session",
       "dirs",
       "effort",
+      "exclude_model_family",
       "files",
       "focus",
+      "idempotency_key",
+      "max_queue_wait_sec",
+      "max_tokens",
       "model",
+      "priority",
       "project",
       "remote_agent",
       "schema",
+      "scratch_dir",
       "slash_commands",
+      "timeout_sec",
+      "wait_sec",
+      "writable_dirs",
     ]);
     // Every field is individually optional; the rule is what makes {} invalid.
     expect(schema.required ?? []).toEqual([]);

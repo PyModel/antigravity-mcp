@@ -1,13 +1,17 @@
 import type { AccountQuota } from "./account-quota.js";
+import type { Priority } from "./concurrency.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
 import type { RunnerDeps, RunProgress } from "./runner.js";
+import type { RunStore, WriteSummary } from "./run-store.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
+
+export type WriteScope = "unrestricted" | "workspace" | "paths";
 
 export interface DelegationRequest {
   tool: ToolDef;
@@ -15,6 +19,8 @@ export interface DelegationRequest {
   args: unknown;
   cwd: string;
   dirs?: string[];
+  /** Caller-approved writable scratch folders (carved out even under read-only mode). */
+  writableDirs?: string[];
   /** Continue this agy conversation instead of routing to a model. */
   conversationId?: string;
   /** Caller-pinned model; skips the tool's chain. */
@@ -22,6 +28,10 @@ export interface DelegationRequest {
   effort?: Effort;
   /** Internal provenance: automatic council members do not bypass cooldowns. */
   modelOrigin?: "explicit" | "automatic";
+  /** Exclude model families (e.g. from `exclude_model_family` or `different_family_from_session`). */
+  excludeModelFamilies?: string[];
+  /** Session ID whose model family must be excluded for independent review. */
+  differentFamilyFromSession?: string;
   /** JSON Schema string; fills `structuredOutput`. */
   jsonSchema?: string;
   slashCommands?: boolean;
@@ -29,8 +39,26 @@ export interface DelegationRequest {
   project?: string;
   remoteAgent?: boolean;
   write?: boolean;
+  /** Confine write runs to workspace or exact `writePaths` on macOS + verify everywhere. */
+  writeScope?: WriteScope;
+  /** Explicit files or directories allowed to be modified when `write: true`. */
+  writePaths?: string[];
+  /** Snapshot pre-run copies of modified/deleted files to cache before a write run. */
+  backup?: boolean;
+  /** Prepend an explicit brief-precedence directive over AGENTS.md / global rules. */
+  briefPrecedence?: boolean;
   sandbox?: boolean;
   timeoutSec: number;
+  /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
+  maxTokens?: number;
+  /** Queue priority (`high` > `normal` > `low`). */
+  priority?: Priority;
+  /** Maximum seconds to wait in queue before failing fast without spawning agy. */
+  maxQueueWaitSec?: number;
+  /** Optional idempotency key for deduplicating retries/re-dispatches. */
+  idempotencyKey?: string;
+  /** Bypass automatic active-write duplicate guard. */
+  allowDuplicate?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: RunProgress) => void;
 }
@@ -43,6 +71,8 @@ export interface ReadOnlyState {
 
 /** What one delegation produced. `attempts` carries the only pre-rendered strings. */
 export interface Delegation {
+  /** Unique persistent run identifier, usable with `get_run` and `cancel_run`. */
+  runId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
@@ -78,6 +108,12 @@ export interface Delegation {
    * `enforced` means agy and its children were denied writes outside allowed state/temp dirs.
    */
   readOnly?: ReadOnlyState;
+  /** Caller-approved writable scratch dirs carved out for this run. */
+  writableDirs?: string[];
+  /** Changed files, before/after hashes, backup path, and scope verification for write runs. */
+  writeSummary?: WriteSummary;
+  /** Whether brief-precedence override was injected into the prompt. */
+  briefPrecedence?: boolean;
   /**
    * Whether a continuation actually continued.
    *
@@ -116,8 +152,10 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   /** Where the user's `set_model` choice lives; in memory unless given. */
   preferences?: PreferenceStore;
   cooldowns?: CooldownRegistry;
+  /** Persistent run store; in memory unless given. */
+  runStore?: RunStore;
   /** Fingerprints the working tree; injected so tests need no real filesystem. */
-  snapshot?: (cwd: string) => Promise<TreeSnapshot>;
+  snapshot?: (cwd: string, opts?: { excludeDirs?: string[] }) => Promise<TreeSnapshot>;
   /** Reads `agy usage`; injected so tests need no real agy. */
   accountQuota?: () => Promise<AccountQuota>;
   /** Reads `agy agents`; injected so tests need no real agy. */

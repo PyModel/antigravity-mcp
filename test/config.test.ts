@@ -12,6 +12,9 @@ describe("loadConfig", () => {
       agyPath: "agy",
       defaultTimeoutSec: 3600,
       perToolTimeouts: {},
+      perToolEfforts: {},
+      perToolModels: {},
+      reviewerModel: undefined,
       maxOutputChars: 50_000,
       defaultModel: undefined,
       defaultEffort: undefined,
@@ -22,17 +25,26 @@ describe("loadConfig", () => {
       askModel: true,
       skipPermissions: true,
       sandbox: false,
-      readOnlySandbox: true,
+      readOnlySandbox: false,
       onFailure: "fallback",
-      maxConcurrency: 2,
+      maxConcurrency: 4,
+      maxWriteConcurrency: undefined,
+      maxQueueDepth: undefined,
+      maxQueueWaitSec: undefined,
       budgetTokens: undefined,
+      maxTokensPerRun: undefined,
       allowedRoots: [],
       redact: true,
       maxDelegationDepth: 1,
       warmSessions: true,
-      warmMax: 2,
+      warmMax: 4,
       warmIdleSec: 300,
       readOnlyEnforcement: "auto",
+      writeConfinement: "off",
+      writeBackup: false,
+      briefPrecedence: false,
+      runStoreDir: undefined,
+      runRetentionHours: 168,
       updateCheck: "notify",
       updateCooldownHours: 24,
     });
@@ -141,7 +153,8 @@ describe("loadConfig", () => {
     }
     expect(loadConfig({ AGY_SANDBOX: "0" }).sandbox).toBe(false);
     expect(loadConfig({}).sandbox).toBe(false);
-    expect(loadConfig({}).readOnlySandbox).toBe(true);
+    expect(loadConfig({}).readOnlySandbox).toBe(false);
+    expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "true" }).readOnlySandbox).toBe(true);
     expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "false" }).readOnlySandbox).toBe(false);
   });
 

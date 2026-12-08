@@ -16,26 +16,14 @@ export function resolveFiles(files: string[], cwd: string): string[] {
 /** Most legs one `delegate_many` call may start; each is a full model run on shared quota. */
 export const MAX_FANOUT = 8;
 
-/**
- * Text a model run is spent on. Whitespace alone used to pass, and bought an
- * "empty response" error or a junk answer for the price of a full run.
- */
 const text = () => z.string().regex(/\S/, "must not be empty or whitespace");
-
-/**
- * A value agy receives as a flag's argument. A leading dash could be read as a
- * flag of its own, and surrounding whitespace made a different id that still
- * looked right in a transcript.
- */
 const flagValue = () => z.string().trim().min(1).max(512).regex(/^[^-]/, "must not start with '-'");
-
 const safePath = () =>
   z
     .string()
     .min(1)
     .refine((p) => !p.includes("\0"), "must not contain NUL bytes")
     .refine((p) => !/^\s*-/.test(p), "must not start with '-'");
-
 const paths = () => z.array(safePath()).max(256);
 
 const commonShape = {
@@ -48,6 +36,16 @@ const commonShape = {
     .optional()
     .describe(
       "Extra directories to add to agy's workspace, for cross-repo or worktree-vs-base analysis.",
+    ),
+  scratch_dir: safePath()
+    .optional()
+    .describe(
+      "Explicit writable scratch folder allowed even on read-only runs (carved out of macOS sandbox and excluded from read-only violation alerts).",
+    ),
+  writable_dirs: paths()
+    .optional()
+    .describe(
+      "Additional writable scratch folders carved out of read-only confinement (cannot equal or enclose a read-only workspace root).",
     ),
   model: flagValue()
     .optional()
@@ -63,6 +61,75 @@ const commonShape = {
       "Reasoning tier supported by the selected model in `agy models`. A family selector " +
         "can choose its listed sibling at this tier. An exact model ID or label fixes the " +
         "variant: a conflicting effort is rejected. xhigh/max require a listed variant.",
+    ),
+  exclude_model_family: flagValue()
+    .optional()
+    .describe(
+      'Exclude a model family or vendor prefix (e.g. "gemini-neon" or "gemini") when routing automatically.',
+    ),
+  priority: z
+    .enum(["high", "normal", "low"])
+    .optional()
+    .describe(
+      "Queue priority (`high` > `normal` > `low`). Read-only calls default to `high` and have a reserved fast lane; write calls default to `normal`.",
+    ),
+  background: z
+    .boolean()
+    .optional()
+    .describe(
+      "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (survives session restarts).",
+    ),
+  wait_sec: z
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .optional()
+    .describe(
+      "Wait up to N seconds for completion; if still running when N elapses, detach cleanly and return `run_id` without killing agy. Use 0 for immediate background dispatch.",
+    ),
+  timeout_sec: z
+    .number()
+    .int()
+    .min(1)
+    .max(7 * 24 * 3600)
+    .optional()
+    .describe(
+      "Per-call execution time limit in seconds (starts when the run begins executing, after queueing). Overrides AGY_TIMEOUT.",
+    ),
+  max_tokens: z
+    .number()
+    .int()
+    .min(100)
+    .optional()
+    .describe(
+      "Per-call token budget ceiling. Stops agy cleanly mid-stream when reached, preserving partial output and session_id.",
+    ),
+  max_queue_wait_sec: z
+    .number()
+    .int()
+    .min(1)
+    .max(7 * 24 * 3600)
+    .optional()
+    .describe(
+      "Fail fast without spawning agy if this call waits longer than N seconds in the admission queue.",
+    ),
+  idempotency_key: flagValue()
+    .optional()
+    .describe(
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the existing active/completed run instead of spawning a duplicate.",
+    ),
+  allow_duplicate: z
+    .boolean()
+    .optional()
+    .describe(
+      "Allow dispatching an identical write run even when an active copy is already queued or running.",
+    ),
+  brief_precedence: z
+    .boolean()
+    .optional()
+    .describe(
+      "Prepend an authoritative directive stating this brief overrides conflicting AGENTS.md, CLAUDE.md, GEMINI.md, and global commit/branch rules.",
     ),
   slash_commands: z
     .boolean()
@@ -89,6 +156,27 @@ const commonShape = {
     ),
 };
 
+const writeControlShape = {
+  write: z.boolean().optional().describe("Allow file edits and command execution. Off by default."),
+  write_scope: z
+    .enum(["unrestricted", "workspace", "paths"])
+    .optional()
+    .describe(
+      "Confine a write run to the workspace roots (`workspace`) or exact `write_paths` (`paths`) via macOS Seatbelt + post-run verification.",
+    ),
+  write_paths: paths()
+    .optional()
+    .describe(
+      'Limit a write run to these exact files or directories (e.g. ["docs/spec.md"]). Implies `write_scope: "paths"`.',
+    ),
+  backup: z
+    .boolean()
+    .optional()
+    .describe(
+      "Save pre-run backup copies of modified/deleted files (including gitignored files) before executing a write run.",
+    ),
+};
+
 const structuredShape = {
   schema: z
     .string()
@@ -104,53 +192,32 @@ const structuredShape = {
 
 /**
  * The arguments the server itself reads to route a call, as opposed to the
- * arguments a tool turns into a prompt. Parsing against this strips everything
- * else, so no call site has to cast.
+ * arguments a tool turns into a prompt.
  */
 export const ROUTING_ARGS = z.object({
   ...commonShape,
   ...structuredShape,
+  ...writeControlShape,
   session_id: flagValue().optional(),
-  write: z.boolean().optional(),
+  different_family_from_session: flagValue().optional(),
   sandbox: z.boolean().optional(),
 });
 
 type ToolSchema = z.ZodObject<z.ZodRawShape>;
-
-/**
- * How much authority a tool's runs ask for.
- *
- * `read-only` pins `--mode plan`. On its own that is a request, not a guarantee:
- * plan mode is advisory with the permission bypass on or off, and it was
- * verified against agy 1.2.1 and 1.2.2 that a plan-mode run will still create
- * files. `denied_actions` only ever populates when the
- * permission grant is off, so its absence proves nothing either.
- *
- * The guarantee comes from outside agy: where the platform allows, the run is
- * confined so writes into its roots fail (see confine.ts), and the working tree
- * is fingerprinted around every plan-mode run either way. `readOnly` and
- * `wroteInReadOnlyMode` on the result, not this type, are what a caller trusts.
- */
 export type Privilege = "read-only" | "caller-chooses";
-
-/** What the server does with the call, beyond turning arguments into a prompt. */
-export type ToolKind = "delegate" | "fanout" | "status" | "configure";
+export type ToolKind =
+  "delegate" | "fanout" | "status" | "configure" | "get_run" | "list_runs" | "cancel_run";
 
 export interface ToolDef {
   name: string;
   description: string;
   annotations: ToolAnnotations;
-  /** Full input schema. The MCP SDK validates every call against it before the handler runs. */
   schema: ToolSchema;
-  /** Model preference order. Omitted when the tool has no say — `follow_up` reuses its session's model. */
   chain?: string[];
   privilege: Privilege;
   kind: ToolKind;
-  /** Validates `args` against `schema`, then renders the agy prompt. */
   buildPrompt(args: unknown, cwd: string): string;
-  /** Extra workspace roots this tool's own arguments imply. */
   extraDirs(args: unknown, cwd: string): string[];
-  /** Absolute paths this call will hand to agy, for the allowed-roots check. */
   touchedPaths(args: unknown, cwd: string): string[];
 }
 
@@ -270,10 +337,8 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "adversarial_review",
     description:
-      "Get an adversarial review using the selected model or the tool's available route. " +
-      "Use this for plan critiques, design reviews, and pre-merge code review: " +
-      "it hunts for flaws, edge cases, security issues, and unstated assumptions. " +
-      "Pin a different model explicitly when independent model-family review is needed. " +
+      "Get an adversarial review from a dedicated reviewer model (set via `set_model(reviewer_model)` or AGY_REVIEWER_MODEL) " +
+      "or a different model family from a prior session (`different_family_from_session`). " +
       "Pass either `content` or `files` — a call with neither is rejected. " +
       "Pass `schema` to get ranked findings back as data instead of prose.",
     annotations: {
@@ -294,6 +359,11 @@ export const TOOLS: ToolDef[] = [
           .string()
           .optional()
           .describe("Optional focus area, e.g. 'security', 'concurrency'."),
+        different_family_from_session: flagValue()
+          .optional()
+          .describe(
+            "Session ID of the implementer run; automatically routes this review to a different model family.",
+          ),
         ...commonShape,
         ...structuredShape,
       })
@@ -325,7 +395,7 @@ export const TOOLS: ToolDef[] = [
       "USE THIS for follow-up questions about a prior delegation — the full prior context " +
       "is already on agy's side, so you don't resend anything. Pass `model` to get a second " +
       "opinion on the same history from a different model without re-sending it. " +
-      "Read-only by default; pass `write: true` to rework a delegation that edited files.",
+      "Read-only by default; pass `write: true` (optionally with `write_paths`/`backup`) to rework edits.",
     annotations: {
       title: "Follow Up",
       readOnlyHint: false,
@@ -338,16 +408,10 @@ export const TOOLS: ToolDef[] = [
         "The session id returned by a previous Antigravity MCP call.",
       ),
       question: text().describe("The follow-up question."),
-      write: z
-        .boolean()
-        .optional()
-        .describe("Allow file edits and command execution. Off by default."),
+      ...writeControlShape,
       ...commonShape,
       ...structuredShape,
     }),
-    // The rework path for a write delegation runs through here, so it has to be
-    // able to write. It was pinned read-only, and only appeared to work because
-    // plan mode is advisory under the default permission grant.
     privilege: "caller-chooses",
     prompt(args) {
       return args.question;
@@ -357,8 +421,9 @@ export const TOOLS: ToolDef[] = [
     name: "delegate",
     description:
       "Raw delegation to the Antigravity CLI for heavy tasks that don't fit the other tools. " +
-      "Read-only by default; pass `write: true` to let agy edit files, `sandbox: true` to " +
-      "confine it. Anything it was refused comes back as a denied-actions note.",
+      "Read-only by default; pass `write: true` to edit files (with automatic per-run changed-file hashes, " +
+      "optional `write_scope`/`write_paths` confinement, and optional `backup: true`). " +
+      "Pass `background: true` or `wait_sec` to avoid host tool timeouts and fetch results via `get_run`.",
     annotations: {
       title: "Delegate Task",
       readOnlyHint: false,
@@ -368,10 +433,7 @@ export const TOOLS: ToolDef[] = [
     },
     schema: z.object({
       prompt: text().describe("The complete task prompt for agy."),
-      write: z
-        .boolean()
-        .optional()
-        .describe("Allow file edits and command execution. Off by default."),
+      ...writeControlShape,
       sandbox: z.boolean().optional().describe("Run agy with terminal restrictions enabled."),
       ...commonShape,
       ...structuredShape,
@@ -436,11 +498,9 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "set_model",
     description:
-      "Choose the model and reasoning tier every tool uses from now on, on this machine. Ask the " +
-      'user first — "proceed with the default, or change model or effort?" — then call this ' +
-      "once: with no arguments to accept the default, or with what they chose. The choice is " +
-      "saved and no tool asks again. An explicit `model` argument on a call still wins for that " +
-      "call. Set AGY_ASK_MODEL=false to skip the gate and route on the built-in chains.",
+      "Choose the default model, optional dedicated `reviewer_model` for `adversarial_review`, " +
+      "and optional per-tool `tool_efforts` (e.g. xhigh for delegate, high for adversarial_review). " +
+      "Saved for this machine; explicit per-call `model`/`effort` always wins.",
     annotations: {
       title: "Set Default Model",
       readOnlyHint: false,
@@ -454,14 +514,30 @@ export const TOOLS: ToolDef[] = [
         .min(1)
         .optional()
         .describe(
-          'The model the user chose: a display name ("Gemini 4 Neon (High)"), an id ' +
-            '("gemini-4-neon-high"), or a family selector ("gemini-neon@latest-high"). ' +
-            "Omit to accept the default (AGY_DEFAULT_MODEL, or the first listed Gemini 4 / legacy default).",
+          'Primary model: a display name ("Gemini 4 Neon (High)"), an id ("gemini-4-neon-high"), ' +
+            'or a family selector ("gemini-neon@latest-high"). Omit to accept the default.',
         ),
       effort: z
         .enum(EFFORTS)
         .optional()
         .describe("The tier the user chose. Omit to take the tier the model name carries."),
+      reviewer_model: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Dedicated default model for `adversarial_review` so reviews use an independent model instead of the implementer's saved model.",
+        ),
+      reviewer_effort: z
+        .enum(EFFORTS)
+        .optional()
+        .describe("Optional reasoning tier for `reviewer_model`."),
+      tool_efforts: z
+        .record(z.string(), z.enum(EFFORTS))
+        .optional()
+        .describe(
+          'Per-tool effort defaults, e.g. { "delegate": "xhigh", "adversarial_review": "high", "deep_search": "medium" }.',
+        ),
     }),
     privilege: "read-only",
     kind: "configure",
@@ -472,11 +548,10 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "agy_status",
     description:
-      "What this bridge has spent and what it can still do: tokens by model, live quota " +
-      "cooldowns, the account quota left per model group (`agy usage`, agy 1.5.22+), runs in " +
-      "flight, the resolved model chain per tool, the user's set_model choice, the models agy " +
-      "offers, warm sessions, and the agy version and flags detected at startup. Check this " +
-      "before a large fan-out, or to list models before set_model.",
+      "Live status of this bridge: active and queued runs (with run_id, tool, lane, priority, " +
+      "model, cwd, elapsed times, session_id), concurrency limits, recent persisted runs, " +
+      "tokens by model (including incomplete-usage details), quota cooldowns, account quota, " +
+      "model/reviewer/effort configuration, and agy version/flags.",
     annotations: {
       title: "Antigravity Status",
       readOnlyHint: true,
@@ -487,6 +562,114 @@ export const TOOLS: ToolDef[] = [
     schema: z.object({}),
     privilege: "read-only",
     kind: "status",
+    prompt() {
+      return "";
+    },
+  }),
+  defineTool({
+    name: "get_run",
+    description:
+      "Fetch the status, session_id, token usage, changed files, and full/partial output of any " +
+      "run by `run_id` (from live memory or persisted disk storage — survives session restarts). " +
+      "Pass `wait_sec` to block up to N seconds waiting for an active run to finish.",
+    annotations: {
+      title: "Get Run Result",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    schema: z.object({
+      run_id: flagValue().describe(
+        "Run ID returned by a delegation tool or `list_runs`/`agy_status`.",
+      ),
+      wait_sec: z
+        .number()
+        .int()
+        .min(0)
+        .max(3600)
+        .optional()
+        .describe("Optional seconds to wait if the run is still queued or running (default 0)."),
+      include_output: z
+        .boolean()
+        .optional()
+        .describe("Include full/partial output payload (default true)."),
+    }),
+    privilege: "read-only",
+    kind: "get_run",
+    prompt() {
+      return "";
+    },
+  }),
+  defineTool({
+    name: "list_runs",
+    description:
+      "List active and persisted recent delegation runs across this server and previous sessions, " +
+      "showing run_id, state, tool, lane, priority, model, cwd, elapsed time, session_id, tokens, and changed-file counts.",
+    annotations: {
+      title: "List Runs",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    schema: z.object({
+      state: z
+        .enum([
+          "all",
+          "active",
+          "queued",
+          "running",
+          "completed",
+          "failed",
+          "timed_out",
+          "cancelled",
+          "interrupted",
+        ])
+        .optional()
+        .describe("Filter runs by state (default `all`)."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Max runs to return (default 30)."),
+      cwd: safePath().optional().describe("Optional working directory filter."),
+    }),
+    privilege: "read-only",
+    kind: "list_runs",
+    prompt() {
+      return "";
+    },
+  }),
+  defineTool({
+    name: "cancel_run",
+    description:
+      "Deterministically cancel an in-flight run or dequeue a waiting run (confirming state " +
+      "transition, session_id, and whether any write side effects could have occurred). " +
+      "Pass `run_id`, `all_queued: true`, or `all: true`.",
+    annotations: {
+      title: "Cancel Run",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    schema: z
+      .object({
+        run_id: flagValue().optional().describe("Specific run_id to cancel or dequeue."),
+        all_queued: z
+          .boolean()
+          .optional()
+          .describe("Dequeue every waiting run without interrupting currently running runs."),
+        all: z.boolean().optional().describe("Cancel every queued and currently running run."),
+      })
+      .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
+        message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
+      }),
+    privilege: "read-only",
+    kind: "cancel_run",
     prompt() {
       return "";
     },
