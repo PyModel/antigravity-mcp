@@ -3,6 +3,7 @@ import type { Confinement } from "./confine.js";
 import { EMPTY_USAGE } from "./envelope.js";
 import { AgyFailure, classifyRun, parseAgyError } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
+import { clipPartialOutput } from "./runner.js";
 import type { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
 import { confineTargetsFor, dirsForRequest } from "./delegation-policy.js";
@@ -51,6 +52,7 @@ export async function runWarmAttempt(
 ): Promise<Delegation | null> {
   const conversationId = req.conversationId!;
   const { knownModel, runId, attempts } = ctx;
+  let usageRecorded = false;
   try {
     ctx.ledger.assertWithinBudget();
     const { confineTo, confineOpts } = confineTargetsFor(req, ctx.cfg, ctx.confinement);
@@ -83,6 +85,7 @@ export async function runWarmAttempt(
       tool: req.tool.name,
       reason: envelope.finishedReason ?? "warm turn omitted complete usage block",
     });
+    usageRecorded = true;
     const warmStderr = envelope.stderr ?? "";
     const classified = classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
     if (envelope.finishedReason === "print_timeout" || !classified) {
@@ -122,7 +125,9 @@ export async function runWarmAttempt(
       usage: envelope.usage,
       usageKnown: envelope.usageKnown,
       ...(details ? { details } : {}),
-      partialOutput: envelope.response,
+      ...(envelope.response
+        ? { partialOutput: clipPartialOutput(envelope.response, ctx.cfg.redact) }
+        : {}),
       ...(classified.kind !== "session_not_found"
         ? { conversationId: envelope.conversationId ?? conversationId }
         : {}),
@@ -133,7 +138,7 @@ export async function runWarmAttempt(
     });
     await ctx.warm.invalidate(conversationId);
     if (classified.kind === "session_not_found") {
-      throw new AgyFailure("session_not_found", failure.message);
+      throw failure;
     }
     if (classified.kind === "quota" && knownModel) {
       await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
@@ -167,7 +172,7 @@ export async function runWarmAttempt(
       attempts.push(`warm session unavailable (${err.message}); ran a fresh agy process`);
       return null;
     }
-    ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
+    if (!usageRecorded) ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
     throw err;
   }
 }

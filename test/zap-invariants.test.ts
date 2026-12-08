@@ -407,7 +407,9 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
   });
 
   it("INV-7: resolveRoute with excludeFamilies never emits any excluded model family", async () => {
-    const models = new ModelRegistry(async () => GEMINI4_LISTING);
+    const models = new ModelRegistry(
+      async () => `${GEMINI4_LISTING}claude-opus-5-5-high\tClaude Opus 5.5 (High)\n`,
+    );
     const available = (await models.available())!;
     for (const family of ["gemini-neon", "gemini-carbon", "gemini-hydrogen", "gemini", "claude"]) {
       const route = await resolveRoute(

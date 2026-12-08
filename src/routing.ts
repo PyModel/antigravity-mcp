@@ -198,10 +198,18 @@ export function defaultEntryForEffort(cfg: Config, available: ModelInfo[]): stri
 /** True when `info` belongs to any family or vendor prefix in `excluded`. */
 export function matchesExcludedFamily(info: ModelInfo, excluded: readonly string[]): boolean {
   const fam = info.family.toLowerCase();
+  const id = info.id.toLowerCase();
   for (const raw of excluded) {
     const needle = raw.trim().toLowerCase();
     if (!needle) continue;
-    if (fam === needle || fam.startsWith(`${needle}-`)) return true;
+    if (
+      fam === needle ||
+      fam.startsWith(`${needle}-`) ||
+      id === needle ||
+      id.startsWith(`${needle}-`)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -318,12 +326,12 @@ export async function resolveRoute(
           `Available: ${available.map((m) => m.id).join(", ")}.`,
       );
     }
-    const preferredOrder = ["high", "medium", "xhigh", "low", "thinking", undefined];
-    others.sort(
-      (a, b) =>
-        preferredOrder.indexOf(a.effort) - preferredOrder.indexOf(b.effort) ||
-        a.id.localeCompare(b.id),
-    );
+    const preferredOrder = ["high", "medium", "xhigh", "max", "low", "thinking", undefined];
+    const rank = (effort: string | undefined) => {
+      const idx = preferredOrder.indexOf(effort);
+      return idx >= 0 ? idx : preferredOrder.length;
+    };
+    others.sort((a, b) => rank(a.effort) - rank(b.effort) || a.id.localeCompare(b.id));
     finalModels = others.map((m) => m.id);
   }
 
@@ -394,7 +402,13 @@ export async function prepareFanoutLegs(
       let chosen: { id: string; selector: string } | undefined;
       for (const selector of leg.selectors) {
         if (!resolveEntry(selector, available)) continue;
-        const pick = await resolveSelection(selector, effort, available, models);
+        let pick: Candidate;
+        try {
+          pick = await resolveSelection(selector, effort, available, models);
+        } catch {
+          // Selector lacks the requested effort tier; try the next selector in this slot.
+          continue;
+        }
         const id = pick.model!;
         if (effective.has(id)) continue;
         chosen = { id, selector };
@@ -416,7 +430,16 @@ export async function prepareFanoutLegs(
       unavailable.push(leg.label);
       continue;
     }
-    const pick = await resolveSelection(leg.model, effort, available, models);
+    let pick: Candidate;
+    try {
+      pick = await resolveSelection(leg.model, effort, available, models);
+    } catch (err) {
+      if (leg.automatic) {
+        unavailable.push(leg.label);
+        continue;
+      }
+      throw err;
+    }
     const id = pick.model!;
     if (effective.has(id)) {
       if (leg.automatic) continue;

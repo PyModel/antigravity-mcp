@@ -256,7 +256,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has
       // its own tests with an explicit stub.
-      snapshot: opts.snapshot ?? (async () => ({ method: "none" as const })),
+      snapshot: opts.snapshot ?? (async () => ({ method: "scan" as const, digest: "clean" })),
     },
     opts.env ?? {},
   );
