@@ -161,7 +161,7 @@ codex plugin marketplace add PyModel/antigravity-mcp
 codex plugin add antigravity-mcp@pymodel-antigravity-mcp
 ```
 
-Both plugins work directly from the Git marketplace without a local build. See the [client guide](docs/multi-client-support.md#native-plugins-claude-code-and-codex) for details, plugin tool-name prefixes, and avoiding duplicate standalone registrations.
+Both plugins work without a local build. The Claude Code marketplace installs the plugin from the published npm package, so it never offers a version before npm serves it. See the [client guide](docs/multi-client-support.md#native-plugins-claude-code-and-codex) for details, plugin tool-name prefixes, and avoiding duplicate standalone registrations.
 
 #### Claude Code live telemetry UI (bundled mod)
 

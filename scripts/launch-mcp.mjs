@@ -2,8 +2,8 @@
 /**
  * Zero-dependency MCP server launcher for native plugin installations.
  *
- * Git-cloned plugin caches omit gitignored `dist/` and `node_modules/`
- * directories. Resolution order:
+ * npm-installed plugin caches ship `dist/` without `node_modules/` (no lockfile in
+ * the package); Git checkouts omit the gitignored `dist/`. Resolution order:
  *   1. Built local `dist/index.js` when its runtime dependency resolves.
  *   2. Global `antigravity-mcp` on PATH when its version matches package.json.
  *   3. `npx -y @pymodel/antigravity-mcp@<version>` pinned to this plugin's version.

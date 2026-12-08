@@ -546,12 +546,22 @@ export function checkPluginManifests(root) {
     } else {
       if (entry.name !== expectedName)
         errors.push(`.claude-plugin/marketplace.json: plugins[0].name must be "${expectedName}"`);
-      if (entry.version !== pkg.version)
+      // The marketplace is read from main, which carries the next version before
+      // release.yml publishes it to npm. An unpinned npm source only ever resolves
+      // a published release; plugin.json supplies the version Claude Code compares.
+      if (Object.hasOwn(entry, "version"))
         errors.push(
-          `.claude-plugin/marketplace.json: plugins[0].version must match ${pkg.version}`,
+          ".claude-plugin/marketplace.json: plugins[0].version must be omitted; .claude-plugin/plugin.json carries the version",
         );
-      if (typeof entry.source !== "string" || !existsSync(path.resolve(root, entry.source)))
-        errors.push(`.claude-plugin/marketplace.json: invalid plugins[0].source "${entry.source}"`);
+      const source = entry.source;
+      if (
+        source?.source !== "npm" ||
+        source.package !== pkg.name ||
+        Object.keys(source).some((key) => key !== "source" && key !== "package")
+      )
+        errors.push(
+          `.claude-plugin/marketplace.json: plugins[0].source must be {"source":"npm","package":"${pkg.name}"} so installs resolve only published releases`,
+        );
     }
   }
   if (claudeMcp) {

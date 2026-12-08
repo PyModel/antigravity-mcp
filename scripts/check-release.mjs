@@ -24,6 +24,11 @@ assert.equal(
   claudePlugin.name,
   "Claude marketplace entry name must match .claude-plugin/plugin.json",
 );
+assert.deepEqual(
+  claudeMarketplace.plugins?.[0]?.source,
+  { source: "npm", package: pkg.name },
+  "Claude marketplace entry must install the published npm package",
+);
 assert.equal(codexPlugin.name, primaryBin, "Codex plugin name must match primary package bin");
 assert.equal(
   codexMarketplace.plugins?.[0]?.name,
@@ -36,7 +41,6 @@ for (const [name, version] of Object.entries({
   "MCP registry": manifest.version,
   "MCP npm package": manifest.packages?.find((item) => item.identifier === pkg.name)?.version,
   "Claude plugin": claudePlugin.version,
-  "Claude marketplace entry": claudeMarketplace.plugins?.[0]?.version,
   "Codex plugin": codexPlugin.version,
 })) {
   assert.equal(version, pkg.version, `${name} version must match package.json`);

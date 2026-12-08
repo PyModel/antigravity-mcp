@@ -245,6 +245,36 @@ describe("repository cleanup guards", () => {
     expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
   });
 
+  it("serves the Claude plugin only from published npm releases", () => {
+    const marketplaceErrors = (entry: Record<string, unknown>): string[] => {
+      const root = tempDir();
+      mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
+      writeFileSync(
+        path.join(root, "package.json"),
+        JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "2.0.0" }),
+      );
+      writeFileSync(
+        path.join(root, ".claude-plugin", "marketplace.json"),
+        JSON.stringify({ plugins: [{ name: "antigravity-mcp", ...entry }] }),
+      );
+      return checkPluginManifests(root).filter((e) =>
+        e.startsWith(".claude-plugin/marketplace.json"),
+      );
+    };
+    // A path source serves main, which carries the next version before npm publishes it.
+    const gitSource = marketplaceErrors({ version: "2.0.0", source: "./" });
+    expect(gitSource.some((e) => e.includes("plugins[0].source"))).toBe(true);
+    expect(gitSource.some((e) => e.includes("plugins[0].version"))).toBe(true);
+    expect(
+      marketplaceErrors({
+        source: { source: "npm", package: "@pymodel/antigravity-mcp", version: "2.0.0" },
+      }).some((e) => e.includes("plugins[0].source")),
+    ).toBe(true);
+    expect(
+      marketplaceErrors({ source: { source: "npm", package: "@pymodel/antigravity-mcp" } }),
+    ).toEqual([]);
+  });
+
   it("catches Claude Code mod manifest errors and sandbox violations in hooks/", () => {
     const root = tempDir();
     mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
@@ -271,7 +301,14 @@ describe("repository cleanup guards", () => {
     writeFileSync(path.join(root, "types", "index.d.ts"), "export {};\n");
     writeFileSync(
       path.join(root, ".claude-plugin", "marketplace.json"),
-      JSON.stringify({ plugins: [{ name: "antigravity-mcp", version: "2.0.0", source: "./" }] }),
+      JSON.stringify({
+        plugins: [
+          {
+            name: "antigravity-mcp",
+            source: { source: "npm", package: "@pymodel/antigravity-mcp" },
+          },
+        ],
+      }),
     );
     writeFileSync(
       path.join(root, ".mcp.json"),
