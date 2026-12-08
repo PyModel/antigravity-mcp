@@ -101,8 +101,9 @@ export function sanitizeUiText(text: string): string {
 }
 
 /**
- * Redacts the full text *before* truncating to a single-line UI preview.
- * Prevents credentials straddling the truncation boundary from leaking.
+ * Redacts the full text *before* taking the latest non-empty line and clipping
+ * at the end. Prevents credentials straddling boundaries from leaking and keeps
+ * previews readable without cutting mid-word at the start.
  */
 export function scrubPreview(
   text: string,
@@ -110,9 +111,14 @@ export function scrubPreview(
   maxChars = MAX_PREVIEW_CHARS,
 ): string {
   const scrubbed = redactEnabled ? redact(text).text : text;
-  const clean = sanitizeUiText(scrubbed);
+  const lines = scrubbed
+    .split(/\r?\n/)
+    .map((line) => sanitizeUiText(line))
+    .filter(Boolean);
+  const clean = lines.length > 0 ? lines[lines.length - 1]! : sanitizeUiText(scrubbed);
   if (clean.length <= maxChars) return clean;
-  return `…${clean.slice(-(maxChars - 1))}`;
+  if (maxChars <= 3) return clean.slice(0, Math.max(0, maxChars));
+  return `${clean.slice(0, maxChars - 3)}...`;
 }
 
 export interface StartRunInput {

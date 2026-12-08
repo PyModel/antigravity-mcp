@@ -1,129 +1,179 @@
 /**
- * `AbovePrompt` band hook (Terminal, Desktop, VS Code).
+ * The activity band above the prompt.
  *
- * - Yields immediately when `hasSurvey` or `isCollapsed` is true.
- * - Shows only while a delegation is active or the user pinned the strip.
- * - Sizes strictly to `e.props.bodyColumns` and degrades cleanly in screen-reader
- *   mode (`$.session.info().isScreenReader`).
+ * - Monitor closed: active work and problems since the monitor was last
+ *   open (`AGY 2 running, 1 queued | 1 failed | newest task 40s`), plus an
+ *   `Open monitor` button.
+ * - Monitor open: only what needs action (transport down, refresh timed
+ *   out); the pane carries everything else.
+ * - Nothing to say, a survey, or a collapsed band: the band is left to others.
+ * Sized to `e.props.bodyColumns`; plain separators for screen readers.
  */
-import { PANE_ID, formatElapsed, formatTokens, sanitizeText, truncateCols } from "../parser.js";
-import { fetchStatusSnapshot } from "../poller.js";
-import { readActiveCalls, readPinnedBar, readSnapshot } from "../state.js";
+import { displayWidth, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
+import { STALE_AFTER_MS } from "../poller.js";
+import {
+  readActiveCalls,
+  readCompletedCalls,
+  readConnection,
+  readFreshness,
+  readPaneOpen,
+  readSeenAt,
+  readSnapshot,
+} from "../state.js";
+import {
+  attentionOf,
+  buildTasks,
+  elapsedOf,
+  freshnessOf,
+  summarize,
+  summaryText,
+} from "../store.js";
+import { connectionWords, taskTitle } from "./look.js";
+import { openMonitor } from "./pane.js";
 
-function summarizeQuota(snapshot) {
-  const quota = snapshot?.quota;
-  if (!quota || !quota.available || !Array.isArray(quota.groups) || quota.groups.length === 0) {
-    return null;
-  }
-  let lowest = null;
-  for (const group of quota.groups) {
-    for (const bucket of group.buckets ?? []) {
-      if (bucket.disabled || typeof bucket.remainingFraction !== "number") continue;
-      if (lowest === null || bucket.remainingFraction < lowest) {
-        lowest = bucket.remainingFraction;
-      }
-    }
-  }
-  return lowest === null ? null : `quota min ${Math.round(lowest * 100)}%`;
-}
+const BUTTON_COLS = 16;
+const SHORT_BUTTON_COLS = 9;
 
-function buildBarLine(snapshot, activeCalls, now, screenReader) {
-  const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-  const locals = Object.values(activeCalls ?? {});
-  const sep = screenReader ? ", " : " · ";
-
-  if (runs.length > 0) {
-    const top = runs[0];
-    const parts = [
-      screenReader ? "Antigravity running" : "AGY",
-      sanitizeText(top.model ?? top.tool, 34),
-    ];
-    if (top.fanout) {
-      parts.push(`${top.fanout.completed}/${top.fanout.total} legs`);
-    } else if (top.stepIndex > 0) {
-      parts.push(`step ${top.stepIndex} ${sanitizeText(top.stepType, 20)}`);
-    } else {
-      parts.push(top.state);
-    }
-    if (top.tokens > 0) parts.push(`${formatTokens(top.tokens)} tok`);
-    parts.push(formatElapsed(now - top.startedAt));
-    if (runs.length > 1) parts.push(`+${runs.length - 1} more`);
-    if (top.preview) parts.push(sanitizeText(top.preview, 48));
-    return parts.join(sep);
+/** The one problem worth a line: transport first, then a refresh that failed. */
+function actionableProblem(connection, fresh) {
+  if (connection?.status === "unavailable") {
+    const c = connectionWords(connection);
+    return `${c.word}, ${c.hint}`;
   }
-
-  if (locals.length > 0) {
-    const first = locals[0];
-    const parts = [
-      screenReader ? "Antigravity delegating" : "AGY",
-      sanitizeText(first.requestedModel ?? first.tool, 34),
-      formatElapsed(now - first.startedAt),
-    ];
-    if (locals.length > 1) parts.push(`+${locals.length - 1} more`);
-    return parts.join(sep);
-  }
-
-  const parts = [screenReader ? "Antigravity idle" : "AGY idle"];
-  const pref = snapshot?.preference;
-  if (pref?.model) parts.push(sanitizeText(pref.model, 32));
-  const spent = snapshot?.spend?.totalTokens ?? 0;
-  const budget = snapshot?.spend?.budgetTokens;
-  if (budget) {
-    parts.push(`${formatTokens(spent)}/${formatTokens(budget)} tok`);
-  } else if (spent > 0) {
-    parts.push(`${formatTokens(spent)} tok`);
-  }
-  const quotaText = summarizeQuota(snapshot);
-  if (quotaText) parts.push(quotaText);
-  const warmCount = snapshot?.warm?.resident ?? 0;
-  if (warmCount > 0) parts.push(`${warmCount} warm`);
-  return parts.join(sep);
+  if (fresh.word === "Refresh timed out" || fresh.word === "Refresh failed") return fresh.word;
+  return null;
 }
 
 export async function renderAbovePrompt($, e, next, opts) {
   if (!opts.showLiveBar) return next(e);
   if (e.props.hasSurvey || e.props.isCollapsed) return next(e);
 
-  const [activeCalls, snapshot, pinned] = await Promise.all([
-    readActiveCalls($),
-    readSnapshot($),
-    readPinnedBar($),
-  ]);
-  const hasActive =
-    Object.keys(activeCalls).length > 0 ||
-    (Array.isArray(snapshot?.activeRuns) && snapshot.activeRuns.length > 0);
-  if (!hasActive && !pinned) return next(e);
+  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, connection, seenAt] =
+    await Promise.all([
+      readActiveCalls($),
+      readCompletedCalls($),
+      readSnapshot($),
+      readFreshness($),
+      readPaneOpen($),
+      readConnection($),
+      readSeenAt($),
+    ]);
+  const tasks = buildTasks({
+    snapshot,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
+    activeCalls,
+    completedCalls,
+  });
+  const summary = summarize(tasks);
+  const attention = paneOpen ? [] : attentionOf(tasks, seenAt);
 
   const [now, info] = await Promise.all([
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
-  const screenReader = Boolean(info?.isScreenReader);
+  const sep = info?.isScreenReader ? ", " : " | ";
   const cols = typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 80;
-  const buttonAllowance = 14;
-  const line = truncateCols(
-    buildBarLine(snapshot, activeCalls, now, screenReader),
-    Math.max(20, cols - buttonAllowance),
-  );
-
+  const f = freshnessOf(fresh, now, STALE_AFTER_MS);
+  const problem = actionableProblem(connection, f);
   const { Box, Text, Button } = $.ui.resolve(e);
+
+  if (paneOpen) {
+    if (!problem) return next(e);
+    return Text({
+      color: "error",
+      wrap: "truncate-end",
+      children: [truncateCols(`AGY ${problem}`, cols)],
+    });
+  }
+  if (summary.active === 0 && attention.length === 0) return next(e);
+
+  const compactBtn = cols < 32;
+  const buttonLabel = compactBtn ? "Monitor" : "Open monitor";
+  const btnCols = compactBtn ? SHORT_BUTTON_COLS : BUTTON_COLS;
+  const lineBudget = Math.max(4, cols - btnCols);
+
+  const prefixParts = [];
+  const active = summaryText(summary);
+  if (active) prefixParts.push(active);
+  if (attention.length) {
+    prefixParts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`);
+  }
+  const warningParts = [];
+  if (problem) warningParts.push(problem);
+  else if (f.word === "stale" && summary.active > 0) warningParts.push("stale");
+
+  const newest = summary.newest ?? attention[0] ?? null;
+  const titlePart = (() => {
+    if (!newest) return null;
+    const elapsed = summary.newest ? elapsedOf(newest, now) : undefined;
+    const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
+    const leadParts = [...prefixParts, ...warningParts];
+    const reserved =
+      4 +
+      displayWidth(leadParts.join(sep)) +
+      (leadParts.length ? sep.length : 0) +
+      displayWidth(elapsedStr);
+    const roomForTitle = lineBudget - reserved;
+    if (roomForTitle < 6) return null;
+    const titleCap = Math.min(100, roomForTitle);
+    return `${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}`;
+  })();
+
+  const lineChildren = [];
+  if (problem) {
+    // Keep the warning ahead of any title; if prefix + warning will not fit,
+    // show the problem alone so narrow widths never hide it.
+    const withPrefix = `AGY ${[...prefixParts, problem].join(sep)}`;
+    const baseText =
+      displayWidth(withPrefix) <= lineBudget
+        ? titlePart
+          ? `AGY ${[...prefixParts, problem, titlePart].join(sep)}`
+          : withPrefix
+        : `AGY ${problem}`;
+    lineChildren.push(
+      Text({
+        color: "error",
+        wrap: "truncate-end",
+        children: [truncateCols(baseText, lineBudget)],
+      }),
+    );
+  } else {
+    const segs = [{ text: "AGY", bold: true }];
+    if (active) segs.push({ text: active, color: "warning" });
+    if (attention.length) {
+      segs.push({
+        text: `${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`,
+        color: "error",
+      });
+    }
+    for (const w of warningParts) segs.push({ text: w, color: "warning" });
+    if (titlePart) segs.push({ text: titlePart });
+    let used = 0;
+    const sepW = displayWidth(sep);
+    for (let i = 0; i < segs.length; i += 1) {
+      const glue = i === 0 ? "" : i === 1 ? " " : sep;
+      const needGlue = i === 0 ? 0 : i === 1 ? 1 : sepW;
+      const room = lineBudget - used - needGlue;
+      if (room <= 0) break;
+      const text = truncateCols(segs[i].text, room);
+      if (!text) break;
+      if (glue) lineChildren.push(Text({ dimColor: i > 1, children: [glue] }));
+      const { text: _t, ...style } = segs[i];
+      lineChildren.push(Text({ ...style, children: [text] }));
+      used += needGlue + displayWidth(text);
+    }
+  }
   return Box({
     flexDirection: "row",
-    columnGap: 2,
+    columnGap: compactBtn ? 1 : 2,
     children: [
-      Text({ dimColor: !hasActive, children: [line] }),
+      Box({ flexDirection: "row", children: lineChildren }),
       Button({
-        key: "agy-open-pane",
-        label: "Inspect",
+        key: "agy-open-monitor",
+        label: buttonLabel,
         plain: true,
         onPress: async () => {
-          await $.ui.open({
-            id: PANE_ID,
-            title: "Antigravity MCP",
-            focus: true,
-            closeOnEscape: true,
-          });
-          await fetchStatusSnapshot($, { detail: "full" });
+          await openMonitor($);
         },
       }),
     ],

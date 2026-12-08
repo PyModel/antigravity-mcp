@@ -1,46 +1,99 @@
 /**
- * Single-flight MCP telemetry poller and server-discovery controller.
+ * Refresh controller for the monitor: server discovery, the `agy_status`
+ * poll loop, and on-demand `get_run` loads.
  *
- * - Resolves the active Antigravity MCP server handle via `$.mcp.connect("antigravity")`,
- *   falling back to an observed server name when the user runs a manual setup.
- * - Polls read-only `agy_status({ detail: "live" })` (zero subprocess spawns)
- *   only while runs are active locally or on the server (bridging 2-minute
- *   auto-backgrounded runs without leaking idle timers).
- * - Immediately pauses on `session.stop` so post-Esc background calls never
- *   trigger "stopped · type a message to continue" toasts.
+ * - Polls read-only `agy_status({ detail: "live" })` (no subprocess) every
+ *   2 s while tasks are active, every 10 s while the monitor is open and
+ *   idle, and not at all otherwise. Errors back off 2 s -> 30 s.
+ * - One request of each kind in flight; a second ask while one runs is
+ *   coalesced into it. Every request has a deadline; a reply after it, or
+ *   after the session changed (`/clear`, `/resume`), is dropped.
+ * - One timer at a time, from `$.clock.after`, cancelled on `session.end`.
+ * - Pauses on a person's Stop so no background call follows an Esc; the
+ *   next tool call, `/agy`, monitor open or Refresh resumes it.
  */
-import { extractStructuredContent, formatElapsed, formatTokens, sanitizeText } from "./parser.js";
 import {
+  describeUnrecognizedStatus,
+  extractFencedOutput,
+  extractStructuredContent,
+  extractTextFromResult,
+  neutralizeOutput,
+  parseNonceHeader,
+  sanitizeText,
+} from "./parser.js";
+import { buildTasks, foldEvents, summarize } from "./store.js";
+import {
+  patchFreshness,
   readActiveCalls,
+  readCompletedCalls,
   readConnection,
+  readFreshness,
+  readPaneOpen,
+  readRunDetail,
   readSnapshot,
+  updateEvents,
   writeConnection,
-  writeLastError,
+  writeRunDetail,
   writeSnapshot,
 } from "./state.js";
 
-const POLL_INTERVAL_MS = 1000;
-const MAX_EMPTY_POLLS = 3;
+export const ACTIVE_INTERVAL_MS = 2_000;
+export const IDLE_INTERVAL_MS = 10_000;
+export const MAX_BACKOFF_MS = 30_000;
+export const LIVE_DEADLINE_MS = 5_000;
+export const FULL_DEADLINE_MS = 30_000;
+export const RUN_DEADLINE_MS = 15_000;
+/** A snapshot older than this reads as stale. */
+export const STALE_AFTER_MS = 15_000;
 
-let pollTimer = null;
-let pollInFlight = false;
-let emptyPolls = 0;
+const TIMED_OUT = Symbol("timed-out");
+
+let timer = null;
+let ticking = false;
 let stoppedByUser = false;
+let failures = 0;
+let epoch = 0;
+let seq = 0;
+let appliedSeq = 0;
+const inFlight = { live: null, full: null };
+let inFlightFullForced = false;
+let pendingForcedFull = null;
+// Calls past their deadline that have not settled. `$.mcp.call` takes no
+// cancel signal, so no replacement of the same kind starts until they do.
+const outstanding = { live: null, full: null };
+let detailInFlight = null;
+
+function holdUntilSettled(kind, raw) {
+  outstanding[kind] = raw;
+  const clear = () => {
+    if (outstanding[kind] === raw) outstanding[kind] = null;
+  };
+  raw.then(clear, clear);
+}
+let detailToken = 0;
+
+/** Marks a session change: replies to requests sent before it are dropped. */
+export function bumpEpoch() {
+  epoch += 1;
+}
 
 export function clearStopPause() {
   stoppedByUser = false;
 }
 
+export function isStoppedByUser() {
+  return stoppedByUser;
+}
+
 export function stopPoller($) {
-  if (pollTimer) {
-    pollTimer.cancel();
-    pollTimer = null;
+  if (timer) {
+    timer.cancel();
+    timer = null;
   }
-  emptyPolls = 0;
   try {
     $.ui.status(undefined);
   } catch {
-    // Ignore on headless/unattached surfaces.
+    // Headless surfaces have no status area.
   }
 }
 
@@ -49,10 +102,7 @@ export function pauseForStop($) {
   stopPoller($);
 }
 
-/**
- * Resolves the MCP server handle `$.mcp.call` expects (`plugin:antigravity-mcp:antigravity`
- * or an existing manually configured server name).
- */
+/** Resolves the server handle `$.mcp.call` expects. */
 export async function resolveServer($, fallbackServer = null) {
   const current = await readConnection($);
   if (current.status === "connected" && current.server) return current.server;
@@ -88,140 +138,343 @@ export async function resolveServer($, fallbackServer = null) {
   }
 }
 
-function formatPinnedStatus(snapshot, activeCalls, now) {
-  const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-  if (runs.length > 0) {
-    const top = runs[0];
-    const parts = [top.model ?? top.tool];
-    if (top.fanout) {
-      parts.push(`${top.fanout.completed}/${top.fanout.total} legs`);
-    } else if (top.stepIndex > 0) {
-      parts.push(`step ${top.stepIndex}`);
-    } else {
-      parts.push(top.state);
-    }
-    if (top.tokens > 0) parts.push(`${formatTokens(top.tokens)} tok`);
-    parts.push(formatElapsed(now - top.startedAt));
-    const extra = runs.length > 1 ? ` (+${runs.length - 1})` : "";
-    return `agy: ${parts.join(" · ")}${extra}`;
+/** Races `promise` against a `$.clock.after` deadline. */
+async function withDeadline($, promise, ms) {
+  let handle = null;
+  const deadline = new Promise((resolve) => {
+    handle = $.clock.after(ms, () => resolve(TIMED_OUT));
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    handle?.cancel();
   }
-  const local = Object.values(activeCalls ?? {});
-  if (local.length > 0) {
-    const first = local[0];
-    const model = first.requestedModel ?? first.tool;
-    const elapsed = formatElapsed(now - first.startedAt);
-    const extra = local.length > 1 ? ` (+${local.length - 1})` : "";
-    return `agy: ${model} · running · ${elapsed}${extra}`;
+}
+
+const FULL_ONLY_KEYS = ["quota", "models", "routes", "agents", "skillsLine", "updateLine"];
+
+function mergeSnapshot(prev, incoming, detail, isNewest) {
+  if (!prev || typeof prev !== "object") return incoming;
+  if (!isNewest) {
+    // An older reply (a slow full probe overtaken by a live poll) adds only
+    // the fields live polls never carry.
+    const out = { ...prev };
+    for (const k of FULL_ONLY_KEYS) if (incoming[k] !== undefined) out[k] = incoming[k];
+    return out;
   }
-  return undefined;
+  if (detail === "full") return incoming;
+  const out = { ...prev, ...incoming };
+  for (const k of FULL_ONLY_KEYS) {
+    if (incoming[k] === undefined || incoming[k] === null) out[k] = prev[k] ?? incoming[k];
+  }
+  return out;
 }
 
 /**
- * Fetches `agy_status` (read-only). Uses `detail: "live"` for zero-spawn
- * background polls and `detail: "full"` for explicit user pane refreshes.
+ * Fetches `agy_status`. `live` costs no subprocess; `full` probes account
+ * quota and models (spawns `agy usage`) and is for explicit refreshes.
+ * Resolves the merged snapshot, or null when nothing new was applied.
  */
-export async function fetchStatusSnapshot($, opts = {}) {
+export function fetchStatusSnapshot($, opts = {}) {
   const detail = opts.detail === "full" ? "full" : "live";
-  const forceRefresh = opts.forceRefresh === true;
-  if (detail === "live" && (stoppedByUser || pollInFlight)) return null;
-
-  const server = await resolveServer($, opts.fallbackServer ?? null);
-  if (!server) return null;
-
-  if (detail === "live") pollInFlight = true;
-  try {
-    const args =
-      detail === "full"
-        ? { detail: "full", ...(forceRefresh ? { force_refresh: true } : {}) }
-        : { detail: "live" };
-    const result = await $.mcp.call(server, "agy_status", args);
-    if (result?.isError) {
-      await writeLastError($, "agy_status returned an error");
-      return null;
+  if (detail === "live" && stoppedByUser && !opts.userAsked) return Promise.resolve(null);
+  if (detail === "full" && opts.forceRefresh && inFlight.full && !inFlightFullForced) {
+    // Do not reuse a pending ordinary full probe for a forced refresh: queue one
+    // forced probe right after the current ordinary full probe (and its raw call) settles.
+    if (!pendingForcedFull) {
+      const queuedEpoch = epoch;
+      pendingForcedFull = inFlight.full
+        .catch(() => null)
+        .then(() => (outstanding.full ? outstanding.full.catch(() => null) : null))
+        .then(() => {
+          pendingForcedFull = null;
+          if (queuedEpoch !== epoch) return null;
+          return fetchStatusSnapshot($, { ...opts, detail: "full", forceRefresh: true });
+        });
     }
-    const structured = extractStructuredContent(result);
-    if (!structured) return null;
+    return pendingForcedFull;
+  }
+  if (inFlight[detail]) return inFlight[detail];
+  if (detail === "full") inFlightFullForced = Boolean(opts.forceRefresh);
+  const p = runStatusRequest($, detail, opts).finally(() => {
+    if (inFlight[detail] === p) {
+      inFlight[detail] = null;
+      if (detail === "full") inFlightFullForced = false;
+    }
+  });
+  inFlight[detail] = p;
+  return p;
+}
 
-    // Preserve previously fetched full fields (quota/models/routes/agents) when
-    // a lightweight live poll updates activeRuns/recentRuns/spend/cooldowns.
-    const prev = await readSnapshot($);
-    const merged =
-      detail === "live" && prev && typeof prev === "object"
-        ? {
-            ...prev,
-            ...structured,
-            quota: structured.quota ?? prev.quota ?? null,
-            models: structured.models ?? prev.models,
-            routes: structured.routes ?? prev.routes,
-            agents: structured.agents ?? prev.agents,
-            skillsLine: structured.skillsLine ?? prev.skillsLine,
-          }
-        : structured;
-    await writeSnapshot($, merged);
-    await writeLastError($, null);
-    return merged;
-  } catch (err) {
-    await writeLastError($, sanitizeText(err?.message ?? String(err), 140));
+async function runStatusRequest($, detail, opts) {
+  const myEpoch = epoch;
+  const mySeq = ++seq;
+  const server = await resolveServer($, opts.fallbackServer ?? null);
+  if (!server) {
+    await patchFreshness($, { status: "error", error: "Antigravity MCP server not connected" });
     return null;
+  }
+  const startedAt = await $.clock.now();
+  if (outstanding[detail]) {
+    // A timed-out request is still out: send no second one. The write
+    // redraws readers so the last-update age keeps moving.
+    await patchFreshness($, { lastAttemptAt: startedAt });
+    return null;
+  }
+  if (detail === "full")
+    await patchFreshness($, { status: "refreshing", lastAttemptAt: startedAt });
+  // Standard MCP clients return `structuredContent`; Claude Code's `$.mcp.call`
+  // delivers that same structured object serialized whole as `content[0].text`.
+  const args =
+    detail === "full"
+      ? { detail: "full", ...(opts.forceRefresh ? { force_refresh: true } : {}) }
+      : { detail: "live" };
+  let res;
+  const raw = $.mcp.call(server, "agy_status", args);
+  try {
+    res = await withDeadline($, raw, detail === "full" ? FULL_DEADLINE_MS : LIVE_DEADLINE_MS);
+  } catch (err) {
+    if (myEpoch !== epoch) return null;
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      // A thrown call can mean the transport dropped: look the server up again next time.
+      await writeConnection($, { status: "unknown", server: null });
+      await patchFreshness($, {
+        status: "error",
+        lastAttemptAt: startedAt,
+        error: sanitizeText(err?.message ?? String(err), 140),
+      });
+    }
+    return null;
+  }
+  if (res === TIMED_OUT) holdUntilSettled(detail, raw);
+  if (myEpoch !== epoch) return null;
+  if (res === TIMED_OUT) {
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      await patchFreshness($, {
+        status: "timed_out",
+        lastAttemptAt: startedAt,
+        error: "Refresh timed out",
+      });
+    }
+    return null;
+  }
+  const structured = res?.isError ? null : extractStructuredContent(res);
+  if (!structured) {
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      await patchFreshness($, {
+        status: "error",
+        lastAttemptAt: startedAt,
+        error: res?.isError
+          ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
+          : describeUnrecognizedStatus(res),
+      });
+    }
+    return null;
+  }
+  failures = 0;
+  const isNewest = mySeq > appliedSeq;
+  if (isNewest) appliedSeq = mySeq;
+  const prev = await readSnapshot($);
+  const merged = mergeSnapshot(prev, structured, detail, isNewest);
+  await writeSnapshot($, merged);
+  if (isNewest) await updateEvents($, (ev) => foldEvents(ev, structured));
+  const finishedAt = await $.clock.now();
+  // Keep response receipt time for refresh-age display, while using the request's
+  // start time as the conservative observation bound for classifying dispatched runs.
+  await patchFreshness($, {
+    status: "ok",
+    lastSuccessAt: finishedAt,
+    ...(isNewest ? { observedAt: startedAt } : {}),
+    error: null,
+  });
+  return merged;
+}
+
+async function loopInputs($) {
+  const [snapshot, activeCalls, completedCalls, paneOpen, fresh] = await Promise.all([
+    readSnapshot($),
+    readActiveCalls($),
+    readCompletedCalls($),
+    readPaneOpen($),
+    readFreshness($),
+  ]);
+  const tasks = buildTasks({
+    snapshot,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
+    activeCalls,
+    completedCalls,
+  });
+  return { summary: summarize(tasks), paneOpen };
+}
+
+function nextDelay(summary, paneOpen) {
+  if (failures > 0) {
+    if (summary.active === 0 && !paneOpen) return null;
+    return Math.min(MAX_BACKOFF_MS, ACTIVE_INTERVAL_MS * 2 ** (failures - 1));
+  }
+  if (summary.active > 0) return ACTIVE_INTERVAL_MS;
+  if (paneOpen) return IDLE_INTERVAL_MS;
+  return null;
+}
+
+async function tick($, fallbackServer) {
+  timer = null;
+  if (stoppedByUser || ticking) return;
+  ticking = true;
+  try {
+    await fetchStatusSnapshot($, { detail: "live", fallbackServer });
+    // No status-line entry: the band above the prompt carries the aggregate.
+    const { summary, paneOpen } = await loopInputs($);
+    const delay = stoppedByUser ? null : nextDelay(summary, paneOpen);
+    if (delay !== null && !timer) {
+      timer = $.clock.after(delay, () => {
+        void tick($, fallbackServer);
+      });
+    }
   } finally {
-    if (detail === "live") pollInFlight = false;
+    ticking = false;
   }
 }
 
+/** Starts the loop if it is not running; a running loop keeps its cadence. */
 export function startPoller($, fallbackServer = null) {
   stoppedByUser = false;
-  emptyPolls = 0;
-  if (pollTimer) return;
-
-  pollTimer = $.clock.every(POLL_INTERVAL_MS, async () => {
-    if (stoppedByUser) {
-      stopPoller($);
-      return;
-    }
-    const snapshot = await fetchStatusSnapshot($, { detail: "live", fallbackServer });
-    const activeCalls = await readActiveCalls($);
-    const localCount = Object.keys(activeCalls).length;
-    const serverRuns = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns.length : 0;
-    const now = await $.clock.now();
-    const statusLine = formatPinnedStatus(snapshot, activeCalls, now);
-    try {
-      $.ui.status(statusLine);
-    } catch {
-      // Headless surfaces ignore status updates.
-    }
-
-    if (localCount === 0 && serverRuns === 0) {
-      emptyPolls += 1;
-      if (emptyPolls >= MAX_EMPTY_POLLS) {
-        stopPoller($);
-      }
-    } else {
-      emptyPolls = 0;
-    }
+  if (timer || ticking) return;
+  timer = $.clock.after(250, () => {
+    void tick($, fallbackServer);
   });
 }
 
 /**
- * User-initiated model preference change (invoked strictly from an interactive
- * button press or explicit `/antigravity` command — never from background hooks).
+ * Loads one run's record through read-only `get_run`: header metadata and
+ * changed files (`mode: "record"`), or also its bounded output
+ * (`mode: "output"`). Only nonce-verified header lines are parsed; output
+ * is shown neutralized. A reply for a superseded load is dropped.
+ */
+async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt) {
+  let releaseFlight = () => {};
+  const gate = new Promise((resolve) => {
+    releaseFlight = () => {
+      if (detailInFlight === gate) detailInFlight = null;
+      resolve();
+    };
+  });
+  detailInFlight = gate;
+  let rawAttached = false;
+  try {
+    const server = await resolveServer($);
+    const fail = async (error) => {
+      if (myToken !== detailToken || myEpoch !== epoch) return;
+      await writeRunDetail($, { runId, mode, status: "error", fetchedAt: startedAt, error });
+    };
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+    if (!server) return await fail("Antigravity MCP server not connected");
+    let res;
+    const raw = $.mcp.call(server, "get_run", {
+      run_id: runId,
+      include_output: mode === "output",
+    });
+    rawAttached = true;
+    raw.then(releaseFlight, releaseFlight);
+    try {
+      res = await withDeadline($, raw, RUN_DEADLINE_MS);
+    } catch (err) {
+      return await fail(sanitizeText(err?.message ?? String(err), 140));
+    }
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+    if (res === TIMED_OUT) return await fail("Loading the run timed out");
+    const text = extractTextFromResult(res);
+    const header = parseNonceHeader(text);
+    // get_run marks failed runs isError but still returns their record.
+    if (!header || header.runId !== runId) {
+      return await fail(sanitizeText(text || "get_run returned no record", 140));
+    }
+    let output = null;
+    if (mode === "output") {
+      const fenced = extractFencedOutput(text, header.nonce);
+      if (fenced) {
+        const n = neutralizeOutput(fenced.text);
+        output = { ...n, partial: fenced.partial };
+      } else {
+        output = { lines: [], cutLines: 0, cutChars: 0, partial: false };
+      }
+    }
+    const fetchedAt = await $.clock.now();
+    await writeRunDetail($, {
+      runId,
+      mode,
+      status: "ok",
+      fetchedAt,
+      ...(header.runState ? { runState: header.runState } : {}),
+      ...(header.cwd ? { cwd: header.cwd } : {}),
+      ...(header.error ? { error: header.error } : {}),
+      ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
+      files: header.files ?? null,
+      ...(header.scopeViolation ? { scopeViolation: true } : {}),
+      output: mode === "output" ? output : prev?.runId === runId ? (prev.output ?? null) : null,
+    });
+  } finally {
+    if (!rawAttached) releaseFlight();
+  }
+}
+
+export async function fetchRunDetail($, runId, mode) {
+  if (typeof runId !== "string" || !runId) return;
+  const myToken = ++detailToken;
+  const myEpoch = epoch;
+  const prev = await readRunDetail($);
+  const startedAt = await $.clock.now();
+  if (myToken !== detailToken || myEpoch !== epoch) return;
+  await writeRunDetail($, {
+    runId,
+    mode,
+    status: "loading",
+    fetchedAt: startedAt,
+    ...(prev && prev.runId === runId && prev.status === "ok"
+      ? { files: prev.files ?? null, output: prev.output ?? null }
+      : {}),
+  });
+  // Wait for any active or timed-out raw get_run call to settle so only the
+  // latest requested load (keeping record vs output distinct) runs next.
+  while (detailInFlight) {
+    await detailInFlight;
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+  }
+  await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
+}
+
+/**
+ * Person-initiated default-model change (a Models tab button). Never called
+ * from background hooks.
  */
 export async function switchDefaultModel($, modelId) {
   const server = await resolveServer($);
   if (!server) {
-    await writeLastError($, "Antigravity MCP server is not connected");
+    $.ui.toast("Antigravity MCP server is not connected");
     return false;
   }
   try {
-    const res = await $.mcp.call(server, "set_model", { model: modelId });
-    if (res?.isError) {
-      await writeLastError($, `set_model rejected "${sanitizeText(modelId, 60)}"`);
+    const res = await withDeadline(
+      $,
+      $.mcp.call(server, "set_model", { model: modelId }),
+      RUN_DEADLINE_MS,
+    );
+    if (res === TIMED_OUT || res?.isError) {
+      $.ui.toast(
+        res === TIMED_OUT
+          ? "set_model timed out"
+          : `set_model rejected "${sanitizeText(modelId, 60)}"`,
+      );
       return false;
     }
-    await fetchStatusSnapshot($, { detail: "full" });
+    await fetchStatusSnapshot($, { detail: "full", userAsked: true });
     $.ui.toast(`Antigravity default model set to ${sanitizeText(modelId, 60)}`);
     return true;
   } catch (err) {
-    await writeLastError($, sanitizeText(err?.message ?? String(err), 140));
+    $.ui.toast(sanitizeText(err?.message ?? String(err), 140));
     return false;
   }
 }

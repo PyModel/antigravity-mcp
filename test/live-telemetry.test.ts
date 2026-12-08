@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Delegator } from "../src/delegation.js";
 import { AGY_STATUS_OUTPUT_SCHEMA, SET_MODEL_OUTPUT_SCHEMA } from "../src/live-runs.js";
+import { buildStatusStructured } from "../src/status-view.js";
 import { ModelRegistry } from "../src/models.js";
 import { progressReporter } from "../src/progress.js";
 import { createToolHandler } from "../src/server.js";
@@ -14,7 +15,6 @@ import {
   testConfig,
   toolNamed,
 } from "./support.js";
-// @ts-expect-error -- plain ESM helper used by the Claude Code mod
 import { extractTextFromResult, parseAgyToolName, parseNonceHeader } from "../hooks/parser.js";
 
 function makeFakeSessionProcess() {
@@ -263,5 +263,132 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
     });
     expect(parsed?.wroteInReadOnlyMode).toBeUndefined();
     expect(extractTextFromResult([{ type: "text", text: "hello" }])).toBe("hello");
+  });
+
+  it("caps oversized structured status payloads below host truncation limits while keeping preference and schema validity", () => {
+    const models = Array.from({ length: 1500 }, (_, i) => ({
+      id: i === 1499 ? "saved-pref-model" : `stress-model-${String(i).padStart(4, "0")}`,
+      name: `Stress Model ${i} ${"x".repeat(60)}`,
+      family: "demo",
+      version: [1],
+    }));
+    const recentRuns = Array.from({ length: 50 }, (_, i) => ({
+      runId: `run_big_${String(i).padStart(8, "0")}`,
+      tool: "delegate",
+      model: "gemini-3.1-pro-high",
+      mode: "plan" as const,
+      warm: false,
+      status: "error" as const,
+      startedAt: 1000 + i,
+      finishedAt: 2000 + i,
+      durationMs: 1000,
+      numTurns: 3,
+      usage: {
+        inputTokens: 1,
+        outputTokens: 1,
+        thinkingTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 2,
+      },
+      usageKnown: true,
+      deniedActions: 0,
+      deniedNames: [],
+      redactions: 0,
+      attempts: ["a".repeat(200)],
+      error: "e".repeat(300),
+    }));
+    const delegator = new Delegator(
+      { ...testConfig, askModel: false },
+      new ModelRegistry(async () => LISTING),
+      fullCaps,
+    );
+    const structured = buildStatusStructured({
+      detail: "full",
+      version: "2.1.1",
+      protocolLabel: "MCP 2026-07-28",
+      status: {
+        ...delegator.status(),
+        preference: { model: "saved-pref-model", setAt: "2026-12-08T00:00:00Z" },
+      },
+      activeRuns: [],
+      recentRuns,
+      quota: null,
+      models,
+    });
+    const parsed = AGY_STATUS_OUTPUT_SCHEMA.parse(structured);
+    expect(Buffer.byteLength(JSON.stringify(parsed), "utf8")).toBeLessThanOrEqual(48_000);
+    expect(parsed.models?.some((m) => m.id === "saved-pref-model")).toBe(true);
+  });
+
+  it("enforces the 48,000 UTF-8 byte cap on multibyte payloads and oversized spend.byModel while keeping pinned preference", () => {
+    // 3-byte CJK + 4-byte emoji characters make UTF-8 byte length far larger than UTF-16 string.length.
+    const multibyteModels = Array.from({ length: 40 }, (_, i) => ({
+      id: i === 39 ? "saved-pref-model" : `mb-model-${i}`,
+      name: `${"全角モデル🚀".repeat(120)}-${i}`,
+      family: "demo",
+      version: [1],
+    }));
+    const hugeUsage = Array.from({ length: 600 }, (_, i) => ({
+      model: `usage-model-${"漢字テスト".repeat(6)}-${i}`,
+      runs: i + 1,
+      unknownRuns: 0,
+      incompleteDetails: [],
+      inputTokens: 100,
+      outputTokens: 50,
+      thinkingTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 150 + i,
+    }));
+    const delegator = new Delegator(
+      { ...testConfig, askModel: false },
+      new ModelRegistry(async () => LISTING),
+      fullCaps,
+    );
+    const baseStatus = delegator.status();
+    const rawApproxBytes = Buffer.byteLength(
+      JSON.stringify({ models: multibyteModels, usage: hugeUsage }),
+      "utf8",
+    );
+    expect(rawApproxBytes).toBeGreaterThan(48_000);
+
+    const structured = buildStatusStructured({
+      detail: "full",
+      version: "2.1.1",
+      protocolLabel: "MCP 2026-07-28",
+      status: {
+        ...baseStatus,
+        usage: hugeUsage,
+        preference: { model: "saved-pref-model", setAt: "2026-12-08T00:00:00Z" },
+      },
+      activeRuns: [],
+      recentRuns: [],
+      quota: null,
+      models: multibyteModels,
+    });
+    const parsed = AGY_STATUS_OUTPUT_SCHEMA.parse(structured);
+    expect(Buffer.byteLength(JSON.stringify(parsed), "utf8")).toBeLessThanOrEqual(48_000);
+    expect(parsed.models?.some((m) => m.id === "saved-pref-model")).toBe(true);
+  });
+
+  it("stamps full agy_status capturedAt when reading run lists, before slow quota/model probes settle", async () => {
+    let probeDoneAt = 0;
+    const slowQuota = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      probeDoneAt = Date.now();
+      return { available: false as const, reason: "test" };
+    });
+    const cfg = { ...testConfig, askModel: false, warmSessions: false };
+    const delegator = new Delegator(cfg, new ModelRegistry(async () => LISTING), fullCaps, {
+      timing: FAST_TIMING,
+      accountQuota: slowQuota,
+      listAgents: async () => [],
+    });
+    const statusHandler = createToolHandler(toolNamed("agy_status"), cfg, delegator);
+    const res = await statusHandler({ detail: "full" });
+    const parsed = AGY_STATUS_OUTPUT_SCHEMA.parse(
+      (res as { structuredContent: unknown }).structuredContent,
+    );
+    expect(probeDoneAt).toBeGreaterThan(0);
+    expect(parsed.capturedAt).toBeLessThanOrEqual(probeDoneAt - 30);
   });
 });

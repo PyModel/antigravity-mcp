@@ -270,6 +270,7 @@ export function createToolHandler(
         const parsed = STATUS_ARGS.parse(args ?? {});
         const detail = parsed.detail ?? "full";
         const status = delegator.status();
+        const observedAt = Date.now();
         const activeRuns = delegator.activeRuns();
         const recentRuns = delegator.recentRuns();
         const updateLine = options.updateMonitor
@@ -284,6 +285,7 @@ export function createToolHandler(
             activeRuns,
             recentRuns,
             quota: delegator.lastAccountQuota(),
+            now: observedAt,
             ...(updateLine ? { updateLine } : {}),
           });
           return {
@@ -313,6 +315,7 @@ export function createToolHandler(
           routes: effective,
           models: available,
           agents,
+          now: observedAt,
           ...(updateLine ? { updateLine } : {}),
           ...(skillsLine ? { skillsLine } : {}),
         });
@@ -475,12 +478,20 @@ export function createToolHandler(
           if (outcome.kind === "input") return outcome.result;
           const results = outcome.value;
           const updateNotice = options.updateMonitor?.consumeHeaderNotice();
-          const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice);
           const latestRecord = delegator.recentRuns(1)[0];
-          const meta =
-            latestRecord && latestRecord.tool === tool.name
-              ? buildDelegationPluginMeta(latestRecord, cfg.redact)
-              : undefined;
+          const parentRecord =
+            latestRecord && latestRecord.tool === tool.name ? latestRecord : undefined;
+          const text = renderFanout(
+            results,
+            timeoutSec,
+            nonce,
+            cfg,
+            updateNotice,
+            parentRecord?.runId,
+          );
+          const meta = parentRecord
+            ? buildDelegationPluginMeta(parentRecord, cfg.redact)
+            : undefined;
           if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
           return {
             content: [{ type: "text", text }],

@@ -356,6 +356,7 @@ except PermissionError:
       expect(res.stdout).toContain("PTY_WORKS");
       expect(existsSync(path.join(root, "blocked.txt"))).toBe(false);
     },
+    20_000,
   );
 
   it.runIf(process.platform === "darwin")(

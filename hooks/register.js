@@ -1,23 +1,35 @@
 /**
- * Antigravity MCP Claude Code Mod entry point (`hooks/hooks.json` -> `"modules"`).
+ * Antigravity MCP Claude Code mod entry point (`hooks/hooks.json` -> `"modules"`).
  *
- * Security & compatibility invariants:
- * - Zero Node.js APIs, zero timers outside `$.clock`, zero `$.fs`/`$.process`/`$.http`/`$.env`.
- * - Zero `classic.*` hooks (works cleanly under `cc-plugin-sec-default@builtin`).
- * - `tool.call` matcher strictly scoped to the 9 Antigravity MCP tools and NEVER
- *   mutates tool inputs (preserves auto-mode approval and leaves WebFetch/Bash untouched).
- * - `$.mcp.call` limited to read-only `agy_status` (plus explicit user-triggered `set_model`).
+ * Regions, one job each:
+ * - transcript: one quiet line under each AGY task call (`ToolUse`, `ToolGroup`);
+ * - AGY monitor pane (`/agy`): tasks, selected-task detail, history, files, models;
+ * - band above the prompt: aggregate while tasks run, `Open monitor` while closed;
+ * - spinner suffix and status line: the aggregate, nothing more.
+ *
+ * Invariants:
+ * - No Node.js APIs, no timers outside `$.clock`, no `$.fs`/`$.process`/`$.http`/`$.env`,
+ *   no `classic.*` hooks (clean under `cc-plugin-sec-default@builtin`).
+ * - `tool.call` is matched to the 12 Antigravity MCP tools only and never
+ *   changes a tool's input.
+ * - `$.mcp.call` reaches read-only `agy_status` and `get_run`, plus `set_model`
+ *   on a person's press. The mod never starts, cancels or retries agy work.
+ * - Every hook falls back to the engine's own behaviour when it fails.
  */
 import {
   PANE_ID,
+  TASK_TOOLS,
   extractTextFromResult,
   parseAgyToolName,
   parseNonceHeader,
   sanitizeText,
+  taskLabelFromInput,
 } from "./parser.js";
 import {
+  bumpEpoch,
   clearStopPause,
   fetchStatusSnapshot,
+  isStoppedByUser,
   pauseForStop,
   resolveServer,
   startPoller,
@@ -25,18 +37,25 @@ import {
 } from "./poller.js";
 import {
   hydratePrefsFromStore,
+  normalizeTab,
   readActiveCalls,
+  readCompletedCalls,
   readConnection,
+  readFreshness,
   readSnapshot,
   recordCallFinish,
   recordCallStart,
+  writeOutputRunId,
+  writePaneOpen,
+  writeRunDetail,
+  writeSeenAt,
   writePaneTab,
-  writePinnedBar,
 } from "./state.js";
+import { callOutcomeOf } from "./store.js";
 import { renderAbovePrompt } from "./ui/above-prompt.js";
-import { renderPane, renderPlainStatusText } from "./ui/pane.js";
+import { openMonitor, renderPane, renderPlainStatusText } from "./ui/pane.js";
 import { renderSpinner } from "./ui/spinner.js";
-import { renderToolGroup, renderToolResult, renderToolUse } from "./ui/tool-rows.js";
+import { renderToolGroup, renderToolUse } from "./ui/tool-rows.js";
 
 function normalizeOptions(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
@@ -47,39 +66,94 @@ function normalizeOptions(raw) {
   };
 }
 
-function correlateServerRecord(snapshot, shortTool, header) {
-  const recent = Array.isArray(snapshot?.recentRuns) ? snapshot.recentRuns : [];
-  if (recent.length === 0) return null;
-  if (header?.sessionId) {
-    const bySession = recent.find((r) => r.sessionId === header.sessionId && r.tool === shortTool);
-    if (bySession) return bySession;
-  }
-  return recent.find((r) => r.tool === shortTool) ?? null;
+function swallow(p) {
+  if (p && typeof p.catch === "function") p.catch(() => {});
+}
+
+/** What `/agy` answers when opening the monitor itself failed. */
+function commandFailed() {
+  return {
+    text: "The AGY monitor could not open. Your conversation and any AGY runs are unaffected.",
+  };
+}
+
+const COMMAND_HINT = "[live|history|files|models|refresh]";
+
+async function runMonitorCommand($, e) {
+  clearStopPause();
+  await hydratePrefsFromStore($);
+  const arg = typeof e.args === "string" ? e.args.trim().toLowerCase() : "";
+  const tab = normalizeTab(arg);
+  if (tab) await writePaneTab($, tab);
+  const wantFull = arg === "refresh" || tab === "models";
+  const forceRefresh = arg === "refresh";
+  const placed = await openMonitor($, {
+    full: wantFull,
+    forceRefresh,
+  });
+  if (placed && placed.isPlaced) return {};
+  // No surface draws panes (`claude -p`): await the requested refresh, then answer in plain text.
+  await fetchStatusSnapshot($, {
+    detail: wantFull ? "full" : "live",
+    userAsked: true,
+    ...(forceRefresh ? { forceRefresh: true } : {}),
+  });
+  const [snapshot, activeCalls, completedCalls, connection, fresh, now] = await Promise.all([
+    readSnapshot($),
+    readActiveCalls($),
+    readCompletedCalls($),
+    readConnection($),
+    readFreshness($),
+    $.clock.now(),
+  ]);
+  return {
+    text: renderPlainStatusText({ snapshot, activeCalls, completedCalls, connection, fresh, now }),
+  };
 }
 
 export function register(on, rawOptions) {
   const opts = normalizeOptions(rawOptions);
 
   on("session.start", async ($, e, next) => {
-    try {
-      await $.command.register({
-        name: "antigravity",
-        description: "Open the Antigravity MCP live telemetry, history, and quota inspector",
-        argumentHint: "[live|history|quota|refresh|pin|unpin]",
-      });
-    } catch {
-      // Ignore if command registration is unavailable in a restricted host.
+    bumpEpoch();
+    for (const cmd of [
+      {
+        name: "agy",
+        description: "Open the AGY monitor: Antigravity tasks, history, files and models",
+      },
+      { name: "antigravity", description: "Same as /agy: open the AGY monitor" },
+    ]) {
+      try {
+        // `immediate`: `/agy` opens the monitor mid-turn instead of waiting.
+        // Each name registers alone, so a name another command holds leaves the other working.
+        await $.command.register({ ...cmd, argumentHint: COMMAND_HINT, immediate: true });
+      } catch {
+        // Command registration can be unavailable in a restricted host.
+      }
     }
     await hydratePrefsFromStore($);
+    try {
+      // A reload can find the monitor still open: take the engine's word for it.
+      const panes = await $.ui.panes();
+      const isOpen = panes.some((p) => p.id === PANE_ID);
+      await writePaneOpen($, isOpen);
+      // A reload starts the module over: an open monitor gets its refresh loop back.
+      if (isOpen) startPoller($);
+    } catch {
+      // Hosts without pane listing keep the stored flag.
+    }
     await resolveServer($);
     return next(e);
-  });
+  }).catch(($, e, next) => next(e));
 
-  // Restore saved UI preferences after `/clear`, `/resume`, `/branch`, `/rewind`
-  // without relying on `classic.SessionStart` (blocked under cc-plugin-sec-default).
+  // `/clear`, `/resume`, `/branch`, `/rewind`: drop replies to requests sent
+  // before the switch and restore the saved tab.
   on("session.load", async ($, e, next) => {
     const settled = await next(e);
     if (settled && !settled.skip) {
+      bumpEpoch();
+      await writeOutputRunId($, null);
+      await writeRunDetail($, null);
       await hydratePrefsFromStore($);
     }
     return settled;
@@ -88,78 +162,63 @@ export function register(on, rawOptions) {
   on("session.stop", async ($, e, next) => {
     pauseForStop($);
     return next(e);
-  });
+  }).catch(($, e, next) => next(e));
 
   on("session.end", async ($, e, next) => {
     stopPoller($);
     return next(e);
-  });
+  }).catch(($, e, next) => next(e));
 
-  on("command.run", { command: "antigravity" }, async ($, e) => {
-    clearStopPause();
-    await hydratePrefsFromStore($);
-    const arg = typeof e.args === "string" ? e.args.trim().toLowerCase() : "";
-    if (arg === "pin") {
-      await writePinnedBar($, true);
-      await fetchStatusSnapshot($, { detail: "live" });
-      return { text: "Antigravity MCP status bar pinned above the prompt." };
+  // Closing the monitor only hides it: every run goes on.
+  on("ui.close", async ($, e, next) => {
+    const out = await next(e);
+    if (e.id === PANE_ID) {
+      await writePaneOpen($, false);
+      await writeSeenAt($, await $.clock.now());
     }
-    if (arg === "unpin") {
-      await writePinnedBar($, false);
-      return { text: "Antigravity MCP status bar unpinned." };
-    }
-    if (arg === "live" || arg === "history" || arg === "quota") {
-      await writePaneTab($, arg);
-    }
+    return out;
+  }).catch(($, e, next) => next(e));
 
-    const forceRefresh = arg === "refresh";
-    const snapshot = await fetchStatusSnapshot($, { detail: "full", forceRefresh });
-    let opened = { isPlaced: false, reason: "no-surface" };
-    try {
-      opened = await $.ui.open({
-        id: PANE_ID,
-        title: "Antigravity MCP",
-        focus: true,
-        closeOnEscape: true,
-      });
-    } catch {
-      opened = { isPlaced: false, reason: "no-surface" };
-    }
+  on("command.run", { command: "agy" }, async ($, e) => runMonitorCommand($, e)).catch(
+    commandFailed,
+  );
+  on("command.run", { command: "antigravity" }, async ($, e) => runMonitorCommand($, e)).catch(
+    commandFailed,
+  );
 
-    if (opened && opened.isPlaced) return {};
-    const [activeCalls, connection, now] = await Promise.all([
-      readActiveCalls($),
-      readConnection($),
-      $.clock.now(),
-    ]);
-    return {
-      text: renderPlainStatusText(
-        snapshot ?? (await readSnapshot($)),
-        activeCalls,
-        connection,
-        now,
-      ),
-    };
-  });
-
-  // Strictly scoped to the 9 Antigravity MCP tools (literal regex for static
-  // `claude plugin validate` auditing); never mutates input args.
+  // Literal regex so `claude plugin validate` can audit the matcher; never mutates input.
   on(
     "tool.call",
     {
-      tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status)$/,
+      tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/,
     },
     async ($, e, next) => {
       const parsedTool = parseAgyToolName(e.tool);
       if (!parsedTool) return next(e);
-      // Avoid recursing on or polling during status probes themselves.
-      if (parsedTool.tool === "agy_status") return next(e);
+      if (!TASK_TOOLS.has(parsedTool.tool)) {
+        const out = await next(e);
+        if (parsedTool.tool === "cancel_run" || parsedTool.tool === "set_model") {
+          swallow(
+            fetchStatusSnapshot($, {
+              detail: parsedTool.tool === "set_model" ? "full" : "live",
+              fallbackServer: parsedTool.server,
+              userAsked: true,
+            }),
+          );
+          startPoller($, parsedTool.server);
+        }
+        return out;
+      }
 
       const startedAt = await $.clock.now();
+      const label = taskLabelFromInput(parsedTool.tool, e);
+      const inputCwd = typeof e.cwd === "string" && e.cwd ? sanitizeText(e.cwd, 400) : undefined;
       await recordCallStart($, {
         toolUseId: e.tool_use_id,
         tool: parsedTool.tool,
         server: parsedTool.server,
+        label,
+        ...(inputCwd ? { cwd: inputCwd } : {}),
         ...(typeof e.agentId === "string" ? { agentId: e.agentId } : {}),
         ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
         ...(typeof e.effort === "string" ? { requestedEffort: sanitizeText(e.effort, 16) } : {}),
@@ -169,103 +228,101 @@ export function register(on, rawOptions) {
       startPoller($, parsedTool.server);
 
       let outcome;
-      let threwError = false;
+      let threw = false;
       try {
         outcome = await next(e);
         return outcome;
       } catch (err) {
-        threwError = true;
+        threw = true;
         throw err;
       } finally {
         const finishedAt = await $.clock.now();
         const rawText = outcome ? extractTextFromResult(outcome.text ?? outcome.result) : "";
         const header = parseNonceHeader(rawText);
-        const snapshot = await fetchStatusSnapshot($, {
-          detail: parsedTool.tool === "set_model" ? "full" : "live",
-          fallbackServer: parsedTool.server,
-        });
-        const srv = correlateServerRecord(snapshot, parsedTool.tool, header);
-
+        const metaRunId = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"]?.runId;
+        const trustedMetaRunId =
+          typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
+            ? metaRunId
+            : undefined;
+        const effectiveHeader =
+          header && !header.runId && trustedMetaRunId
+            ? { ...header, runId: trustedMetaRunId }
+            : !header && trustedMetaRunId
+              ? { runId: trustedMetaRunId }
+              : header;
+        const denied = Boolean(outcome?.deny);
+        const isError = threw || denied || Boolean(outcome?.isError);
+        const call = callOutcomeOf({ header: effectiveHeader, isError, threw, denied });
+        const errorText =
+          call.outcome === "error" || call.outcome === "denied"
+            ? sanitizeText(
+                (header?.error ?? (denied ? outcome.deny : rawText.split("\n")[0])) ||
+                  "call failed",
+                160,
+              )
+            : header?.error;
         await recordCallFinish($, e.tool_use_id, {
           toolUseId: e.tool_use_id,
           tool: parsedTool.tool,
+          label,
+          ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
+          ...(call.runId ? { runId: call.runId } : {}),
+          ...(call.runState ? { runState: call.runState } : {}),
+          outcome: call.outcome,
+          ...(errorText ? { error: errorText } : {}),
           startedAt,
           finishedAt,
-          durationMs: srv?.durationMs ?? Math.max(0, finishedAt - startedAt),
-          isError: threwError || Boolean(outcome?.isError) || Boolean(outcome?.deny),
-          ...((srv?.model ?? header?.model) ? { model: srv?.model ?? header?.model } : {}),
-          ...(srv?.effort ? { effort: srv.effort } : {}),
-          warm: Boolean(srv?.warm ?? header?.warm),
-          ...((srv?.sessionId ?? header?.sessionId)
-            ? { sessionId: srv?.sessionId ?? header?.sessionId }
+          durationMs: Math.max(0, finishedAt - startedAt),
+          isError,
+          write: e.write === true,
+          ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
+          ...(header?.model ? { model: header.model } : {}),
+          warm: Boolean(header?.warm),
+          ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
+          ...(header?.tokens !== undefined ? { tokens: header.tokens } : {}),
+          usageIncomplete: Boolean(header?.usageIncomplete),
+          ...(header?.readOnly ? { readOnly: header.readOnly } : {}),
+          ...(header?.wroteInReadOnlyMode !== undefined
+            ? { wroteInReadOnlyMode: header.wroteInReadOnlyMode }
             : {}),
-          ...((srv?.usage?.totalTokens ?? header?.tokens) !== undefined
-            ? { tokens: srv?.usage?.totalTokens ?? header?.tokens }
-            : {}),
-          ...(srv?.usage?.inputTokens !== undefined ? { inputTokens: srv.usage.inputTokens } : {}),
-          ...(srv?.usage?.outputTokens !== undefined
-            ? { outputTokens: srv.usage.outputTokens }
-            : {}),
-          ...(srv?.usage?.thinkingTokens !== undefined
-            ? { thinkingTokens: srv.usage.thinkingTokens }
-            : {}),
-          ...(srv?.usage?.cacheReadTokens !== undefined
-            ? { cacheReadTokens: srv.usage.cacheReadTokens }
-            : {}),
-          ...(srv?.numTurns !== undefined ? { numTurns: srv.numTurns } : {}),
-          usageIncomplete: Boolean((srv && srv.usageKnown === false) || header?.usageIncomplete),
-          ...((srv?.readOnly ?? header?.readOnly)
-            ? { readOnly: srv?.readOnly ?? header?.readOnly }
-            : {}),
-          ...((srv?.wroteInReadOnlyMode ?? header?.wroteInReadOnlyMode) !== undefined
-            ? { wroteInReadOnlyMode: srv?.wroteInReadOnlyMode ?? header?.wroteInReadOnlyMode }
-            : {}),
-          deniedActions: srv?.deniedActions ?? header?.deniedActions ?? 0,
-          deniedNames: srv?.deniedNames ?? header?.deniedNames ?? [],
-          redactions: srv?.redactions ?? header?.redactions ?? 0,
-          ...((srv?.truncatedFrom ?? header?.truncatedFrom) !== undefined
-            ? { truncatedFrom: srv?.truncatedFrom ?? header?.truncatedFrom }
-            : {}),
-          timedOut: Boolean(srv?.status === "timed_out" || header?.timedOut),
+          deniedActions: header?.deniedActions ?? 0,
+          deniedNames: header?.deniedNames ?? [],
+          redactions: header?.redactions ?? 0,
+          ...(header?.truncatedFrom !== undefined ? { truncatedFrom: header.truncatedFrom } : {}),
+          timedOut: Boolean(header?.timedOut),
           ...(header?.failover ? { failover: header.failover } : {}),
-          ...((srv?.note ?? header?.note) ? { note: srv?.note ?? header?.note } : {}),
-          ...((srv?.fanout ?? header?.fanout)
-            ? {
-                fanout: {
-                  answered: (srv?.fanout ?? header?.fanout).answered,
-                  total: (srv?.fanout ?? header?.fanout).total,
-                },
-              }
-            : {}),
+          ...(header?.note ? { note: header.note } : {}),
+          ...(header?.fanout ? { fanout: header.fanout } : {}),
         });
+        // Refresh outside the call's own time, without clearing an active Stop pause.
+        if (!isStoppedByUser()) {
+          swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
+          startPoller($, parsedTool.server);
+        }
       }
     },
   ).catch(($, e, next) => next(e));
 
-  on("ui.render", { component: "Spinner" }, ($, e, next) => renderSpinner($, e, next, opts));
+  on("ui.render", { component: "Spinner" }, ($, e, next) => renderSpinner($, e, next, opts)).catch(
+    ($, e, next) => next(e),
+  );
   on(
     "ui.render",
     {
       component: "ToolUse",
       props: {
-        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status)$/,
+        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/,
       },
     },
     ($, e, next) => renderToolUse($, e, next, opts),
-  );
-  on(
-    "ui.render",
-    {
-      component: "ToolResult",
-      props: {
-        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status)$/,
-      },
-    },
-    ($, e, next) => renderToolResult($, e, next, opts),
-  );
-  on("ui.render", { component: "ToolGroup" }, ($, e, next) => renderToolGroup($, e, next, opts));
+  ).catch(($, e, next) => next(e));
+  on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
+    renderToolGroup($, e, next, opts),
+  ).catch(($, e, next) => next(e));
   on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
     renderAbovePrompt($, e, next, opts),
+  ).catch(($, e, next) => next(e));
+  on("ui.render", { component: "Pane" }, ($, e, next) => renderPane($, e, next)).catch(
+    ($, e, next) => next(e),
   );
-  on("ui.render", { component: "Pane" }, ($, e, next) => renderPane($, e, next));
 }
