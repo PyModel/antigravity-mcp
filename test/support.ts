@@ -1,4 +1,5 @@
 import type { AccountQuota } from "../src/account-quota.js";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
@@ -12,6 +13,37 @@ import type { SpawnSession } from "../src/warm.js";
 import { TOOLS, type ToolDef } from "../src/tools.js";
 
 export { LOG_429 } from "./fixtures.js";
+
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
+
+/**
+ * Runs `git` in a disposable test fixture with host config, hooks, signing, and
+ * detached auto-maintenance disabled. Without `maintenance.auto=false`,
+ * `git commit` spawns a detached `git maintenance run --auto --quiet --detach`
+ * child that creates and asynchronously unlinks `.git/objects/maintenance.lock`
+ * after `git commit` exits, racing subsequent `cpSync` / tree snapshots / `rmSync`.
+ */
+export function fixtureGit(
+  cwd: string,
+  args: readonly string[],
+  env?: Record<string, string | undefined>,
+): string {
+  return execFileSync(
+    "git",
+    ["-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "commit.gpgsign=false", ...args],
+    {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        ...env,
+        GIT_CONFIG_GLOBAL: NULL_DEVICE,
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    },
+  );
+}
 
 /** An agy that understands every flag this bridge knows how to send. */
 export const fullCaps: Capabilities = {

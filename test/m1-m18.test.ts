@@ -19,6 +19,7 @@ import {
   envelopeJson,
   fakeAgy,
   FAST_TIMING,
+  fixtureGit,
   fullCaps,
   makeDelegator,
   testConfig,
@@ -437,7 +438,7 @@ except PermissionError:
 
   it("M12 + M13: write runs report changed files (including gitignored blackbox/) with SHA-256 hashes & backups", async () => {
     const repo = tempDir("agy-write-track-");
-    await runCmd("git", ["init", "-q", repo]);
+    fixtureGit(repo, ["init", "-q"]);
     writeFileSync(path.join(repo, ".gitignore"), "blackbox/\n");
     mkdirSync(path.join(repo, "blackbox"));
     writeFileSync(path.join(repo, "spec.md"), "before-spec\n");
