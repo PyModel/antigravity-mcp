@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   degradedCapabilities,
+  parseAgents,
   parseFlags,
   parseVersion,
   probeCapabilities,
@@ -9,6 +10,7 @@ import {
 
 const HELP = `Usage of agy:
   --add-dir                       Add a directory to the workspace (repeatable)
+  --agent                         Agent for the current CLI session
   --conversation                  Resume a previous conversation by ID
   --dangerously-skip-permissions  Auto-approve all tool permission requests
   --disable-slash-commands        Disable slash command and skill expansion
@@ -18,8 +20,12 @@ const HELP = `Usage of agy:
   --log-file                      Override CLI log file path
   --mode                          Set the agent execution mode
   --output-format                 Output format for print mode
+  --print                         Run in non-interactive print mode
   --print-timeout                 Timeout for print mode wait
+  --project                       Project ID or project name
+  --remote-agent                  Run this session using remote agents
   --sandbox                       Run in a sandbox
+  --settings                      Settings for this session only
 `;
 
 describe("parseFlags", () => {
@@ -75,5 +81,15 @@ describe("degradedCapabilities", () => {
       if (["--print-timeout", "--log-file", "--add-dir", "--conversation"].includes(flag)) continue;
       expect(caps.has(flag)).toBe(false);
     }
+  });
+});
+
+describe("parseAgents", () => {
+  it("extracts agent names and strips the header line", () => {
+    expect(parseAgents("Available agents:\negm-design\nfirestore-rules-author\n")).toEqual([
+      "egm-design",
+      "firestore-rules-author",
+    ]);
+    expect(parseAgents("No agents found.\n")).toEqual([]);
   });
 });

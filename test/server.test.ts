@@ -1,19 +1,34 @@
 import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, vi } from "vitest";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
+  buildServer,
+  createServerRuntime,
   createToolHandler,
   installShutdown,
   makeNonce,
+  MODEL_ELICIT_KEY,
   renderDelegation,
   VERSION,
-  type Elicit,
+  type ToolResponse,
 } from "../src/server.js";
-import type { ElicitRequestFormParams } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
 import { type Delegation } from "../src/delegation.js";
 import type { Config } from "../src/config.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
-import { fakeAgy, makeDelegator, toolNamed, valueOf, valuesOf } from "./support.js";
+import { FileUpdateCache, UpdateMonitor } from "../src/update.js";
+import {
+  fakeAgy,
+  fullCaps,
+  makeDelegator,
+  testConfig,
+  toolNamed,
+  valueOf,
+  valuesOf,
+} from "./support.js";
 
 const delegation = (over: Partial<Delegation> = {}): Delegation => ({
   output: "the answer",
@@ -28,7 +43,20 @@ const delegation = (over: Partial<Delegation> = {}): Delegation => ({
   ...over,
 });
 
-const textOf = (res: { content: { text: string }[] }) => res.content[0]!.text;
+const asCall = (res: ToolResponse): CallToolResult => {
+  expect("content" in res).toBe(true);
+  return res as CallToolResult;
+};
+
+const asInputRequired = (res: ToolResponse): InputRequiredResult => {
+  expect("resultType" in res && res.resultType === "input_required").toBe(true);
+  return res as InputRequiredResult;
+};
+
+const textOf = (res: ToolResponse) => {
+  const first = asCall(res).content[0];
+  return first && first.type === "text" ? first.text : "";
+};
 
 /** A fake agy that cannot be launched at all, standing in for a broken binary. */
 const exploding = (): ReturnType<typeof fakeAgy> => ({
@@ -213,6 +241,22 @@ describe("createToolHandler", () => {
       expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("call `set_model`");
       expect(textOf(res)).toContain("Gemini 3.1 Pro (Low)");
+      expect(textOf(res)).toContain("gemini-3.8-flash-high at high effort");
+      expect(agy.runs).toHaveLength(0);
+    });
+
+    it("falls back to agy's own default wording when model listing is unavailable", async () => {
+      const agy = fakeAgy({ answer: "the answer" });
+      const { cfg, delegator } = makeDelegator({
+        spawn: agy.spawn,
+        cfg: { askModel: true },
+        listing: async () => {
+          throw new Error("offline");
+        },
+      });
+      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator);
+      const res = await handler({ query: "docs" });
+      expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("agy's own default model");
       expect(agy.runs).toHaveLength(0);
     });
@@ -269,34 +313,53 @@ describe("createToolHandler", () => {
       );
     });
 
-    it("asks the user through elicitation when the client supports it, then runs", async () => {
+    it("asks the user through MRTR elicitation when the client supports it, then runs", async () => {
       const agy = fakeAgy({ answer: "the answer" });
       const { cfg, delegator } = makeDelegator({
         spawn: agy.spawn,
         cfg: { askModel: true, defaultModel: "gemini-flash@latest-high" },
       });
-      const asked: ElicitRequestFormParams[] = [];
-      const elicit: Elicit = async (params) => {
-        asked.push(params);
-        return { action: "accept", content: { model: "gemini-3.1-pro-low" } };
-      };
-      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, () => elicit);
-      const res = await handler({ query: "docs" });
-      expect(res.isError).toBeUndefined();
-      expect(asked).toHaveLength(1);
-      expect(asked[0]!.message).toContain("Proceed with the default — gemini-3.8-flash-high");
-      const modelField = asked[0]!.requestedSchema.properties.model as {
+      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, {
+        canElicit: () => true,
+      });
+      const first = asInputRequired(await handler({ query: "docs" }));
+      const req = first.inputRequests?.[MODEL_ELICIT_KEY] as
+        | {
+            params?: {
+              message?: string;
+              requestedSchema?: { properties: Record<string, unknown> };
+            };
+          }
+        | undefined;
+      expect(req?.params?.message).toContain("Proceed with the default — gemini-3.8-flash-high");
+      const modelField = req?.params?.requestedSchema?.properties.model as {
         default?: string;
         oneOf: unknown[];
       };
       expect(modelField.default).toBe("gemini-3.8-flash-high");
       expect(modelField.oneOf.length).toBeGreaterThan(3);
+
+      // Round 2: client retries with the user's accepted form content.
+      const second = asCall(
+        await handler(
+          { query: "docs" },
+          {
+            mcpReq: {
+              inputResponses: {
+                [MODEL_ELICIT_KEY]: { action: "accept", content: { model: "gemini-3.1-pro-low" } },
+              },
+            },
+          },
+        ),
+      );
+      expect(second.isError).toBeUndefined();
       expect(agy.modelOf(agy.runs[0]!)).toBe("gemini-3.1-pro-low");
       expect(delegator.status().preference?.model).toBe("gemini-3.1-pro-low");
 
-      // Asked once: the second call goes straight through.
-      await handler({ query: "again" });
-      expect(asked).toHaveLength(1);
+      // Asked once: the next call goes straight through without input_required.
+      const third = asCall(await handler({ query: "again" }));
+      expect(third.isError).toBeUndefined();
+      expect(agy.runs).toHaveLength(2);
     });
 
     it("accepting the form unchanged records the default", async () => {
@@ -305,18 +368,40 @@ describe("createToolHandler", () => {
         spawn: agy.spawn,
         cfg: { askModel: true, defaultModel: "gemini-flash@latest-high" },
       });
-      const elicit: Elicit = async () => ({ action: "accept", content: {} });
-      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, () => elicit);
-      await handler({ query: "docs" });
+      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, {
+        canElicit: () => true,
+      });
+      asInputRequired(await handler({ query: "docs" }));
+      asCall(
+        await handler(
+          { query: "docs" },
+          {
+            mcpReq: {
+              inputResponses: { [MODEL_ELICIT_KEY]: { action: "accept", content: {} } },
+            },
+          },
+        ),
+      );
       expect(agy.modelOf(agy.runs[0]!)).toBe("gemini-3.8-flash-high");
     });
 
     it("delegates nothing when the user declines the form", async () => {
       const agy = fakeAgy({ answer: "the answer" });
       const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { askModel: true } });
-      const elicit: Elicit = async () => ({ action: "decline" });
-      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, () => elicit);
-      const res = await handler({ query: "docs" });
+      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, {
+        canElicit: () => true,
+      });
+      asInputRequired(await handler({ query: "docs" }));
+      const res = asCall(
+        await handler(
+          { query: "docs" },
+          {
+            mcpReq: {
+              inputResponses: { [MODEL_ELICIT_KEY]: { action: "decline" } },
+            },
+          },
+        ),
+      );
       expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("declined");
       expect(agy.runs).toHaveLength(0);
@@ -344,7 +429,7 @@ describe("createToolHandler", () => {
   it("returns structuredContent when the caller supplied a schema", async () => {
     const agy = fakeAgy({ envelope: { response: "{}", structuredOutput: { findings: [] } } });
     const { handler } = handlerFor("adversarial_review", {}, agy);
-    const res = await handler({ content: "x", schema: '{"type":"object"}' });
+    const res = asCall(await handler({ content: "x", schema: '{"type":"object"}' }));
     expect(valueOf(agy.runs[0]!, "--json-schema")).toBe('{"type":"object"}');
     expect(res.structuredContent).toMatchObject({ result: { findings: [] } });
   });
@@ -406,7 +491,7 @@ describe("createToolHandler", () => {
     const { handler } = handlerFor("delegate");
     const ac = new AbortController();
     ac.abort();
-    const res = await handler({ prompt: "x" }, { signal: ac.signal });
+    const res = asCall(await handler({ prompt: "x" }, { mcpReq: { signal: ac.signal } }));
     expect(res.isError).toBe(true);
     expect(textOf(res)).toMatch(/cancelled/i);
   });
@@ -424,7 +509,8 @@ describe("createToolHandler", () => {
     const text = textOf(await handler({}));
     expect(text).toContain("agy 1.2.0");
     expect(text).toContain("quota cooldowns: none");
-    expect(text).toContain("adversarial_review: gemini-flash@latest-high");
+    expect(text).toContain("adversarial_review: gemini-neon@latest-high");
+    expect(text).toContain("adversarial_review: gemini-3.8-flash-high");
     expect(agy.runs).toHaveLength(0);
   });
 
@@ -498,6 +584,39 @@ describe("createToolHandler", () => {
     expect(text).toContain("answer from gemini-3.1-pro-high");
     expect(agy.runs).toHaveLength(2);
   });
+
+  it("emits periodic progress heartbeats during silent runs and stops when finished", async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((r) => (release = r));
+    const agy = fakeAgy({ answer: "done", hold });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator, {
+      heartbeatMs: 20,
+    });
+    const notes: { progress: number; message?: string }[] = [];
+    const call = handler(
+      { prompt: "silent work" },
+      {
+        _meta: { progressToken: "tok-1" },
+        sendNotification: async (n) => {
+          notes.push({ progress: n.params.progress, message: n.params.message });
+        },
+      },
+    );
+    const deadline = Date.now() + 2000;
+    while (notes.length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    release();
+    const res = await call;
+    expect(res.isError).toBeUndefined();
+    expect(notes.length).toBeGreaterThanOrEqual(2);
+    expect(notes.every((n, i) => i === 0 || n.progress > notes[i - 1]!.progress)).toBe(true);
+    expect(notes.some((n) => n.message === "agy running...")).toBe(true);
+    const countAtEnd = notes.length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(notes.length).toBe(countAtEnd);
+  });
 });
 
 it("advertises the published package version", async () => {
@@ -555,4 +674,166 @@ describe("installShutdown", () => {
     expect(kill).toHaveBeenCalledWith(1234, "SIGHUP");
     expect(exit).toHaveBeenCalledWith(1);
   });
+});
+
+it("unregisters shutdown listeners and keeps shared updateMonitor alive when a server instance closes", async () => {
+  const fakeProc = new EventEmitter() as unknown as NodeJS.Process;
+  let called = 0;
+  const unregister = installShutdown(() => {
+    called++;
+  }, fakeProc);
+  expect(fakeProc.listenerCount("exit")).toBe(1);
+  expect(fakeProc.listenerCount("SIGTERM")).toBe(1);
+  unregister();
+  expect(fakeProc.listenerCount("exit")).toBe(0);
+  expect(fakeProc.listenerCount("SIGTERM")).toBe(0);
+  fakeProc.emit("exit");
+  expect(called).toBe(0);
+
+  const cacheRoot = mkdtempSync(path.join(tmpdir(), "agy-srv-upd-"));
+  try {
+    let aborted = false;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const monitor = new UpdateMonitor({
+      currentVersion: "1.1.0",
+      cooldownHours: 24,
+      updateCheckMode: "notify",
+      env: {},
+      cache: new FileUpdateCache(cacheRoot),
+      fetchFn: async (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          markStarted();
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new Error("aborted"));
+          });
+        }),
+    });
+    monitor.start();
+    await started;
+    const server = buildServer(testConfig, fullCaps, undefined, { updateMonitor: monitor });
+    // Simulates serveStdio discarding an optimistic modern probe instance before
+    // constructing a legacy fallback instance.
+    server.server.onclose?.();
+    expect(aborted).toBe(false);
+    monitor.stop();
+    expect(aborted).toBe(true);
+  } finally {
+    rmSync(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+it("processes supplied MRTR elicitation responses before delegating even if a preference was saved concurrently", async () => {
+  const agy = fakeAgy({ answer: "ran" });
+  const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { askModel: true } });
+  // Simulate another set_model call saving a preference between input_required and retry.
+  await delegator.setPreference("gemini-3.8-flash-high", undefined);
+
+  const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator, {
+    canElicit: () => true,
+  });
+
+  // A declined MRTR form MUST still abort rather than delegating with the concurrent preference.
+  const declined = asCall(
+    await handler(
+      { query: "news" },
+      {
+        mcpReq: {
+          inputResponses: {
+            [MODEL_ELICIT_KEY]: { action: "decline" },
+          },
+        },
+      },
+    ),
+  );
+  expect(declined.isError).toBe(true);
+  expect(textOf(declined)).toContain("declined");
+  expect(agy.runs).toHaveLength(0);
+
+  // An accepted MRTR choice MUST apply the selected model rather than silently keeping the earlier save.
+  const accepted = asCall(
+    await handler(
+      { query: "news" },
+      {
+        mcpReq: {
+          inputResponses: {
+            [MODEL_ELICIT_KEY]: {
+              action: "accept",
+              content: { model: "gemini-3.1-pro-high" },
+            },
+          },
+        },
+      },
+    ),
+  );
+  expect(accepted.isError).toBeUndefined();
+  expect(agy.runs).toHaveLength(1);
+  expect(valueOf(agy.runs[0]!, "--model")).toBe("gemini-3.1-pro-high");
+});
+
+it("defers background update checks until after handshake completion in createServerRuntime", () => {
+  const cacheRoot = mkdtempSync(path.join(tmpdir(), "agy-rt-upd-"));
+  try {
+    const runtime = createServerRuntime({
+      AGY_PATH: "/nonexistent-agy",
+      AGY_READ_ONLY_ENFORCEMENT: "off",
+      AGY_UPDATE_CHECK: "notify",
+      XDG_CACHE_HOME: cacheRoot,
+    });
+    // Creating the runtime and a legacy McpServer must not start the update check before handshake.
+    let startCalls = 0;
+    const origStart = runtime.updateMonitor.start.bind(runtime.updateMonitor);
+    runtime.updateMonitor.start = () => {
+      startCalls++;
+      void origStart;
+    };
+    const server = runtime.createMcpServer("legacy");
+    expect(startCalls).toBe(0);
+    server.server.oninitialized?.();
+    expect(startCalls).toBe(1);
+    runtime.shutdown();
+  } finally {
+    rmSync(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+it("threads injected env into OpenCode skill inspection inside createServerRuntime", async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "agy-rt-skills-"));
+  try {
+    const xdgConfig = path.join(tmp, "xdg-config");
+    const skillDir = path.join(xdgConfig, "opencode", "skills", "antigravity-mcp");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      path.join(skillDir, ".antigravity-mcp-version"),
+      JSON.stringify({ package: "@pymodel/antigravity-mcp", version: "0.0.1" }),
+      "utf8",
+    );
+    const runtime = createServerRuntime({
+      AGY_PATH: "/nonexistent-agy",
+      AGY_READ_ONLY_ENFORCEMENT: "off",
+      AGY_UPDATE_CHECK: "off",
+      XDG_CONFIG_HOME: xdgConfig,
+      XDG_CACHE_HOME: path.join(tmp, "xdg-cache"),
+    });
+    const server = runtime.createMcpServer("legacy");
+    // Invoke agy_status via InMemoryTransport to verify createServerRuntime's inspectSkills uses custom env.
+    const { Client } = await import("@modelcontextprotocol/client");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/server");
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client(
+      { name: "env-test", version: "1" },
+      { versionNegotiation: { mode: "legacy" } },
+    );
+    await client.connect(ct);
+    const statusRes = await client.callTool({ name: "agy_status", arguments: {} });
+    expect(textOf(statusRes as ToolResponse)).toContain("OpenCode/antigravity-mcp (0.0.1)");
+    await client.close();
+    runtime.shutdown();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

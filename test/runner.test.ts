@@ -46,9 +46,18 @@ describe("buildArgs", () => {
       "json",
       "--print-timeout",
       "3600s",
-      "-p",
-      "hi",
+      "--print=hi",
     ]);
+  });
+
+  it("uses -p on older agy builds without --print and binds leading-dash prompts when --print exists", () => {
+    const legacy = buildArgs({ prompt: "hi", cwd: "/repo", timeoutSec: 600 }, cfg, {
+      logPath: "/tmp/run.log",
+      caps: oldCaps,
+    });
+    expect(legacy.slice(-2)).toEqual(["-p", "hi"]);
+    const dashed = args({ prompt: "--- a/foo.ts\n+++ b/foo.ts", cwd: "/repo", timeoutSec: 600 });
+    expect(dashed.at(-1)).toBe("--print=--- a/foo.ts\n+++ b/foo.ts");
   });
 
   it("adds --conversation and --sandbox when set", () => {
@@ -65,7 +74,7 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--conversation")).toBe("abc-123");
   });
 
-  it("passes mode and effort as separate flags from the model", () => {
+  it("passes mode and effort as separate flags and keeps read-only --sandbox opt-in", () => {
     const out = args({
       prompt: "q",
       cwd: "/repo",
@@ -77,6 +86,18 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--mode")).toBe("plan");
     expect(valueOf(out, "--effort")).toBe("low");
     expect(valueOf(out, "--model")).toBe("Gemini 3.8 Flash (High)");
+    expect(out).not.toContain("--sandbox");
+
+    const optIn = args(
+      { prompt: "q", cwd: "/repo", mode: "plan", timeoutSec: 600 },
+      { ...cfg, readOnlySandbox: true },
+    );
+    expect(optIn).toContain("--sandbox");
+    const explicitOff = args(
+      { prompt: "q", cwd: "/repo", mode: "plan", sandbox: false, timeoutSec: 600 },
+      { ...cfg, readOnlySandbox: true },
+    );
+    expect(explicitOff).not.toContain("--sandbox");
   });
 
   it("repeats --add-dir for every extra workspace root, without duplicating cwd", () => {
@@ -140,6 +161,37 @@ describe("buildArgs", () => {
       }),
     ).toThrow(/does not support --sandbox/);
   });
+
+  it("passes --agent, --project, --remote-agent, and operator --settings and fails closed when unsupported", () => {
+    const out = args(
+      {
+        prompt: "q",
+        cwd: "/repo",
+        agent: "egm-design",
+        project: "proj-1",
+        remoteAgent: true,
+        timeoutSec: 600,
+      },
+      { ...cfg, settings: '{"colorScheme":"dark"}' },
+    );
+    expect(valueOf(out, "--agent")).toBe("egm-design");
+    expect(valueOf(out, "--project")).toBe("proj-1");
+    expect(out).toContain("--remote-agent");
+    expect(valueOf(out, "--settings")).toBe('{"colorScheme":"dark"}');
+
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", agent: "egm-design", timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --agent/);
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", remoteAgent: true, timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --remote-agent/);
+  });
 });
 
 describe("assertPromptIsNotFlagLike", () => {
@@ -158,14 +210,20 @@ describe("assertPromptIsNotFlagLike", () => {
 describe("assertPromptIsSendable", () => {
   it("enforces the tighter Windows command-line prompt cap without lowering POSIX", () => {
     const mid = "a".repeat(MAX_WINDOWS_PROMPT_CHARS + 1);
-    expect(() => assertPromptIsSendable(mid, "linux")).not.toThrow();
-    expect(() => assertPromptIsSendable(mid, "win32")).toThrow(InvalidRequestError);
+    expect(() => assertPromptIsSendable(mid, { platform: "linux" })).not.toThrow();
+    expect(() => assertPromptIsSendable(mid, { platform: "win32" })).toThrow(InvalidRequestError);
     expect(() =>
-      assertPromptIsSendable("a".repeat(MAX_WINDOWS_PROMPT_CHARS), "win32"),
+      assertPromptIsSendable("a".repeat(MAX_WINDOWS_PROMPT_CHARS), { platform: "win32" }),
     ).not.toThrow();
-    expect(() => assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), "linux")).toThrow(
-      InvalidRequestError,
-    );
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), { platform: "linux" }),
+    ).toThrow(InvalidRequestError);
+    expect(() =>
+      assertPromptIsSendable("--leading-dash", { allowLeadingDash: true, platform: "win32" }),
+    ).not.toThrow();
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), { platform: "win32" }),
+    ).toThrow(/Windows limits command lines/);
   });
 });
 
@@ -317,7 +375,7 @@ describe("runAgy", () => {
     const agy = fakeAgy({ answer: "", exitCode: 0, log: `${LOG_429}\n` });
     await expect(
       run({ prompt: "q", cwd: "/repo", model: "M", timeoutSec: 600 }, agy),
-    ).rejects.toMatchObject({ kind: "empty" });
+    ).rejects.toMatchObject({ kind: "empty_response" });
   });
 
   it("names the empty-response case without blaming the print-timeout", async () => {
@@ -325,7 +383,7 @@ describe("runAgy", () => {
     const err = (await run({ prompt: "q", cwd: "/repo", timeoutSec: 600 }, agy).catch(
       (e) => e,
     )) as AgyFailure;
-    expect(err.kind).toBe("empty");
+    expect(err.kind).toBe("empty_response");
     expect(err.message).toMatch(/SUCCESS with an empty response/);
   });
 
@@ -391,6 +449,8 @@ describe("assertJsonSchemaIsSendable", () => {
     ["[1,2]", /root is `"type": "object"`/],
     ['"string"', /root is `"type": "object"`/],
     ["{not json", /not valid JSON/],
+    ["--help", /starts with '-'/],
+    ["schemas/a\0b.json", /NUL/],
   ])("refuses %s before anything is spawned", (schema, message) => {
     expect(() => assertJsonSchemaIsSendable(schema)).toThrow(InvalidRequestError);
     expect(() => assertJsonSchemaIsSendable(schema)).toThrow(message);

@@ -1,0 +1,435 @@
+/**
+ * The monitor's one task model, built fresh for each drawing from what the
+ * mod holds: the server's `agy_status` snapshot (the authority on run state)
+ * and the tool calls this session made (the authority on what Claude asked
+ * and how the call itself ended).
+ *
+ * Kept apart on purpose:
+ * - task state  : queued / running / completed / failed / timed_out /
+ *                 cancelled / interrupted (the run), or `starting` (a call
+ *                 in flight with no run seen yet) and `unknown` (a run the
+ *                 server no longer reports).
+ * - call outcome: running / answered / dispatched / error / denied (the tool
+ *                 call). A `dispatched` call returned while its run goes on.
+ *
+ * Pure: no `claude-code` import, so Vitest tests it directly.
+ */
+
+export const TERMINAL_STATES = new Set([
+  "completed",
+  "failed",
+  "timed_out",
+  "cancelled",
+  "interrupted",
+]);
+export const ACTIVE_STATES = new Set(["queued", "running", "starting"]);
+/** Finished states that need a look: they never read as plain success. */
+export const PROBLEM_STATES = new Set(["failed", "timed_out", "interrupted", "unknown"]);
+
+/** Problem runs that finished after `since` (the last time the monitor was seen). */
+export function attentionOf(tasks, since) {
+  return tasks.finished.filter(
+    (t) => PROBLEM_STATES.has(t.state) && (t.finishedAt ?? t.updatedAt ?? 0) > (since ?? 0),
+  );
+}
+
+/** Word, theme color and one-glyph ASCII mark for each state; color never stands alone. */
+export const STATE_LOOK = {
+  starting: { word: "starting", short: "init", mark: ".", color: "subtle" },
+  queued: { word: "queued", short: "wait", mark: ".", color: "subtle" },
+  running: { word: "running", short: "run", mark: "*", color: "warning" },
+  completed: { word: "done", short: "done", mark: "+", color: "success" },
+  failed: { word: "failed", short: "fail", mark: "x", color: "error" },
+  timed_out: { word: "timed out", short: "time", mark: "!", color: "error" },
+  cancelled: { word: "cancelled", short: "canc", mark: "-", color: "subtle" },
+  interrupted: { word: "interrupted", short: "intr", mark: "!", color: "warning" },
+  not_started: { word: "not started", short: "none", mark: "-", color: "subtle" },
+  unknown: { word: "unknown", short: "?", mark: "?", color: "subtle" },
+};
+
+export function lookOf(state) {
+  return STATE_LOOK[state] ?? STATE_LOOK.unknown;
+}
+
+/** Server/header run state words -> task state. */
+export function normalizeRunState(state) {
+  switch (state) {
+    case "queued":
+    case "running":
+    case "completed":
+    case "failed":
+    case "timed_out":
+    case "cancelled":
+    case "interrupted":
+      return state;
+    case "ok":
+      return "completed";
+    case "error":
+      return "failed";
+    default:
+      return "unknown";
+  }
+}
+
+function finishedStateOf(record) {
+  if (record.status === "ok") return "completed";
+  if (record.status === "timed_out") return "timed_out";
+  const err = typeof record.error === "string" ? record.error : "";
+  if (/\bcancel/i.test(err)) return "cancelled";
+  if (/\binterrupt/i.test(err)) return "interrupted";
+  return "failed";
+}
+
+function num(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+function shortTool(tool) {
+  return typeof tool === "string" ? tool : "agy";
+}
+
+function fromActiveRun(run) {
+  return {
+    id: run.runId,
+    runId: run.runId,
+    tool: shortTool(run.tool),
+    label: null,
+    model: run.model,
+    effort: run.effort,
+    state: normalizeRunState(run.state),
+    write: run.mode === "accept-edits",
+    startedAt: num(run.startedAt),
+    updatedAt: num(run.updatedAt),
+    stepIndex: num(run.stepIndex) ?? 0,
+    stepType: typeof run.stepType === "string" ? run.stepType : "",
+    preview: typeof run.preview === "string" ? run.preview : "",
+    tokens: num(run.tokens),
+    tokensKnown: num(run.tokens) !== undefined && run.tokens > 0,
+    ...(run.fanout
+      ? {
+          fanout: {
+            done: num(run.fanout.completed) ?? 0,
+            total: num(run.fanout.total) ?? 0,
+            kind: "settled",
+          },
+        }
+      : {}),
+    sessionId: run.conversationId,
+    callOutcome: null,
+    source: "live",
+  };
+}
+
+function fromRecentRun(rec) {
+  return {
+    id: rec.runId,
+    runId: rec.runId,
+    tool: shortTool(rec.tool),
+    label: null,
+    model: rec.model,
+    effort: rec.effort,
+    state: finishedStateOf(rec),
+    write: rec.mode === "accept-edits",
+    startedAt: num(rec.startedAt),
+    finishedAt: num(rec.finishedAt),
+    durationMs: num(rec.durationMs),
+    tokens: num(rec.usage?.totalTokens),
+    tokensKnown: rec.usageKnown !== false && num(rec.usage?.totalTokens) !== undefined,
+    ...(rec.fanout
+      ? {
+          fanout: {
+            done: num(rec.fanout.answered) ?? 0,
+            total: num(rec.fanout.total) ?? 0,
+            kind: "answered",
+          },
+        }
+      : {}),
+    sessionId: rec.sessionId,
+    error: typeof rec.error === "string" ? rec.error : undefined,
+    finishedReason: rec.finishedReason,
+    deniedActions: num(rec.deniedActions) ?? 0,
+    callOutcome: null,
+    source: "recent",
+  };
+}
+
+function fromCallRecord(call, snapshotAt) {
+  const headerState = call.runState ? normalizeRunState(call.runState) : null;
+  const isRefusal = !call.runId && (call.outcome === "error" || call.outcome === "denied");
+  let state;
+  if (isRefusal) {
+    // Refused before dispatch: call outcome only, never a failed run or elapsed 0s.
+    state = "not_started";
+  } else if (call.outcome === "dispatched") {
+    // The call returned while the run went on. A snapshot taken after that
+    // which no longer lists the run cannot say how it ended.
+    state =
+      snapshotAt !== undefined && snapshotAt > call.finishedAt
+        ? "unknown"
+        : (headerState ?? "unknown");
+  } else if (call.outcome === "answered") {
+    state = headerState && TERMINAL_STATES.has(headerState) ? headerState : "completed";
+    if (call.timedOut) state = "timed_out";
+  } else {
+    state = "failed";
+  }
+  return {
+    id: call.runId ?? `call:${call.toolUseId}`,
+    runId: call.runId,
+    tool: shortTool(call.tool),
+    label: call.label ?? null,
+    model: call.model ?? call.requestedModel,
+    effort: call.effort,
+    state,
+    write: call.write === true,
+    startedAt: num(call.startedAt),
+    ...(state === "unknown" ? { updatedAt: num(snapshotAt) ?? num(call.finishedAt) } : {}),
+    ...(TERMINAL_STATES.has(state) ? { finishedAt: num(call.finishedAt) } : {}),
+    ...(TERMINAL_STATES.has(state) ? { durationMs: num(call.durationMs) } : {}),
+    tokens: num(call.tokens),
+    tokensKnown: num(call.tokens) !== undefined && !call.usageIncomplete,
+    sessionId: call.sessionId,
+    error: call.error,
+    callOutcome: call.outcome,
+    toolUseId: call.toolUseId,
+    cwd: call.cwd,
+    source: "call",
+  };
+}
+
+/**
+ * Builds the task list. `activeCalls` and `completedCalls` are keyed by
+ * `tool_use_id`; snapshot runs are keyed by `runId`.
+ */
+export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }) {
+  const byId = new Map();
+  const calls = Object.values(completedCalls ?? {}).filter((c) => c && TASK_TOOL_OK(c.tool));
+  const callByRun = new Map();
+  for (const c of calls) if (c.runId) callByRun.set(c.runId, c);
+
+  const activeRuns = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+  const recentRuns = Array.isArray(snapshot?.recentRuns) ? snapshot.recentRuns : [];
+
+  for (const run of activeRuns) {
+    if (!run || typeof run.runId !== "string") continue;
+    byId.set(run.runId, fromActiveRun(run));
+  }
+  for (const rec of recentRuns) {
+    if (!rec || typeof rec.runId !== "string" || byId.has(rec.runId)) continue;
+    byId.set(rec.runId, fromRecentRun(rec));
+  }
+  // Tool-call records: label and call outcome for known runs; their own row
+  // for runs the snapshot does not hold (not fetched yet, or evicted).
+  for (const call of calls) {
+    const known = call.runId ? byId.get(call.runId) : undefined;
+    if (known) {
+      known.label = call.label ?? known.label;
+      known.callOutcome = call.outcome ?? known.callOutcome;
+      known.toolUseId = call.toolUseId;
+      if (call.cwd) known.cwd = call.cwd;
+      continue;
+    }
+    const task = fromCallRecord(call, snapshotAt);
+    if (!byId.has(task.id)) byId.set(task.id, task);
+  }
+
+  // In-flight calls have no run id until they return. Attach one to a live
+  // run only when exactly one unclaimed run of that tool started after it;
+  // otherwise show it as `starting` unless enough runs exist to cover it.
+  const inflight = Object.values(activeCalls ?? {})
+    .filter((c) => c && TASK_TOOL_OK(c.tool))
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  const claimed = new Set([...callByRun.keys()]);
+  const byTool = new Map();
+  for (const c of inflight) {
+    if (!byTool.has(c.tool)) byTool.set(c.tool, []);
+    byTool.get(c.tool).push(c);
+  }
+  for (const [tool, list] of byTool) {
+    const earliest = list[0].startedAt ?? 0;
+    const candidates = [...byId.values()].filter(
+      (t) =>
+        t.source === "live" &&
+        t.tool === tool &&
+        !claimed.has(t.id) &&
+        (t.startedAt ?? 0) >= earliest - 2000,
+    );
+    if (list.length === 1 && candidates.length === 1) {
+      candidates[0].label = list[0].label ?? candidates[0].label;
+      candidates[0].callOutcome = "running";
+      candidates[0].toolUseId = list[0].toolUseId;
+      if (list[0].cwd) candidates[0].cwd = list[0].cwd;
+      claimed.add(candidates[0].id);
+      continue;
+    }
+    for (const c of list.slice(candidates.length)) {
+      const id = `call:${c.toolUseId}`;
+      byId.set(id, {
+        id,
+        tool: tool,
+        label: c.label ?? null,
+        model: c.requestedModel,
+        state: "starting",
+        write: c.write === true,
+        startedAt: num(c.startedAt),
+        tokens: undefined,
+        tokensKnown: false,
+        callOutcome: "running",
+        toolUseId: c.toolUseId,
+        cwd: c.cwd,
+        source: "inflight",
+      });
+    }
+  }
+
+  const all = [...byId.values()];
+  const active = all
+    .filter((t) => ACTIVE_STATES.has(t.state))
+    .sort((a, b) => rankActive(a) - rankActive(b) || (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const refused = all
+    .filter((t) => t.state === "not_started")
+    .sort(
+      (a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0) || String(b.id).localeCompare(String(a.id)),
+    );
+  const finished = all
+    .filter((t) => !ACTIVE_STATES.has(t.state) && t.state !== "not_started")
+    .sort(
+      (a, b) =>
+        (b.finishedAt ?? b.startedAt ?? 0) - (a.finishedAt ?? a.startedAt ?? 0) ||
+        String(b.id).localeCompare(String(a.id)),
+    );
+  return { active, finished, refused, byId: new Map(all.map((t) => [t.id, t])) };
+}
+
+function TASK_TOOL_OK(tool) {
+  return (
+    tool === "delegate" ||
+    tool === "delegate_many" ||
+    tool === "analyze_files" ||
+    tool === "deep_search" ||
+    tool === "web_lookup" ||
+    tool === "adversarial_review" ||
+    tool === "follow_up"
+  );
+}
+
+function rankActive(t) {
+  return t.state === "running" ? 0 : t.state === "starting" ? 1 : 2;
+}
+
+/** The task to show: the selected one while it exists, else the newest active, else the newest finished. */
+export function resolveSelection(tasks, selectedId) {
+  if (selectedId && tasks.byId.has(selectedId)) return tasks.byId.get(selectedId);
+  return tasks.active[0] ?? tasks.finished[0] ?? null;
+}
+
+/** Elapsed time for a task: run time while active, recorded duration when finished. */
+export function elapsedOf(task, now) {
+  if (!task) return undefined;
+  if (ACTIVE_STATES.has(task.state)) {
+    return task.startedAt !== undefined ? Math.max(0, now - task.startedAt) : undefined;
+  }
+  if (task.durationMs !== undefined) return task.durationMs;
+  if (task.finishedAt !== undefined && task.startedAt !== undefined) {
+    return Math.max(0, task.finishedAt - task.startedAt);
+  }
+  return undefined;
+}
+
+export function summarize(tasks) {
+  const counts = { running: 0, queued: 0, starting: 0 };
+  for (const t of tasks.active) counts[t.state] = (counts[t.state] ?? 0) + 1;
+  return {
+    ...counts,
+    active: tasks.active.length,
+    newest: tasks.active[0] ?? null,
+  };
+}
+
+/** `2 running, 1 queued` style aggregate; null when nothing is active. */
+export function summaryText(summary) {
+  const parts = [];
+  if (summary.running) parts.push(`${summary.running} running`);
+  if (summary.starting) parts.push(`${summary.starting} starting`);
+  if (summary.queued) parts.push(`${summary.queued} queued`);
+  return parts.length ? parts.join(", ") : null;
+}
+
+/**
+ * Folds a fresh snapshot's progress into the per-run event log: a new entry
+ * when a run's step or preview changed, stamped with the run's own
+ * `updatedAt` (not the poll time). Keeps the last 3 per run, 30 runs.
+ */
+export function foldEvents(prev, snapshot) {
+  const next = { ...(prev ?? {}) };
+  const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+  for (const run of runs) {
+    if (!run || typeof run.runId !== "string") continue;
+    const list = Array.isArray(next[run.runId]) ? next[run.runId] : [];
+    const last = list[list.length - 1];
+    const step = num(run.stepIndex) ?? 0;
+    const text = typeof run.preview === "string" ? run.preview.slice(0, 200) : "";
+    if (last && last.step === step && last.text === text) continue;
+    if (!text && step === 0) continue;
+    next[run.runId] = [
+      ...list,
+      {
+        at: num(run.updatedAt) ?? 0,
+        step,
+        stepType: typeof run.stepType === "string" ? run.stepType.slice(0, 32) : "",
+        text,
+      },
+    ].slice(-3);
+  }
+  const ids = Object.keys(next);
+  if (ids.length > 30) {
+    const keep = new Set(
+      ids
+        .map((id) => [id, next[id][next[id].length - 1]?.at ?? 0])
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 30)
+        .map(([id]) => id),
+    );
+    for (const id of ids) if (!keep.has(id)) delete next[id];
+  }
+  return next;
+}
+
+/** Freshness of the snapshot for the connection line. */
+export function freshnessOf(fresh, now, staleAfterMs) {
+  const f = fresh ?? {};
+  if (f.status === "timed_out")
+    return { word: "Refresh timed out", color: "warning", age: ageOf(f, now) };
+  if (f.status === "error") return { word: "Refresh failed", color: "error", age: ageOf(f, now) };
+  if (f.lastSuccessAt === undefined || f.lastSuccessAt === null) {
+    return { word: f.status === "refreshing" ? "loading" : "no data yet", color: "subtle" };
+  }
+  const age = Math.max(0, now - f.lastSuccessAt);
+  if (age > staleAfterMs) return { word: "stale", color: "warning", age };
+  return { word: f.status === "refreshing" ? "refreshing" : "live", color: "success", age };
+}
+
+function ageOf(f, now) {
+  return f.lastSuccessAt !== undefined && f.lastSuccessAt !== null
+    ? Math.max(0, now - f.lastSuccessAt)
+    : undefined;
+}
+
+/**
+ * How the tool call itself ended, kept apart from the run's state: a call
+ * that returned a queued or running run id was `dispatched`, and its run
+ * goes on after the call.
+ */
+export function callOutcomeOf({ header, isError, threw, denied }) {
+  if (denied) return { outcome: "denied" };
+  if (header?.runId) {
+    if (header.runState === "queued" || header.runState === "running") {
+      return { outcome: "dispatched", runId: header.runId, runState: header.runState };
+    }
+    const runState =
+      header.runState ?? (header.timedOut ? "timed_out" : isError ? "failed" : "completed");
+    return { outcome: "answered", runId: header.runId, runState };
+  }
+  if (threw || isError) return { outcome: "error" };
+  return { outcome: "answered" };
+}

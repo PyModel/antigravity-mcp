@@ -1,31 +1,102 @@
 name: Bug report
-description: Something in the bridge misbehaves
-labels: [bug]
+description: Report a defect, regression, or host compatibility issue in @pymodel/antigravity-mcp
+title: "fix(<area>): "
+labels: [bug, triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for defects in `@pymodel/antigravity-mcp` or its bundled `relay.mjs` skill.
+        For security vulnerabilities, use [GitHub Security Advisories](https://github.com/PyModel/antigravity-mcp/security/advisories/new) instead.
+  - type: input
+    id: linear_id
+    attributes:
+      label: Linear Issue ID (optional)
+      description: Link an existing Linear issue so triage stays synchronized (e.g., PYM-123).
+      placeholder: PYM-123
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Primary subsystem affected (maps to Linear triage component/label).
+      options:
+        - MCP Protocol / Transport
+        - Model Routing & Quota
+        - Read-Only Sandbox & Containment
+        - Warm Sessions
+        - Standalone Relay / Skills
+        - Packaging / Install / Docs
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host Agent / Client
+      description: Which CLI agent or MCP client triggered this bug?
+      options:
+        - Claude Code
+        - Codex CLI
+        - OpenCode
+        - Pi
+        - Cursor / Windsurf / VS Code
+        - Standalone Relay (relay.mjs)
+        - Other MCP Host
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - P0 - Security boundary bypass / data loss / write in read-only mode
+        - P1 - Core delegation broken / unusable
+        - P2 - Degraded behavior / workaround exists
+        - P3 - Minor polish / docs mismatch
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:
-      label: What happened
-      description: Include the tool called, the error, and what you expected.
-    validations: { required: true }
+      label: What happened vs. expected behavior
+      description: Include the MCP tool or relay flag called, exact error text, and what you expected.
+    validations:
+      required: true
   - type: textarea
     id: repro
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. claude mcp add-json ...
-        2. Ask Claude to ...
-        3. Error: ...
-    validations: { required: true }
-  - type: input
+        1. Configure host with `npx -y @pymodel/antigravity-mcp` (plus any AGY_* env vars)
+        2. Call `<tool>` with `<arguments>`
+        3. Observed error / output: ...
+    validations:
+      required: true
+  - type: textarea
     id: versions
     attributes:
-      label: Versions
-      description: Bridge version (from `npm ls -g @pymodel/claude-agy-mcp` or your MCP config), plus `agy --version`, `node -v`, and your OS.
-    validations: { required: true }
+      label: Environment & Versions
+      description: Bridge version (`antigravity-mcp --version`, `npm ls -g @pymodel/antigravity-mcp`, or MCP config), `agy --version`, `node -v`, host CLI version, and OS/arch.
+      placeholder: |
+        - antigravity-mcp --version: 2.x
+        - agy --version: 1.5.26
+        - node -v: v24.x
+        - host: claude / codex / opencode / pi version
+        - OS: macOS / Linux / Windows
+    validations:
+      required: true
   - type: textarea
     id: logs
     attributes:
-      label: Logs
-      description: Relevant MCP server output. Redact secrets.
+      label: Redacted Logs / agy_status Output
+      description: Paste relevant `agy_status` output or MCP stderr logs. Redact all secrets, tokens, and private paths.
       render: shell
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: Preflight Checks
+      options:
+        - label: I redacted secrets, tokens, and sensitive workspace contents from logs above.
+          required: true
+        - label: I verified `agy --version` and `agy models` work directly in my terminal (upstream `agy` auth/account issues belong to Google Antigravity).
+          required: true

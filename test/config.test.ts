@@ -12,22 +12,41 @@ describe("loadConfig", () => {
       agyPath: "agy",
       defaultTimeoutSec: 3600,
       perToolTimeouts: {},
+      perToolEfforts: {},
+      perToolModels: {},
+      reviewerModel: undefined,
       maxOutputChars: 50_000,
-      defaultModel: "gemini-flash@latest-high",
+      defaultModel: undefined,
       defaultEffort: undefined,
-      askModel: true,
+      defaultAgent: undefined,
+      defaultProject: undefined,
+      remoteAgent: false,
+      settings: undefined,
+      askModel: false,
       skipPermissions: true,
       sandbox: false,
+      readOnlySandbox: false,
       onFailure: "fallback",
-      maxConcurrency: 2,
+      maxConcurrency: 4,
+      maxWriteConcurrency: undefined,
+      maxQueueDepth: undefined,
+      maxQueueWaitSec: undefined,
       budgetTokens: undefined,
+      maxTokensPerRun: undefined,
       allowedRoots: [],
       redact: true,
       maxDelegationDepth: 1,
       warmSessions: true,
-      warmMax: 2,
+      warmMax: 4,
       warmIdleSec: 300,
       readOnlyEnforcement: "auto",
+      writeConfinement: "off",
+      writeBackup: false,
+      briefPrecedence: false,
+      runStoreDir: undefined,
+      runRetentionHours: 168,
+      updateCheck: "notify",
+      updateCooldownHours: 24,
     });
   });
 
@@ -102,6 +121,7 @@ describe("loadConfig", () => {
     expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "require" }).readOnlyEnforcement).toBe(
       "require",
     );
+    expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "strict" }).readOnlyEnforcement).toBe("strict");
     expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "off" }).readOnlyEnforcement).toBe("off");
     expect(() => loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "yes" })).toThrow(ConfigError);
   });
@@ -134,13 +154,44 @@ describe("loadConfig", () => {
     }
     expect(loadConfig({ AGY_SANDBOX: "0" }).sandbox).toBe(false);
     expect(loadConfig({}).sandbox).toBe(false);
+    expect(loadConfig({}).readOnlySandbox).toBe(false);
+    expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "true" }).readOnlySandbox).toBe(true);
+    expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "false" }).readOnlySandbox).toBe(false);
   });
 
   it("refuses to start on an unparseable security setting rather than guessing", () => {
     expect(() => loadConfig({ AGY_SKIP_PERMISSIONS: "nope" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_SANDBOX: "maybe" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_READ_ONLY_SANDBOX: "maybe" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REDACT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_EFFORT: "extreme" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_CHECK: "auto" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "-1" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "999" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_AGENT: "--bad" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_PROJECT: "-flag" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_REMOTE_AGENT: "sometimes" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_SETTINGS: "--bad" })).toThrow(ConfigError);
+  });
+
+  it("reads AGY_UPDATE_CHECK and AGY_UPDATE_COOLDOWN_HOURS including zero cooldown", () => {
+    expect(loadConfig({ AGY_UPDATE_CHECK: "off" }).updateCheck).toBe("off");
+    expect(loadConfig({ AGY_UPDATE_CHECK: "NOTIFY" }).updateCheck).toBe("notify");
+    expect(loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "0" }).updateCooldownHours).toBe(0);
+    expect(loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "48" }).updateCooldownHours).toBe(48);
+  });
+
+  it("reads AGY_AGENT, AGY_PROJECT, AGY_REMOTE_AGENT, and AGY_SETTINGS", () => {
+    const c = loadConfig({
+      AGY_AGENT: "egm-design",
+      AGY_PROJECT: "proj-1",
+      AGY_REMOTE_AGENT: "true",
+      AGY_SETTINGS: '{"colorScheme":"dark"}',
+    });
+    expect(c.defaultAgent).toBe("egm-design");
+    expect(c.defaultProject).toBe("proj-1");
+    expect(c.remoteAgent).toBe(true);
+    expect(c.settings).toBe('{"colorScheme":"dark"}');
   });
 });
 

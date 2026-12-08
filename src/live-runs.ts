@@ -1,0 +1,685 @@
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { redact, redactDeep } from "./egress.js";
+import type { AgyUsage } from "./envelope.js";
+import type { Delegation, ReadOnlyState } from "./delegation-types.js";
+
+const MAX_RECENT_RUNS = 50;
+const MAX_PREVIEW_CHARS = 200;
+const CONTROL_CHARS_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+export type LiveRunState = "queued" | "running";
+export type LiveFanoutLegState = "queued" | "running" | "done" | "error" | "timed_out";
+
+export interface LiveRunFanoutLeg {
+  label: string;
+  model?: string;
+  state: LiveFanoutLegState;
+  stepIndex: number;
+  stepType: string;
+  tokens: number;
+  startedAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface LiveRunSnapshot {
+  runId: string;
+  tool: string;
+  model?: string;
+  effort?: string;
+  mode: "plan" | "accept-edits";
+  readOnly?: ReadOnlyState;
+  warm: boolean;
+  state: LiveRunState;
+  startedAt: number;
+  updatedAt: number;
+  stepIndex: number;
+  stepType: string;
+  tokens: number;
+  preview: string;
+  conversationId?: string;
+  fanout?: {
+    total: number;
+    completed: number;
+    legs: LiveRunFanoutLeg[];
+  };
+}
+
+export interface CompletedFanoutLeg {
+  label: string;
+  model?: string;
+  status: "ok" | "error" | "timed_out";
+  tokens: number;
+  durationMs?: number;
+  sessionId?: string;
+  error?: string;
+}
+
+export interface CompletedRunRecord {
+  runId: string;
+  tool: string;
+  model?: string;
+  effort?: string;
+  mode: "plan" | "accept-edits";
+  warm: boolean;
+  status: "ok" | "error" | "timed_out";
+  startedAt: number;
+  finishedAt: number;
+  durationMs: number;
+  numTurns: number;
+  sessionId?: string;
+  resumed?: boolean;
+  usage: AgyUsage;
+  usageKnown: boolean;
+  deniedActions: number;
+  deniedNames: string[];
+  redactions: number;
+  truncatedFrom?: number;
+  readOnly?: ReadOnlyState;
+  wroteInReadOnlyMode?: boolean;
+  attempts: string[];
+  note?: string;
+  finishedReason?: string;
+  error?: string;
+  fanout?: {
+    total: number;
+    answered: number;
+    legs: CompletedFanoutLeg[];
+  };
+}
+
+/** Strips ANSI escapes and ASCII control characters so terminal UI stays clean. */
+export function sanitizeUiText(text: string): string {
+  return text
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(CONTROL_CHARS_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Redacts the full text *before* taking the latest non-empty line and clipping
+ * at the end. Prevents credentials straddling boundaries from leaking and keeps
+ * previews readable without cutting mid-word at the start.
+ */
+export function scrubPreview(
+  text: string,
+  redactEnabled: boolean,
+  maxChars = MAX_PREVIEW_CHARS,
+): string {
+  const scrubbed = redactEnabled ? redact(text).text : text;
+  const lines = scrubbed
+    .split(/\r?\n/)
+    .map((line) => sanitizeUiText(line))
+    .filter(Boolean);
+  const clean = lines.length > 0 ? lines[lines.length - 1]! : sanitizeUiText(scrubbed);
+  if (clean.length <= maxChars) return clean;
+  if (maxChars <= 3) return clean.slice(0, Math.max(0, maxChars));
+  return `${clean.slice(0, maxChars - 3)}...`;
+}
+
+export interface StartRunInput {
+  /** Optional externally assigned runId (e.g. from persistent RunManager). */
+  runId?: string;
+  tool: string;
+  model?: string;
+  effort?: string;
+  mode: "plan" | "accept-edits";
+  readOnly?: ReadOnlyState;
+  warm?: boolean;
+  conversationId?: string;
+  fanoutLegs?: { label: string; model?: string }[];
+}
+
+export interface UpdateRunPatch {
+  model?: string;
+  effort?: string;
+  warm?: boolean;
+  state?: LiveRunState;
+  stepIndex?: number;
+  stepType?: string;
+  tokens?: number;
+  /** Full accumulated text or step excerpt — redacted before clipping. */
+  rawText?: string;
+  conversationId?: string;
+}
+
+export class LiveRunTracker {
+  private readonly active = new Map<string, LiveRunSnapshot>();
+  private readonly recent: CompletedRunRecord[] = [];
+
+  constructor(
+    private readonly redactEnabled: boolean,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  start(input: StartRunInput): string {
+    const ts = this.now();
+    const runId = input.runId ?? `run_${ts.toString(36)}_${randomBytes(4).toString("hex")}`;
+    const snapshot: LiveRunSnapshot = {
+      runId,
+      tool: input.tool,
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      mode: input.mode,
+      ...(input.readOnly ? { readOnly: input.readOnly } : {}),
+      warm: input.warm ?? false,
+      state: "queued",
+      startedAt: ts,
+      updatedAt: ts,
+      stepIndex: 0,
+      stepType: "queued",
+      tokens: 0,
+      preview: "",
+      ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+      ...(input.fanoutLegs
+        ? {
+            fanout: {
+              total: input.fanoutLegs.length,
+              completed: 0,
+              legs: input.fanoutLegs.map((l) => ({
+                label: l.label,
+                ...(l.model ? { model: l.model } : {}),
+                state: "queued" as const,
+                stepIndex: 0,
+                stepType: "queued",
+                tokens: 0,
+              })),
+            },
+          }
+        : {}),
+    };
+    this.active.set(runId, snapshot);
+    return runId;
+  }
+
+  update(runId: string, patch: UpdateRunPatch): void {
+    const run = this.active.get(runId);
+    if (!run) return;
+    if (patch.model !== undefined) run.model = patch.model;
+    if (patch.effort !== undefined) run.effort = patch.effort;
+    if (patch.warm !== undefined) run.warm = patch.warm;
+    if (patch.state !== undefined) run.state = patch.state;
+    if (patch.stepIndex !== undefined) run.stepIndex = patch.stepIndex;
+    if (patch.stepType !== undefined) {
+      run.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
+    }
+    if (patch.tokens !== undefined && patch.tokens >= 0) run.tokens = patch.tokens;
+    if (patch.conversationId !== undefined) run.conversationId = patch.conversationId;
+    if (patch.rawText !== undefined) {
+      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
+    }
+    run.updatedAt = this.now();
+  }
+
+  updateFanoutLeg(
+    runId: string,
+    index: number,
+    patch: {
+      model?: string;
+      state?: LiveFanoutLegState;
+      stepIndex?: number;
+      stepType?: string;
+      tokens?: number;
+      rawText?: string;
+      error?: string;
+    },
+  ): void {
+    const run = this.active.get(runId);
+    const leg = run?.fanout?.legs[index];
+    if (!run || !run.fanout || !leg) return;
+    const ts = this.now();
+    if (patch.model !== undefined) leg.model = patch.model;
+    if (patch.state !== undefined) {
+      if (patch.state === "running" && leg.startedAt === undefined) leg.startedAt = ts;
+      if (patch.state === "done" || patch.state === "error" || patch.state === "timed_out") {
+        leg.finishedAt = ts;
+        leg.durationMs = leg.startedAt !== undefined ? Math.max(0, ts - leg.startedAt) : 0;
+      }
+      leg.state = patch.state;
+    }
+    if (patch.stepIndex !== undefined) leg.stepIndex = patch.stepIndex;
+    if (patch.stepType !== undefined) {
+      leg.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
+    }
+    if (patch.tokens !== undefined && patch.tokens >= 0) leg.tokens = patch.tokens;
+    if (patch.error !== undefined) {
+      leg.error = scrubPreview(patch.error, this.redactEnabled, 160);
+    }
+    run.fanout.completed = run.fanout.legs.filter(
+      (l) => l.state === "done" || l.state === "error" || l.state === "timed_out",
+    ).length;
+    run.tokens = run.fanout.legs.reduce((sum, l) => sum + l.tokens, 0);
+    run.stepIndex = Math.max(run.stepIndex, leg.stepIndex);
+    run.stepType = `${leg.label}: ${leg.stepType}`;
+    if (patch.rawText !== undefined) {
+      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
+    }
+    run.state = "running";
+    run.updatedAt = ts;
+  }
+
+  finish(
+    runId: string,
+    record: Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> & {
+      startedAt?: number;
+      finishedAt?: number;
+    },
+  ): CompletedRunRecord {
+    const existing = this.active.get(runId);
+    this.active.delete(runId);
+    const finishedAt = record.finishedAt ?? this.now();
+    const startedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
+    const raw: CompletedRunRecord = {
+      ...record,
+      runId,
+      startedAt,
+      finishedAt,
+      durationMs: Math.max(0, finishedAt - startedAt),
+    };
+    const scrubbed = this.redactEnabled ? (redactDeep(raw).value as CompletedRunRecord) : raw;
+    if (scrubbed.error) scrubbed.error = sanitizeUiText(scrubbed.error).slice(0, 300);
+    if (scrubbed.note) scrubbed.note = sanitizeUiText(scrubbed.note).slice(0, 300);
+    this.recent.unshift(scrubbed);
+    if (this.recent.length > MAX_RECENT_RUNS) this.recent.length = MAX_RECENT_RUNS;
+    return scrubbed;
+  }
+
+  activeRuns(): LiveRunSnapshot[] {
+    return [...this.active.values()].map((r) => ({
+      ...r,
+      ...(r.readOnly ? { readOnly: { ...r.readOnly } } : {}),
+      ...(r.fanout
+        ? {
+            fanout: {
+              ...r.fanout,
+              legs: r.fanout.legs.map((l) => ({ ...l })),
+            },
+          }
+        : {}),
+    }));
+  }
+
+  recentRuns(limit = 25): CompletedRunRecord[] {
+    return this.recent.slice(0, Math.max(0, limit)).map((r) => ({
+      ...r,
+      usage: { ...r.usage },
+      deniedNames: [...r.deniedNames],
+      attempts: [...r.attempts],
+      ...(r.readOnly ? { readOnly: { ...r.readOnly } } : {}),
+      ...(r.fanout
+        ? {
+            fanout: {
+              ...r.fanout,
+              legs: r.fanout.legs.map((l) => ({ ...l })),
+            },
+          }
+        : {}),
+    }));
+  }
+}
+
+const USAGE_SCHEMA = z.object({
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  thinkingTokens: z.number(),
+  cacheReadTokens: z.number(),
+  totalTokens: z.number(),
+});
+
+const READ_ONLY_SCHEMA = z.object({
+  enforced: z.boolean(),
+  mode: z.enum(["workspace", "strict"]).optional(),
+  reason: z.string().optional(),
+});
+
+export const LIVE_RUN_SCHEMA = z.object({
+  runId: z.string(),
+  tool: z.string(),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  mode: z.enum(["plan", "accept-edits"]),
+  readOnly: READ_ONLY_SCHEMA.optional(),
+  warm: z.boolean(),
+  state: z.enum(["queued", "running"]),
+  startedAt: z.number(),
+  updatedAt: z.number(),
+  stepIndex: z.number(),
+  stepType: z.string(),
+  tokens: z.number(),
+  preview: z.string(),
+  conversationId: z.string().optional(),
+  fanout: z
+    .object({
+      total: z.number(),
+      completed: z.number(),
+      legs: z.array(
+        z.object({
+          label: z.string(),
+          model: z.string().optional(),
+          state: z.enum(["queued", "running", "done", "error", "timed_out"]),
+          stepIndex: z.number(),
+          stepType: z.string(),
+          tokens: z.number(),
+          startedAt: z.number().optional(),
+          finishedAt: z.number().optional(),
+          durationMs: z.number().optional(),
+          error: z.string().optional(),
+        }),
+      ),
+    })
+    .optional(),
+});
+
+export const COMPLETED_RUN_SCHEMA = z.object({
+  runId: z.string(),
+  tool: z.string(),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  mode: z.enum(["plan", "accept-edits"]),
+  warm: z.boolean(),
+  status: z.enum(["ok", "error", "timed_out"]),
+  startedAt: z.number(),
+  finishedAt: z.number(),
+  durationMs: z.number(),
+  numTurns: z.number(),
+  sessionId: z.string().optional(),
+  resumed: z.boolean().optional(),
+  usage: USAGE_SCHEMA,
+  usageKnown: z.boolean(),
+  deniedActions: z.number(),
+  deniedNames: z.array(z.string()),
+  redactions: z.number(),
+  truncatedFrom: z.number().optional(),
+  readOnly: READ_ONLY_SCHEMA.optional(),
+  wroteInReadOnlyMode: z.boolean().optional(),
+  attempts: z.array(z.string()),
+  note: z.string().optional(),
+  finishedReason: z.string().optional(),
+  error: z.string().optional(),
+  fanout: z
+    .object({
+      total: z.number(),
+      answered: z.number(),
+      legs: z.array(
+        z.object({
+          label: z.string(),
+          model: z.string().optional(),
+          status: z.enum(["ok", "error", "timed_out"]),
+          tokens: z.number(),
+          durationMs: z.number().optional(),
+          sessionId: z.string().optional(),
+          error: z.string().optional(),
+        }),
+      ),
+    })
+    .optional(),
+});
+
+const QUOTA_BUCKET_SCHEMA = z.object({
+  name: z.string(),
+  window: z.string().optional(),
+  remainingFraction: z.number().optional(),
+  resetTime: z.string().optional(),
+  disabled: z.boolean(),
+});
+
+const ACCOUNT_QUOTA_SCHEMA = z.union([
+  z.object({
+    available: z.literal(true),
+    groups: z.array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional(),
+        buckets: z.array(QUOTA_BUCKET_SCHEMA),
+      }),
+    ),
+  }),
+  z.object({
+    available: z.literal(false),
+    reason: z.string(),
+  }),
+]);
+
+export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
+  schemaVersion: z.literal(1),
+  detail: z.enum(["live", "full"]),
+  capturedAt: z.number(),
+  server: z.object({
+    name: z.string(),
+    version: z.string(),
+    protocol: z.string(),
+    agyVersion: z.string(),
+    upstreamAgyVersion: z.string(),
+    missingFlags: z.array(z.string()),
+  }),
+  preference: z
+    .object({
+      model: z.string(),
+      effort: z.string().optional(),
+      setAt: z.string().optional(),
+    })
+    .nullable(),
+  askModel: z.boolean(),
+  concurrency: z.object({
+    inFlight: z.number(),
+    queued: z.number(),
+    depth: z.number(),
+  }),
+  spend: z.object({
+    totalTokens: z.number(),
+    budgetTokens: z.number().nullable(),
+    byModel: z.array(
+      USAGE_SCHEMA.extend({
+        model: z.string(),
+        runs: z.number(),
+        unknownRuns: z.number(),
+      }),
+    ),
+  }),
+  warm: z.object({
+    resident: z.number(),
+    keys: z.array(z.string()),
+  }),
+  readOnly: z.object({
+    policy: z.enum(["auto", "workspace", "require", "strict", "off"]),
+    enforced: z.boolean(),
+    mode: z.enum(["workspace", "strict"]).optional(),
+    reason: z.string().optional(),
+  }),
+  cooldowns: z.array(
+    z.object({
+      model: z.string(),
+      secondsLeft: z.number(),
+    }),
+  ),
+  activeRuns: z.array(LIVE_RUN_SCHEMA),
+  recentRuns: z.array(COMPLETED_RUN_SCHEMA),
+  quota: ACCOUNT_QUOTA_SCHEMA.nullable(),
+  routes: z
+    .array(
+      z.object({
+        tool: z.string(),
+        models: z.array(z.string()),
+        error: z.string().optional(),
+      }),
+    )
+    .optional(),
+  models: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        effort: z.string().optional(),
+      }),
+    )
+    .nullable()
+    .optional(),
+  agents: z.array(z.string()).optional(),
+  updateLine: z.string().optional(),
+  skillsLine: z.string().optional(),
+});
+
+export const SET_MODEL_OUTPUT_SCHEMA = z.object({
+  schemaVersion: z.literal(1),
+  model: z.string(),
+  effort: z.string().optional(),
+  reviewerModel: z.string().optional(),
+  reviewerEffort: z.string().optional(),
+  toolEfforts: z.record(z.string(), z.string()).optional(),
+  setAt: z.string().optional(),
+});
+
+export type AgyStatusStructured = z.infer<typeof AGY_STATUS_OUTPUT_SCHEMA>;
+export type SetModelStructured = z.infer<typeof SET_MODEL_OUTPUT_SCHEMA>;
+
+export function completedFromDelegation(
+  tool: string,
+  mode: "plan" | "accept-edits",
+  d: Delegation,
+): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
+  return {
+    tool,
+    ...(d.model ? { model: d.model } : {}),
+    mode,
+    warm: d.warm,
+    status: d.timedOut ? "timed_out" : "ok",
+    numTurns: d.numTurns,
+    ...(d.sessionId ? { sessionId: d.sessionId } : {}),
+    ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
+    usage: { ...d.usage },
+    usageKnown: d.usageKnown !== false,
+    deniedActions: d.deniedActions.length,
+    deniedNames: [...new Set(d.deniedActions.map((a) => a.displayName || a.action))],
+    redactions: d.redactions,
+    ...(d.truncatedFrom !== undefined ? { truncatedFrom: d.truncatedFrom } : {}),
+    ...(d.readOnly ? { readOnly: { ...d.readOnly } } : {}),
+    ...(d.wroteInReadOnlyMode !== undefined ? { wroteInReadOnlyMode: d.wroteInReadOnlyMode } : {}),
+    attempts: [...d.attempts],
+    ...(d.note ? { note: d.note } : {}),
+    ...(d.finishedReason ? { finishedReason: d.finishedReason } : {}),
+  };
+}
+
+export function completedFromError(
+  tool: string,
+  mode: "plan" | "accept-edits",
+  err: unknown,
+  opts: { model?: string; effort?: string; warm?: boolean; readOnly?: ReadOnlyState } = {},
+): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
+  const e = err as {
+    message?: string;
+    usage?: AgyUsage;
+    usageKnown?: boolean;
+    conversationId?: string;
+    finishedReason?: string;
+    numTurns?: number;
+    deniedActions?: { action: string; displayName?: string }[];
+    cause?: unknown;
+  };
+  const cause = (e?.cause ?? e) as typeof e;
+  const usage: AgyUsage = cause?.usage ??
+    e?.usage ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 0,
+    };
+  const denied = cause?.deniedActions ?? e?.deniedActions ?? [];
+  return {
+    tool,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.effort ? { effort: opts.effort } : {}),
+    mode,
+    warm: opts.warm ?? false,
+    status:
+      (cause?.finishedReason ?? e?.finishedReason) === "print_timeout" ? "timed_out" : "error",
+    numTurns: cause?.numTurns ?? e?.numTurns ?? 0,
+    ...((cause?.conversationId ?? e?.conversationId)
+      ? { sessionId: cause?.conversationId ?? e?.conversationId }
+      : {}),
+    usage,
+    usageKnown: (cause?.usageKnown ?? e?.usageKnown) !== false,
+    deniedActions: denied.length,
+    deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
+    redactions: 0,
+    ...(opts.readOnly ? { readOnly: { ...opts.readOnly } } : {}),
+    attempts: [],
+    ...((cause?.finishedReason ?? e?.finishedReason)
+      ? { finishedReason: cause?.finishedReason ?? e?.finishedReason }
+      : {}),
+    error: e?.message ?? String(err),
+  };
+}
+
+export function completedFromFanout(
+  tool: string,
+  results: { label: string; delegation?: Delegation; error?: string }[],
+): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
+  const usage: AgyUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+    cacheReadTokens: 0,
+    totalTokens: 0,
+  };
+  let answered = 0;
+  let usageKnown = true;
+  let deniedActions = 0;
+  const deniedSet = new Set<string>();
+  let redactions = 0;
+  const legs: CompletedFanoutLeg[] = results.map((r) => {
+    if (r.delegation) {
+      const d = r.delegation;
+      if (!d.timedOut) answered++;
+      usage.inputTokens += d.usage.inputTokens;
+      usage.outputTokens += d.usage.outputTokens;
+      usage.thinkingTokens += d.usage.thinkingTokens;
+      usage.cacheReadTokens += d.usage.cacheReadTokens;
+      usage.totalTokens += d.usage.totalTokens;
+      if (d.usageKnown === false) usageKnown = false;
+      deniedActions += d.deniedActions.length;
+      for (const a of d.deniedActions) deniedSet.add(a.displayName || a.action);
+      redactions += d.redactions;
+      return {
+        label: r.label,
+        ...(d.model ? { model: d.model } : {}),
+        status: d.timedOut ? ("timed_out" as const) : ("ok" as const),
+        tokens: d.usage.totalTokens,
+        ...(d.durationMs !== undefined ? { durationMs: d.durationMs } : {}),
+        ...(d.sessionId ? { sessionId: d.sessionId } : {}),
+      };
+    }
+    return {
+      label: r.label,
+      status: "error" as const,
+      tokens: 0,
+      ...(r.error ? { error: r.error.slice(0, 160) } : {}),
+    };
+  });
+  const allFailed = results.every((r) => r.error || r.delegation?.timedOut);
+  const allTimedOut =
+    results.length > 0 && results.every((r) => r.delegation?.timedOut && !r.error);
+  return {
+    tool,
+    mode: "plan",
+    warm: false,
+    status: allTimedOut ? "timed_out" : allFailed ? "error" : "ok",
+    numTurns: results.reduce((n, r) => n + (r.delegation?.numTurns ?? 0), 0),
+    usage,
+    usageKnown,
+    deniedActions,
+    deniedNames: [...deniedSet],
+    redactions,
+    attempts: [],
+    fanout: {
+      total: results.length,
+      answered,
+      legs,
+    },
+  };
+}

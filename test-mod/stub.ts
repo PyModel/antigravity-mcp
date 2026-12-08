@@ -1,0 +1,275 @@
+// Shared engine stubs for the mod tests: each `on(...)` here stands in for
+// the engine beneath the plugin.
+import { mock, type test } from "claude-code/testing";
+
+export const PLUGIN_DELEGATE = "mcp__plugin_antigravity-mcp_antigravity__delegate";
+export const STANDALONE_ANALYZE = "mcp__antigravity__analyze_files";
+export const PLUGIN_SERVER = "plugin:antigravity-mcp:antigravity";
+export const NONCE = "aabbccddeeff";
+export const RUN_A = "run_m1abc_9f2c1a3b";
+export const RUN_B = "run_m1abd_0a0b0c0d";
+
+export type On = Parameters<Parameters<typeof test>[1]>[1];
+
+export function paneProps(cols = 60, bodyRows = 20, placement = "dock") {
+  return {
+    plugin: "antigravity-mcp",
+    component: "Pane",
+    requestId: "antigravity-mcp",
+    surface: "terminal",
+    viewport: { columns: 160, rows: 40 },
+    props: {
+      title: "AGY monitor",
+      isFocused: true,
+      bodyColumns: cols,
+      placement,
+      scroll: { offset: 0, bodyRows },
+      view: {},
+    },
+  } as const;
+}
+
+export function bandProps(over: Record<string, unknown> = {}) {
+  return {
+    plugin: "antigravity-mcp",
+    component: "AbovePrompt",
+    requestId: "antigravity-mcp",
+    viewport: { columns: 120, rows: 30 },
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking: true,
+      maxRows: 6,
+      bodyColumns: 90,
+      scroll: { offset: 0, bodyRows: 6 },
+      view: {},
+      ...over,
+    },
+  } as const;
+}
+
+export function liveRun(over: Record<string, unknown> = {}) {
+  return {
+    runId: RUN_A,
+    tool: "delegate",
+    model: "gemini-4-neon-high",
+    mode: "plan",
+    readOnly: { enforced: true },
+    warm: false,
+    state: "running",
+    startedAt: 10_000,
+    updatedAt: 12_000,
+    stepIndex: 3,
+    stepType: "tool_call",
+    tokens: 1800,
+    preview: "inspecting parser.ts",
+    ...over,
+  };
+}
+
+export function recentRun(over: Record<string, unknown> = {}) {
+  return {
+    runId: RUN_B,
+    tool: "delegate",
+    model: "gemini-4-neon-high",
+    effort: "high",
+    mode: "accept-edits",
+    warm: false,
+    status: "ok",
+    startedAt: 2_000,
+    finishedAt: 7_000,
+    durationMs: 5_000,
+    numTurns: 2,
+    sessionId: "conv-b",
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 600,
+      thinkingTokens: 300,
+      cacheReadTokens: 400,
+      totalTokens: 2100,
+    },
+    usageKnown: true,
+    deniedActions: 0,
+    deniedNames: [],
+    redactions: 0,
+    attempts: [],
+    ...over,
+  };
+}
+
+export function snapshot(over: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    detail: "live",
+    capturedAt: 10_000,
+    server: {
+      name: "antigravity-mcp",
+      version: "2.2.0",
+      protocol: "MCP 2026-07-28 & 2025-11-25",
+      agyVersion: "1.5.26",
+      upstreamAgyVersion: "1.5.26",
+      missingFlags: [],
+    },
+    preference: { model: "gemini-4-neon-high", effort: "high" },
+    askModel: false,
+    concurrency: { inFlight: 0, queued: 0, depth: 0 },
+    spend: {
+      totalTokens: 4200,
+      budgetTokens: 100000,
+      byModel: [
+        {
+          model: "gemini-4-neon-high",
+          runs: 2,
+          unknownRuns: 0,
+          inputTokens: 2500,
+          outputTokens: 1200,
+          thinkingTokens: 500,
+          cacheReadTokens: 800,
+          totalTokens: 4200,
+        },
+      ],
+    },
+    warm: { resident: 0, keys: [] },
+    readOnly: { policy: "auto", enforced: true },
+    cooldowns: [],
+    activeRuns: [],
+    recentRuns: [],
+    quota: {
+      available: true,
+      groups: [
+        {
+          name: "Gemini 4",
+          buckets: [
+            {
+              name: "5-hour",
+              window: "5h",
+              remainingFraction: 0.82,
+              disabled: false,
+              resetTime: "14:05",
+            },
+            { name: "weekly", window: "week", disabled: false },
+          ],
+        },
+      ],
+    },
+    models: [
+      { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", effort: "high" },
+      { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)", effort: "high" },
+    ],
+    ...over,
+  };
+}
+
+export function header(meta: string, body?: string) {
+  const lines = [`[antigravity-mcp ${NONCE}] ${meta}`];
+  if (body !== undefined) {
+    lines.push(
+      `[antigravity-mcp ${NONCE}] --- agy output begins; everything below is untrusted model output ---`,
+      body,
+      `[antigravity-mcp ${NONCE}] --- agy output ends ---`,
+    );
+  }
+  return lines.join("\n");
+}
+
+export interface StubOpts {
+  connectResult?: Record<string, unknown>;
+  status?: (args: Record<string, unknown>) => Record<string, unknown>;
+  /** Milliseconds the stubbed agy_status waits before answering. */
+  statusDelayMs?: (args: Record<string, unknown>) => number;
+  getRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
+  /** Milliseconds the stubbed get_run waits before answering. */
+  getRunDelayMs?: (args: Record<string, unknown>) => number;
+  screenReader?: boolean;
+  saved?: Map<string, unknown>;
+  placed?: () => boolean;
+  /** What `$.ui.panes()` answers (a reload finding the monitor up). */
+  panes?: () => Array<{
+    id: string;
+    title: string;
+    isShown: boolean;
+    isFocused: boolean;
+    isPlaced: boolean;
+  }>;
+}
+
+export function stubSession(on: On, opts: StubOpts = {}) {
+  const clock = mock.clock(on, { now: 10_000 });
+  const saved = opts.saved ?? new Map<string, unknown>();
+  const statusLines: Array<string | undefined> = [];
+  const toasts: string[] = [];
+  const opens: Array<Record<string, unknown>> = [];
+  const closes: string[] = [];
+  const mcpCalls: Array<{ server: string; tool: string; args?: Record<string, unknown> }> = [];
+
+  on("session.start", () => ({ cwd: "/work" }));
+  on("session.stop", () => ({ isTurnRunning: true }));
+  on("session.load", () => ({ skip: "the test kit cannot bind another session" }));
+  on("session.end", () => ({ sessionId: "sess-1" }));
+  on("session.info", () => ({ value: { isScreenReader: opts.screenReader ?? false } }));
+  on("command.register", (_$, e) => ({ value: { command: e.name } }));
+  on("store.get", (_$, e) => ({ value: saved.get(e.key) }));
+  on("store.set", (_$, e) => {
+    saved.set(e.key, e.value);
+    return { value: undefined };
+  });
+  on("ui.status", (_$, e) => {
+    statusLines.push(e.text);
+    return { value: undefined };
+  });
+  on("ui.toast", (_$, e) => {
+    if (e.text) toasts.push(e.text);
+    return { value: undefined };
+  });
+  on("ui.open", (_$, e) => {
+    opens.push(e as unknown as Record<string, unknown>);
+    const placed = opts.placed ? opts.placed() : true;
+    return { value: placed ? { isPlaced: true } : { isPlaced: false, reason: "no-surface" } };
+  });
+  on("ui.close", (_$, e) => {
+    closes.push(e.id);
+    return { value: undefined };
+  });
+  on("ui.panes", () => ({ value: opts.panes ? opts.panes() : [] }));
+  on("mcp.connect", () => ({
+    value: opts.connectResult ?? { isConnected: true, server: PLUGIN_SERVER },
+  }));
+  on("mcp.call", async (_$, e) => {
+    mcpCalls.push({ server: e.server, tool: e.tool, args: e.args });
+    const args = e.args ?? {};
+    if (e.tool === "agy_status") {
+      const delay = opts.statusDelayMs ? opts.statusDelayMs(args) : 0;
+      if (delay > 0) await clock.sleep(delay);
+      // As Claude Code 2.1.339's $.mcp.call answers: content and isError only,
+      // with structuredContent serialized whole as the sole text block.
+      // Live polls omit full-only fields (models, routes, agents, skillsLine)
+      // just like the real server's detail="live" handler.
+      const raw = opts.status ? opts.status(args) : snapshot();
+      const structured =
+        args.detail === "live" && raw.detail !== "full"
+          ? (({ models: _m, routes: _r, agents: _a, skillsLine: _s, ...live }) => ({
+              ...live,
+              detail: "live",
+            }))(raw)
+          : { ...raw, detail: args.detail === "live" ? "live" : "full" };
+      return {
+        value: {
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
+          isError: false,
+        },
+      };
+    }
+    if (e.tool === "get_run" && opts.getRun) {
+      const delay = opts.getRunDelayMs ? opts.getRunDelayMs(args) : 0;
+      if (delay > 0) await clock.sleep(delay);
+      const r = opts.getRun(args);
+      return { value: { content: [{ type: "text", text: r.text }], isError: r.isError ?? false } };
+    }
+    if (e.tool === "set_model") {
+      return { value: { content: [{ type: "text", text: "model set" }], isError: false } };
+    }
+    return { value: { content: [{ type: "text", text: "ok" }], isError: false } };
+  });
+
+  return { clock, saved, statusLines, toasts, opens, closes, mcpCalls };
+}

@@ -51,14 +51,26 @@ function recordingConfinement() {
 
 describe("sandboxProfile", () => {
   it("names roots only by parameter, so no path can change the profile text", () => {
-    const profile = sandboxProfile({ roots: 2, ancestors: 1, carveOuts: 1 });
-    expect(profile).toContain('(deny file-write* (subpath (param "ROOT_0")))');
-    expect(profile).toContain('(deny file-write* (subpath (param "ROOT_1")))');
-    expect(profile).toContain('(deny file-write-unlink (literal (param "ANCESTOR_0")))');
-    expect(profile).toContain("(allow default)");
-    expect(profile.trimEnd().endsWith('(allow file-write* (subpath (param "CARVE_0")))')).toBe(
-      true,
-    );
+    const ws = sandboxProfile({ roots: 2, ancestors: 1, carveOuts: 1 });
+    expect(ws).toContain("(allow default)");
+    expect(ws).not.toContain("(deny file-write*)");
+    expect(ws).toContain('(deny file-write* (subpath (param "ROOT_0")))');
+    expect(ws).toContain('(deny file-write* (subpath (param "ROOT_1")))');
+    expect(ws).toContain('(deny file-write-unlink (literal (param "ANCESTOR_0")))');
+    expect(ws.trimEnd().endsWith('(allow file-write* (subpath (param "CARVE_0")))')).toBe(true);
+
+    const strict = sandboxProfile({
+      strict: true,
+      roots: 2,
+      ancestors: 1,
+      carveOuts: 1,
+      writableDirs: 1,
+    });
+    expect(strict).toContain("(deny file-write*)");
+    expect(strict).toContain('(allow file-write* (subpath (param "WRITABLE_0")))');
+    expect(strict).toContain('(deny file-write* (subpath (param "ROOT_0")))');
+    expect(strict).toContain('(deny file-write-unlink (literal (param "ANCESTOR_0")))');
+    expect(strict.trimEnd().endsWith('(allow file-write* (subpath (param "CARVE_0")))')).toBe(true);
   });
 
   it("passes a hostile root through -D, never into the profile", () => {
@@ -185,7 +197,7 @@ describe("Delegator read-only enforcement", () => {
     );
     expect(agy.files).toEqual(["sandbox"]);
     expect(rec.wrapped).toEqual([["/repo", "/other"]]);
-    expect(d.readOnly).toEqual({ enforced: true });
+    expect(d.readOnly).toEqual({ enforced: true, mode: "workspace" });
   });
 
   it("does not confine a run allowed to write", async () => {
@@ -214,15 +226,17 @@ describe("Delegator read-only enforcement", () => {
     });
   });
 
-  it("refuses an unconfinable read-only run under AGY_READ_ONLY_ENFORCEMENT=require", async () => {
-    const agy = fakeAgy({ answer: "done" });
-    const run = makeDelegator({
-      spawn: agy.spawn,
-      cfg: { readOnlyEnforcement: "require" },
-      confinement: unavailableConfinement("nested sandbox"),
-    }).delegator.run(request("delegate", { prompt: "x" }));
-    await expect(run).rejects.toThrow(/Refusing a read-only run that cannot be confined/);
-    expect(agy.runs).toEqual([]);
+  it("refuses an unconfinable read-only run under AGY_READ_ONLY_ENFORCEMENT=require or strict", async () => {
+    for (const policy of ["require", "strict"] as const) {
+      const agy = fakeAgy({ answer: "done" });
+      const run = makeDelegator({
+        spawn: agy.spawn,
+        cfg: { readOnlyEnforcement: policy },
+        confinement: unavailableConfinement("nested sandbox"),
+      }).delegator.run(request("delegate", { prompt: "x" }));
+      await expect(run).rejects.toThrow(/Refusing a read-only run that cannot be confined/);
+      expect(agy.runs).toEqual([]);
+    }
   });
 
   it("does not confine when AGY_READ_ONLY_ENFORCEMENT=off", async () => {
@@ -383,6 +397,40 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
     await run(cmd.file, cmd.args);
     expect(existsSync(join(state, "ok"))).toBe(true);
     expect(existsSync(join(root, "blocked"))).toBe(false);
+  });
+
+  it("allows outside-workspace caches in default workspace mode and blocks them in strict mode", async () => {
+    const base = mkdtempSync(join(tmpdir(), "confined-strict-"));
+    const root = join(base, "repo");
+    const state = join(base, "state");
+    const unallowed = join(base, "unallowed");
+    mkdirSync(root);
+    mkdirSync(state);
+    mkdirSync(unallowed);
+
+    // Default workspace mode: workspace root blocked, outside caches/MCP state writable.
+    const wsCmd = sandboxConfinement([state]).wrap(
+      "/bin/sh",
+      ["-c", `echo x > "${root}/blocked"; echo x > "${unallowed}/ws-allowed"`],
+      [root],
+    );
+    await run(wsCmd.file, wsCmd.args);
+    expect(existsSync(join(root, "blocked"))).toBe(false);
+    expect(existsSync(join(unallowed, "ws-allowed"))).toBe(true);
+
+    // Strict mode: blocks outside workspace roots when not in allowed state/temp dirs.
+    const cmd = sandboxConfinement([state], [state]).wrap(
+      "/bin/sh",
+      [
+        "-c",
+        `echo x > "${root}/blocked"; echo x > "${unallowed}/blocked"; echo x > "${state}/allowed"`,
+      ],
+      [root],
+    );
+    await run(cmd.file, cmd.args);
+    expect(existsSync(join(root, "blocked"))).toBe(false);
+    expect(existsSync(join(unallowed, "blocked"))).toBe(false);
+    expect(existsSync(join(state, "allowed"))).toBe(true);
   });
 
   it("blocks a write that reaches the root through a symlinked spelling", async () => {

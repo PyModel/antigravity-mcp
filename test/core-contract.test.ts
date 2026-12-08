@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry, parseListing } from "../src/models.js";
 import { MemoryPreferenceStore } from "../src/preferences.js";
-import { createToolHandler } from "../src/server.js";
+import { createToolHandler, MODEL_ELICIT_KEY, type ToolResponse } from "../src/server.js";
+import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
 import { BudgetExceededError, BudgetUsageUnknownError, UsageLedger } from "../src/usage.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
@@ -30,8 +32,14 @@ const request = (over: Record<string, unknown> = {}) => ({
   timeoutSec: 30,
   ...over,
 });
-const textOf = (response: { content: { text: string }[] }) =>
-  response.content.map((c) => c.text).join("\n");
+const asCall = (response: ToolResponse): CallToolResult => {
+  expect("content" in response).toBe(true);
+  return response as CallToolResult;
+};
+const textOf = (response: ToolResponse) =>
+  asCall(response)
+    .content.map((c) => (c.type === "text" ? c.text : ""))
+    .join("\n");
 
 describe("current model selection and stored choices", () => {
   it.each(parseListing(GEMINI4_LISTING).map((m) => [m.id, m.name]))(
@@ -165,20 +173,144 @@ describe("current model selection and stored choices", () => {
     const b = makeDelegator({ ...options, spawn: fakeAgy({ answer: "ok" }).spawn });
     live.push(b.delegator);
     const pref = await a.delegator.setPreference(undefined, undefined);
-    const forms: unknown[] = [];
-    const handler = createToolHandler(
-      toolNamed("delegate"),
-      b.cfg,
-      b.delegator,
-      () => async (form) => {
-        forms.push(form);
-        return { action: "accept", content: {} };
-      },
+    const handler = createToolHandler(toolNamed("delegate"), b.cfg, b.delegator, {
+      canElicit: () => true,
+    });
+    const promptRes = (await handler({ prompt: "Inspect" })) as InputRequiredResult;
+    expect(promptRes.resultType).toBe("input_required");
+    const forms = [promptRes.inputRequests?.[MODEL_ELICIT_KEY]];
+    const finalRes = asCall(
+      await handler(
+        { prompt: "Inspect" },
+        {
+          mcpReq: {
+            inputResponses: { [MODEL_ELICIT_KEY]: { action: "accept", content: {} } },
+          },
+        },
+      ),
     );
-    expect((await handler({ prompt: "Inspect" })).isError).toBeUndefined();
+    expect(finalRes.isError).toBeUndefined();
     expect(b.delegator.status().preference?.model).toBe(pref.model);
     expect(b.delegator.status().preference?.effort).toBe(pref.effort);
     expect(JSON.stringify(forms)).not.toContain('"default":"high"');
+  });
+
+  it("routes Gemini 4 accounts cleanly out of the box when AGY_DEFAULT_MODEL is unset", async () => {
+    const listing =
+      GEMINI4_LISTING +
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+    const agy = fakeAgy({ answer: "ok" });
+    const { cfg, delegator } = makeDelegator({
+      spawn: agy.spawn,
+      listing: async () => listing,
+      cfg: { askModel: false, defaultModel: undefined },
+    });
+    live.push(delegator);
+
+    expect((await delegator.defaultChoice())?.model).toBe("gemini-4-neon-medium");
+    expect((await delegator.run(request())).model).toBe("gemini-4-hydrogen-high");
+    expect(
+      (
+        await delegator.run(
+          request({ tool: toolNamed("adversarial_review"), args: { content: "review me" } }),
+        )
+      ).model,
+    ).toBe("gemini-4-neon-high");
+
+    const council = await createToolHandler(
+      toolNamed("delegate_many"),
+      cfg,
+      delegator,
+    )({ prompt: "Compare" });
+    expect(council.isError).toBeUndefined();
+    expect(agy.runs.slice(2).map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "gemini-4-carbon-high",
+      "claude-opus-5-5-high",
+    ]);
+
+    const pref = await delegator.setPreference(undefined, "high");
+    expect(pref.model).toBe("gemini-4-neon-high");
+  });
+
+  it("cools sibling models when a shared quota group is exhausted", async () => {
+    const listing =
+      GEMINI4_LISTING +
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+    let geminiExhausted = false;
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    const agy = fakeAgy((args) => {
+      if (valueOf(args, "--model") === "gemini-4-neon-high") {
+        geminiExhausted = true;
+        return {
+          envelope: { status: "ERROR", error: "5-hour usage limit reached" },
+          exitCode: 1,
+        };
+      }
+      return { answer: "ok" };
+    });
+    const { delegator } = makeDelegator({
+      spawn: agy.spawn,
+      listing: async () => listing,
+      now: () => now,
+      accountQuota: async () => ({
+        available: true,
+        groups: [
+          {
+            name: "Gemini Models",
+            description:
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen",
+            buckets: [
+              {
+                name: "Five Hour Limit Remaining",
+                window: "5h",
+                remainingFraction: geminiExhausted ? 0 : 0.5,
+                resetTime: "2026-12-08T02:00:00Z",
+                disabled: false,
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+            buckets: [
+              {
+                name: "Weekly Limit Remaining",
+                window: "weekly",
+                remainingFraction: 0.4,
+                resetTime: "2026-12-10T00:00:00Z",
+                disabled: false,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    live.push(delegator);
+
+    // Read-only adversarial_review fails over in-call past all exhausted Gemini siblings to Claude.
+    const first = await delegator.run(
+      request({ tool: toolNamed("adversarial_review"), args: { content: "review" } }),
+    );
+    expect(first.model).toBe("claude-opus-5-5-high");
+    expect(first.attempts.some((a) => a.includes("gemini-4-neon-high"))).toBe(true);
+    expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "claude-opus-5-5-high",
+    ]);
+
+    // Next independent adversarial_review skips all cooled Gemini siblings immediately.
+    const next = await delegator.run(
+      request({ tool: toolNamed("adversarial_review"), args: { content: "independent review" } }),
+    );
+    expect(next.model).toBe("claude-opus-5-5-high");
+    expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "claude-opus-5-5-high",
+      "claude-opus-5-5-high",
+    ]);
   });
 });
 
@@ -361,13 +493,17 @@ describe("egress, failure accounting and replay safety", () => {
     });
     const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
     live.push(delegator);
-    const result = await createToolHandler(
-      toolNamed("delegate"),
-      cfg,
-      delegator,
-    )({ prompt: "Inspect", schema: '{"type":"object"}' });
+    const result = asCall(
+      await createToolHandler(
+        toolNamed("delegate"),
+        cfg,
+        delegator,
+      )({ prompt: "Inspect", schema: '{"type":"object"}' }),
+    );
     expect(JSON.stringify(result)).not.toContain(marker);
-    expect(result.structuredContent?.timed_out).toBe(false);
+    expect((result.structuredContent as Record<string, unknown> | undefined)?.timed_out).toBe(
+      false,
+    );
   });
 
   it("keeps quota partial context while redacting every response field", async () => {
@@ -385,17 +521,21 @@ describe("egress, failure accounting and replay safety", () => {
     });
     const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
     live.push(delegator);
-    const result = await createToolHandler(
-      toolNamed("delegate"),
-      cfg,
-      delegator,
-    )({
-      prompt: "Inspect",
-    });
+    const result = asCall(
+      await createToolHandler(
+        toolNamed("delegate"),
+        cfg,
+        delegator,
+      )({
+        prompt: "Inspect",
+      }),
+    );
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("partial observation");
-    expect(result.structuredContent?.session_id).toBe("quota-session");
-    expect(result.structuredContent?.complete).toBe(false);
+    const sc = result.structuredContent as Record<string, unknown> | undefined;
+    expect(sc?.session_id).toBe("quota-session");
+    expect(sc?.complete).toBe(false);
+    expect(sc?.reason).toBe("quota");
     expect(JSON.stringify(result)).not.toContain(marker);
     expect(delegator.status().spent).toBe(23);
     expect(agy.runs).toHaveLength(1);
@@ -413,17 +553,42 @@ describe("egress, failure accounting and replay safety", () => {
     });
     const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { maxOutputChars: 120 } });
     live.push(delegator);
-    const result = await createToolHandler(
-      toolNamed("delegate"),
-      cfg,
-      delegator,
-    )({ prompt: "Inspect" });
+    const result = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
+    );
     expect(result.isError).toBe(true);
     expect(textOf(result).length).toBeLessThan(1100);
     expect(textOf(result)).toContain("untrusted partial output ends");
     expect(textOf(result)).not.toContain("sk-inert");
-    expect(result.structuredContent?.session_id).toBe("recoverable-session");
-    expect(result.structuredContent?.partial_truncated_from).toBeGreaterThan(3000);
+    const sc = result.structuredContent as Record<string, unknown> | undefined;
+    expect(sc?.session_id).toBe("recoverable-session");
+    expect(sc?.partial_truncated_from).toBeGreaterThan(3000);
+  });
+
+  it("names an empty SUCCESS run's reason, stderr and session store (#71)", async () => {
+    const agy = fakeAgy({
+      envelope: { response: "", conversationId: "denied-session" },
+      stderr: "agy: tool call blocked\n",
+    });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    const result = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
+    );
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).not.toMatch(/print-timeout/);
+    expect(text).toContain("agy stderr:\nagy: tool call blocked");
+    expect(text).toContain(
+      path.join(".gemini", "antigravity-cli", "conversations", "denied-session.db"),
+    );
+    const sc = result.structuredContent as Record<string, unknown> | undefined;
+    expect(sc).toMatchObject({
+      complete: false,
+      reason: "empty_response",
+      session_id: "denied-session",
+    });
+    expect(agy.runs).toHaveLength(1);
   });
 
   it("redacts provider step-type metadata in progress notifications", async () => {
@@ -447,9 +612,11 @@ describe("egress, failure accounting and replay safety", () => {
     )(
       { prompt: "Inspect" },
       {
-        _meta: { progressToken: "safe-token" },
-        sendNotification: async (message) => {
-          notifications.push(message);
+        mcpReq: {
+          _meta: { progressToken: "safe-token" },
+          notify: async (message) => {
+            notifications.push(message);
+          },
         },
       },
     );
@@ -574,9 +741,13 @@ describe("egress, failure accounting and replay safety", () => {
     )(
       { session_id: "old", question: "Continue" },
       {
-        _meta: { progressToken: "test" },
-        sendNotification: async (message) => {
-          if (message.method === "notifications/progress") progress.push(message.params.progress);
+        mcpReq: {
+          _meta: { progressToken: "test" },
+          notify: async (message) => {
+            if (message.method === "notifications/progress") {
+              progress.push((message.params as { progress: number }).progress);
+            }
+          },
         },
       },
     );

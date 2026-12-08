@@ -45,6 +45,9 @@ Arguments that matter:
 | `sandbox`        | Enables agy's terminal restrictions. Not a permission boundary.                                                                                                                |
 | `model`          | An exact ID/label from the current inventory, or a configured family selector such as `gemini-neon@latest`. Exact variants remain fixed; an unavailable choice fails.          |
 | `effort`         | `low` / `medium` / `high` / `xhigh` / `max`, limited to the chosen model's advertised variants. Selectors can select a listed sibling; a conflict with an exact variant fails. |
+| `agent`          | Optional named agent from `agy agents` / `agy_status` (passed as `--agent`).                                                                                                   |
+| `project`        | Optional project ID or name for new sessions (passed as `--project`).                                                                                                          |
+| `remote_agent`   | Run the conversation in a cloud sandbox via `agy --remote-agent` (`false` by default).                                                                                         |
 | `schema`         | A JSON Schema **string** constraining the answer; returns `structuredContent` too. Use it when the caller will parse the result.                                               |
 | `slash_commands` | Off by default, so a hostile file in the workspace cannot steer the implementer through your own skills. Leave it off.                                                         |
 
@@ -56,7 +59,7 @@ Sibling tools worth reaching for instead of a raw `delegate`:
   resolved route and select an available independent model when needed; the shared defaults do
   not guarantee a different family. Use it on a plan before dispatch or on the diff before commit.
 - `delegate_many(tasks: [...])` - several sub-tasks in one call, or `prompt` + `models` for a council
-  with a disagreement report. Queued behind `AGY_MAX_CONCURRENCY` (default 2).
+  with a disagreement report. Queued behind `AGY_MAX_CONCURRENCY` (default 4).
 - `analyze_files`, `deep_search`, `web_lookup` - read-only research that keeps large files, git
   archaeology and doc lookups out of your context entirely.
 
@@ -97,9 +100,10 @@ What the header can carry:
 **There is no `touchedFiles` list**, so establish what changed with `git status --porcelain`,
 `git diff`, and `git diff --cached`, and open untracked files directly. There _is_ a violation check:
 the bridge fingerprints the tree around every plan-mode run and adds a `READ-ONLY VIOLATION` warning
-to the header when it moved. No warning is only a bounded snapshot observation; a tree it could not
-fingerprint produces no clean-tree claim. Snapshot coverage has documented limits; an unchanged
-snapshot does not prove that the run had no external effects.
+(when running watched without confinement) or `WORKING TREE CHANGED` warning (when the tree moved
+despite macOS write confinement) to the header when it moved. No warning is only a bounded snapshot
+observation; a tree it could not fingerprint produces no clean-tree claim. Snapshot coverage has
+documented limits; an unchanged snapshot does not prove that the run had no external effects.
 
 Output is truncated at `AGY_MAX_OUTPUT_CHARS` (default 50000) to protect your context.
 
@@ -138,14 +142,17 @@ the client terminates the owned process group; inspect the partial response and 
 
 ## When a run misbehaves
 
-- **Quota exhausted:** inspect the recorded cooldown in `agy_status` and any partial response.
-  The bridge can skip a known cooled model before a new request, but it does not replay a turn
-  that was already dispatched. Continue deliberately after checking possible effects.
-- **Network or transport error:** native CLI retries remain the CLI's responsibility. The bridge
-  preserves partial/session metadata and does not resend the whole prompt after delivery.
-- **Model or auth failure:** correct the model selection or authenticate `agy`. If a turn was
-  dispatched, first inspect partial output, the session ID, and possible effects; choose an
-  intentional continuation or new dispatch after reconciling them.
+- **Quota exhausted:** for read-only runs (with no tree move or partial output) and zero-turn
+  pre-execution failures, the bridge automatically records the cooldown and fails over to the next
+  candidate in the route. For writable turns that already executed or emitted partial output, it
+  refuses blind replay (`NotRepeatedError`); inspect `agy_status` and the workspace before
+  continuing deliberately.
+- **Network or transport error:** native CLI retries remain the CLI's responsibility, and the bridge
+  retries once automatically on safe read-only or zero-turn failures. Writable runs with executed
+  turns or partial output are never blindly resent.
+- **Model or auth failure:** safe read-only or zero-turn `invalid_model` failures refresh the
+  inventory and fall back to the next route candidate automatically. For auth errors or writable
+  turns that already executed, inspect partial output, the session ID, and possible effects first.
 - **Ceiling fired:** inspect partial output and the working tree before resuming. Use `follow_up`
   only when a known session ID is available, and verify continuity in its response.
 - **Host timeout:** inspect any available partial result, prior session ID, and local or remote

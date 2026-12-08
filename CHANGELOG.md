@@ -1,5 +1,53 @@
 # Changelog
 
+## [2.2.0](https://github.com/PyModel/antigravity-mcp/compare/v2.1.1...v2.2.0) (2026-12-08)
+
+
+### Features
+
+* **mod:** rebuild Claude Code AGY monitor with semantic color UI and docs ([#96](https://github.com/PyModel/antigravity-mcp/issues/96)) ([bbb49ba](https://github.com/PyModel/antigravity-mcp/commit/bbb49ba52c2e3f9fa3ed4546656012836db049ed))
+* tell connected agents how to report a bridge fault ([#98](https://github.com/PyModel/antigravity-mcp/issues/98)) ([07f43eb](https://github.com/PyModel/antigravity-mcp/commit/07f43ebe3370e46cbee1dadd5fa4ddaf3a951d49))
+
+## [2.1.1](https://github.com/PyModel/antigravity-mcp/compare/v2.1.0...v2.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* explain empty agy responses instead of blaming the timeout ([#94](https://github.com/PyModel/antigravity-mcp/issues/94)) ([fea00ee](https://github.com/PyModel/antigravity-mcp/commit/fea00eef93f4462f9927af8abd603a72a57e5eec)), closes [#71](https://github.com/PyModel/antigravity-mcp/issues/71)
+* **plugin:** serve Claude plugin from stable branch; fix release CI ([#92](https://github.com/PyModel/antigravity-mcp/issues/92)) ([cd2ac29](https://github.com/PyModel/antigravity-mcp/commit/cd2ac29565ce6f58ea7559cde988a5c7afb89151))
+
+## [2.1.0](https://github.com/PyModel/antigravity-mcp/compare/v2.0.0...v2.1.0) (2026-12-08)
+
+
+### Features
+
+* add bundled Claude Code mod and live run telemetry ([#80](https://github.com/PyModel/antigravity-mcp/issues/80)) ([cefd747](https://github.com/PyModel/antigravity-mcp/commit/cefd7472e8c50075403b2671488eb5e5734f60c0))
+* native Claude/Codex plugins, skills auto-link, and CI guards ([#78](https://github.com/PyModel/antigravity-mcp/issues/78)) ([c00b8e8](https://github.com/PyModel/antigravity-mcp/commit/c00b8e896f6d186626256f4e9b07e8a2bb2bd8d1))
+* resilient delegation with balanced read-only defaults ([#79](https://github.com/PyModel/antigravity-mcp/issues/79)) ([07d1692](https://github.com/PyModel/antigravity-mcp/commit/07d169214ee4dadcc36b75e34193d76385790400))
+
+
+### Bug Fixes
+
+* **mcp:** resolve M1-M18 queueing, async runs, confinement & routing ([#86](https://github.com/PyModel/antigravity-mcp/issues/86)) ([32f4960](https://github.com/PyModel/antigravity-mcp/commit/32f49606be5d45a13fd9b9bef5c944bdab786d75))
+
+## [2.0.0](https://github.com/PyModel/antigravity-mcp/compare/v1.1.0...v2.0.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* adopt MCP 2026-07-28 (SDK v2) and verified npm auto-update ([#73](https://github.com/PyModel/antigravity-mcp/issues/73))
+
+### Features
+
+* adopt MCP 2026-07-28 (SDK v2) and verified npm auto-update ([#73](https://github.com/PyModel/antigravity-mcp/issues/73)) ([9f265ea](https://github.com/PyModel/antigravity-mcp/commit/9f265ea68193d353af4bf93c775dc8cd0feae22e))
+* upgrade to MCP SDK v2, agy 1.5.26 alignment, and governance ([#74](https://github.com/PyModel/antigravity-mcp/issues/74)) ([80044e7](https://github.com/PyModel/antigravity-mcp/commit/80044e7b0723b11cac602f077386a0e82beea66f))
+
+
+### Bug Fixes
+
+* **ci:** eliminate macOS relay stdin EAGAIN and heartbeat test flakes ([#77](https://github.com/PyModel/antigravity-mcp/issues/77)) ([660c167](https://github.com/PyModel/antigravity-mcp/commit/660c167fff64cd1e9391c45f5f6b532aa0c55273))
+* **ci:** wait for npm to serve a release before registering it ([#66](https://github.com/PyModel/antigravity-mcp/issues/66)) ([b04b4be](https://github.com/PyModel/antigravity-mcp/commit/b04b4be24e4bdad09dbb66f60f2145b7b39e153c))
+
 ## [1.1.0](https://github.com/PyModel/antigravity-mcp/compare/v1.0.0...v1.1.0) (2026-12-02)
 
 

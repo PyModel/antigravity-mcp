@@ -1,0 +1,91 @@
+name: Sync Upstream Antigravity CLI Changelog
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-agy-upstream
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Sync official google-antigravity/antigravity-cli changelog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/sync-agy-changelog.mjs
+      - name: Format and verify if upstream changed
+        id: diff
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- docs/upstream/ src/upstream-agy.ts)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream antigravity-cli changelog is already up to date."
+            exit 0
+          fi
+          npm run format
+          npm run check:lines
+          npm run check:guards
+          npm run typecheck
+          npm test
+          npm run build
+          version="$(node -p 'require("./docs/upstream/agy-cli-state.json").latestVersion')"
+          url="$(node -p 'require("./docs/upstream/agy-cli-state.json").latestReleaseUrl')"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Open or update upstream sync PR
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HUSKY: "0"
+          VERSION: ${{ steps.diff.outputs.version }}
+          RELEASE_URL: ${{ steps.diff.outputs.url }}
+        run: |
+          set -euo pipefail
+          branch="chore/sync-agy-${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add docs/upstream/agy-cli-state.json docs/upstream/AGY_CLI_CHANGELOG.md src/upstream-agy.ts
+          git commit -m "chore(upstream): sync antigravity-cli ${VERSION} changelog"
+          git fetch origin "$branch" 2>/dev/null || true
+          git push --force-with-lease origin "$branch"
+          body=$(cat <<EOF
+          ## Summary
+
+          Synchronized upstream [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) release **[\`${VERSION}\`](${RELEASE_URL})** into \`docs/upstream/AGY_CLI_CHANGELOG.md\`, \`docs/upstream/agy-cli-state.json\`, and \`src/upstream-agy.ts\`.
+
+          ## Review Checklist (Adopt New CLI Features)
+
+          - [ ] Inspect \`docs/upstream/AGY_CLI_CHANGELOG.md\` for new CLI flags, output/envelope fields, or error strings
+          - [ ] Add any new flags to \`WANTED_FLAGS\` (\`src/capabilities.ts\`) and \`scripts/check-agy-contract.mjs\`
+          - [ ] Update recorded fixtures in \`test/agy-contract.test.ts\` if CLI formats changed
+          - [ ] Run \`npm run test:agy-contract\` locally against \`agy ${VERSION}\`
+          EOF
+          )
+          existing="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "chore(upstream): sync antigravity-cli ${VERSION} changelog" --body "$body"
+          else
+            gh pr create --base main --head "$branch" \
+              --title "chore(upstream): sync antigravity-cli ${VERSION} changelog" \
+              --body "$body"
+          fi

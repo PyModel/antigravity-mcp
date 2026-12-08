@@ -1,0 +1,30 @@
+{
+  "name": "pymodel-antigravity-mcp",
+  "owner": {
+    "name": "PyModel LLC",
+    "url": "https://github.com/PyModel"
+  },
+  "metadata": {
+    "description": "Official Antigravity MCP plugin and skills for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "antigravity-mcp",
+      "source": {
+        "source": "github",
+        "repo": "PyModel/antigravity-mcp",
+        "ref": "stable"
+      },
+      "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
+      "author": {
+        "name": "PyModel LLC",
+        "url": "https://github.com/PyModel"
+      },
+      "homepage": "https://github.com/PyModel/antigravity-mcp",
+      "repository": "https://github.com/PyModel/antigravity-mcp",
+      "license": "MIT",
+      "keywords": ["mcp", "claude-code", "antigravity", "agy", "gemini", "delegation"],
+      "category": "development"
+    }
+  ]
+}

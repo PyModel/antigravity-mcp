@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { parseEnvelope } from "../src/envelope.js";
 import { classifyRun, classifyMessage, policyFor } from "../src/failure.js";
@@ -22,8 +23,17 @@ describe("classifyRun", () => {
   it("names the empty SUCCESS case instead of blaming the print-timeout", () => {
     const empty = '{"status":"SUCCESS","response":"","num_turns":1}';
     const f = run(empty)!;
-    expect(f.kind).toBe("empty");
-    expect(f.message).not.toMatch(/print-timeout without a response/);
+    expect(f.kind).toBe("empty_response");
+    expect(f.message).not.toMatch(/print-timeout/);
+  });
+
+  it("points an empty SUCCESS run at agy's session store and keeps its stderr", () => {
+    const empty = '{"conversation_id":"c-71","status":"SUCCESS","response":"","num_turns":1}';
+    const f = run(empty, 0, "warning from agy\n")!;
+    expect(f.message).toContain(join("antigravity-cli", "conversations", "c-71.db"));
+    expect(f.message).toContain("error_details");
+    expect(f.message).toMatch(/agy stderr:\nwarning from agy$/);
+    expect(run('{"status":"SUCCESS","response":""}')!.message).toContain("<session_id>.db");
   });
 
   it("falls back to stderr when agy produced no envelope", () => {
@@ -86,7 +96,7 @@ describe("real agy 1.2.2 error envelopes", () => {
 describe("policyFor", () => {
   it("fails over only for quota", () => {
     expect(policyFor("quota").failover).toBe(true);
-    for (const kind of ["invalid_model", "unauthenticated", "network", "empty"] as const) {
+    for (const kind of ["invalid_model", "unauthenticated", "network", "empty_response"] as const) {
       expect(policyFor(kind).failover).toBe(false);
     }
   });
@@ -123,6 +133,13 @@ describe("agy 1.5.x failures with their own kinds", () => {
     expect(f.message).toContain("no other model was tried");
     expect(policyFor("billing").failover).toBe(false);
     expect(classifyMessage("Organization prepaid wallet is empty")).toBe("billing");
+    expect(classifyMessage("Organization prepaid AI credits are empty")).toBe("billing");
+  });
+
+  it("classifies agy 1.5.25 5-hour and weekly usage limits as quota", () => {
+    expect(classifyMessage("5-hour usage limit reached. Resets in 2h15m.")).toBe("quota");
+    expect(classifyMessage("You hit your five-hour usage limit")).toBe("quota");
+    expect(classifyMessage("Weekly usage limit reached for Gemini Models")).toBe("quota");
   });
 
   it("leaves an ordinary exhausted model as quota", () => {

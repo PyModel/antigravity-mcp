@@ -1,6 +1,6 @@
 # Antigravity MCP: coding-agent setup
 
-Verified against the official host documentation on **2026-11-21**.
+Verified against official host docs and local installed CLIs (`agy 1.5.26`, `claude 2.1.339`, `codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) on **2026-12-08**.
 
 Antigravity MCP is a third-party MCP stdio server that lets coding agents delegate
 work to Google's Antigravity CLI (`agy`). This project is maintained independently;
@@ -8,10 +8,100 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@1.1.0` using the [npm instructions](#npm-installation), or build locally. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.2.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
+
+## Native plugins (Claude Code and Codex)
+
+Both Claude Code and Codex support installing this repository directly as a native
+plugin marketplace. The native plugin bundles the `antigravity` MCP server (with the
+recommended 61-minute tool timeout) together with both skills (`antigravity-mcp` and
+`antigravity-mcp-routing`):
+
+- **Claude Code:**
+
+  ```bash
+  # Inside Claude Code (2.1.275+):
+  /plugin install antigravity-mcp --marketplace PyModel/antigravity-mcp
+
+  # Or from your shell:
+  claude plugin marketplace add PyModel/antigravity-mcp
+  claude plugin install antigravity-mcp@pymodel-antigravity-mcp
+  ```
+
+  The marketplace entry installs the plugin from this repository's `stable` branch.
+  The release workflow fast-forwards `stable` to a release tag only after npm serves
+  that version, so Claude Code never offers a plugin whose server is not on npm yet.
+  Because `.claude-plugin/plugin.json` bumps `version` on each release, Claude Code
+  detects updates cleanly whenever the marketplace refreshes.
+
+  **Auto-update (third-party marketplaces default to off in Claude Code):**
+  `marketplace.json` has no `autoUpdate` field; turn it on per user or via settings:
+
+  - **Interactive:** inside Claude Code, open `/plugin` → **Marketplaces** → select
+    `pymodel-antigravity-mcp` → enable **Auto-update**.
+  - **Declarative (`~/.claude/settings.json`, repo `.claude/settings.json`, or managed settings):**
+
+    ```json
+    {
+      "extraKnownMarketplaces": {
+        "pymodel-antigravity-mcp": {
+          "source": { "source": "github", "repo": "PyModel/antigravity-mcp" },
+          "autoUpdate": true
+        }
+      },
+      "enabledPlugins": {
+        "antigravity-mcp@pymodel-antigravity-mcp": true
+      }
+    }
+    ```
+
+  - **Manual update:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp`
+    (or `/plugin marketplace update pymodel-antigravity-mcp`), then run `/reload-plugins`
+    in a CLI session (on Claude Desktop, start a new session or restart to apply plugin
+    MCP server and monitor updates; new versions also load automatically on next launch).
+
+  The plugin's `.mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
+  which prefers a local built `dist/index.js` whose dependencies resolve, falls back to a
+  matching global `antigravity-mcp`, and finally runs version-pinned
+  `npx -y @pymodel/antigravity-mcp@<version>`.
+  Claude Code namespaces plugin-provided MCP tools as
+  `mcp__plugin_antigravity-mcp_antigravity__<tool>`.
+
+  On **Claude Code `2.1.287+`** (Desktop `2.1.286+`, VS Code `2.1.299+`), the plugin also
+  loads its bundled **Claude Code Mod** (`hooks/hooks.json`, `hooks/register.js`,
+  `types/index.d.ts`), providing live `Spinner` / `AbovePrompt` / `ToolUse` progress,
+  `ToolGroup` summaries, and the `/agy` (alias `/antigravity`) 4-tab monitor pane
+  (`1 Live`, `2 History`, `3 Files`, `4 Models`) with `i` Inspect, `o` Output, `b` Back,
+  `r` Refresh, `c` Close, `f` Problems filter, `n`/`p` pagination, and `Esc` to return
+  focus to the composer while keeping the pane open. Individual surfaces can be toggled
+  under `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`). Older
+  Claude Code builds, `claude -p` / `--bare`, and `allowManagedModsOnly` policies ignore
+  or fall back cleanly without affecting the MCP server or skills.
+
+- **Codex CLI / App:**
+
+  ```bash
+  codex plugin marketplace add PyModel/antigravity-mcp
+  codex plugin add antigravity-mcp@pymodel-antigravity-mcp
+  ```
+
+  The plugin's `.codex-plugin/mcp.json` registers `npx -y @pymodel/antigravity-mcp`
+  with `tool_timeout_sec = 3660` while keeping Codex's working directory on your
+  project. OpenAI's hosted public plugin directory is curated by allowlist, so install
+  from the Git marketplace above directly.
+
+> [!NOTE]
+> If you install a native plugin, do **not** also register a standalone `antigravity`
+> MCP server or manually copy duplicate skills into the same host (for example, remove a
+> prior manual Claude Code entry with `claude mcp remove antigravity`). In auto-detected
+> global mode, `antigravity-mcp-install-skills` detects active user-wide Claude Code
+> and Codex plugins automatically and skips duplicate skill links unless `--force` is
+> passed. Explicit `--agent` selection (for example `--agent claude-code`), `--project`
+> mode, and `--dir` bypass automatic plugin skipping and can still create duplicate
+> skill installations; check for existing plugin-provided skills before using those modes.
 
 ## Start with the local build
 
@@ -63,6 +153,7 @@ trusted project:
     "antigravity": {
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/antigravity-mcp/dist/index.js"],
+      "exposure": "direct",
       "timeout": 3660
     }
   }
@@ -70,8 +161,12 @@ trusted project:
 ```
 
 Pi's `timeout` is in **seconds**, defaults to 60, and resets on progress
-notifications. Check connections with `pi mcp list` or `/mcp`. Run `/reload` after
-changing the file during a session.
+notifications (this bridge sends periodic progress heartbeats every 15s when a
+`progressToken` is attached). Recent Pi releases (`pi 1.8.0+`) default `pi mcp add`
+to `--exposure codemode`, which hides MCP tools inside a JavaScript sandbox; pass
+`--exposure direct` (or `--exposure deferred`) so Pi exposes `delegate`,
+`analyze_files`, `adversarial_review`, and `agy_status` directly. Check connections
+with `pi mcp list` or `/mcp`. Run `/reload` after changing the file during a session.
 
 Current Pi does not require a third-party MCP adapter. An installed extension
 that registers `/mcp`, such as `pi-mcp-adapter`, replaces the built-in integration
@@ -120,6 +215,9 @@ Merge this table into `~/.codex/config.toml` for user scope, or
 `.codex/config.toml` for a trusted project:
 
 ```toml
+# Optional top-level setting: prevent tools from disappearing on turn 1 while startup completes.
+mcp_optional_startup_grace_ms = 0
+
 [mcp_servers.antigravity]
 command = "/absolute/path/to/node"
 args = ["/absolute/path/to/antigravity-mcp/dist/index.js"]
@@ -129,13 +227,17 @@ tool_timeout_sec = 3660
 
 Run `codex mcp list` or use `/mcp` in the CLI. Both timeout values use **seconds**;
 the documented defaults are 10 seconds for startup and 60 seconds for a tool.
-Use the longer tool timeout for delegation.
+Because `@pymodel/antigravity-mcp` runs its `agy` capability and sandbox probes
+asynchronously without blocking MCP `initialize`, startup is immediate even under
+Codex's default 10s limit; setting `startup_timeout_sec = 30` and
+`mcp_optional_startup_grace_ms = 0` adds extra headroom on cold `npx` downloads.
+Use the longer `tool_timeout_sec = 3660` for delegation.
 
 Codex CLI and its IDE integration share the host's MCP configuration. A hosted
 chat does not automatically read a local `config.toml` or gain access to the local
 process. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
-The documented CLI registration syntax was also checked against local
-`codex-cli 0.172.0-alpha.2`; no server was registered during that check.
+The documented CLI registration syntax was verified against local
+`codex-cli 0.174.0`; no user config was modified during that check.
 
 ## Claude Code
 
@@ -224,9 +326,11 @@ select AGY's provider or grant access to the same models.
 
 ## First model choice
 
-With the default `AGY_ASK_MODEL=true`, the bridge asks for the user's model choice
-before its first delegation. An elicitation-capable host can display the model
-form. Other hosts receive an actionable request to call `set_model`.
+By default (`AGY_ASK_MODEL=false`), delegations route immediately using the
+built-in Gemini 4-first chains (or an existing saved `set_model` preference).
+Set `AGY_ASK_MODEL=true` to require an explicit model choice before the first
+delegation: an elicitation-capable host displays the model form, and other
+hosts receive an actionable request to call `set_model`.
 
 Have the host call `agy_status` to inspect the available inventory, ask the user
 whether to accept the proposed default or choose a listed variant, then call
@@ -238,31 +342,40 @@ invent an effort suffix or assume the host's own model is available in AGY.
 
 ## Optional bundled skills
 
-The MCP registration exposes tools; skill installation supplies reusable
-delegation instructions. The bundled skill names and directories are:
+Native Claude Code and Codex plugins load both skills automatically. For standalone
+MCP registrations or other coding agents, install the bundled skills with
+`antigravity-mcp-install-skills` (or `npx skills add PyModel/antigravity-mcp`):
 
 | Skill                                                                   | Purpose                                           |
 | ----------------------------------------------------------------------- | ------------------------------------------------- |
 | [`antigravity-mcp`](../skills/antigravity-mcp/SKILL.md)                 | Complete delegation workflow and CLI relay        |
 | [`antigravity-mcp-routing`](../skills/antigravity-mcp-routing/SKILL.md) | Companion guidance for choosing a delegation tool |
 
-From the checkout, preview discovery and use an explicit destination when
-installing the new skill folders:
+By default, `antigravity-mcp-install-skills` writes one canonical copy into
+`~/.agents/skills/` (or `.agents/skills/` with `--project`) and creates relative
+symlinks into every detected agent directory (`Claude Code`, `Cursor`, `Pi`,
+`Windsurf`, `GitHub Copilot`, `Cline`, `Roo Code`, `Goose`, `zcode`, and pre-existing
+`OpenCode` skill folders). Active native Claude Code or Codex plugins are detected
+automatically so skills are not double-loaded.
 
 ```bash
-node scripts/install-skills.mjs --list
+# Canonical auto-link across detected coding agents:
+npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills --list
+npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills
 
-# Codex: user scope.
+# Or via skills.sh:
+npx skills add PyModel/antigravity-mcp
+
+# Target specific agents or an explicit directory:
+node scripts/install-skills.mjs --agent claude-code,cursor
+node scripts/install-skills.mjs --project
 node scripts/install-skills.mjs --dir "$HOME/.agents/skills"
-
-# OpenCode: user scope.
-node scripts/install-skills.mjs --dir "$HOME/.config/opencode/skills"
 ```
 
-Codex's project location is `.agents/skills`; OpenCode's is `.opencode/skills`.
-OpenCode also discovers compatible `.agents/skills` and `.claude/skills`
-locations, so choose one intended source instead of installing duplicate copies.
-Keep the complete skill directory, including supporting scripts. See
+Codex and OpenCode natively discover `~/.agents/skills` and project `.agents/skills`,
+so the installer avoids creating a redundant `~/.config/opencode/skills` folder unless
+one already exists or `--agent opencode` is requested. Keep the complete skill
+directory, including supporting scripts. See
 [Codex skill locations](https://learn.chatgpt.com/docs/build-skills),
 [OpenCode skill discovery](https://opencode.ai/docs/skills/), and the README's
 [bundled skills](../README.md#bundled-skills).
@@ -275,13 +388,26 @@ previews and does not write. See the
 
 ## npm installation
 
-These commands register the canonical npm package. For Pi, Codex,
-and OpenCode, keep the timeout settings from their configuration sections;
-registration alone does not add those custom values.
+**Recommended (offline-safe, zero registry latency at boot, requires Node.js 20+):**
+install globally with `npm install -g @pymodel/antigravity-mcp`, register
+`antigravity-mcp` as the stdio command, and upgrade explicitly with
+`antigravity-mcp update --sync-skills` (which verifies npm signatures and Sigstore
+SLSA provenance before installing).
+
+**Zero-install (`npx`):** these commands register the canonical npm package (requires
+**Node.js 20+**; append `@<version>` to pin an exact release). For Pi, Codex, and
+OpenCode, keep the timeout settings from their configuration sections; registration
+alone does not add those custom values.
+
+> [!NOTE]
+> Never run local `npm i @pymodel/antigravity-mcp` inside an application repository
+> (especially pnpm or Yarn monorepos, where npm Arborist can fail pruning `.pnpm`
+> symlinks). Always launch via `npx -y @pymodel/antigravity-mcp` or install globally
+> with `npm install -g @pymodel/antigravity-mcp`.
 
 ```bash
-# Pi: user scope by default; add -l for project scope.
-pi mcp add antigravity -- npx -y @pymodel/antigravity-mcp
+# Pi: user scope by default; add -l for project scope; --exposure direct exposes tools directly.
+pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
 
 # OpenCode: project scope by default; add --global for user scope.
 opencode mcp add antigravity -- npx -y @pymodel/antigravity-mcp
@@ -306,7 +432,9 @@ The guide verifies documented configuration, not an end-to-end delegation run in
 every host. No model requests or host registrations were made for this check.
 Host versions and administrator policies can affect capability availability.
 
-All sources below were checked on **2026-11-21**:
+Baseline client docs were checked on **2026-11-21**; native plugin manifests,
+`skills.sh` discovery, and local CLI syntax (`agy 1.5.26`, `claude 2.1.339`,
+`codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) were verified on **2026-12-08**:
 
 - Pi: [MCP servers](https://docs.pi.dev/latest/mcp),
   [CLI commands](https://docs.pi.dev/latest/cli), and
@@ -315,9 +443,11 @@ All sources below were checked on **2026-11-21**:
   [configuration](https://opencode.ai/docs/config/),
   [V1 migration](https://opencode.ai/docs/migrate-v1/), and
   [skills](https://opencode.ai/docs/skills/).
-- OpenAI: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and
-  [Codex skills](https://learn.chatgpt.com/docs/build-skills). The previous
-  `developers.openai.com/codex/mcp/` and `developers.openai.com/codex/skills/`
-  addresses redirect to these pages.
-- Anthropic: [Claude Code MCP](https://code.claude.com/docs/en/mcp).
+- OpenAI: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli),
+  [Codex skills](https://learn.chatgpt.com/docs/build-skills), and
+  [Building Codex plugins](https://developers.openai.com/codex/plugins/build).
+- Anthropic: [Claude Code MCP](https://code.claude.com/docs/en/mcp),
+  [Plugins reference](https://code.claude.com/docs/en/plugins-reference), and
+  [Plugin marketplaces](https://code.claude.com/docs/en/plugin-marketplaces).
+- Skills CLI: [`vercel-labs/skills`](https://github.com/vercel-labs/skills).
 - Google: [Antigravity CLI installation](https://antigravity.google/docs/install?tab=cli).

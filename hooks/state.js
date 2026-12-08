@@ -1,0 +1,233 @@
+/**
+ * Reactive `$.state` atoms and bounded `$.store` persistence for the
+ * Antigravity MCP Claude Code mod.
+ *
+ * Every `atom({ plugin, key }, ...)` is a top-level constant with literal
+ * strings so `claude plugin validate` checks each state access against
+ * `types/index.d.ts`. Render hooks only read these; writes happen in
+ * handlers, timers and events.
+ */
+import { atom, read, update } from "claude-code";
+
+const MAX_COMPLETED_CALLS = 40;
+const STORE_PREFS_KEY = "ui_prefs_v1";
+export const PANE_TABS = ["live", "history", "files", "models"];
+
+const activeCallsAtom = atom({ plugin: "antigravity-mcp", key: "activeCalls" }, {});
+const completedCallsAtom = atom({ plugin: "antigravity-mcp", key: "completedCalls" }, {});
+const snapshotAtom = atom({ plugin: "antigravity-mcp", key: "snapshot" }, null);
+const connectionAtom = atom(
+  { plugin: "antigravity-mcp", key: "connection" },
+  { status: "unknown", server: null },
+);
+const freshnessAtom = atom(
+  { plugin: "antigravity-mcp", key: "freshness" },
+  { status: "idle", lastSuccessAt: null, observedAt: null, lastAttemptAt: null, error: null },
+);
+const eventsAtom = atom({ plugin: "antigravity-mcp", key: "events" }, {});
+const paneTabAtom = atom({ plugin: "antigravity-mcp", key: "paneTab" }, "live");
+const paneViewAtom = atom({ plugin: "antigravity-mcp", key: "paneView" }, "list");
+const outputRunIdAtom = atom({ plugin: "antigravity-mcp", key: "outputRunId" }, null);
+const paneOpenAtom = atom({ plugin: "antigravity-mcp", key: "paneOpen" }, false);
+const selectedTaskAtom = atom({ plugin: "antigravity-mcp", key: "selectedTask" }, null);
+const runDetailAtom = atom({ plugin: "antigravity-mcp", key: "runDetail" }, null);
+const historyFilterAtom = atom({ plugin: "antigravity-mcp", key: "historyFilter" }, "all");
+const historyPageAtom = atom({ plugin: "antigravity-mcp", key: "historyPage" }, 0);
+const seenAtAtom = atom({ plugin: "antigravity-mcp", key: "seenAt" }, 0);
+
+/** Maps stored and typed tab names, including the pre-2.2 `quota`, to a current tab. */
+export function normalizeTab(tab) {
+  if (tab === "quota" || tab === "models") return "models";
+  if (tab === "history" || tab === "files" || tab === "live") return tab;
+  return null;
+}
+
+export async function readActiveCalls($) {
+  return (await read($, activeCallsAtom)) ?? {};
+}
+
+export async function recordCallStart($, entry) {
+  await update($, activeCallsAtom, (prev) => ({ ...(prev ?? {}), [entry.toolUseId]: entry }));
+}
+
+export async function recordCallFinish($, toolUseId, completed) {
+  await update($, activeCallsAtom, (prev) => {
+    const next = { ...(prev ?? {}) };
+    delete next[toolUseId];
+    return next;
+  });
+  await update($, completedCallsAtom, (prev) => {
+    const entries = Object.entries(prev ?? {}).filter(([id]) => id !== toolUseId);
+    entries.push([toolUseId, completed]);
+    if (entries.length > MAX_COMPLETED_CALLS) {
+      entries.splice(0, entries.length - MAX_COMPLETED_CALLS);
+    }
+    return Object.fromEntries(entries);
+  });
+}
+
+export async function readCompletedCalls($) {
+  return (await read($, completedCallsAtom)) ?? {};
+}
+
+export async function readCompletedCall($, toolUseId) {
+  const map = await readCompletedCalls($);
+  return map[toolUseId] ?? null;
+}
+
+export async function readSnapshot($) {
+  return (await read($, snapshotAtom)) ?? null;
+}
+
+export async function writeSnapshot($, nextSnapshot) {
+  await update($, snapshotAtom, () => nextSnapshot);
+}
+
+export async function readConnection($) {
+  return (await read($, connectionAtom)) ?? { status: "unknown", server: null };
+}
+
+export async function writeConnection($, conn) {
+  await update($, connectionAtom, () => conn);
+}
+
+export async function readFreshness($) {
+  return (
+    (await read($, freshnessAtom)) ?? {
+      status: "idle",
+      lastSuccessAt: null,
+      observedAt: null,
+      lastAttemptAt: null,
+      error: null,
+    }
+  );
+}
+
+export async function patchFreshness($, patch) {
+  await update($, freshnessAtom, (prev) => ({
+    status: "idle",
+    lastSuccessAt: null,
+    observedAt: null,
+    lastAttemptAt: null,
+    error: null,
+    ...(prev ?? {}),
+    ...patch,
+  }));
+}
+
+export async function readEvents($) {
+  return (await read($, eventsAtom)) ?? {};
+}
+
+export async function updateEvents($, fn) {
+  await update($, eventsAtom, (prev) => fn(prev ?? {}));
+}
+
+export async function readPaneTab($) {
+  return normalizeTab(await read($, paneTabAtom)) ?? "live";
+}
+
+export async function writePaneTab($, tab) {
+  const safe = normalizeTab(tab) ?? "live";
+  await update($, paneTabAtom, () => safe);
+  await update($, paneViewAtom, () => "list");
+  await update($, outputRunIdAtom, () => null);
+  await savePrefsToStore($, { paneTab: safe });
+}
+
+export async function readPaneView($) {
+  return (await read($, paneViewAtom)) === "output" ? "output" : "list";
+}
+
+export async function writePaneView($, view) {
+  await update($, paneViewAtom, () => (view === "output" ? "output" : "list"));
+  if (view !== "output") await update($, outputRunIdAtom, () => null);
+}
+
+export async function readOutputRunId($) {
+  const v = await read($, outputRunIdAtom);
+  return typeof v === "string" ? v : null;
+}
+
+export async function writeOutputRunId($, runId) {
+  await update($, outputRunIdAtom, () => (typeof runId === "string" && runId ? runId : null));
+}
+
+export async function readPaneOpen($) {
+  return Boolean(await read($, paneOpenAtom));
+}
+
+export async function writePaneOpen($, open) {
+  await update($, paneOpenAtom, () => Boolean(open));
+}
+
+export async function readSelectedTask($) {
+  const v = await read($, selectedTaskAtom);
+  return typeof v === "string" ? v : null;
+}
+
+export async function writeSelectedTask($, id) {
+  await update($, selectedTaskAtom, () => (typeof id === "string" ? id : null));
+}
+
+export async function readRunDetail($) {
+  return (await read($, runDetailAtom)) ?? null;
+}
+
+export async function writeRunDetail($, detail) {
+  await update($, runDetailAtom, () => detail);
+}
+
+export async function readHistoryFilter($) {
+  return (await read($, historyFilterAtom)) === "failed" ? "failed" : "all";
+}
+
+export async function writeHistoryFilter($, filter) {
+  await update($, historyFilterAtom, () => (filter === "failed" ? "failed" : "all"));
+  await update($, historyPageAtom, () => 0);
+}
+
+export async function readHistoryPage($) {
+  const v = await read($, historyPageAtom);
+  return Number.isInteger(v) && v > 0 ? v : 0;
+}
+
+export async function writeHistoryPage($, page) {
+  await update($, historyPageAtom, () => (Number.isInteger(page) && page > 0 ? page : 0));
+}
+
+/** When the person last had the monitor open: problems after it reach the band. */
+export async function readSeenAt($) {
+  const v = await read($, seenAtAtom);
+  return typeof v === "number" ? v : 0;
+}
+
+export async function writeSeenAt($, at) {
+  await update($, seenAtAtom, () => (typeof at === "number" ? at : 0));
+}
+
+/**
+ * Restores the saved tab from `$.store`. Holds only the tab name: never
+ * prompts, files, run ids or model output.
+ */
+export async function hydratePrefsFromStore($) {
+  try {
+    const saved = await $.store.get(STORE_PREFS_KEY);
+    if (!saved || typeof saved !== "object") return;
+    const tab = normalizeTab(saved.paneTab);
+    if (tab) await update($, paneTabAtom, () => tab);
+  } catch {
+    // Store may be unavailable in restricted/test environments; keep defaults.
+  }
+}
+
+async function savePrefsToStore($, patch) {
+  try {
+    const prev = (await $.store.get(STORE_PREFS_KEY)) ?? {};
+    await $.store.set(STORE_PREFS_KEY, {
+      paneTab: normalizeTab(patch.paneTab ?? prev.paneTab) ?? "live",
+    });
+  } catch {
+    // Best-effort preference persistence.
+  }
+}

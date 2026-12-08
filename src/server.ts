@@ -1,41 +1,96 @@
-import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
+import { fileURLToPath } from "node:url";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  McpServer,
+  inputRequired,
+  inputResponse,
+  type CallToolResult,
+  type ClientCapabilities,
+  type InputRequiredResult,
+} from "@modelcontextprotocol/server";
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
 import { loadConfig, timeoutFor, type Config } from "./config.js";
 import { FileCooldownStore } from "./cooldown-store.js";
 import { FilePreferenceStore } from "./preferences.js";
-import {
-  Delegator,
-  ModelNotChosenError,
-  NotRepeatedError,
-  treeMovedWarning,
-  type Delegation,
-} from "./delegation.js";
-import { redact, redactDeep } from "./egress.js";
+import { Delegator, ModelNotChosenError, NotRepeatedError } from "./delegation.js";
+import { redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
-import { removeLogDir, sweepStaleLogs, truncate } from "./runner.js";
+import { removeLogDir, sweepStaleLogs } from "./runner.js";
 import { EFFORTS, ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ElicitRequestFormParams,
-  ElicitResult,
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import { FileRunStore, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
-import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import {
+  defaultSkillTargets,
+  formatSkillsStatusLine,
+  inspectInstalledSkills,
+} from "./skills-status.js";
+import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
+import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
+import {
+  failureText,
+  renderCancelResult,
+  renderDelegation,
+  renderDetachedRun,
+  renderFanout,
+  renderRunList,
+  renderRunRecord,
+  renderStatus,
+  renderWriteSummaryLines,
+  structuredOf,
+} from "./render.js";
+import {
+  buildDelegationPluginMeta,
+  buildSetModelStructured,
+  buildStatusStructured,
+  fanoutLegs,
+  makeNonce,
+  renderLiveStatus,
+} from "./status-view.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+export { renderDelegation } from "./render.js";
+export { makeNonce } from "./status-view.js";
+export type { HandlerContext } from "./progress.js";
 
 const SET_MODEL_ARGS = z.object({
   model: z.string().min(1).optional(),
   effort: z.enum(EFFORTS).optional(),
+  reviewer_model: z.string().min(1).optional(),
+  reviewer_effort: z.enum(EFFORTS).optional(),
+  tool_efforts: z.record(z.string(), z.enum(EFFORTS)).optional(),
 });
+
+const STATUS_ARGS = z.object({
+  detail: z.enum(["live", "full"]).optional(),
+  force_refresh: z.boolean().optional(),
+});
+
+const GET_RUN_ARGS = z.object({
+  run_id: z.string().trim().min(1),
+  wait_sec: z.number().int().min(0).max(3600).optional(),
+  include_output: z.boolean().optional(),
+});
+
+const LIST_RUNS_ARGS = z.object({
+  state: z.string().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  cwd: z.string().min(1).optional(),
+});
+
+const CANCEL_RUN_ARGS = z
+  .object({
+    run_id: z.string().trim().min(1).optional(),
+    all_queued: z.boolean().optional(),
+    all: z.boolean().optional(),
+  })
+  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
+    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
+  });
 
 /**
  * Read from package.json rather than restated here, so the handshake cannot
@@ -49,318 +104,128 @@ export const VERSION: string = (
   }
 ).version;
 
-interface ToolResponse {
-  [key: string]: unknown;
-  content: { type: "text"; text: string }[];
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-}
+export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
+
+export const SERVER_CACHE_HINTS = {
+  "tools/list": { ttlMs: 300_000, cacheScope: "public" as const },
+  "server/discover": { ttlMs: 300_000, cacheScope: "public" as const },
+};
+
+export type ToolResponse = CallToolResult | InputRequiredResult;
 
 /**
- * What the SDK hands a tool handler. Every field is optional here so the handler
- * can also be called directly from a test with just the parts it needs.
+ * Resolves a default workspace `cwd` from the client's MCP `roots/list` on
+ * legacy 2025-11-25 connections when the client advertises `roots` capability.
+ * On stateless MCP 2026-07-28 connections, push `roots/list` is unsupported and
+ * omitted `cwd` falls back to `process.cwd()`.
  */
-type HandlerExtra = Partial<RequestHandlerExtra<ServerRequest, ServerNotification>>;
-
-/** A per-call fence so a delegated payload cannot forge this server's own metadata. */
-export function makeNonce(): string {
-  return randomBytes(6).toString("hex");
-}
-
-function deniedNote(d: Delegation): string | undefined {
-  if (d.deniedActions.length === 0) return undefined;
-  const names = [...new Set(d.deniedActions.map((a) => a.displayName || a.action))];
-  return (
-    `agy answered but ${d.deniedActions.length} tool action(s) were auto-denied ` +
-    `(${names.join(", ")}) — the answer may be incomplete. Read-only tools ask agy to deny ` +
-    `writes and commands, so this is expected for a review; for work that must run commands, ` +
-    `use \`delegate\` with \`write: true\`.`
-  );
-}
-
-/**
- * Renders a delegation as the text an agent reads.
- *
- * The metadata is fenced with a per-call nonce and placed *before* the payload.
- * The previous format appended it after raw model output behind a `---` rule,
- * which any analysed file containing `---` could forge.
- */
-export function renderDelegation(d: Delegation, timeoutSec: number, nonce: string): string {
-  const meta: string[] = [
-    `model: ${d.model ?? (d.warm ? "the conversation's own" : "agy default")}`,
-  ];
-  if (d.warm) meta.push("warm session");
-  if (d.readOnly) {
-    meta.push(
-      d.readOnly.enforced
-        ? "read-only: enforced, writes into the workspace blocked"
-        : `read-only: watched, not enforced (${d.readOnly.reason})`,
-    );
+function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
+  let cached: string | null | undefined;
+  try {
+    server.server.setNotificationHandler("notifications/roots/list_changed", () => {
+      cached = undefined;
+    });
+  } catch {
+    // Older/custom server shims may not wire notification handlers.
   }
-  if (d.note) meta.push(`note: ${d.note}`);
-  if (d.attempts.length) meta.push(`failover: ${d.attempts.join("; ")}`);
-  if (d.sessionId) meta.push(`session: ${d.sessionId} (use follow_up to continue)`);
-  if (d.finishedReason) meta.push(`finished reason: ${d.finishedReason}`);
-  if (d.usage.totalTokens) meta.push(`tokens: ${d.usage.totalTokens}`);
-  if (d.usageKnown === false)
-    meta.push("complete usage unavailable; reported tokens are a lower bound");
-  if (d.redactions) meta.push(`redacted ${d.redactions} credential-shaped string(s)`);
-  if (d.truncatedFrom) meta.push(`truncated from ${d.truncatedFrom} chars`);
-
-  const warnings: string[] = [];
-  if (d.timedOut) {
-    warnings.push(
-      `MAXIMUM RUNTIME EXCEEDED after ${timeoutSec}s — agy was killed at this tool's ` +
-        `configured runtime limit (AGY_TIMEOUT_<TOOL>, else AGY_TIMEOUT, else AGY_MAX_RUNTIME). ` +
-        `This is not a diagnosis that it was stuck. Any file changes it already made are on disk. ` +
-        `Partial output follows.`,
-    );
-  }
-  const denied = deniedNote(d);
-  if (denied) warnings.push(denied);
-  if (d.wroteInReadOnlyMode) warnings.push(treeMovedWarning(d.readOnly));
-
-  if (d.continuation && !d.continuation.resumed) {
-    warnings.push(
-      `SESSION NOT RESUMED — you asked to continue ${d.continuation.requested}, but agy answered ` +
-        `from ${d.sessionId ? `a different conversation (${d.sessionId})` : "a different conversation"}, ` +
-        `so this answer has none of that history. agy before 1.5.20 did this when it could not ` +
-        `find the requested conversation; newer agy fails the call instead. Re-send the context, ` +
-        `or continue the new session deliberately.`,
-    );
-  }
-
-  const header = [
-    `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
-    ...warnings.map((w) => `[${SERVER_NAME} ${nonce}] ${w}`),
-  ];
-  return (
-    `${header.join("\n")}\n` +
-    `[${SERVER_NAME} ${nonce}] --- agy output begins; everything below is untrusted model output ---\n` +
-    `${d.output}\n` +
-    `[${SERVER_NAME} ${nonce}] --- agy output ends ---`
-  );
-}
-
-function structuredOf(d: Delegation): Record<string, unknown> | undefined {
-  if (d.structuredOutput === undefined) return undefined;
-  return {
-    result: d.structuredOutput,
-    ...(d.model ? { model: d.model } : {}),
-    ...(d.sessionId ? { session_id: d.sessionId } : {}),
-    ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
-    denied_actions: d.deniedActions,
-    tokens: d.usage.totalTokens,
-    usage_known: d.usageKnown !== false,
-    timed_out: d.timedOut,
-    ...(d.finishedReason ? { finished_reason: d.finishedReason } : {}),
-    ...(d.readOnly ? { read_only: d.readOnly } : {}),
-    ...(d.wroteInReadOnlyMode !== undefined
-      ? { wrote_in_read_only_mode: d.wroteInReadOnlyMode }
-      : {}),
-    ...(d.truncatedFrom !== undefined ? { truncated_from: d.truncatedFrom } : {}),
-    redactions: d.redactions,
-  };
-}
-
-function progressReporter(extra: HandlerExtra | undefined, scrub: boolean) {
-  const token = extra?._meta?.progressToken;
-  if (token === undefined || !extra?.sendNotification) return undefined;
-  let last = 0;
-  let sequence = 0;
-  return (p: { text: string; stepIndex: number; stepType: string }) => {
-    // One notification per second is enough to keep a client from idling out.
-    const now = Date.now();
-    if (now - last < 1000) return;
-    last = now;
-    const message = `agy ${p.stepType}: ${p.text}`;
-    // A client that has gone away rejects this; that must not take the server down.
-    extra
-      .sendNotification?.({
-        method: "notifications/progress",
-        params: {
-          progressToken: token,
-          // Provider step indices restart on another leg and warm updates use
-          // zero. MCP progress must increase for the whole request token.
-          progress: ++sequence,
-          // Redact before slicing: this is live model output, and it reached the
-          // client unscrubbed even with AGY_REDACT on.
-          message: (scrub ? redact(message).text : message).slice(-200),
-        },
-      })
-      .catch(() => {});
-  };
-}
-
-function renderStatus(
-  status: ReturnType<Delegator["status"]>,
-  available: { id: string; name: string }[] | null,
-  nonce: string,
-  effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
-  account?: AccountQuota,
-): string {
-  const lines: string[] = [
-    `agy ${status.agyVersion}`,
-    status.preference
-      ? `model choice (set_model): ${status.preference.model}` +
-        (status.preference.effort ? ` at ${status.preference.effort} effort` : "") +
-        ", placed ahead of every tool chain"
-      : status.askModel
-        ? "model choice (set_model): none yet — tools refuse to run until the user picks one"
-        : "model choice (set_model): none; AGY_ASK_MODEL is off, tool chains route on their own",
-    status.missingFlags.length
-      ? `flags this agy lacks: ${status.missingFlags.join(", ")}`
-      : "all flags this bridge uses are supported",
-    `runs: ${status.inFlight} in flight, ${status.queued} queued`,
-    `delegation depth: ${status.depth}`,
-    status.budget !== undefined
-      ? `reported tokens: ${status.spent} of ${status.budget} admission budget (in-flight/unknown usage may exceed it)`
-      : `reported tokens: ${status.spent} (no budget set)`,
-    `warm sessions: ${status.warm.resident} resident`,
-    `read-only runs: ${
-      status.readOnly.enforced
-        ? "enforced, writes into their roots blocked"
-        : status.readOnly.policy === "require"
-          ? `refused, they cannot be confined — ${status.readOnly.reason}`
-          : `watched, not enforced — ${status.readOnly.reason}`
-    } (AGY_READ_ONLY_ENFORCEMENT=${status.readOnly.policy})`,
-  ];
-  if (status.usage.length) {
-    lines.push("", "usage by model:");
-    for (const row of status.usage) {
-      lines.push(
-        `  ${row.model}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
-      );
+  return async () => {
+    if (cached !== undefined) return cached ?? process.cwd();
+    const caps = server.server.getClientCapabilities();
+    if (!caps?.roots) return process.cwd();
+    try {
+      const result = await server.server.listRoots(undefined, { timeout: 2_000 });
+      const firstFile = result.roots.find((r) => r.uri.startsWith("file://"));
+      cached = firstFile ? fileURLToPath(firstFile.uri) : null;
+      return cached ?? process.cwd();
+    } catch {
+      return process.cwd();
     }
-  }
-  lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
-  for (const c of status.cooldowns) lines.push(`  ${c.model}: ${c.secondsLeft}s left`);
-  if (account) lines.push("", ...renderAccountQuota(account));
-  lines.push("", "configured tool chains (selectors, not observed model use):");
-  for (const tool of TOOLS) {
-    if (tool.chain) lines.push(`  ${tool.name}: ${tool.chain.join(" -> ")}`);
-  }
-  lines.push("", "effective single-call routes (listed IDs, subject to cooldown):");
-  for (const row of effective) lines.push(`  ${row.tool}: ${row.error ?? row.models.join(" -> ")}`);
-  lines.push("default council policy (separate paid legs): " + COUNCIL.join(", "));
-  lines.push("", available ? "models agy offers:" : "models agy offers: could not be listed");
-  for (const m of available ?? []) lines.push(`  ${m.id} — ${m.name}`);
-  return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
+  };
 }
 
-/** Same members and order as `delegate_many`'s chain: one model per family, Flash first. */
-const COUNCIL = ["gemini-flash@latest-high", "gemini-pro@latest-high", "claude-opus@latest"];
+/** Key identifying the model-selection form inside MRTR `inputRequests` / `inputResponses`. */
+export const MODEL_ELICIT_KEY = "model";
 
-/** Failure payloads obey the same scrub-before-cap order as successful answers. */
-function failureText(text: string, cfg: Config): { text: string; from?: number } {
-  return truncate(cfg.redact ? redact(text).text : text, cfg.maxOutputChars);
-}
-
-function fanoutLegs(
-  args: Record<string, unknown>,
-): { model?: string; prompt?: string; label: string; automatic?: boolean }[] {
-  const tasks = Array.isArray(args.tasks) ? (args.tasks as string[]) : [];
-  const models = Array.isArray(args.models) ? (args.models as string[]) : [];
-  if (tasks.length) {
-    return tasks.map((prompt, i) => ({ prompt, label: `task ${i + 1}` }));
-  }
-  if (models.length) return models.map((model) => ({ model, label: model }));
-  if (typeof args.model === "string") return [{ model: args.model, label: args.model }];
-  return COUNCIL.map((model) => ({ model, label: model, automatic: true }));
-}
-
-function renderFanout(
-  results: { label: string; delegation?: Delegation; error?: string }[],
-  timeoutSec: number,
-  nonce: string,
-  cfg: Config,
-): string {
-  // SEC-M8. The leg heading has to carry the nonce like every other trusted
-  // line. A bare "### <model>" is forgeable from inside a leg's own payload, so
-  // one model could attribute fabricated text to another and defeat the whole
-  // point of comparing the legs.
-  const parts = results.map((r) =>
-    r.delegation
-      ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce)}`
-      : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
-  );
-  const answered = results.filter((r) => r.delegation).length;
-  return (
-    `[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
-    `Compare them yourself — agreement between models is evidence, not proof.\n\n` +
-    parts.join("\n\n")
-  );
-}
-
-/** Puts a form in front of the user; undefined when the client cannot show one. */
-export type Elicit = (params: ElicitRequestFormParams) => Promise<ElicitResult>;
-
-/**
- * Asks the user for the model and tier through the client's own UI, records the
- * answer, and reports whether delegation may go ahead.
- *
- * The gate's error text asks the *agent* to put the question to the user, but an
- * agent can just accept the default itself. A client that supports elicitation
- * lets the server ask the user directly, which the agent cannot short-circuit.
- */
-async function askUserForModel(delegator: Delegator, elicit: Elicit): Promise<string | null> {
+async function buildModelElicitation(
+  delegator: Delegator,
+): Promise<{ input: InputRequiredResult } | { error: string }> {
   const [suggested, available] = await Promise.all([
     delegator.defaultChoice(),
     delegator.availableModels(),
   ]);
   const choices = available?.map((m) => ({ const: m.id, title: m.name })) ?? [];
-  if (choices.length === 0)
-    return "Cannot choose a model until agy models can be read. Nothing was dispatched.";
-  const defaultModel = suggested?.model;
-  const result = await elicit({
-    mode: "form",
-    message:
-      (defaultModel
-        ? `Proceed with the default — ${defaultModel} — or choose a listed variant? `
-        : "Choose a listed model variant. ") +
-      "The model ID includes its tier. This choice is saved for this machine.",
-    requestedSchema: {
-      type: "object",
-      properties: {
-        model: {
-          type: "string",
-          title: "Model",
-          oneOf: choices,
-          ...(defaultModel ? { default: defaultModel } : {}),
-        },
-      },
-      required: ["model"],
-    },
-  });
-  if (result.action !== "accept") {
-    return (
-      `The user ${result.action === "decline" ? "declined" : "cancelled"} the model choice, so ` +
-      "nothing was delegated. Ask them what they want, then call `set_model`, or set " +
-      "AGY_ASK_MODEL=false."
-    );
+  if (choices.length === 0) {
+    return { error: "Cannot choose a model until agy models can be read. Nothing was dispatched." };
   }
-  const content = (result.content ?? {}) as Record<string, unknown>;
+  const defaultModel = suggested?.model;
+  return {
+    input: inputRequired({
+      inputRequests: {
+        [MODEL_ELICIT_KEY]: inputRequired.elicit({
+          mode: "form",
+          message:
+            (defaultModel
+              ? `Proceed with the default — ${defaultModel} — or choose a listed variant? `
+              : "Choose a listed model variant. ") +
+            "The model ID includes its tier. This choice is saved for this machine.",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              model: {
+                type: "string",
+                title: "Model",
+                oneOf: choices,
+                ...(defaultModel ? { default: defaultModel } : {}),
+              },
+            },
+            required: ["model"],
+          },
+        }),
+      },
+    }),
+  };
+}
+
+async function applyModelElicitationResponse(
+  delegator: Delegator,
+  ctx: HandlerContext | undefined,
+): Promise<"missing" | { ok: true } | { ok: false; error: string }> {
+  const view = inputResponse(ctx?.mcpReq?.inputResponses, MODEL_ELICIT_KEY);
+  if (view.kind !== "elicit") return "missing";
+  if (view.action !== "accept") {
+    return {
+      ok: false,
+      error:
+        `The user ${view.action === "decline" ? "declined" : "cancelled"} the model choice, so ` +
+        "nothing was delegated. Ask them what they want, then call `set_model`, or set " +
+        "AGY_ASK_MODEL=false.",
+    };
+  }
+  const suggested = await delegator.defaultChoice();
+  const defaultModel = suggested?.model;
+  const content = (view.content ?? {}) as Record<string, unknown>;
   const model = typeof content.model === "string" && content.model ? content.model : defaultModel;
-  if (!model) return "No model was selected; nothing was dispatched.";
-  // Accepting the proposed default uses the same setter as a bare set_model.
+  if (!model) return { ok: false, error: "No model was selected; nothing was dispatched." };
   await delegator.setPreference(model === defaultModel ? undefined : model, undefined);
-  return null;
+  return { ok: true };
+}
+
+export interface ToolHandlerOptions {
+  canElicit?: (ctx?: HandlerContext) => boolean;
+  updateMonitor?: UpdateMonitor;
+  inspectSkills?: () => string | undefined;
+  defaultCwd?: () => Promise<string>;
+  heartbeatMs?: number;
 }
 
 export function createToolHandler(
   tool: ToolDef,
   cfg: Config,
   delegator: Delegator,
-  elicitFor: (extra?: HandlerExtra) => Elicit | undefined = () => undefined,
-): (args: Record<string, unknown>, extra?: HandlerExtra) => Promise<ToolResponse> {
-  const timeoutSec = timeoutFor(cfg, tool.name);
-  /**
-   * `delegationFailed` is false for a call that was never delegated because the
-   * call itself was unusable. Strict mode's "do not do this work yourself"
-   * belongs to a failed delegation; on a bad path or argument it told the agent
-   * to give up on work it only had to ask for correctly.
-   */
-  const failed = (text: string, delegationFailed = true): ToolResponse => ({
+  options: ToolHandlerOptions = {},
+): (args: Record<string, unknown>, ctx?: HandlerContext) => Promise<ToolResponse> {
+  const canElicit = options.canElicit ?? (() => false);
+  const failed = (text: string, delegationFailed = true): CallToolResult => ({
     content: [
       {
         type: "text",
@@ -374,46 +239,128 @@ export function createToolHandler(
     ],
     isError: true,
   });
+
   const handle = async (
     args: Record<string, unknown>,
-    extra?: HandlerExtra,
+    ctx?: HandlerContext,
   ): Promise<ToolResponse> => {
     const nonce = makeNonce();
-    const gated = async <T>(delegate: () => Promise<T>): Promise<T> => {
+
+    const gated = async <T>(
+      delegate: () => Promise<T>,
+    ): Promise<{ kind: "done"; value: T } | { kind: "input"; result: InputRequiredResult }> => {
+      const answered = await applyModelElicitationResponse(delegator, ctx);
+      if (answered !== "missing") {
+        if (!answered.ok) throw new Error(answered.error);
+        return { kind: "done", value: await delegate() };
+      }
       try {
-        return await delegate();
+        return { kind: "done", value: await delegate() };
       } catch (err) {
-        const elicit = elicitFor(extra);
-        if (!(err instanceof ModelNotChosenError) || !elicit) throw err;
-        const refusal = await askUserForModel(delegator, elicit);
-        if (refusal) throw new Error(refusal);
-        return await delegate();
+        if (!(err instanceof ModelNotChosenError)) throw err;
+        if (!canElicit(ctx)) throw err;
+        const prompt = await buildModelElicitation(delegator);
+        if ("error" in prompt) throw new Error(prompt.error);
+        return { kind: "input", result: prompt.input };
       }
     };
+
     try {
       if (tool.kind === "status") {
-        const [available, account] = await Promise.all([
+        const parsed = STATUS_ARGS.parse(args ?? {});
+        const detail = parsed.detail ?? "full";
+        const status = delegator.status();
+        const observedAt = Date.now();
+        const activeRuns = delegator.activeRuns();
+        const recentRuns = delegator.recentRuns();
+        const updateLine = options.updateMonitor
+          ? formatUpdateStatusLine(options.updateMonitor.status)
+          : undefined;
+        if (detail === "live") {
+          const structured = buildStatusStructured({
+            detail: "live",
+            version: VERSION,
+            protocolLabel: SUPPORTED_PROTOCOL_LABEL,
+            status,
+            activeRuns,
+            recentRuns,
+            quota: delegator.lastAccountQuota(),
+            now: observedAt,
+            ...(updateLine ? { updateLine } : {}),
+          });
+          return {
+            content: [{ type: "text", text: renderLiveStatus(VERSION, status, activeRuns, nonce) }],
+            structuredContent: structured,
+          };
+        }
+        const forceRefresh = parsed.force_refresh === true;
+        const [available, account, agents, effective] = await Promise.all([
           delegator.availableModels(),
-          delegator.accountQuota(),
+          delegator.accountQuota(forceRefresh),
+          delegator.availableAgents(forceRefresh),
+          delegator.effectiveRoutes(),
         ]);
+        const extraLines: string[] = [];
+        if (updateLine) extraLines.push(updateLine);
+        const skillsLine = options.inspectSkills?.();
+        if (skillsLine) extraLines.push(skillsLine);
+        const structured = buildStatusStructured({
+          detail: "full",
+          version: VERSION,
+          protocolLabel: SUPPORTED_PROTOCOL_LABEL,
+          status,
+          activeRuns,
+          recentRuns,
+          quota: account,
+          routes: effective,
+          models: available,
+          agents,
+          now: observedAt,
+          ...(updateLine ? { updateLine } : {}),
+          ...(skillsLine ? { skillsLine } : {}),
+        });
         return {
           content: [
             {
               type: "text",
               text: renderStatus(
-                delegator.status(),
+                status,
                 available,
                 nonce,
-                await delegator.effectiveRoutes(),
+                VERSION,
+                SUPPORTED_PROTOCOL_LABEL,
+                effective,
                 account,
+                agents,
+                extraLines,
               ),
             },
           ],
+          structuredContent: structured,
         };
       }
       if (tool.kind === "configure") {
         const choice = SET_MODEL_ARGS.parse(args);
-        const pref = await delegator.setPreference(choice.model, choice.effort);
+        const pref = await delegator.setPreference(choice.model, choice.effort, {
+          ...(choice.reviewer_model !== undefined ? { reviewerModel: choice.reviewer_model } : {}),
+          ...(choice.reviewer_effort !== undefined
+            ? { reviewerEffort: choice.reviewer_effort }
+            : {}),
+          ...(choice.tool_efforts !== undefined ? { toolEfforts: choice.tool_efforts } : {}),
+        });
+        const extras: string[] = [];
+        if (pref.reviewerModel) {
+          extras.push(
+            `reviewer model: ${pref.reviewerModel}${pref.reviewerEffort ? ` (${pref.reviewerEffort})` : ""}`,
+          );
+        }
+        if (pref.toolEfforts && Object.keys(pref.toolEfforts).length) {
+          extras.push(
+            `tool efforts: ${Object.entries(pref.toolEfforts)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(", ")}`,
+          );
+        }
         return {
           content: [
             {
@@ -421,67 +368,213 @@ export function createToolHandler(
               text:
                 `[${SERVER_NAME} ${nonce}] model set to ${pref.model}` +
                 (pref.effort ? ` at ${pref.effort} effort` : "") +
+                (extras.length ? ` | ${extras.join(" | ")}` : "") +
                 ". Saved for this machine; every tool routes to it first from now on.",
             },
           ],
+          structuredContent: buildSetModelStructured(pref),
         };
+      }
+      if (tool.kind === "get_run") {
+        const parsed = GET_RUN_ARGS.parse(args);
+        const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+        try {
+          const { record, queuePosition } = await delegator.getRun(parsed.run_id, {
+            waitSec: parsed.wait_sec ?? 0,
+            signal: signalOf(ctx),
+          });
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderRunRecord(record, nonce, {
+                  includeOutput: parsed.include_output,
+                  queuePosition,
+                }),
+              },
+            ],
+            isError: record.state === "failed" || record.state === "timed_out" || undefined,
+          };
+        } finally {
+          progress?.stop();
+        }
+      }
+      if (tool.kind === "list_runs") {
+        const parsed = LIST_RUNS_ARGS.parse(args);
+        const records = delegator.listRuns(parsed);
+        return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
+      }
+      if (tool.kind === "cancel_run") {
+        const parsed = CANCEL_RUN_ARGS.parse(args);
+        const result = await delegator.cancelRun({
+          runId: parsed.run_id,
+          allQueued: parsed.all_queued,
+          all: parsed.all,
+        });
+        return { content: [{ type: "text", text: renderCancelResult(result, nonce) }] };
       }
 
       const routing = ROUTING_ARGS.parse(args);
-      const onProgress = progressReporter(extra, cfg.redact);
+      const timeoutSec = timeoutFor(cfg, tool.name, routing.timeout_sec);
+      const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs, {
+        tool: tool.name,
+        ...(routing.model ? { model: routing.model } : {}),
+      });
+      const signal = signalOf(ctx);
+      const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
+      const writableDirs = [
+        ...(routing.scratch_dir ? [routing.scratch_dir] : []),
+        ...(routing.writable_dirs ?? []),
+      ];
       const base = {
         tool,
         args,
-        cwd: routing.cwd ?? process.cwd(),
+        cwd,
         ...(routing.dirs?.length ? { dirs: routing.dirs } : {}),
+        ...(writableDirs.length ? { writableDirs } : {}),
         ...(routing.session_id ? { conversationId: routing.session_id } : {}),
         ...(routing.model ? { model: routing.model } : {}),
         ...(routing.effort ? { effort: routing.effort } : {}),
+        ...(routing.exclude_model_family
+          ? { excludeModelFamilies: [routing.exclude_model_family] }
+          : {}),
+        ...(routing.different_family_from_session
+          ? { differentFamilyFromSession: routing.different_family_from_session }
+          : {}),
         ...(routing.schema ? { jsonSchema: routing.schema } : {}),
         ...(routing.slash_commands !== undefined ? { slashCommands: routing.slash_commands } : {}),
+        ...(routing.agent ? { agent: routing.agent } : {}),
+        ...(routing.project ? { project: routing.project } : {}),
+        ...(routing.remote_agent !== undefined ? { remoteAgent: routing.remote_agent } : {}),
         ...(routing.write !== undefined ? { write: routing.write } : {}),
+        ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
+        ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
+        ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
+        ...(routing.brief_precedence !== undefined
+          ? { briefPrecedence: routing.brief_precedence }
+          : {}),
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
+        ...(routing.priority ? { priority: routing.priority } : {}),
+        ...(routing.max_tokens !== undefined ? { maxTokens: routing.max_tokens } : {}),
+        ...(routing.max_queue_wait_sec !== undefined
+          ? { maxQueueWaitSec: routing.max_queue_wait_sec }
+          : {}),
+        ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
+        ...(routing.allow_duplicate !== undefined
+          ? { allowDuplicate: routing.allow_duplicate }
+          : {}),
         timeoutSec,
-        ...(extra?.signal ? { signal: extra.signal } : {}),
-        ...(onProgress ? { onProgress } : {}),
+        ...(signal ? { signal } : {}),
+        ...(progress ? { onProgress: progress.onProgress } : {}),
       };
 
-      if (tool.kind === "fanout") {
-        // Also validate direct handler calls before any leg is prepared.
-        tool.schema.parse(args);
-        const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
-        const results = await gated(() =>
-          delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
+      try {
+        if (tool.kind === "fanout") {
+          tool.schema.parse(args);
+          const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
+          const outcome = await gated(() =>
+            delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
+          );
+          if (outcome.kind === "input") return outcome.result;
+          const results = outcome.value;
+          const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+          const latestRecord = delegator.recentRuns(1)[0];
+          const parentRecord =
+            latestRecord && latestRecord.tool === tool.name ? latestRecord : undefined;
+          const text = renderFanout(
+            results,
+            timeoutSec,
+            nonce,
+            cfg,
+            updateNotice,
+            parentRecord?.runId,
+          );
+          const meta = parentRecord
+            ? buildDelegationPluginMeta(parentRecord, cfg.redact)
+            : undefined;
+          if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
+          return {
+            content: [{ type: "text", text }],
+            ...(meta ? { _meta: meta } : {}),
+          };
+        }
+
+        const outcome = await gated(() =>
+          delegator.dispatch(base, {
+            background: routing.background,
+            waitSec: routing.wait_sec,
+          }),
         );
-        const text = renderFanout(results, timeoutSec, nonce, cfg);
-        // A leg that timed out answered with a fragment; if that is all there
-        // is, the fan-out failed, just as a single timed-out delegation does.
-        if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
-        return { content: [{ type: "text", text }] };
-      }
+        if (outcome.kind === "input") return outcome.result;
+        const dispatch = outcome.value;
+        const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+        if (dispatch.kind === "detached") {
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderDetachedRun(dispatch.record, nonce, {
+                  queuePosition: dispatch.queuePosition,
+                  deduplicated: dispatch.deduplicated,
+                  updateNotice,
+                }),
+              },
+            ],
+          };
+        }
+        if (dispatch.kind === "saved") {
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderRunRecord(dispatch.record, nonce, { deduplicated: true }),
+              },
+            ],
+            isError:
+              dispatch.record.state === "failed" ||
+              dispatch.record.state === "timed_out" ||
+              undefined,
+          };
+        }
 
-      const delegation = await gated(() => delegator.run(base));
-      const structured = structuredOf(delegation);
-      return {
-        content: [{ type: "text", text: renderDelegation(delegation, timeoutSec, nonce) }],
-        ...(structured ? { structuredContent: structured } : {}),
-        isError: delegation.timedOut || undefined,
-      };
+        const delegation = dispatch.delegation;
+        const structured = structuredOf(delegation);
+        const record = delegation.runId
+          ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId)
+          : undefined;
+        const meta = record ? buildDelegationPluginMeta(record, cfg.redact) : undefined;
+        return {
+          content: [
+            { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) },
+          ],
+          ...(structured ? { structuredContent: structured } : {}),
+          ...(meta ? { _meta: meta } : {}),
+          isError: delegation.timedOut || undefined,
+        };
+      } finally {
+        progress?.stop();
+      }
     } catch (err) {
-      // Error text is a return path like any other: AgyFailure carries agy's
-      // stderr and the envelope's error string through verbatim.
-      const msg = failureText((err as Error).message, cfg).text;
+      const rawErr = err as Error & { runId?: string; writeSummary?: WriteSummary };
+      const msg = failureText(rawErr.message, cfg).text;
       const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
       const cause = err instanceof NotRepeatedError ? err.cause : err;
+      const runTag = rawErr.runId ? ` | run: ${rawErr.runId}` : "";
+      const writeLines = rawErr.writeSummary
+        ? renderWriteSummaryLines(rawErr.writeSummary)
+            .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
+            .join("\n")
+        : "";
       if (
         (cause instanceof AgyFailure || cause instanceof QuotaError) &&
-        (cause.partialOutput || cause.conversationId)
+        (cause.partialOutput || cause.conversationId || rawErr.writeSummary)
       ) {
         const partial = failureText(cause.partialOutput ?? "", cfg);
         return {
           ...failed(
-            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
+            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
               `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
+              `${writeLines ? `${writeLines}\n` : ""}` +
               `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output begins ---\n${partial.text}\n` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output ends ---`,
@@ -489,6 +582,9 @@ export function createToolHandler(
           ),
           structuredContent: {
             complete: false,
+            // Why the run is incomplete; finished_reason keeps agy's own value.
+            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
             ...(partial.from !== undefined ? { partial_truncated_from: partial.from } : {}),
@@ -496,72 +592,115 @@ export function createToolHandler(
               ? { partial_result: cause.structuredOutput }
               : {}),
             ...(cause.usage ? { reported_usage: cause.usage } : {}),
+            ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
             usage_known: cause.usageKnown !== false,
           },
         };
       }
-      return failed(msg, !invalid);
+      return failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
     }
   };
-  // One final egress boundary covers success metadata, denied actions, status,
-  // single errors, partial council errors, and all structured results alike.
-  return async (args, extra) => {
-    const response = await handle(args, extra);
-    return cfg.redact ? (redactDeep(response).value as ToolResponse) : response;
+
+  return async (args, ctx) => {
+    const response = await handle(args, ctx);
+    if ("resultType" in response && response.resultType === "input_required") return response;
+    return cfg.redact ? (redactDeep(response).value as CallToolResult) : response;
+  };
+}
+
+export interface ServerRuntime {
+  createMcpServer(era?: "modern" | "legacy"): McpServer;
+  shutdown(): void;
+  readonly updateMonitor: UpdateMonitor;
+}
+
+export function createServerRuntime(
+  env: Record<string, string | undefined> = process.env,
+): ServerRuntime {
+  const cfg = loadConfig(env);
+  void Promise.resolve().then(() => sweepStaleLogs());
+
+  let activeDelegator: Delegator | undefined;
+  let stopped = false;
+
+  const updateMonitor = new UpdateMonitor({
+    currentVersion: VERSION,
+    cooldownHours: cfg.updateCooldownHours,
+    updateCheckMode: cfg.updateCheck,
+    env,
+  });
+
+  const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
+  const ready: Promise<Delegator> = Promise.all([
+    probeCapabilities(cfg.agyPath),
+    cfg.readOnlyEnforcement === "off"
+      ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
+      : probeConfinement(process.platform, undefined, confineMode),
+  ]).then(([caps, confinement]) => {
+    if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
+      console.error(
+        `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
+          (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict"
+            ? `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement}, so read-only tools will refuse to run.`
+            : "they will be watched, not enforced."),
+      );
+    }
+    if (caps.version.startsWith("unknown")) {
+      console.error(
+        `${SERVER_NAME}: could not probe "${cfg.agyPath}" (${caps.version}). ` +
+          `Delegation will run in a degraded mode with no JSON envelope, no denied-action ` +
+          `reporting and no structured output. Check AGY_PATH, or install the Antigravity CLI.`,
+      );
+    } else if (caps.missing.length) {
+      console.error(
+        `${SERVER_NAME}: agy ${caps.version} does not support ${caps.missing.join(", ")}; ` +
+          `those features are disabled for this session.`,
+      );
+    }
+    const delegator = makeDelegatorInstance(cfg, caps, confinement);
+    activeDelegator = delegator;
+    if (stopped) delegator.shutdown();
+    return delegator;
+  });
+
+  const shutdown = () => {
+    if (stopped) return;
+    stopped = true;
+    updateMonitor.stop();
+    activeDelegator?.shutdown();
+    removeLogDir();
+  };
+  installShutdown(shutdown);
+
+  const inspectSkills = () =>
+    formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
+
+  return {
+    shutdown,
+    updateMonitor,
+    createMcpServer: (era?: "modern" | "legacy") => {
+      const server = createMcpServerWithTools(cfg, ready, { updateMonitor, inspectSkills });
+      if (era === "modern") {
+        setImmediate(() => {
+          if (!stopped) updateMonitor.start();
+        });
+      } else {
+        server.server.oninitialized = () => {
+          if (!stopped) updateMonitor.start();
+        };
+      }
+      return server;
+    },
   };
 }
 
 export async function createServer(): Promise<McpServer> {
-  const cfg = loadConfig();
-  // Logs a crashed bridge left behind hold prompt text; clear them before adding more.
-  sweepStaleLogs();
-  const [caps, confinement] = await Promise.all([
-    probeCapabilities(cfg.agyPath),
-    cfg.readOnlyEnforcement === "off"
-      ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
-      : probeConfinement(),
-  ]);
-  if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
-    console.error(
-      `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
-        (cfg.readOnlyEnforcement === "require"
-          ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
-          : "they will be watched, not enforced."),
-    );
-  }
-  // A pre-flight failure here is the difference between "every call fails with a
-  // confusing argument error" and one clear line before the first call.
-  if (caps.version.startsWith("unknown")) {
-    console.error(
-      `${SERVER_NAME}: could not probe "${cfg.agyPath}" (${caps.version}). ` +
-        `Delegation will run in a degraded mode with no JSON envelope, no denied-action ` +
-        `reporting and no structured output. Check AGY_PATH, or install the Antigravity CLI.`,
-    );
-  } else if (caps.missing.length) {
-    console.error(
-      `${SERVER_NAME}: agy ${caps.version} does not support ${caps.missing.join(", ")}; ` +
-        `those features are disabled for this session.`,
-    );
-  }
-  return buildServer(cfg, caps, confinement);
+  return createServerRuntime().createMcpServer();
 }
 
-/** The ways this process can end that the bridge needs to clean up for. */
 const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/**
- * Runs `stop` once, on every ordinary way this process ends.
- *
- * The subtlety is that *adding* a signal listener suppresses Node's default
- * termination, so a handler that only cleans up would leave the bridge running
- * after a Ctrl-C. Rather than calling `process.exit` — which a library has no
- * business doing to its host, and which would fire under a test runner or an
- * embedder — the handler removes itself and re-raises the signal, letting the
- * default disposition apply with the correct exit status.
- *
- * `stop` must be synchronous: the `exit` path cannot await.
- */
-export function installShutdown(stop: () => void, proc: NodeJS.Process = process): void {
+export function installShutdown(stop: () => void, proc: NodeJS.Process = process): () => void {
   let done = false;
   const run = (): void => {
     if (done) return;
@@ -572,6 +711,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
       // Shutdown must never itself throw on the way out.
     }
   };
+  const handlers: Array<[(typeof SHUTDOWN_SIGNALS)[number], () => void]> = [];
   proc.once("exit", run);
   for (const sig of SHUTDOWN_SIGNALS) {
     const handler = () => {
@@ -585,42 +725,101 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
         proc.exit(1);
       }
     };
+    handlers.push([sig, handler]);
     proc.once(sig, handler);
   }
+  return () => {
+    proc.removeListener("exit", run);
+    for (const [sig, handler] of handlers) {
+      proc.removeListener(sig, handler);
+    }
+  };
+}
+
+export interface BuildServerOptions {
+  updateMonitor?: UpdateMonitor;
+  inspectSkills?: () => string | undefined;
+}
+
+function makeDelegatorInstance(
+  cfg: Config,
+  caps: Capabilities,
+  confinement: Confinement,
+): Delegator {
+  return new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
+    confinement,
+    cooldowns: new CooldownRegistry(new FileCooldownStore()),
+    preferences: new FilePreferenceStore(),
+    runStore: new FileRunStore(cfg.runStoreDir, { retentionHours: cfg.runRetentionHours }),
+  });
+}
+
+function clientCapabilitiesFor(
+  server: McpServer,
+  ctx?: HandlerContext,
+): ClientCapabilities | undefined {
+  const envelope = ctx?.mcpReq?.envelope as Record<string, unknown> | undefined;
+  const modern = envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined;
+  return modern ?? server.server.getClientCapabilities();
+}
+
+function createMcpServerWithTools(
+  cfg: Config,
+  delegatorOrReady: Delegator | Promise<Delegator>,
+  options: BuildServerOptions,
+): McpServer {
+  const server = new McpServer(
+    { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
+    { cacheHints: SERVER_CACHE_HINTS, instructions: SERVER_INSTRUCTIONS },
+  );
+  const canElicit = (ctx?: HandlerContext): boolean =>
+    Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);
+  const defaultCwd = makeDefaultCwdResolver(server);
+  const handlerOpts: ToolHandlerOptions = {
+    canElicit,
+    updateMonitor: options.updateMonitor,
+    inspectSkills: options.inspectSkills,
+    defaultCwd,
+  };
+  for (const tool of TOOLS) {
+    const meta = {
+      description: tool.description,
+      inputSchema: tool.schema,
+      ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+      annotations: tool.annotations,
+    };
+    if (delegatorOrReady instanceof Promise) {
+      const handlerReady = delegatorOrReady.then((d) =>
+        createToolHandler(tool, cfg, d, handlerOpts),
+      );
+      server.registerTool(tool.name, meta, async (args, ctx) =>
+        (await handlerReady)(args as Record<string, unknown>, ctx),
+      );
+    } else {
+      const handler = createToolHandler(tool, cfg, delegatorOrReady, handlerOpts);
+      server.registerTool(tool.name, meta, (args, ctx) =>
+        handler(args as Record<string, unknown>, ctx),
+      );
+    }
+  }
+  return server;
 }
 
 export function buildServer(
   cfg: Config,
   caps: Capabilities,
   confinement: Confinement = unavailableConfinement("write confinement was not set up"),
+  options: BuildServerOptions = {},
 ): McpServer {
-  const delegator = new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
-    confinement,
-    cooldowns: new CooldownRegistry(new FileCooldownStore()),
-    preferences: new FilePreferenceStore(),
-  });
-  // Resident agy children are spawned detached and with permissions skipped, so
-  // nothing reaps them if this process just exits. `shutdown()` existed but was
-  // never called, which is why a bridge restart left agy processes behind.
-  installShutdown(() => {
+  const delegator = makeDelegatorInstance(cfg, caps, confinement);
+  const unregisterShutdown = installShutdown(() => {
     delegator.shutdown();
     removeLogDir();
   });
-
-  const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: VERSION });
-  // Client capabilities are only known after the handshake, so look them up per
-  // call. Only a client that can render a form is asked; the SDK throws for a
-  // URL-only elicitation client, which would turn the gate into a crash.
-  const elicitFor = (): Elicit | undefined =>
-    server.server.getClientCapabilities()?.elicitation?.form
-      ? (params) => server.server.elicitInput(params)
-      : undefined;
-  for (const tool of TOOLS) {
-    server.registerTool(
-      tool.name,
-      { description: tool.description, inputSchema: tool.schema },
-      createToolHandler(tool, cfg, delegator, elicitFor),
-    );
-  }
+  const server = createMcpServerWithTools(cfg, delegator, options);
+  server.server.onclose = () => {
+    unregisterShutdown();
+    delegator.shutdown();
+  };
   return server;
 }

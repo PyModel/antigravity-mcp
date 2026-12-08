@@ -1,0 +1,276 @@
+import type { AccountQuota } from "./account-quota.js";
+import type { Priority } from "./concurrency.js";
+import type { AgyUsage, DeniedAction } from "./envelope.js";
+import { SERVER_NAME } from "./identity.js";
+import type { Effort, ModelInfo } from "./models.js";
+import type { ModelPreference, PreferenceStore } from "./preferences.js";
+import type { CooldownRegistry } from "./quota.js";
+import type { ProgressNotificationUpdate } from "./progress.js";
+import type { RunnerDeps } from "./runner.js";
+import type { RunStore, WriteSummary } from "./run-store.js";
+import type { ToolDef } from "./tools.js";
+import type { WarmDeps } from "./warm.js";
+import type { TreeSnapshot } from "./worktree.js";
+
+export type WriteScope = "unrestricted" | "workspace" | "paths";
+
+export interface DelegationRequest {
+  tool: ToolDef;
+  /** Raw tool arguments; the tool validates them while building its prompt. */
+  args: unknown;
+  cwd: string;
+  dirs?: string[];
+  /** Caller-approved writable scratch folders (carved out even under read-only mode). */
+  writableDirs?: string[];
+  /** Continue this agy conversation instead of routing to a model. */
+  conversationId?: string;
+  /** Caller-pinned model; skips the tool's chain. */
+  model?: string;
+  effort?: Effort;
+  /** Internal provenance: automatic council members do not bypass cooldowns. */
+  modelOrigin?: "explicit" | "automatic";
+  /** Exclude model families (e.g. from `exclude_model_family` or `different_family_from_session`). */
+  excludeModelFamilies?: string[];
+  /** Session ID whose model family must be excluded for independent review. */
+  differentFamilyFromSession?: string;
+  /** JSON Schema string; fills `structuredOutput`. */
+  jsonSchema?: string;
+  slashCommands?: boolean;
+  agent?: string;
+  project?: string;
+  remoteAgent?: boolean;
+  write?: boolean;
+  /** Confine write runs to workspace or exact `writePaths` on macOS + verify everywhere. */
+  writeScope?: WriteScope;
+  /** Explicit files or directories allowed to be modified when `write: true`. */
+  writePaths?: string[];
+  /** Snapshot pre-run copies of modified/deleted files to cache before a write run. */
+  backup?: boolean;
+  /** Prepend an explicit brief-precedence directive over AGENTS.md / global rules. */
+  briefPrecedence?: boolean;
+  sandbox?: boolean;
+  timeoutSec: number;
+  /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
+  maxTokens?: number;
+  /** Queue priority (`high` > `normal` > `low`). */
+  priority?: Priority;
+  /** Maximum seconds to wait in queue before failing fast without spawning agy. */
+  maxQueueWaitSec?: number;
+  /** Optional idempotency key for deduplicating retries/re-dispatches. */
+  idempotencyKey?: string;
+  /** Bypass automatic active-write duplicate guard. */
+  allowDuplicate?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (p: ProgressNotificationUpdate) => void;
+  /** Internal fan-out parent tracking for per-leg live progress. */
+  fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
+}
+
+export interface ReadOnlyState {
+  enforced: boolean;
+  /** Scope of macOS write confinement when enforced (`workspace` default, `strict` deny-all). */
+  mode?: "workspace" | "strict";
+  /** Why the run was only watched, when it was not enforced. */
+  reason?: string;
+}
+
+/** What one delegation produced. `attempts` carries the only pre-rendered strings. */
+export interface Delegation {
+  /** Unique persistent run identifier, usable with `get_run` and `cancel_run`. */
+  runId?: string;
+  output: string;
+  /** The model that answered; undefined when agy chose for itself. */
+  model?: string;
+  /** One line per model skipped or exhausted before this one answered. */
+  attempts: string[];
+  /** Set when model resolution had to degrade. */
+  note?: string;
+  sessionId?: string;
+  timedOut: boolean;
+  finishedReason?: string;
+  /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
+  deniedActions: DeniedAction[];
+  usage: AgyUsage;
+  usageKnown?: boolean;
+  structuredOutput?: unknown;
+  numTurns: number;
+  /** Original length when the output was cut. */
+  truncatedFrom?: number;
+  /** Answered by a resident session rather than a fresh process. */
+  warm: boolean;
+  /** How many credential-shaped strings were scrubbed from the output. */
+  redactions: number;
+  /**
+   * A plan-mode run changed the working tree anyway.
+   *
+   * `true` means the fingerprint moved and the run wrote despite being asked
+   * not to; `false` means it demonstrably did not; `undefined` means the tree
+   * could not be fingerprinted, which is not the same as "nothing happened".
+   */
+  wroteInReadOnlyMode?: boolean;
+  /**
+   * How a plan-mode run was kept read-only; absent for a run allowed to write.
+   * `enforced` means agy and its children were denied writes to the workspace
+   * (`mode: "workspace"`, default) or outside allowed state/temp dirs (`mode: "strict"`).
+   */
+  readOnly?: ReadOnlyState;
+  /** Caller-approved writable scratch dirs carved out for this run. */
+  writableDirs?: string[];
+  /** Changed files, before/after hashes, backup path, and scope verification for write runs. */
+  writeSummary?: WriteSummary;
+  /** Whether brief-precedence override was injected into the prompt. */
+  briefPrecedence?: boolean;
+  /**
+   * Whether a continuation actually continued.
+   *
+   * agy before 1.5.20 answered `--conversation <id>` for an id it could not find
+   * from a brand-new conversation, exited 0, and only warned on the side; 1.5.20
+   * and later fail with `session_not_found` instead. Present only when the call
+   * asked to continue a conversation *and* agy reported which one answered:
+   * `resumed: false` means the answer carries none of the history the caller
+   * believes it is continuing. Absent means there is nothing to claim.
+   */
+  continuation?: { requested: string; resumed: boolean };
+  /** Wall-clock delegation duration in milliseconds. */
+  durationMs?: number;
+}
+
+/** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */
+export class ModelNotChosenError extends Error {
+  constructor(suggested: ModelPreference | null, available: ModelInfo[] | null) {
+    const listing = available
+      ? available.map((m) => `- ${m.name}`).join("\n")
+      : "- (agy models could not be listed; run `agy models` yourself)";
+    const fallback = suggested
+      ? `${suggested.model}${suggested.effort ? ` at ${suggested.effort} effort` : ""}`
+      : "agy's own default model";
+    super(
+      "No model has been chosen for this machine yet. Ask the user this, in these words: " +
+        `"Proceed with the default — ${fallback} — or change the model or effort?" ` +
+        "Then call `set_model` once: with no arguments to accept the default, or with the " +
+        "model and effort they chose. The choice is saved and this will not be asked again.\n" +
+        `Models agy offers:\n${listing}\n` +
+        "Set AGY_ASK_MODEL=false to skip this and route on the built-in chains.",
+    );
+    this.name = "ModelNotChosenError";
+  }
+}
+
+export interface DelegationDeps extends RunnerDeps, WarmDeps {
+  /** Where the user's `set_model` choice lives; in memory unless given. */
+  preferences?: PreferenceStore;
+  cooldowns?: CooldownRegistry;
+  /** Persistent run store; in memory unless given. */
+  runStore?: RunStore;
+  /** Fingerprints the working tree; injected so tests need no real filesystem. */
+  snapshot?: (cwd: string, opts?: { excludeDirs?: string[] }) => Promise<TreeSnapshot>;
+  /** Reads `agy usage`; injected so tests need no real agy. */
+  accountQuota?: () => Promise<AccountQuota>;
+  /** Reads `agy agents`; injected so tests need no real agy. */
+  listAgents?: () => Promise<string[]>;
+}
+
+/**
+ * A failed run was not retried or failed over, because it may already have
+ * taken effect. Re-running a write that half-happened applies it twice.
+ */
+export class NotRepeatedError extends Error {
+  constructor(cause: Error, what: "retried" | "failed over to the next model") {
+    super(
+      `${cause.message}\n\nNot ${what}: the request was sent to agy and its outcome may include ` +
+        `file changes or external effects. An unchanged or unreadable working tree cannot ` +
+        `prove that nothing happened. Inspect the working tree and conversation before ` +
+        `deliberately dispatching another turn.`,
+      { cause },
+    );
+    this.name = "NotRepeatedError";
+  }
+}
+
+/**
+ * The tree moved although agy was denied writes into it. That is not agy
+ * ignoring plan mode: something outside its sandbox changed the tree.
+ */
+export const READ_ONLY_TREE_MOVED =
+  "WORKING TREE CHANGED — this call ran in plan mode with writes into its roots blocked for agy " +
+  "and every process it started, yet the tree changed while it ran. Another process changed it, " +
+  "or agy reached it through a process started outside its sandbox, such as an app or a launchd " +
+  "job. Inspect the tree before trusting it.";
+
+/** The one wording of the read-only warning, for headers and for errors alike. */
+export const READ_ONLY_VIOLATION =
+  "READ-ONLY VIOLATION — this call ran in plan mode, and the working tree changed while it ran. " +
+  "agy does not enforce plan mode, with the permission bypass on or off, and this run could not " +
+  "be confined, so treat it as having had write access: inspect the tree before trusting it.";
+
+/** The warning for a plan run whose tree moved, worded for how it was kept read-only. */
+export function treeMovedWarning(state: ReadOnlyState | undefined): string {
+  return state?.enforced ? READ_ONLY_TREE_MOVED : READ_ONLY_VIOLATION;
+}
+
+export class DelegationDepthError extends Error {
+  constructor(depth: number, max: number) {
+    super(
+      `Refusing to delegate: this server is already ${depth} delegation(s) deep ` +
+        `(limit ${max}). ${SERVER_NAME} is registered as an MCP server inside the agy ` +
+        `session that called it, so the call would loop host -> agy -> ${SERVER_NAME} -> agy ` +
+        `until the quota is gone. Unregister it with \`agy mcp remove\`, or raise ` +
+        `AGY_MAX_DELEGATION_DEPTH if the nesting is deliberate.`,
+    );
+    this.name = "DelegationDepthError";
+  }
+}
+
+/** True when agy failed before executing a turn, producing output, or spending tokens. */
+export function isZeroTurnFailure(err: unknown): boolean {
+  const meta = err as { numTurns?: number; partialOutput?: string; usage?: AgyUsage } | undefined;
+  return (
+    meta?.numTurns === 0 &&
+    !meta.partialOutput &&
+    (meta.usage === undefined || meta.usage.totalTokens === 0)
+  );
+}
+
+/**
+ * True when repeating or failing over a failed attempt cannot double-apply a
+ * write: either agy failed before running any turn, or the call ran in
+ * read-only plan mode with no partial output and no working-tree movement.
+ */
+export function canSafelyRepeat(
+  err: unknown,
+  readOnlyPlan: boolean,
+  treeMoved: boolean | undefined,
+): boolean {
+  if (treeMoved === true) return false;
+  if (isZeroTurnFailure(err)) return true;
+  if (!readOnlyPlan) return false;
+  const meta = err as { partialOutput?: string } | undefined;
+  return !meta?.partialOutput;
+}
+
+/** Abortable delay between automatic transient network retries. */
+export function waitRetryBackoff(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("agy run cancelled by client."));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Compares the conversation a call asked for with the one agy says answered. */
+export function continuationOf(
+  requested: string | undefined,
+  reported: string | undefined,
+): Pick<Delegation, "continuation"> {
+  if (requested === undefined || reported === undefined) return {};
+  return { continuation: { requested, resumed: requested === reported } };
+}

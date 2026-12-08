@@ -230,6 +230,71 @@ describe("WarmSessions", () => {
     warm.shutdown();
   });
 
+  it("does not wipe usageSoFar when an intermediate turn lacks usage metadata", async () => {
+    const s = fakeSession();
+    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const first = warm.turn("conv-1", "/repo", "one", TURN);
+    s.answer("a", 500);
+    expect((await first).usage.totalTokens).toBe(500);
+
+    // Second turn omits usage (usageKnown: false) — must not reset baseline to 0.
+    const second = warm.turn("conv-1", "/repo", "two", TURN);
+    s.emit(
+      `${JSON.stringify({
+        event: "result",
+        result: { conversation_id: "conv-1", status: "SUCCESS", response: "b", num_turns: 2 },
+      })}\n`,
+    );
+    expect((await second).usageKnown).toBe(false);
+
+    // Third turn reports cumulative 800 -> delta must be 300, not 800.
+    const third = warm.turn("conv-1", "/repo", "three", TURN);
+    s.answer("c", 800);
+    expect((await third).usage.totalTokens).toBe(300);
+    warm.shutdown();
+  });
+
+  it("classifies an async spawn error as WarmUnavailable rather than WarmTurnUncertain", async () => {
+    let onExitCb: ((info?: { spawnError?: NodeJS.ErrnoException }) => void) | undefined;
+    const warm = new WarmSessions(cfg, fullCaps, {
+      spawnSession: () => ({
+        write: () => {
+          const err = Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
+          queueMicrotask(() => onExitCb?.({ spawnError: err }));
+        },
+        onData: () => {},
+        onExit: (cb) => {
+          onExitCb = cb;
+        },
+        kill: () => {},
+      }),
+    });
+    await expect(warm.turn("conv-1", "/repo", "q", TURN)).rejects.toThrow(WarmUnavailable);
+    warm.shutdown();
+  });
+
+  it("attaches captured stderr and AGY_ERROR details when a resident dies mid-turn", async () => {
+    let onExitCb: (() => void) | undefined;
+    const stderrText =
+      'fatal backend failure\nAGY_ERROR: {"status":"UNAVAILABLE","code":503,"error_id":"warm-1"}';
+    const warm = new WarmSessions(cfg, fullCaps, {
+      spawnSession: () => ({
+        write: () => queueMicrotask(() => onExitCb?.()),
+        onData: () => {},
+        onExit: (cb) => {
+          onExitCb = cb;
+        },
+        stderr: () => stderrText,
+        kill: () => {},
+      }),
+    });
+    const err = await warm.turn("conv-1", "/repo", "q", TURN).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WarmTurnUncertain);
+    expect((err as Error).message).toContain("fatal backend failure");
+    expect((err as { details?: { errorId?: string } }).details?.errorId).toBe("warm-1");
+    warm.shutdown();
+  });
+
   it("passes the extra environment to the resident process", async () => {
     const s = fakeSession();
     const warm = new WarmSessions(cfg, fullCaps, {

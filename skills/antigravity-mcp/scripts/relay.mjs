@@ -42,9 +42,13 @@
  *                           such as gemini-neon@latest may select a listed effort sibling.
  *   --project <id>          Use an existing Antigravity project.
  *   --new-project           Force a fresh Antigravity project (default for fresh runs).
+ *   --agent <name>          Run a specific Antigravity agent from `agy agents`.
+ *   --remote-agent          Run this session using Antigravity cloud remote agents.
  *   --resume-last           Continue the most recent Antigravity conversation; send only the delta brief.
  *   --conversation <id>     Continue a specific Antigravity conversation; send only the delta brief.
  *   --sandbox               Enable Antigravity's terminal sandbox for this run.
+ *   --slash-commands        Allow agy to expand slash commands and skills (default: disabled
+ *                           via --disable-slash-commands for prompt-injection defense).
  *   --read-only             Request plan mode (`--mode plan`) and watch all supplied roots.
  *                           Advisory only: no sandbox or write enforcement is provided.
  *                           A write is a violation; unknown snapshot coverage is incomplete.
@@ -84,12 +88,12 @@
 import { spawn, execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  createWriteStream,
   mkdirSync,
   writeFileSync,
   renameSync,
   readFileSync,
   existsSync,
-  appendFileSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -105,6 +109,8 @@ const DEFAULT_PRINT_TIMEOUT = "30m";
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_TIMER_DURATION = "596h31m23s";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
+const MAX_RAW_OUTPUT_BYTES = 64 * 1024 * 1024;
+const MAX_STDERR_TAIL_CHARS = 256 * 1024;
 
 const IMPLEMENTER_KEY = "agy";
 
@@ -168,9 +174,12 @@ function parseArgs(argv) {
     effort: null,
     project: null,
     newProject: false,
+    agent: null,
+    remoteAgent: false,
     resumeLast: false,
     conversation: null,
     sandbox: false,
+    slashCommands: false,
     readOnly: false,
     dangerouslySkipPermissions: true,
     printTimeout: DEFAULT_PRINT_TIMEOUT,
@@ -215,6 +224,12 @@ function parseArgs(argv) {
       case "--new-project":
         opts.newProject = true;
         break;
+      case "--agent":
+        opts.agent = next();
+        break;
+      case "--remote-agent":
+        opts.remoteAgent = true;
+        break;
       case "--resume-last":
         opts.resumeLast = true;
         break;
@@ -224,6 +239,9 @@ function parseArgs(argv) {
       case "--sandbox":
         opts.sandbox = true;
         flagged.add("sandbox");
+        break;
+      case "--slash-commands":
+        opts.slashCommands = true;
         break;
       case "--read-only":
         opts.readOnly = true;
@@ -305,7 +323,7 @@ function headerComment() {
   return `${match[1].replace(/^\s*\* ?/gm, "").trim()}\n`;
 }
 
-function readBrief(opts) {
+async function readBrief(opts) {
   if (opts.brief) {
     if (!existsSync(opts.brief)) fail(`brief file not found: ${opts.brief}`);
     return readFileSync(opts.brief, "utf8");
@@ -313,13 +331,17 @@ function readBrief(opts) {
   if (process.stdin.isTTY) {
     fail("no --brief given and stdin is a TTY; pass --brief <file> or pipe the brief on stdin");
   }
-  let stdin = "";
+  // Read stdin asynchronously so non-blocking pipes on macOS/Linux never hit
+  // EAGAIN before the parent flushes the brief into the pipe.
+  const chunks = [];
   try {
-    stdin = readFileSync(0, "utf8");
+    for await (const chunk of process.stdin) {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    }
   } catch {
-    stdin = "";
+    return "";
   }
-  return stdin;
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function killChild(child, signal = "SIGTERM") {
@@ -347,17 +369,33 @@ function killChild(child, signal = "SIGTERM") {
 }
 
 function agyVersion(timeoutMs) {
+  const probeTimeout = Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS);
+  try {
+    const out = execFileSync("agy", ["--version"], {
+      encoding: "utf8",
+      timeout: probeTimeout,
+      killSignal: "SIGKILL",
+      maxBuffer: 1024 * 1024,
+    }).trim();
+    const firstLine = out.split("\n").find(Boolean)?.trim() || "";
+    const match = firstLine.match(/^(?:agy\s+)?v?(\d+\.\d+(?:\.\d+)*(?:-[^\s]+)?)$/i);
+    if (match) return match[1];
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    if (err && err.code === "ETIMEDOUT") throw err;
+  }
   try {
     const out = execFileSync("agy", ["changelog"], {
       encoding: "utf8",
-      timeout: Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS),
+      timeout: probeTimeout,
       killSignal: "SIGKILL",
+      maxBuffer: 4 * 1024 * 1024,
     }).trim();
     const firstLine = out.split("\n").find(Boolean) || "";
     const match = firstLine.match(/^([^:\s]+):/);
     return match ? match[1] : firstLine || null;
   } catch (err) {
-    // Only a missing binary means "unavailable"; any other changelog failure
+    // Only a missing binary means "unavailable"; any other probe failure
     // (permissions, a broken subcommand) must not masquerade as exit 127.
     if (err && err.code === "ENOENT") return null;
     if (err && err.code === "ETIMEDOUT") throw err;
@@ -442,9 +480,12 @@ function buildArgv(opts, brief, run) {
   argv.push("--add-dir", opts.cd);
   for (const dir of opts.addDirs) argv.push("--add-dir", dir);
   if (opts.selection?.model) argv.push("--model", opts.selection.model);
+  if (opts.agent) argv.push("--agent", opts.agent);
+  if (opts.remoteAgent) argv.push("--remote-agent");
   // Listed effort variants are complete CLI IDs; never invent an ID or combine
   // a fixed variant with an independent --effort that can contradict it.
   argv.push("--output-format", "json");
+  if (!opts.slashCommands) argv.push("--disable-slash-commands");
   if (opts.readOnly) argv.push("--mode", "plan");
   if (opts.sandbox) argv.push("--sandbox");
   if (opts.dangerouslySkipPermissions) argv.push("--dangerously-skip-permissions");
@@ -502,7 +543,10 @@ function makeResultWriter(opts, version, run) {
       model: opts.selection?.model ?? null,
       effort: opts.selection?.effort ?? null,
       project: opts.project,
+      agent: opts.agent,
+      remoteAgent: opts.remoteAgent,
       sandbox: opts.sandbox,
+      slashCommands: opts.slashCommands,
       readOnly: opts.readOnly,
       readOnlyEnforced: false,
       readOnlyViolation: null,
@@ -555,7 +599,7 @@ function reportUnavailable(writeResult, resultPath) {
 function reportVersionTimeout(writeResult, run, timeoutMs, error) {
   const stderr = String(error?.stderr || "").trim();
   if (stderr) writeFileSync(run.stderrPath, `${stderr}\n`, "utf8");
-  const message = `agy changelog version preflight timed out after ${Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS)}ms; agy was not dispatched`;
+  const message = `agy version preflight timed out after ${Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS)}ms; agy was not dispatched`;
   const result = writeResult({
     status: "timeout",
     exitCode: 124,
@@ -616,10 +660,16 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     detached: process.platform !== "win32",
   });
   let stdout = "";
+  let stdoutBytes = 0;
+  let outputLimitExceeded = false;
+  let stderrTailBuf = "";
   let settled = false;
   let termination = null;
   let sigkillTimer = null;
   const stdoutDecoder = new StringDecoder("utf8");
+  const stderrDecoder = new StringDecoder("utf8");
+  const stderrStream = createWriteStream(run.stderrPath, { flags: "a" });
+  stderrStream.on("error", () => {});
   const watchdogTimer = setTimeout(() => stop("timeout", "SIGTERM"), watchdogMs);
 
   function stop(kind, signal) {
@@ -647,11 +697,22 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     process.on(signal, () => stop("aborted", signal));
   }
   child.stdout.on("data", (chunk) => {
-    stdout += stdoutDecoder.write(chunk);
+    if (outputLimitExceeded) return;
+    const room = MAX_RAW_OUTPUT_BYTES - stdoutBytes;
+    stdout += stdoutDecoder.write(chunk.subarray(0, room));
+    stdoutBytes += Math.min(chunk.length, room);
+    if (chunk.length > room) {
+      outputLimitExceeded = true;
+      stop("output_limit", "SIGTERM");
+    }
   });
   child.stderr.on("data", (chunk) => {
     process.stderr.write(chunk);
-    appendFileSync(run.stderrPath, chunk);
+    stderrStream.write(chunk);
+    stderrTailBuf += stderrDecoder.write(chunk);
+    if (stderrTailBuf.length > MAX_STDERR_TAIL_CHARS * 1.25) {
+      stderrTailBuf = stderrTailBuf.slice(-MAX_STDERR_TAIL_CHARS);
+    }
   });
 
   function finish(code, signal, spawnError = null) {
@@ -663,6 +724,8 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     // promptly. Its descendants may have ignored TERM and detached their pipes.
     if (termination) killChild(child, "SIGKILL");
     stdout += stdoutDecoder.end();
+    stderrTailBuf += stderrDecoder.end();
+    stderrStream.end();
     writeFileSync(run.stdoutPath, stdout, "utf8");
     const envelope = parseTerminalEnvelope(stdout);
     const finalMessage = envelope
@@ -696,7 +759,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
         : typeof envelope?.model === "string"
           ? envelope.model
           : null;
-    const stderr = readFileSync(run.stderrPath, "utf8");
+    const stderr = stderrTailBuf;
     const permissionDenied =
       deniedActions.length > 0 ||
       /no output produced\s+[—-]\s+a tool required.+permission.+auto-denied/is.test(stderr);
@@ -706,7 +769,11 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     let status = "completed";
     let exitCode = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     let error = null;
-    if (termination?.kind === "aborted") {
+    if (outputLimitExceeded || termination?.kind === "output_limit") {
+      status = "failed";
+      exitCode = 1;
+      error = `agy stdout exceeded the relay's ${MAX_RAW_OUTPUT_BYTES}-byte raw output limit; the run was stopped`;
+    } else if (termination?.kind === "aborted") {
       status = "aborted";
       signal = termination.signal;
       exitCode = 128 + (constants.signals[signal] || 15);
@@ -782,15 +849,23 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
       ...(error ? { error, stderrTail: stderr.trim().split("\n").filter(Boolean).slice(-20) } : {}),
     });
     printSummary(result, run.resultPath);
-    process.exit(result.exitCode);
+    const exitNow = () => process.exit(result.exitCode);
+    if (stderrStream.writableFinished || stderrStream.destroyed) {
+      exitNow();
+    } else {
+      const flushTimer = setTimeout(exitNow, 250);
+      flushTimer.unref();
+      stderrStream.once("finish", exitNow);
+      stderrStream.once("error", exitNow);
+    }
   }
   child.once("error", (error) => finish(null, null, error));
   child.once("close", (code, signal) => finish(code, signal));
 }
 
-function main() {
+async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const brief = readBrief(opts);
+  const brief = await readBrief(opts);
   if (!brief.trim()) fail("empty brief (pass --brief <file> or pipe the brief on stdin)");
 
   // agy --print takes the prompt as a CLI argument, so the brief rides argv. The OS caps a
@@ -895,4 +970,6 @@ function printSummary(result, resultPath) {
   process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-main();
+main().catch((error) => {
+  fail(error instanceof Error ? error.message : String(error), 1);
+});

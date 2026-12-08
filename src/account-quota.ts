@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { ModelInfo } from "./models.js";
 /**
  * The account-wide quota `agy usage` reports (agy >= 1.5.22): the same check as
  * `agy -p "/usage"`, answered without starting a conversation or spending quota.
@@ -179,6 +180,108 @@ function resetIn(resetTime: string | undefined, now: number): string {
 }
 
 const MEMBERS_RE = /^Models within this group:\s*(.+)$/i;
+const EFFORT_SUFFIX_RE = /\s*\((?:low|medium|high|xhigh|max|thinking)\)\s*$/i;
+
+/** Parses the comma-separated model names listed in a quota group's description. */
+export function parseGroupMembers(description: string | undefined): string[] {
+  if (!description) return [];
+  const raw = MEMBERS_RE.exec(description.trim())?.[1];
+  if (!raw) return [];
+  return raw
+    .replace(/\.$/, "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** True when a listed `agy models` row belongs to a named group member. */
+export function modelMatchesGroupMember(model: ModelInfo, memberLabel: string): boolean {
+  const target = memberLabel.trim().toLowerCase();
+  if (!target) return false;
+  const exact = model.name.trim().toLowerCase();
+  if (exact === target) return true;
+  const base = model.name.replace(EFFORT_SUFFIX_RE, "").trim().toLowerCase();
+  return base === target;
+}
+
+function exhaustedResetSeconds(
+  group: QuotaGroup,
+  now: number,
+): { exhausted: boolean; resetSeconds?: number } {
+  let exhausted = false;
+  let maxResetSec: number | undefined;
+  for (const bucket of group.buckets) {
+    if (bucket.disabled || bucket.remainingFraction !== 0) continue;
+    if (bucket.resetTime) {
+      const at = Date.parse(bucket.resetTime);
+      if (Number.isFinite(at)) {
+        if (at <= now) continue; // Expired snapshot; bucket has already refreshed.
+        exhausted = true;
+        const sec = Math.ceil((at - now) / 1000);
+        maxResetSec = maxResetSec === undefined ? sec : Math.max(maxResetSec, sec);
+        continue;
+      }
+    }
+    exhausted = true;
+  }
+  return { exhausted, ...(maxResetSec !== undefined ? { resetSeconds: maxResetSec } : {}) };
+}
+
+export interface SharedQuotaGroup {
+  groupName: string;
+  siblings: string[];
+  exhausted: boolean;
+  resetSeconds?: number;
+}
+
+/**
+ * Returns the shared quota group that `modelId` belongs to (including all listed
+ * sibling model IDs in that group), or undefined when quota metadata does not
+ * name the model.
+ */
+export function groupSiblingsFor(
+  modelId: string,
+  available: ModelInfo[],
+  quota: AccountQuota,
+  now = Date.now(),
+): SharedQuotaGroup | undefined {
+  if (!quota.available) return undefined;
+  const target = available.find((m) => m.id === modelId);
+  if (!target) return undefined;
+  for (const group of quota.groups) {
+    const members = parseGroupMembers(group.description);
+    if (!members.some((label) => modelMatchesGroupMember(target, label))) continue;
+    const siblings = available
+      .filter((m) => members.some((label) => modelMatchesGroupMember(m, label)))
+      .map((m) => m.id);
+    const state = exhaustedResetSeconds(group, now);
+    return {
+      groupName: group.name,
+      siblings,
+      exhausted: state.exhausted,
+      ...(state.resetSeconds !== undefined ? { resetSeconds: state.resetSeconds } : {}),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Returns the exhausted shared quota group blocking `modelId`, or undefined when
+ * the group still has quota (or group membership is unknown).
+ */
+export function exhaustedGroupFor(
+  modelId: string,
+  available: ModelInfo[],
+  quota: AccountQuota,
+  now = Date.now(),
+): { groupName: string; resetSeconds?: number } | undefined {
+  const group = groupSiblingsFor(modelId, available, quota, now);
+  if (!group?.exhausted) return undefined;
+  return {
+    groupName: group.groupName,
+    ...(group.resetSeconds !== undefined ? { resetSeconds: group.resetSeconds } : {}),
+  };
+}
 
 /** One line per group, for the status tool. */
 export function renderAccountQuota(q: AccountQuota, now = Date.now()): string[] {

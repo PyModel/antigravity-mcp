@@ -2,9 +2,14 @@ node_modules/
 dist/
 *.log
 *.tgz
+.DS_Store
 package/
-.agents/
+.agents/*
+!.agents/plugins/
+.agents/plugins/*
+!.agents/plugins/marketplace.json
 docs/*
 !docs/multi-client-support.md
 !docs/research/
 !docs/audits/
+!docs/upstream/

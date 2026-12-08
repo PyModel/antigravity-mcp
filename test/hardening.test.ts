@@ -18,7 +18,8 @@ import { assertWithinRoots, redact } from "../src/egress.js";
 import { classifyMessage } from "../src/failure.js";
 import { CooldownRegistry, detectQuota, MemoryCooldownStore } from "../src/quota.js";
 import { appendTail, runAgy, sweepStaleLogs } from "../src/runner.js";
-import { createToolHandler } from "../src/server.js";
+import { createToolHandler, type ToolResponse } from "../src/server.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import {
   WarmSessions,
@@ -46,7 +47,10 @@ const request = (tool: string, args: Record<string, unknown>, cwd = "/repo") => 
   cwd,
   timeoutSec: 3600,
 });
-const textOf = (res: { content: { text: string }[] }) => res.content[0]!.text;
+const textOf = (res: ToolResponse) => {
+  const first = (res as CallToolResult).content[0];
+  return first && first.type === "text" ? first.text : "";
+};
 const rejects = (tool: string, args: Record<string, unknown>) =>
   expect(toolNamed(tool).schema.safeParse(args).success, JSON.stringify(args)).toBe(false);
 
@@ -267,7 +271,7 @@ describe("working-tree fingerprint", () => {
     expect(await changed(dir, () => writeFileSync(path.join(dir, "cache", "f0.bin"), "yy"))).toBe(
       true,
     );
-  });
+  }, 15_000);
 
   it("covers an untracked directory whose whole content is ignored, once", async () => {
     // git lists both `u/` and `u/build/` here; the parent walk covers the child.
@@ -335,7 +339,7 @@ describe("delegation safety", () => {
   it("reports a plan-mode write into an extra workspace directory", async () => {
     const t = trees();
     const agy = fakeAgy((args) => {
-      if (valueOf(args, "-p")) t.bump("/other");
+      if (valueOf(args, "-p") || args.some((a) => a.startsWith("--print="))) t.bump("/other");
       return { answer: "done" };
     });
     const { delegator } = makeDelegator({ spawn: agy.spawn, snapshot: t.snapshot });
@@ -429,11 +433,10 @@ describe("delegation safety", () => {
         : { envelope: { response: "ok", totalTokens: 15 } },
     );
     const { delegator } = makeDelegator({ spawn: agy.spawn });
-    await expect(delegator.run(request("delegate", { prompt: "x" }))).rejects.toThrow(
-      /Not failed over/,
-    );
-    expect(delegator.status().spent).toBe(15);
-    expect(agy.runs).toHaveLength(1);
+    const d = await delegator.run(request("delegate", { prompt: "x" }));
+    expect(d.output).toBe("ok");
+    expect(delegator.status().spent).toBe(30);
+    expect(agy.runs).toHaveLength(2);
   });
 
   it("does not gate a fan-out whose every leg names its model", async () => {

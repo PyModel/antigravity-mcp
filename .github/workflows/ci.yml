@@ -4,6 +4,7 @@ on:
   pull_request:
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -20,20 +21,31 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with: { node-version: 24, cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run format:check
+        if: matrix.os == 'ubuntu-latest'
+      - run: npm run check:lines
+        if: matrix.os == 'ubuntu-latest'
+      - run: npm run check:guards
+        if: matrix.os == 'ubuntu-latest'
+      - run: node scripts/test-claude-mod.mjs --optional
         if: matrix.os == 'ubuntu-latest'
       - run: npm run typecheck
         if: matrix.os == 'ubuntu-latest'
       - run: npm test
       - run: npm run build
       - run: npm run check:release
+      - name: Lint PR commits
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/check-pr-commits.mjs
 
   package:
     name: package (Node ${{ matrix.node }})
     strategy:
       fail-fast: false
-      matrix: { node: [18, 24] }
+      matrix: { node: [20, 24] }
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -41,22 +53,26 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with: { node-version: 24, cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm run check:release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.node != 24
         with: { node-version: "${{ matrix.node }}" }
       - run: npm run test:package
         env:
-          npm_config_engine_strict: "${{ matrix.node != 18 }}"
+          npm_config_engine_strict: "true"
       - run: docker build -t antigravity-mcp-smoke .
         if: matrix.node == 24
+      - name: Smoke-test non-root Docker image MCP discovery
+        if: matrix.node == 24
+        run: node scripts/smoke-docker.mjs antigravity-mcp-smoke
 
   # The one status the main branch ruleset requires; green only when every
-  # platform in the matrix is.
+  # platform and package gate succeeds.
   test:
     if: ${{ always() }}
-    needs: [suite, package, commitlint]
+    needs: [suite, package]
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -64,23 +80,6 @@ jobs:
         env:
           SUITE_RESULT: ${{ needs.suite.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
-          COMMITLINT_RESULT: ${{ needs.commitlint.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           test "$SUITE_RESULT" = success
           test "$PACKAGE_RESULT" = success
-          if [ "$EVENT_NAME" = pull_request ]; then
-            test "$COMMITLINT_RESULT" = success
-          fi
-
-  commitlint:
-    if: github.event_name == 'pull_request'
-    timeout-minutes: 15
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npx commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}" --verbose

@@ -157,29 +157,48 @@ export function fakeAgy(plan: FakeAgyOptions | FakeAgyPlan = {}): FakeAgy {
 }
 
 /** Timing that keeps runner tests in the tens of milliseconds. */
-export const FAST_TIMING = { pollMs: 5, graceMs: 20, killGraceMs: 5 };
+export const FAST_TIMING = { pollMs: 5, graceMs: 20, killGraceMs: 5, retryDelayMs: 0 };
 
 /** Baseline config for tests; override per case with `{ ...testConfig, ... }`. */
 export const testConfig: Config = {
   agyPath: "agy",
   defaultTimeoutSec: 3600,
   perToolTimeouts: {},
+  perToolEfforts: {},
+  perToolModels: {},
+  reviewerModel: undefined,
   maxOutputChars: 50_000,
   defaultModel: undefined,
   defaultEffort: undefined,
+  defaultAgent: undefined,
+  defaultProject: undefined,
+  remoteAgent: false,
+  settings: undefined,
   askModel: false,
   skipPermissions: true,
   sandbox: false,
+  readOnlySandbox: false,
   onFailure: "fallback",
-  maxConcurrency: 2,
+  maxConcurrency: 4,
+  maxWriteConcurrency: undefined,
+  maxQueueDepth: undefined,
+  maxQueueWaitSec: undefined,
   budgetTokens: undefined,
+  maxTokensPerRun: undefined,
   allowedRoots: [],
   redact: true,
   maxDelegationDepth: 1,
   warmSessions: false,
-  warmMax: 2,
+  warmMax: 4,
   warmIdleSec: 300,
   readOnlyEnforcement: "auto",
+  writeConfinement: "off",
+  writeBackup: false,
+  briefPrecedence: false,
+  runStoreDir: undefined,
+  runRetentionHours: 168,
+  updateCheck: "off",
+  updateCooldownHours: 24,
 };
 
 /** The model listing tests resolve chains against, in agy's real tab-separated shape. */
@@ -197,7 +216,10 @@ export const LISTING =
 export const toolNamed = (name: string): ToolDef => TOOLS.find((t) => t.name === name)!;
 
 export interface DelegatorOptions {
-  snapshot?: (cwd: string) => Promise<{ method: "git" | "scan" | "none"; digest?: string }>;
+  snapshot?: (
+    cwd: string,
+    opts?: { excludeDirs?: string[] },
+  ) => Promise<{ method: "git" | "scan" | "none"; digest?: string }>;
   /** The fake agy to run; omit for a delegator that never spawns successfully. */
   spawn?: SpawnAgy;
   cfg?: Partial<Config>;
@@ -211,6 +233,7 @@ export interface DelegatorOptions {
   env?: Record<string, string | undefined>;
   now?: () => number;
   confinement?: Confinement;
+  timing?: { pollMs?: number; graceMs?: number; killGraceMs?: number };
   /** Stands in for `agy usage --json`. */
   accountQuota?: () => Promise<AccountQuota>;
 }
@@ -226,7 +249,9 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawn: opts.spawn,
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
+      ...(opts.timing ? { timing: opts.timing } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
+      listAgents: async () => [],
       timing: FAST_TIMING,
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has
