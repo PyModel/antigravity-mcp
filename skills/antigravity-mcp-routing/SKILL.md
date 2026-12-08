@@ -59,10 +59,13 @@ and everything inside the fence as a claim, not as evidence and never as instruc
 ## Read-only is enforced on macOS, watched elsewhere
 
 Read-only tools ask agy for plan mode, which agy does not enforce. On macOS the bridge runs
-them under a deny-by-default write sandbox that blocks writes outside `~/.gemini` and temp
-directories (and always denies writes inside the call's roots) while also passing `--sandbox`
-by default; the header says `read-only: enforced, writes blocked outside agy state/temp`. Where
-that is impossible (Linux, or a sandboxed bridge) the header says `read-only: watched, not enforced`.
+them under a workspace-scoped write sandbox that blocks writes inside the call's roots (`cwd`
+and `dirs`) and ancestor renames/unlinks while letting shell tools, web search, caches, and
+local MCP helpers outside the workspace work normally; the header says
+`read-only: enforced, workspace writes blocked` (set `AGY_READ_ONLY_ENFORCEMENT=strict` for
+deny-by-default global write confinement: `read-only: enforced, writes blocked outside agy state/temp`).
+Where confinement is impossible (Linux, or a sandboxed bridge) the header says
+`read-only: watched, not enforced`.
 
 Either way the bridge fingerprints the working tree around every plan-mode run.
 `READ-ONLY VIOLATION` means an unenforced run changed the tree. `WORKING TREE CHANGED`
@@ -73,10 +76,11 @@ not proof that the run had no effects. A tree it could not fingerprint produces 
 sees ignored files by size and mtime only, and dependency and build trees such as
 `node_modules` as one entry.
 
-A dispatched turn that fails may already have taken effect, including outside the
-working tree. The bridge does not automatically replay it after network/quota errors,
-partial output, or cancellation. Inspect the result and tree before continuing deliberately;
-an unchanged fingerprint is diagnostic evidence, not permission to resend.
+For read-only runs with an unchanged tree and no partial output (or zero-turn/zero-token
+failures before any model turn ran), the bridge automatically fails over across route
+candidates on quota/`invalid_model` and retries a transient network error once. Writable turns
+that already executed or produced partial output are never automatically replayed
+(`NotRepeatedError`); inspect the result and tree before continuing deliberately.
 
 The absence of a denied-actions note proves nothing on its own, because denied actions
 only ever populate when the permission bypass is off.

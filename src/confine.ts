@@ -4,22 +4,29 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 /**
- * Blocks agy, and every process it starts, from writing outside its own state
- * and temp directories (and always denies writes beneath the workspace roots).
+ * Blocks agy, and every process it starts, from writing inside given workspace
+ * roots (default `workspace` mode) or anywhere outside agy's state and temp
+ * directories (opt-in `strict` mode).
  *
  * agy's plan mode is advisory, so a read-only run cannot be trusted to stay
- * read-only on agy's word. On macOS the kernel sandbox denies file writes by
- * default, allows only `/dev/{null,tty,dtracehelper,zero}`, agy's state dir
- * (`~/.gemini`), and system temp dirs, and then explicitly denies writes
- * beneath every workspace root (even if a workspace root lives inside tmpdir).
+ * read-only on agy's word. In default `workspace` mode on macOS, the kernel
+ * sandbox allows everything outside the workspace roots (so agy, stdio MCP
+ * servers, and search/CLI tools can write caches and state under `$HOME`) while
+ * strictly denying writes beneath `cwd` and every `dirs` root plus ancestor
+ * directory renames/unlinks. In `strict` mode, writes are denied by default
+ * except `/dev/{null,tty,dtracehelper,zero}`, `~/.gemini`, and temp dirs.
  *
  * The boundary covers direct writes by agy and its descendants. A process agy
  * asks launchd or another app to start runs outside the sandbox, which is why
  * the working-tree fingerprint stays on as a backstop.
  */
+export type ConfinementMode = "workspace" | "strict";
+
 export interface Confinement {
   /** True when runs can actually be confined on this machine. */
   readonly available: boolean;
+  /** Scope of macOS write confinement when available (`workspace` default, `strict` deny-all). */
+  readonly mode?: ConfinementMode;
   /** Why confinement is unavailable, for the response header and agy_status. */
   readonly reason?: string;
   /** The command that runs `file args` with writes under `roots` denied. */
@@ -36,27 +43,34 @@ export interface ProfileShape {
   ancestors: number;
   carveOuts: number;
   writableDirs?: number;
+  strict?: boolean;
 }
 
 /**
  * The profile names every path only by parameter. Paths go through `-D`, so a
  * root containing a quote or a parenthesis can never change the profile's text.
  *
- * Writes are denied by default (`(deny file-write*)`). Only standard null/tty
- * devices and explicit writable dirs (agy's state and temp directories) are
- * allowed before denying `ROOT_*` and ancestor renames/unlinks. Carve-outs
- * come last because a later rule wins, keeping agy's own state writable when a
- * root strictly contains it (e.g. a root at `$HOME`).
+ * In `workspace` mode (default), `(allow default)` leaves caches, sockets, and
+ * MCP helpers outside the workspace working while denying writes under `ROOT_*`
+ * and ancestor renames/unlinks. In `strict` mode, `(deny file-write*)` denies
+ * all writes except standard null/tty devices and explicit `WRITABLE_*` dirs.
+ * Carve-outs come last because a later rule wins, keeping agy's own state
+ * writable when a root strictly contains it (e.g. a root at `$HOME`).
  */
 export function sandboxProfile(shape: ProfileShape): string {
-  const writableCount = shape.writableDirs ?? 0;
+  const strict = shape.strict ?? shape.writableDirs !== undefined;
+  const writableCount = strict ? (shape.writableDirs ?? 0) : 0;
   const rules = [
-    "(deny file-write*)",
-    '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/zero"))',
-    ...Array.from(
-      { length: writableCount },
-      (_, i) => `(allow file-write* (subpath (param "WRITABLE_${i}")))`,
-    ),
+    ...(strict
+      ? [
+          "(deny file-write*)",
+          '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/zero"))',
+          ...Array.from(
+            { length: writableCount },
+            (_, i) => `(allow file-write* (subpath (param "WRITABLE_${i}")))`,
+          ),
+        ]
+      : []),
     ...Array.from(
       { length: shape.roots },
       (_, i) => `(deny file-write* (subpath (param "ROOT_${i}")))`,
@@ -141,14 +155,20 @@ export function carveOuts(roots: string[], stateDirs: string[]): string[] {
 
 export function sandboxConfinement(
   stateDirs: string[] = [AGY_STATE_DIR],
-  writableDirs: string[] = [...stateDirs, tmpdir(), "/tmp"],
+  opts: { mode?: ConfinementMode; writableDirs?: string[] } | string[] = {},
 ): Confinement {
+  const strict = Array.isArray(opts) || opts.mode === "strict";
+  const mode: ConfinementMode = strict ? "strict" : "workspace";
+  const writableDirs = Array.isArray(opts)
+    ? opts
+    : (opts.writableDirs ?? [...stateDirs, tmpdir(), "/tmp"]);
   return {
     available: true,
+    mode,
     wrap(file, args, roots) {
       const resolved = confinedRoots(roots);
       if (!resolved.length) throw new Error("confinement needs at least one root");
-      const writable = confinedRoots(writableDirs);
+      const writable = strict ? confinedRoots(writableDirs) : [];
       const ancestors = rootAncestors(resolved);
       const carved = carveOuts(resolved, stateDirs);
       const defines = [
@@ -158,7 +178,8 @@ export function sandboxConfinement(
         ...carved.flatMap((p, i) => ["-D", `CARVE_${i}=${p}`]),
       ];
       const profile = sandboxProfile({
-        writableDirs: writable.length,
+        strict,
+        ...(strict ? { writableDirs: writable.length } : {}),
         roots: resolved.length,
         ancestors: ancestors.length,
         carveOuts: carved.length,
@@ -194,11 +215,12 @@ const realRun: ProbeRun = (file, args) =>
 export async function probeConfinement(
   platform: NodeJS.Platform = process.platform,
   run: ProbeRun = realRun,
+  mode: ConfinementMode = "workspace",
 ): Promise<Confinement> {
   if (platform !== "darwin") {
     return unavailableConfinement(`no write confinement is implemented for ${platform}`);
   }
-  const confinement = sandboxConfinement();
+  const confinement = sandboxConfinement([AGY_STATE_DIR], { mode });
   const root = mkdtempSync(join(tmpdir(), "agy-confine-probe-"));
   const target = join(root, "probe");
   try {

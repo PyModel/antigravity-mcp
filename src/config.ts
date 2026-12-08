@@ -52,10 +52,12 @@ export interface Config {
   warmIdleSec: number;
   /**
    * Whether plan-mode runs are confined so agy cannot write inside their roots.
-   * `auto` confines where the platform can and watches elsewhere; `require`
-   * refuses a read-only run that cannot be confined; `off` only watches.
+   * `auto` applies workspace-scoped confinement where supported and watches
+   * elsewhere; `require` refuses unconfined read-only runs; `strict` denies
+   * all writes outside agy state/temp dirs (and refuses if unavailable);
+   * `off` only watches.
    */
-  readOnlyEnforcement: "auto" | "require" | "off";
+  readOnlyEnforcement: "auto" | "require" | "strict" | "off";
   /**
    * Whether the server checks npm in the background after startup and reports
    * available releases in `agy_status` / stderr / once-per-session header.
@@ -196,9 +198,13 @@ export function parseRoots(raw: string | undefined, delimiter: string = path.del
     .filter((s) => s.length > 0);
 }
 
-function readOnlyEnforcement(raw: string | undefined): "auto" | "require" | "off" {
+function readOnlyEnforcement(raw: string | undefined): "auto" | "require" | "strict" | "off" {
   if (unset(raw)) return "auto";
-  return oneOf("AGY_READ_ONLY_ENFORCEMENT", raw as string, ["auto", "require", "off"] as const);
+  return oneOf(
+    "AGY_READ_ONLY_ENFORCEMENT",
+    raw as string,
+    ["auto", "require", "strict", "off"] as const,
+  );
 }
 
 function onFailure(raw: string | undefined): "strict" | "fallback" {
@@ -274,18 +280,18 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     defaultProject: optionalFlagValue("AGY_PROJECT", env.AGY_PROJECT),
     remoteAgent: bool("AGY_REMOTE_AGENT", env.AGY_REMOTE_AGENT, false),
     settings: optionalFlagValue("AGY_SETTINGS", env.AGY_SETTINGS),
-    askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, true),
+    askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, false),
     skipPermissions: bool("AGY_SKIP_PERMISSIONS", env.AGY_SKIP_PERMISSIONS, true),
     sandbox: bool("AGY_SANDBOX", env.AGY_SANDBOX, false),
-    readOnlySandbox: bool("AGY_READ_ONLY_SANDBOX", env.AGY_READ_ONLY_SANDBOX, true),
+    readOnlySandbox: bool("AGY_READ_ONLY_SANDBOX", env.AGY_READ_ONLY_SANDBOX, false),
     onFailure: onFailure(env.AGY_ON_FAILURE),
-    maxConcurrency: positiveInt("AGY_MAX_CONCURRENCY", env.AGY_MAX_CONCURRENCY, 2),
+    maxConcurrency: positiveInt("AGY_MAX_CONCURRENCY", env.AGY_MAX_CONCURRENCY, 4),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),
     allowedRoots: parseRoots(env.AGY_ALLOWED_ROOTS),
     redact: bool("AGY_REDACT", env.AGY_REDACT, true),
     maxDelegationDepth: positiveInt("AGY_MAX_DELEGATION_DEPTH", env.AGY_MAX_DELEGATION_DEPTH, 1),
     warmSessions: bool("AGY_WARM_SESSIONS", env.AGY_WARM_SESSIONS, true),
-    warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 2),
+    warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 4),
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     updateCheck: updateCheck(env.AGY_UPDATE_CHECK),

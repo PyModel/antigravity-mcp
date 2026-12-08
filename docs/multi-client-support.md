@@ -281,9 +281,11 @@ select AGY's provider or grant access to the same models.
 
 ## First model choice
 
-With the default `AGY_ASK_MODEL=true`, the bridge asks for the user's model choice
-before its first delegation. An elicitation-capable host can display the model
-form. Other hosts receive an actionable request to call `set_model`.
+By default (`AGY_ASK_MODEL=false`), delegations route immediately using the
+built-in Gemini 4-first chains (or an existing saved `set_model` preference).
+Set `AGY_ASK_MODEL=true` to require an explicit model choice before the first
+delegation: an elicitation-capable host displays the model form, and other
+hosts receive an actionable request to call `set_model`.
 
 Have the host call `agy_status` to inspect the available inventory, ask the user
 whether to accept the proposed default or choose a listed variant, then call

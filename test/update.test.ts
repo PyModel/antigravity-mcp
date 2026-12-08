@@ -362,6 +362,29 @@ describe("checkForUpdate and UpdateMonitor", () => {
     expect(urls[0]).toMatch(/\/latest$/);
   });
 
+  it("clears a cached latestEtag when a fresh 200 /latest response omits ETag", async () => {
+    const cache = new FileUpdateCache(tempDir());
+    const t0 = Date.parse("2026-12-08T12:00:00Z");
+    cache.save({
+      checkedAt: t0 - 48 * 3_600_000,
+      registry: DEFAULT_REGISTRY,
+      latestVersion: "1.1.0",
+      latestEtag: '"etag-110"',
+    });
+    const res = await checkForUpdate({
+      currentVersion: "1.1.0",
+      cooldownHours: 0,
+      now: t0,
+      env: {},
+      cache,
+      installKind: "global",
+      fetchFn: async () => jsonResponse({ version: "1.2.0" }, 200),
+    });
+    expect(res.state).toBe("available");
+    expect(cache.load()?.latestVersion).toBe("1.2.0");
+    expect(cache.load()?.latestEtag).toBeUndefined();
+  });
+
   it("rejects oversized registry responses before buffering them", async () => {
     const cache = new FileUpdateCache(tempDir());
     const fetchFn: typeof fetch = async () =>
@@ -515,7 +538,7 @@ describe("signature, lockfile integrity, SLSA attestation, and update lock", () 
     });
     expect(extractStagedPackageIntegrity(foreignTransitive, "1.2.0").ok).toBe(false);
 
-    // Scoped registry and config-file env overrides are stripped on the verified path.
+    // All npm_config_* overrides except explicit proxy settings are stripped on the verified path.
     const cleanEnv = sanitizeVerifiedNpmEnv({
       PATH: "/usr/bin",
       npm_config_userconfig: "/tmp/evil.npmrc",
@@ -525,8 +548,16 @@ describe("signature, lockfile integrity, SLSA attestation, and update lock", () 
       npm_config_registry: "https://evil-mirror.example.com",
       npm_config_offline: "true",
       npm_config_cache: "/tmp/poison-cache",
+      npm_config_location: "global",
+      NPM_CONFIG_STRICT_SSL: "false",
+      npm_config_package_lock: "false",
+      npm_config_dry_run: "true",
+      npm_config_https_proxy: "http://proxy.internal:8080",
     });
-    expect(cleanEnv).toEqual({ PATH: "/usr/bin" });
+    expect(cleanEnv).toEqual({
+      PATH: "/usr/bin",
+      npm_config_https_proxy: "http://proxy.internal:8080",
+    });
   });
 
   it("serializes stale-lock recovery so racing processes never delete a replacement lock", async () => {
@@ -791,6 +822,8 @@ describe("runUpdateCli", () => {
     const userRc = stageCmd.args[stageCmd.args.indexOf("--userconfig") + 1];
     const globalRc = stageCmd.args[stageCmd.args.indexOf("--globalconfig") + 1];
     expect(stageCmd.args).toContain("--ignore-scripts");
+    expect(stageCmd.args).toContain("--location=project");
+    expect(stageCmd.args).toContain("--package-lock");
     expect(stageCachePath).toBeTruthy();
     expect(userRc).toBeTruthy();
     expect(globalRc).toBeTruthy();

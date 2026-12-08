@@ -31,16 +31,17 @@ Every change must uphold these invariants. Reviewers and CI reject PRs that weak
 
 1. **Single-file length cap (`<= 1000` lines):** Every file in `src/`, `scripts/`, and `skills/` must stay at or below 1,000 lines (`npm run check:lines`). Split cohesive modules before adding code that would cross the limit.
 2. **Fail-closed authority & path containment:**
-   - Explicit restrictions (`--mode plan`, explicit `--sandbox`, `AGY_READ_ONLY_ENFORCEMENT=require`) must fail closed if the installed `agy` or OS cannot honor them.
+   - Explicit restrictions (`--mode plan`, explicit `--sandbox`, `AGY_READ_ONLY_ENFORCEMENT=require` or `strict`) must fail closed if the installed `agy` or OS cannot honor them.
    - Normalize `cwd`, `dirs`, `files`, and non-JSON `schema` file paths against `req.cwd` and validate them with `assertWithinRoots` before spawning any child process.
    - Reject NUL bytes and leading `-` flag-shaped path/option values before spawn; bind prompts via `--print=<prompt>` when supported.
-   - Keep macOS read-only Seatbelt confinement deny-by-default for file writes, allowing only standard null/tty devices, `agy` state (`~/.gemini`), and temp directories, with explicit denies on workspace roots and ancestor unlinks.
+   - Keep macOS read-only Seatbelt confinement blocking all writes beneath workspace roots and ancestor unlinks by default (`workspace` mode, so shell tools, web search, caches, and MCP subprocesses keep working), and preserve opt-in deny-by-default confinement (`AGY_READ_ONLY_ENFORCEMENT=strict`) allowing only null/tty devices, `agy` state (`~/.gemini`), and temp directories.
 3. **Nonce-fenced untrusted output & scrub-before-truncate egress:**
    - Every delegated answer, partial output, and error payload passes through `redact` / `redactDeep` _before_ truncation.
    - Never place trusted bridge metadata after untrusted model output; keep all headers nonce-fenced (`makeNonce()`).
-4. **No blind whole-turn replay:**
-   - Never automatically retry or fail over a turn after dispatch (`NotRepeatedError`, `WarmTurnUncertain`), because side effects may have occurred.
-   - Cooldowns (per-model and shared quota groups from `agy usage --json`) govern _subsequent independent requests_ only.
+4. **Safe recovery without blind write replay:**
+   - Never automatically retry or fail over a writable (`write: true`) turn that executed turns or emitted partial output, or any run whose working tree moved (`NotRepeatedError`, `WarmTurnUncertain`).
+   - Automatic failover (quota / `invalid_model`) and single transient network retry are allowed only when demonstrably safe (read-only plan run with unchanged working tree and no partial output, or a zero-turn/zero-token pre-execution failure) and within budget.
+   - Cooldowns (per-model and shared quota groups from `agy usage --json`) govern candidate skipping across independent requests and safe failovers.
 5. **Strict configuration & types:**
    - No `any`, unconstrained `unknown`, or `@ts-ignore`.
    - Security and runtime env vars must parse strictly (`ConfigError` on invalid values). Explicit `AGY_DEFAULT_MODEL` / `set_model` pins fail loudly when unlisted; unset defaults auto-adapt across live `agy models` inventories.
