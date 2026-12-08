@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.1](https://github.com/PyModel/antigravity-mcp/compare/v2.1.0...v2.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* explain empty agy responses instead of blaming the timeout ([#94](https://github.com/PyModel/antigravity-mcp/issues/94)) ([fea00ee](https://github.com/PyModel/antigravity-mcp/commit/fea00eef93f4462f9927af8abd603a72a57e5eec)), closes [#71](https://github.com/PyModel/antigravity-mcp/issues/71)
+* **plugin:** serve Claude plugin from stable branch; fix release CI ([#92](https://github.com/PyModel/antigravity-mcp/issues/92)) ([cd2ac29](https://github.com/PyModel/antigravity-mcp/commit/cd2ac29565ce6f58ea7559cde988a5c7afb89151))
+
 ## [2.1.0](https://github.com/PyModel/antigravity-mcp/compare/v2.0.0...v2.1.0) (2026-12-08)
 
 
