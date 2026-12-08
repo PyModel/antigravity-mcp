@@ -1,19 +1,66 @@
 name: Feature request
-description: Suggest a tool, model route, or config knob
-labels: [enhancement]
+description: Propose a tool improvement, host integration, model route, or guardrail enhancement
+title: "feat(<area>): "
+labels: [enhancement, triage]
 body:
+  - type: input
+    id: linear_id
+    attributes:
+      label: Linear Issue ID (optional)
+      description: Link an existing Linear issue or initiative (e.g., PYM-123).
+      placeholder: PYM-123
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - MCP Protocol / Transport
+        - Model Routing & Quota
+        - Read-Only Sandbox & Containment
+        - Warm Sessions
+        - Standalone Relay / Skills
+        - Packaging / Install / Docs
+        - Governance / CI
+    validations:
+      required: true
+  - type: input
+    id: hosts
+    attributes:
+      label: Target Host Agents / Clients
+      description: Which CLI agents benefit from this change?
+      placeholder: Claude Code, Codex CLI, OpenCode, Pi, generic MCP hosts
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
-      label: Problem
-      description: What delegation workflow is awkward or impossible today?
-    validations: { required: true }
+      label: Problem statement
+      description: What delegation workflow is awkward, brittle, or impossible today?
+    validations:
+      required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposal
-      description: What should the bridge do instead? Include the tool call or config you imagine.
-    validations: { required: true }
+      label: Proposed contract & design
+      description: Describe the proposed MCP tool arguments, env vars, defaults, or CLI behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: guardrails
+    attributes:
+      label: Security, confinement, and compatibility impact
+      description: Does this affect read-only enforcement, allowed roots, egress redaction, replay safety, or older agy versions?
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria (Definition of Done)
+      description: Checkable outcomes that prove this feature is complete.
+      placeholder: |
+        - [ ] Behavior implemented and covered by unit/protocol tests
+        - [ ] Works across Claude Code, Codex CLI, OpenCode, and Pi
+        - [ ] Docs and `agy_status` reflect the new behavior
+    validations:
+      required: true
   - type: textarea
     id: alternatives
     attributes:

@@ -28,5 +28,25 @@ for (const file of ["README.md", "docs/multi-client-support.md", "assets/banner.
     ? `v${pkg.version}</text>`
     : "`" + pkg.name + "@" + pkg.version + "`";
   assert.ok(text.includes(marker), `${file} must display the current release`);
+  if (file.endsWith(".md")) {
+    assert.ok(
+      text.includes(`npx -y ${pkg.name}`),
+      `${file} must show the canonical \`npx -y ${pkg.name}\` invocation`,
+    );
+  }
+}
+for (const file of [
+  ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
+]) {
+  const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  assert.ok(
+    !text.includes("@pymodel/claude-agy-mcp"),
+    `${file} must not reference legacy package name`,
+  );
+}
+for (const file of ["CONTRIBUTING.md", ".github/PULL_REQUEST_TEMPLATE.md"]) {
+  const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  assert.ok(text.includes("check:lines"), `${file} must document the single-file line-length gate`);
 }
 console.log(`Release metadata agrees on ${pkg.name}@${pkg.version}`);

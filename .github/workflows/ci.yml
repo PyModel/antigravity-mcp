@@ -23,6 +23,8 @@ jobs:
       - run: npm ci
       - run: npm run format:check
         if: matrix.os == 'ubuntu-latest'
+      - run: npm run check:lines
+        if: matrix.os == 'ubuntu-latest'
       - run: npm run typecheck
         if: matrix.os == 'ubuntu-latest'
       - run: npm test
@@ -33,7 +35,7 @@ jobs:
     name: package (Node ${{ matrix.node }})
     strategy:
       fail-fast: false
-      matrix: { node: [18, 24] }
+      matrix: { node: [20, 24] }
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -48,7 +50,7 @@ jobs:
         with: { node-version: "${{ matrix.node }}" }
       - run: npm run test:package
         env:
-          npm_config_engine_strict: "${{ matrix.node != 18 }}"
+          npm_config_engine_strict: "true"
       - run: docker build -t antigravity-mcp-smoke .
         if: matrix.node == 24
 

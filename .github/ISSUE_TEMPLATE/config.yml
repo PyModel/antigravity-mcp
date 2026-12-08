@@ -3,6 +3,9 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/PyModel/antigravity-mcp/security/advisories/new
     about: Report privately — do not open a public issue.
+  - name: Contributing & Linear workflow
+    url: https://github.com/PyModel/antigravity-mcp/blob/main/CONTRIBUTING.md
+    about: Engineering guardrails, branch naming, and Linear sync conventions.
   - name: Antigravity CLI docs
     url: https://antigravity.google/docs/cli-getting-started
     about: Problems with `agy` itself (auth, quota, install) belong upstream.
