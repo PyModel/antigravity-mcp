@@ -2,14 +2,7 @@
 
 <img src="assets/banner.svg" alt="Antigravity MCP — Gemini 4 Neon delegation for Pi, OpenCode, Codex, and Claude Code" width="100%">
 
-<p>
-  <a href="https://modelcontextprotocol.io"><img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-85E0C3?style=flat&labelColor=101923"></a>
-  <a href="#models-and-plan-availability"><img alt="Gemini 4 Neon" src="https://img.shields.io/badge/Gemini_4-Neon-85E0C3?style=flat&labelColor=101923"></a>
-  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3"></a>
-  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3&label=downloads"></a>
-  <a href="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-85E0C3?style=flat&labelColor=101923"></a>
-</p>
+[![MCP stdio](https://img.shields.io/badge/MCP-stdio-3B82F6?style=flat&labelColor=1E3A8A)](https://modelcontextprotocol.io) [![Gemini 4 Neon](https://img.shields.io/badge/Gemini%204-Neon-7C3AED?style=flat&labelColor=312E81)](https://github.com/PyModel/antigravity-mcp) [![npm version](https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&logo=npm&logoColor=white&label=npm&labelColor=7F1D1D&color=EF4444)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Downloads](https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=for-the-badge&label=%E2%86%93%20DOWNLOADS&labelColor=14532D&color=22C55E)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Stars](https://img.shields.io/github/stars/PyModel/antigravity-mcp?style=for-the-badge&label=%E2%98%85%20STARS&labelColor=713F12&color=FACC15)](https://github.com/PyModel/antigravity-mcp/stargazers) [![CI Status](https://img.shields.io/github/actions/workflow/status/PyModel/antigravity-mcp/ci.yml?style=flat&logo=github&logoColor=white&label=CI&labelColor=134E4A&color=10B981)](https://github.com/PyModel/antigravity-mcp/actions) [![License](https://img.shields.io/github/license/PyModel/antigravity-mcp?style=flat&label=LICENSE&labelColor=27272A&color=09090B)](https://github.com/PyModel/antigravity-mcp/blob/main/LICENSE)
 
 <p>
   <a href="#install"><b>Install</b></a> ·
@@ -285,7 +278,7 @@ Legacy preference and cache files are left intact. New writes and cooldown clean
 | `set_model`          | Record the user's model + tier once; every tool routes to it first                          | metadata only; no agent turn                                                                                                                                                                       |
 | `agy_status`         | Spend, cooldowns, account quota (`agy usage`), in-flight runs, resolved chains, agy version | metadata only; no agent turn                                                                                                                                                                       |
 
-Every tool advertises MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and omitting `cwd` automatically resolves the client's MCP `roots/list` workspace root when advertised (falling back to `process.cwd()`). During long silent runs, the bridge emits periodic progress heartbeats when the client provides a `progressToken`. Delegating tools accept optional `cwd` (project root), `dirs` (extra workspace roots, resolved relative to `cwd` for cross-repo or worktree-vs-base work), `model`, `effort` (`low`/`medium`/`high`/`xhigh`/`max`, when listed — see [Effort and tiers](#effort-and-tiers)), and `slash_commands` (off by default, so a hostile file in the workspace cannot steer the delegated model through your own skills). The analytical tools also accept `schema` — a JSON Schema string (or file path within `AGY_ALLOWED_ROOTS`) that makes agy return machine-readable `structuredContent` alongside the text.
+Every tool advertises MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and omitting `cwd` automatically resolves the client's MCP `roots/list` workspace root when advertised (falling back to `process.cwd()`). During long silent runs, the bridge emits periodic progress heartbeats when the client provides a `progressToken`. Delegating tools accept optional `cwd` (project root), `dirs` (extra workspace roots, resolved relative to `cwd` for cross-repo or worktree-vs-base work), `model`, `effort` (`low`/`medium`/`high`/`xhigh`/`max`, when listed — see [Effort and tiers](#effort-and-tiers)), `agent` (named agent from `agy agents` / `agy_status`), `project` (project ID or name for new sessions), `remote_agent` (run via `agy --remote-agent` in a cloud sandbox), and `slash_commands` (off by default, so a hostile file in the workspace cannot steer the delegated model through your own skills). The analytical tools also accept `schema` — a JSON Schema string (or file path within `AGY_ALLOWED_ROOTS`) that makes agy return machine-readable `structuredContent` alongside the text.
 
 Every response is **fenced with a per-call nonce**, with the metadata in a header before the payload:
 
@@ -378,6 +371,10 @@ All optional, via environment variables:
 | `AGY_DEFAULT_MODEL`         | unset (auto)         | Proposed by `set_model` and appended to unpinned chains. When unset, auto-selects the first listed model from `gemini-neon@latest-medium` → `gemini-hydrogen@latest-high` → legacy `gemini-flash@latest-high` → first listed model       |
 | `AGY_ASK_MODEL`             | `true`               | Refuse to delegate until the user has chosen a model via `set_model` (asked once, saved per machine)                                                                                                                                     |
 | `AGY_EFFORT`                | unset                | `low` \| `medium` \| `high` \| `xhigh` \| `max`; applied only when a compatible listed variant can be selected                                                                                                                           |
+| `AGY_AGENT`                 | unset                | Default named agent (`--agent`, see `agy agents`) when a tool call omits `agent`                                                                                                                                                         |
+| `AGY_PROJECT`               | unset                | Default project ID or name (`--project`) for new sessions when a tool call omits `project`                                                                                                                                               |
+| `AGY_REMOTE_AGENT`          | `false`              | Run sessions via `agy --remote-agent` by default (opt in per call with `remote_agent: true`)                                                                                                                                             |
+| `AGY_SETTINGS`              | unset                | Operator-only session settings passed as `agy --settings` (inline JSON object or file path; never saved or controllable by tool callers)                                                                                                 |
 | `AGY_SKIP_PERMISSIONS`      | `true`               | Pass `--dangerously-skip-permissions` to agy                                                                                                                                                                                             |
 | _(all boolean vars)_        | —                    | Accept `true/false`, `1/0`, `yes/no`, `on/off`, case-insensitive. An unrecognized value is a startup error, never a silent default                                                                                                       |
 | _(all numeric vars)_        | —                    | Plain decimal digits only (`1e3`, `0x10` and padded values are startup errors). Enum vars (`AGY_EFFORT`, `AGY_ON_FAILURE`) are case-insensitive                                                                                          |
@@ -511,6 +508,10 @@ Releases are automated and need no stored registry tokens:
 
 Both publish steps skip a version that is already published, so a failed run can be repeated. To publish an existing tag again, run `gh workflow run release.yml -f tag=vX.Y.Z`. npm trusts only the workflow file `release.yml` in this repository; renaming it breaks publishing until the trusted publisher on npm is updated.
 
+### Upstream Antigravity CLI changelog sync
+
+Every official release of [`google-antigravity/antigravity-cli`](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) is tracked automatically by [.github/workflows/sync-agy-upstream.yml](.github/workflows/sync-agy-upstream.yml) and mirrored into [docs/upstream/AGY_CLI_CHANGELOG.md](docs/upstream/AGY_CLI_CHANGELOG.md), [docs/upstream/agy-cli-state.json](docs/upstream/agy-cli-state.json), and `src/upstream-agy.ts` (surfaced in `agy_status`). Our own package release history lives in [CHANGELOG.md](CHANGELOG.md). Run `npm run sync:agy-changelog` locally to refresh or `npm run sync:agy-changelog -- --check` to verify parity.
+
 ## Development
 
 ```bash
@@ -523,6 +524,7 @@ npm run build         # esbuild → dist/index.js
 npm run check:release # package, executable, lockfile, docs, templates, and registry metadata agree
 npm run test:package  # empty production install, tarball, stdio and bundled skills
 npm run test:agy-contract # optional read-only live agy CLI contract check (0 model turns)
+npm run sync:agy-changelog # sync official google-antigravity/antigravity-cli release & changelog
 ```
 
 ## Contributing
@@ -533,6 +535,16 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) — engineering guardrails, Linear issue
 
 <a href="https://github.com/PyModel/antigravity-mcp/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=PyModel/antigravity-mcp" alt="Contributors" />
+</a>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=pymodel%2Fantigravity-mcp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&legend=top-left" />
+ </picture>
 </a>
 
 ## License
