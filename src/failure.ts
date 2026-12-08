@@ -205,14 +205,17 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
 
   if (envelope) {
     if (envelope.status !== "SUCCESS" || envelope.finishedReason) {
+      const envError = envelope.error?.trim() ?? "";
+      const stderrText = stderr.trim();
       const text =
-        envelope.error ||
+        envError ||
+        stderrText ||
         (envelope.finishedReason
           ? `agy ended early (${envelope.finishedReason}).`
-          : envelope.response) ||
+          : envelope.response.trim()) ||
         `agy status ${envelope.status}`;
-      const kind = kindOf(text, structuredKind);
-      return { kind, message: withGuidance(kind, text.trim()) };
+      const kind = kindOf(envError || stderrText || text, structuredKind);
+      return { kind, message: withGuidance(kind, text) };
     }
     if (exitCode !== 0) {
       const kind = kindOf(stderr, structuredKind);
@@ -224,7 +227,7 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
         ),
       };
     }
-    if (!envelope.response.trim()) {
+    if (!envelope.response.trim() && envelope.structuredOutput === undefined) {
       return {
         kind: "empty_response",
         message: emptyResponseMessage(envelope.conversationId, stderr),

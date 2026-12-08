@@ -223,6 +223,18 @@ function optionalFlagValue(name: string, raw: string | undefined): string | unde
   return v;
 }
 
+function requiredFlagValue(name: string, raw: string): string {
+  const v = optionalFlagValue(name, raw);
+  if (!v) {
+    throw new ConfigError(
+      name,
+      raw,
+      "a non-empty value that does not start with '-' or contain NUL",
+    );
+  }
+  return v;
+}
+
 /**
  * Roots are separated by the platform path delimiter (":" on POSIX, ";" on
  * Windows, where ":" is part of every absolute path), or by commas.
@@ -299,15 +311,11 @@ export function timeoutFor(cfg: Config, toolName: string, overrideSec?: number):
  * switched the recursion guard off, which is the one direction it must not fail.
  */
 export function delegationDepth(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.AGY_DELEGATION_DEPTH;
-  if (unset(raw)) return 0;
-  if (!DECIMAL.test(raw as string)) {
-    throw new ConfigError("AGY_DELEGATION_DEPTH", raw as string, "a non-negative integer");
-  }
-  return Number(raw);
+  return nonNegativeInt("AGY_DELEGATION_DEPTH", env.AGY_DELEGATION_DEPTH, 0);
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  delegationDepth(env);
   return {
     agyPath: env.AGY_PATH || "agy",
     defaultTimeoutSec: durationSec(
@@ -317,10 +325,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ),
     perToolTimeouts: loadPerTool(env, "AGY_TIMEOUT_", (k, v) => durationSec(k, v, 0)),
     perToolEfforts: loadPerTool(env, "AGY_EFFORT_", (k, v) => oneOf(k, v, EFFORTS)),
-    perToolModels: loadPerTool(env, "AGY_MODEL_", (k, v) => optionalFlagValue(k, v) ?? ""),
+    perToolModels: loadPerTool(env, "AGY_MODEL_", requiredFlagValue),
     reviewerModel: optionalFlagValue("AGY_REVIEWER_MODEL", env.AGY_REVIEWER_MODEL),
     maxOutputChars: positiveInt("AGY_MAX_OUTPUT_CHARS", env.AGY_MAX_OUTPUT_CHARS, 50_000),
-    defaultModel: env.AGY_DEFAULT_MODEL || undefined,
+    defaultModel: optionalFlagValue("AGY_DEFAULT_MODEL", env.AGY_DEFAULT_MODEL),
     defaultEffort: effort(env.AGY_EFFORT),
     defaultAgent: optionalFlagValue("AGY_AGENT", env.AGY_AGENT),
     defaultProject: optionalFlagValue("AGY_PROJECT", env.AGY_PROJECT),

@@ -223,10 +223,13 @@ export class DelegationDepthError extends Error {
 
 /** True when agy failed before executing a turn, producing output, or spending tokens. */
 export function isZeroTurnFailure(err: unknown): boolean {
-  const meta = err as { numTurns?: number; partialOutput?: string; usage?: AgyUsage } | undefined;
+  const meta = err as
+    | { numTurns?: number; partialOutput?: string; usage?: AgyUsage; usageKnown?: boolean }
+    | undefined;
   return (
     meta?.numTurns === 0 &&
     !meta.partialOutput &&
+    meta.usageKnown !== false &&
     (meta.usage === undefined || meta.usage.totalTokens === 0)
   );
 }
@@ -234,16 +237,19 @@ export function isZeroTurnFailure(err: unknown): boolean {
 /**
  * True when repeating or failing over a failed attempt cannot double-apply a
  * write: either agy failed before running any turn, or the call ran in
- * read-only plan mode with no partial output and no working-tree movement.
+ * read-only plan mode with no partial output and either enforced confinement
+ * or a verified unchanged working tree.
  */
 export function canSafelyRepeat(
   err: unknown,
   readOnlyPlan: boolean,
   treeMoved: boolean | undefined,
+  confinementEnforced = false,
 ): boolean {
   if (treeMoved === true) return false;
   if (isZeroTurnFailure(err)) return true;
   if (!readOnlyPlan) return false;
+  if (treeMoved !== false && !confinementEnforced) return false;
   const meta = err as { partialOutput?: string } | undefined;
   return !meta?.partialOutput;
 }
