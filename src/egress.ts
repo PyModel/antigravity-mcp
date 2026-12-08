@@ -117,18 +117,25 @@ const KNOWN_SECRETS: [string, RegExp][] = [
 /**
  * `scheme://user:secret@host`. Connection strings are how a database password
  * most often reaches a code review, and no shape rule above sees them because
- * the password itself is arbitrary text.
+ * the password itself is arbitrary text. The scheme length is bounded so long
+ * hyphenated runs cannot backtrack quadratically.
  */
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s/:@]+):([^\s/@]+)@/gi;
+const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)([^\s/:@]+):([^\s/@]+)@/gi;
 
-/** `SOMETHING_SECRET=<value>` / `"api_key": "<value>"` with a long-enough value. */
 /**
- * The identifier runs are bounded: unbounded `[A-Za-z0-9_]*` on both sides of
- * the keyword backtracks quadratically, and one long run of "TOKENTOKEN…" in a
- * model answer took minutes to scan.
+ * `SECRET=<value>`, `API_KEY='<value>'`, or `"api_key": "<value>"` with a
+ * long-enough value. Identifier runs are bounded so repetitive keyword streams
+ * stay linear-time, and quoted values require a closing quote or line end so
+ * multi-word JSON prose fields (e.g. password hints) are not falsely scrubbed.
  */
-const ASSIGNED_SECRET =
-  /\b([A-Za-z_][A-Za-z0-9_]{0,48}?(?:SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Za-z0-9_]{0,48})(\s*[:=]\s*"?)([^\s"']{8,})/gi;
+const SECRET_KEYWORDS =
+  "(?:SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY)";
+const SECRET_KEY_NAME = `(?:[A-Za-z_][A-Za-z0-9_-]{0,47})?${SECRET_KEYWORDS}[A-Za-z0-9_-]{0,48}`;
+const ASSIGNED_SECRET = new RegExp(
+  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")([^\\s"]{8,})(?="|[\\r\\n]|$)|(')([^\\s']{8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
+  "gi",
+);
+const ALREADY_REDACTED_MARKER = /^\[redacted(?: [a-z ]+)?\](?:["'\s,;)}\]]|$)/;
 
 export interface Redaction {
   text: string;
@@ -149,7 +156,7 @@ export interface Redaction {
  * replacement passes in O(n) with zero allocations.
  */
 const MAYBE_SECRET =
-  /sk-|[srp]k_(?:live|test)_|gh[pousr]_|glpat-|npm_|AKIA|ASIA|AIza|xox[abprs]-|eyJ|PRIVATE KEY|:\/\/[^\s/:@]+:|SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY/i;
+  /sk-|[srp]k_(?:live|test)_|gh[pousr]_|glpat-|npm_|AKIA|ASIA|AIza|xox[abprs]-|eyJ|PRIVATE KEY|:\/\/[^\s/:@]+:|SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY/i;
 
 export function redact(text: string): Redaction {
   if (!text || !MAYBE_SECRET.test(text)) return { text, count: 0 };
@@ -165,10 +172,33 @@ export function redact(text: string): Redaction {
     count++;
     return `${scheme}${user}:[redacted]@`;
   });
-  out = out.replace(ASSIGNED_SECRET, (_m, name: string, sep: string) => {
-    count++;
-    return `${name}${sep}[redacted]`;
-  });
+  out = out.replace(
+    ASSIGNED_SECRET,
+    (
+      match,
+      kq: string | undefined,
+      qkey: string | undefined,
+      ukey: string | undefined,
+      sep: string,
+      dq: string | undefined,
+      dval: string | undefined,
+      sq: string | undefined,
+      sval: string | undefined,
+      uval: string | undefined,
+      offset: number,
+      full: string,
+    ) => {
+      const val = (dval ?? sval ?? uval)!;
+      if (val.startsWith("[redacted")) {
+        const rest = full.slice(offset + match.length - val.length);
+        if (ALREADY_REDACTED_MARKER.test(rest)) return match;
+      }
+      const keyPart = kq ? `${kq}${qkey!}${kq}` : ukey!;
+      const vq = dq ?? sq ?? "";
+      count++;
+      return `${keyPart}${sep}${vq}[redacted]`;
+    },
+  );
   return { text: out, count };
 }
 
