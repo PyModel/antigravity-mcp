@@ -153,7 +153,9 @@ export function renderDelegation(
   if (d.readOnly) {
     meta.push(
       d.readOnly.enforced
-        ? "read-only: enforced, writes blocked outside agy state/temp"
+        ? d.readOnly.mode === "strict"
+          ? "read-only: enforced, writes blocked outside agy state/temp"
+          : "read-only: enforced, workspace writes blocked"
         : `read-only: watched, not enforced (${d.readOnly.reason})`,
     );
   }
@@ -341,8 +343,10 @@ function renderStatus(
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
-        ? "enforced, writes blocked outside agy state/temp"
-        : status.readOnly.policy === "require"
+        ? status.readOnly.mode === "strict"
+          ? "enforced, writes blocked outside agy state/temp"
+          : "enforced, workspace writes blocked"
+        : status.readOnly.policy === "require" || status.readOnly.policy === "strict"
           ? `refused, they cannot be confined — ${status.readOnly.reason}`
           : `watched, not enforced — ${status.readOnly.reason}`
     } (AGY_READ_ONLY_ENFORCEMENT=${status.readOnly.policy})`,
@@ -749,13 +753,17 @@ export function createServerRuntime(
     probeCapabilities(cfg.agyPath),
     cfg.readOnlyEnforcement === "off"
       ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
-      : probeConfinement(),
+      : probeConfinement(
+          undefined,
+          undefined,
+          cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace",
+        ),
   ]).then(([caps, confinement]) => {
     if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
       console.error(
         `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
-          (cfg.readOnlyEnforcement === "require"
-            ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
+          (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict"
+            ? `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement}, so read-only tools will refuse to run.`
             : "they will be watched, not enforced."),
       );
     }

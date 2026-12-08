@@ -481,7 +481,7 @@ export async function checkForUpdate(opts: CheckUpdateOptions): Promise<UpdateSt
         latest = body.version;
         publishedAt = undefined;
       }
-      latestEtag = res.headers.get("etag") ?? latestEtag;
+      latestEtag = res.headers.get("etag") ?? undefined;
     }
 
     const next = parseSemver(latest);

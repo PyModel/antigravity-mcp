@@ -124,6 +124,8 @@ export interface RunTiming {
   graceMs?: number;
   /** Delay between SIGTERM and SIGKILL escalation. */
   killGraceMs?: number;
+  /** Backoff before a single safe retry after a transient network error. */
+  retryDelayMs?: number;
 }
 
 export interface RunnerDeps {
