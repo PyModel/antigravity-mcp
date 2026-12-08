@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { redact, redactDeep } from "./egress.js";
 import { InvalidRequestError } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
@@ -8,11 +9,31 @@ import {
   isValidRunId,
   makeRunId,
   MemoryRunStore,
+  PROCESS_BOOT_ID,
+  type FanoutSummary,
   type RunRecord,
   type RunState,
   type RunStore,
   type WriteSummary,
 } from "./run-store.js";
+
+/** Maximum tail characters kept for streaming `partialOutput` in memory, on disk, and in `get_run`. */
+export const MAX_PARTIAL_OUTPUT_CHARS = 16_000;
+
+/** Redacts before slicing so a credential straddling the tail boundary never leaks. */
+export function clipPartialOutput(
+  text: string,
+  redactOutput: boolean,
+  maxChars = MAX_PARTIAL_OUTPUT_CHARS,
+): string {
+  const safe = redactOutput ? redact(text).text : text;
+  return safe.length > maxChars ? safe.slice(-maxChars) : safe;
+}
+
+/** Normalizes a working directory for equality checks (resolved, case-folded on Windows). */
+export function normalizeCwdKey(cwd: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? path.win32.resolve(cwd).toLowerCase() : path.resolve(cwd);
+}
 
 export class DuplicateRunError extends InvalidRequestError {
   constructor(readonly existing: RunRecord) {
@@ -51,6 +72,7 @@ export interface LiveRunHandle {
   readonly promise: Promise<Delegation>;
   record: RunRecord;
   deduplicated?: boolean;
+  onRunning?: (model?: string) => void;
 }
 
 export interface CancelResult {
@@ -161,6 +183,7 @@ export class RunManager {
       onSessionId: (sessionId: string) => void;
       onPartialText: (text: string) => void;
       onWriteSummary: (summary: WriteSummary) => void;
+      onFanout: (summary: FanoutSummary) => void;
     }) => Promise<Delegation>,
   ): LiveRunHandle {
     const runId = makeRunId(this.now());
@@ -168,6 +191,7 @@ export class RunManager {
     const record: RunRecord = {
       runId,
       pid: process.pid,
+      bootId: PROCESS_BOOT_ID,
       state: "queued",
       tool: meta.tool,
       lane: meta.lane,
@@ -188,6 +212,7 @@ export class RunManager {
     this.persist(record);
 
     let lastPartialSave = 0;
+    let handle: LiveRunHandle | undefined;
 
     const markRunning = (model?: string) => {
       if (isTerminalState(record.state)) return;
@@ -195,6 +220,7 @@ export class RunManager {
       record.startedAt ??= this.now();
       if (model) record.model = model;
       this.persist(record);
+      handle?.onRunning?.(model);
     };
     const onSessionId = (sessionId: string) => {
       if (!sessionId || record.sessionId === sessionId) return;
@@ -202,7 +228,7 @@ export class RunManager {
       this.persist(record);
     };
     const onPartialText = (text: string) => {
-      record.partialOutput = text;
+      record.partialOutput = clipPartialOutput(text, this.redactOutput);
       const t = this.now();
       if (t - lastPartialSave >= 5_000) {
         lastPartialSave = t;
@@ -213,6 +239,10 @@ export class RunManager {
       record.writeSummary = summary;
       this.persist(record);
     };
+    const onFanout = (summary: FanoutSummary) => {
+      record.fanout = summary;
+      this.persist(record);
+    };
 
     const promise = execute({
       runId,
@@ -221,12 +251,22 @@ export class RunManager {
       onSessionId,
       onPartialText,
       onWriteSummary,
+      onFanout,
     }).then(
       (delegation) => {
         const tagged: Delegation = { ...delegation, runId };
-        record.state = tagged.timedOut ? "timed_out" : "completed";
+        const allFanoutFailed =
+          record.fanout !== undefined &&
+          record.fanout.total > 0 &&
+          record.fanout.answered === 0 &&
+          !tagged.timedOut;
+        record.state = tagged.timedOut ? "timed_out" : allFanoutFailed ? "failed" : "completed";
+        if (allFanoutFailed) {
+          record.error ??= `All ${record.fanout!.total} fan-out leg(s) failed.`;
+        }
         record.finishedAt = this.now();
         record.output = tagged.output;
+        delete record.partialOutput;
         if (tagged.model) record.model = tagged.model;
         if (tagged.sessionId) record.sessionId = tagged.sessionId;
         record.timedOut = tagged.timedOut;
@@ -261,6 +301,8 @@ export class RunManager {
           usage?: RunRecord["usage"];
           usageKnown?: boolean;
           numTurns?: number;
+          deniedActions?: RunRecord["deniedActions"];
+          structuredOutput?: unknown;
           writeSummary?: WriteSummary;
         };
         const cause = (e.cause ?? e) as Record<string, unknown>;
@@ -277,9 +319,9 @@ export class RunManager {
           record.sessionId = e.conversationId;
         }
         if (typeof cause.partialOutput === "string" && cause.partialOutput) {
-          record.partialOutput = cause.partialOutput;
+          record.partialOutput = clipPartialOutput(cause.partialOutput, this.redactOutput);
         } else if (e.partialOutput) {
-          record.partialOutput = e.partialOutput;
+          record.partialOutput = clipPartialOutput(e.partialOutput, this.redactOutput);
         }
         if (typeof cause.finishedReason === "string") {
           record.finishedReason = cause.finishedReason;
@@ -293,6 +335,18 @@ export class RunManager {
         }
         if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
         else if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
+        if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;
+        else if (typeof e.numTurns === "number") record.numTurns = e.numTurns;
+        if (Array.isArray(cause.deniedActions) && cause.deniedActions.length) {
+          record.deniedActions = cause.deniedActions as RunRecord["deniedActions"];
+        } else if (Array.isArray(e.deniedActions) && e.deniedActions.length) {
+          record.deniedActions = e.deniedActions;
+        }
+        if (cause.structuredOutput !== undefined) {
+          record.structuredOutput = cause.structuredOutput;
+        } else if (e.structuredOutput !== undefined) {
+          record.structuredOutput = e.structuredOutput;
+        }
         if (e.writeSummary) record.writeSummary = e.writeSummary;
         this.persist(record);
         this.live.delete(runId);
@@ -303,7 +357,7 @@ export class RunManager {
     // Prevent unhandled rejection when a detached/background run fails before anyone calls get_run.
     promise.catch(() => {});
 
-    const handle: LiveRunHandle = { runId, controller, promise, record };
+    handle = { runId, controller, promise, record };
     this.live.set(runId, handle);
     return handle;
   }
@@ -349,6 +403,10 @@ export class RunManager {
     return { done: isTerminalState(latest.state), record: latest };
   }
 
+  liveHandle(runId: string): LiveRunHandle | undefined {
+    return this.live.get(runId);
+  }
+
   get(runId: string): RunRecord | null {
     if (!isValidRunId(runId)) return null;
     const live = this.live.get(runId);
@@ -371,14 +429,17 @@ export class RunManager {
   list(opts: { state?: string; limit?: number; cwd?: string } = {}): RunRecord[] {
     const limit = opts.limit ?? 30;
     const merged = new Map<string, RunRecord>();
-    for (const r of this.store.list(Math.max(limit * 3, 100))) merged.set(r.runId, r);
+    for (const r of this.store.list(Number.MAX_SAFE_INTEGER)) merged.set(r.runId, r);
     for (const h of this.live.values()) merged.set(h.runId, { ...h.record });
     let rows = [...merged.values()].sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     if (opts.state && opts.state !== "all") {
       if (opts.state === "active") rows = rows.filter((r) => !isTerminalState(r.state));
       else rows = rows.filter((r) => r.state === opts.state);
     }
-    if (opts.cwd) rows = rows.filter((r) => r.cwd === opts.cwd);
+    if (opts.cwd) {
+      const targetCwd = normalizeCwdKey(opts.cwd);
+      rows = rows.filter((r) => normalizeCwdKey(r.cwd) === targetCwd);
+    }
     return rows.slice(0, Math.max(1, limit));
   }
 
@@ -415,21 +476,40 @@ export class RunManager {
       }
     }
 
+    const activeTargets: { handle: LiveRunHandle; prev: RunState }[] = [];
     for (const handle of targets) {
       const prev = handle.record.state;
       if (isTerminalState(prev)) {
         result.alreadyFinished.push({ runId: handle.runId, state: prev });
         continue;
       }
+      activeTargets.push({ handle, prev });
+    }
+    // Abort queued runs BEFORE running runs, synchronously before any await, so
+    // releasing a running slot can never dequeue and spawn a queued target.
+    activeTargets.sort((a, b) => (a.prev === "queued" ? 0 : 1) - (b.prev === "queued" ? 0 : 1));
+    for (const { handle } of activeTargets) {
       handle.controller.abort(new Error(`Run ${handle.runId} cancelled via cancel_run.`));
-      // Wait briefly so dequeue / kill settles and persists final state & partial output.
-      await Promise.race([
-        handle.promise.then(
-          () => {},
-          () => {},
-        ),
-        new Promise<void>((r) => setTimeout(r, 1500).unref?.()),
-      ]);
+    }
+    // Wait in parallel so dequeue / kill settles and persists final state & partial output.
+    await Promise.all(
+      activeTargets.map(({ handle }) => {
+        let timer: NodeJS.Timeout | undefined;
+        return Promise.race([
+          handle.promise.then(
+            () => {},
+            () => {},
+          ),
+          new Promise<void>((r) => {
+            timer = setTimeout(r, 1500);
+            timer.unref?.();
+          }),
+        ]).finally(() => {
+          if (timer) clearTimeout(timer);
+        });
+      }),
+    );
+    for (const { handle, prev } of activeTargets) {
       const latest = this.get(handle.runId) ?? handle.record;
       result.cancelled.push({
         runId: handle.runId,

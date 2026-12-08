@@ -3,6 +3,7 @@ import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
 import type { AgyUsage } from "./envelope.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
+import type { RunRecord } from "./run-store.js";
 
 const MAX_RECENT_RUNS = 50;
 const MAX_PREVIEW_CHARS = 200;
@@ -274,6 +275,7 @@ export class LiveRunTracker {
     const finishedAt = record.finishedAt ?? this.now();
     const startedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
     const raw: CompletedRunRecord = {
+      ...(existing?.effort && record.effort === undefined ? { effort: existing.effort } : {}),
       ...record,
       runId,
       startedAt,
@@ -536,14 +538,26 @@ export const SET_MODEL_OUTPUT_SCHEMA = z.object({
 export type AgyStatusStructured = z.infer<typeof AGY_STATUS_OUTPUT_SCHEMA>;
 export type SetModelStructured = z.infer<typeof SET_MODEL_OUTPUT_SCHEMA>;
 
+const MODEL_ID_EFFORT_RE = /-(low|medium|high|xhigh|max|thinking)$/i;
+const MODEL_NAME_EFFORT_RE = /\((low|medium|high|xhigh|max|thinking)\)\s*$/i;
+
+function effortFromModel(model: string | undefined): string | undefined {
+  if (!model) return undefined;
+  const match = MODEL_ID_EFFORT_RE.exec(model) ?? MODEL_NAME_EFFORT_RE.exec(model);
+  return match?.[1]?.toLowerCase();
+}
+
 export function completedFromDelegation(
   tool: string,
   mode: "plan" | "accept-edits",
   d: Delegation,
+  opts: { effort?: string } = {},
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
+  const effort = opts.effort ?? effortFromModel(d.model);
   return {
     tool,
     ...(d.model ? { model: d.model } : {}),
+    ...(effort ? { effort } : {}),
     mode,
     warm: d.warm,
     status: d.timedOut ? "timed_out" : "ok",
@@ -603,7 +617,7 @@ export function completedFromError(
       ? { sessionId: cause?.conversationId ?? e?.conversationId }
       : {}),
     usage,
-    usageKnown: (cause?.usageKnown ?? e?.usageKnown) !== false,
+    usageKnown: (cause?.usageKnown ?? e?.usageKnown) === true,
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
     redactions: 0,
@@ -681,5 +695,72 @@ export function completedFromFanout(
       answered,
       legs,
     },
+  };
+}
+
+export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
+  const startedAt = rec.startedAt ?? rec.enqueuedAt;
+  const finishedAt = rec.finishedAt ?? startedAt;
+  const status =
+    rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
+  const denied = rec.deniedActions ?? [];
+  const effort = rec.effort ?? effortFromModel(rec.model);
+  return {
+    runId: rec.runId,
+    tool: rec.tool,
+    ...(rec.model ? { model: rec.model } : {}),
+    ...(effort ? { effort } : {}),
+    mode: rec.lane === "write" ? "accept-edits" : "plan",
+    warm: rec.warm ?? false,
+    status,
+    startedAt,
+    finishedAt,
+    durationMs: Math.max(0, finishedAt - startedAt),
+    numTurns: rec.numTurns ?? 0,
+    ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
+    ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
+    usage: rec.usage
+      ? { ...rec.usage }
+      : {
+          inputTokens: 0,
+          outputTokens: 0,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 0,
+        },
+    usageKnown: rec.usageKnown !== false,
+    deniedActions: denied.length,
+    deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
+    redactions: rec.redactions ?? 0,
+    ...(rec.truncatedFrom !== undefined ? { truncatedFrom: rec.truncatedFrom } : {}),
+    ...(rec.readOnly ? { readOnly: { ...rec.readOnly } } : {}),
+    ...(rec.wroteInReadOnlyMode !== undefined
+      ? { wroteInReadOnlyMode: rec.wroteInReadOnlyMode }
+      : {}),
+    attempts: [...(rec.attempts ?? [])],
+    ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+    ...(rec.error ? { error: rec.error } : {}),
+    ...(rec.fanout
+      ? {
+          fanout: {
+            total: rec.fanout.total,
+            answered: rec.fanout.answered,
+            legs: rec.fanout.legs.map((l) => ({
+              label: l.label,
+              ...(l.model ? { model: l.model } : {}),
+              status:
+                l.state === "completed"
+                  ? ("ok" as const)
+                  : l.state === "timed_out"
+                    ? ("timed_out" as const)
+                    : ("error" as const),
+              tokens: l.tokens ?? 0,
+              ...(l.sessionId ? { sessionId: l.sessionId } : {}),
+              ...(l.error ? { error: l.error } : {}),
+            })),
+          },
+        }
+      : {}),
   };
 }

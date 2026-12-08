@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -37,9 +38,27 @@ export interface WriteSummary {
   reason?: string;
 }
 
+export interface FanoutLegRecord {
+  label: string;
+  runId?: string;
+  model?: string;
+  state: "queued" | "running" | "completed" | "failed" | "timed_out";
+  tokens?: number;
+  sessionId?: string;
+  error?: string;
+}
+
+export interface FanoutSummary {
+  total: number;
+  completed: number;
+  answered: number;
+  legs: FanoutLegRecord[];
+}
+
 export interface RunRecord {
   runId: string;
   pid: number;
+  bootId?: string;
   state: RunState;
   tool: string;
   lane: Lane;
@@ -77,6 +96,7 @@ export interface RunRecord {
   writeSummary?: WriteSummary;
   briefPrecedence?: boolean;
   continuation?: { requested: string; resumed: boolean };
+  fanout?: FanoutSummary;
 }
 
 export interface RunStore {
@@ -91,6 +111,11 @@ export interface RunStore {
 const SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
 const DEFAULT_RETENTION_HOURS = 168;
 const DEFAULT_MAX_RECORDS = 500;
+const TMP_STALE_MS = 60_000;
+const TMP_PID_RE = /\.json\.(\d+)\.[a-f0-9]+\.tmp$/i;
+
+/** Per-process boot identifier so crashed records from a recycled PID still heal. */
+export const PROCESS_BOOT_ID = randomBytes(8).toString("hex");
 
 export function makeRunId(now = Date.now()): string {
   const ts = now.toString(36);
@@ -117,8 +142,11 @@ function isPidAlive(pid: number): boolean {
 }
 
 /** Normalizes active records left behind by a dead MCP server process. */
-function healStaleRecord(rec: RunRecord): RunRecord {
-  if (!isTerminalState(rec.state) && rec.pid !== process.pid && !isPidAlive(rec.pid)) {
+function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID): RunRecord {
+  if (isTerminalState(rec.state)) return rec;
+  const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
+  const deadOtherPid = rec.pid !== process.pid && !isPidAlive(rec.pid);
+  if (samePidWrongBoot || deadOtherPid) {
     return {
       ...rec,
       state: "interrupted",
@@ -145,15 +173,17 @@ export class FileRunStore implements RunStore {
   private readonly dir: string;
   private readonly retentionMs: number;
   private readonly maxRecords: number;
+  private readonly bootId: string;
   private writesSincePrune = 0;
 
   constructor(
     dir: string = runsDir(),
-    opts: { retentionHours?: number; maxRecords?: number } = {},
+    opts: { retentionHours?: number; maxRecords?: number; bootId?: string } = {},
   ) {
     this.dir = dir;
     this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 3_600_000;
     this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
+    this.bootId = opts.bootId ?? PROCESS_BOOT_ID;
   }
 
   private fileFor(runId: string): string | null {
@@ -194,7 +224,7 @@ export class FileRunStore implements RunStore {
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
       if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      return healStaleRecord(parsed);
+      return healStaleRecord(parsed, this.bootId);
     } catch {
       return null;
     }
@@ -232,7 +262,7 @@ export class FileRunStore implements RunStore {
   }
 
   prune(now = Date.now()): void {
-    const all = this.list(this.maxRecords * 2);
+    const all = this.list(Number.MAX_SAFE_INTEGER);
     const cutoff = now - this.retentionMs;
     let keptTerminal = 0;
     for (const rec of all) {
@@ -244,11 +274,39 @@ export class FileRunStore implements RunStore {
         if (file) rmSync(file, { force: true });
       }
     }
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".tmp")) continue;
+      const full = path.join(this.dir, name);
+      const pidMatch = TMP_PID_RE.exec(name);
+      const tmpPid = pidMatch ? Number(pidMatch[1]) : undefined;
+      let stale = tmpPid !== undefined && tmpPid !== process.pid && !isPidAlive(tmpPid);
+      if (!stale) {
+        try {
+          stale = now - statSync(full).mtimeMs >= TMP_STALE_MS;
+        } catch {
+          stale = false;
+        }
+      }
+      if (stale) rmSync(full, { force: true });
+    }
   }
 }
 
 export class MemoryRunStore implements RunStore {
   private readonly map = new Map<string, RunRecord>();
+  private readonly retentionMs: number;
+  private readonly maxRecords: number;
+
+  constructor(opts: { retentionHours?: number; maxRecords?: number } = {}) {
+    this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 3_600_000;
+    this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
+  }
 
   save(record: RunRecord): void {
     this.map.set(record.runId, structuredClone(record));
@@ -267,20 +325,30 @@ export class MemoryRunStore implements RunStore {
   }
 
   findByIdempotencyKey(key: string): RunRecord | null {
-    for (const rec of this.list(500)) {
+    for (const rec of this.list(this.maxRecords)) {
       if (rec.idempotencyKey === key && rec.state !== "cancelled") return rec;
     }
     return null;
   }
 
   findModelBySession(sessionId: string): string | undefined {
-    for (const rec of this.list(500)) {
+    for (const rec of this.list(this.maxRecords)) {
       if (rec.sessionId === sessionId && rec.model) return rec.model;
     }
     return undefined;
   }
 
-  prune(): void {
-    // Bounded by test lifetime.
+  prune(now = Date.now()): void {
+    const all = this.list(Number.MAX_SAFE_INTEGER);
+    const cutoff = now - this.retentionMs;
+    let keptTerminal = 0;
+    for (const rec of all) {
+      if (!isTerminalState(rec.state)) continue;
+      const stamp = rec.finishedAt ?? rec.enqueuedAt;
+      keptTerminal++;
+      if (stamp < cutoff || keptTerminal > this.maxRecords) {
+        this.map.delete(rec.runId);
+      }
+    }
   }
 }
