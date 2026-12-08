@@ -33,6 +33,8 @@ describe("loadConfig", () => {
       warmMax: 2,
       warmIdleSec: 300,
       readOnlyEnforcement: "auto",
+      updateCheck: "notify",
+      updateCooldownHours: 24,
     });
   });
 
@@ -149,10 +151,20 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ AGY_READ_ONLY_SANDBOX: "maybe" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REDACT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_EFFORT: "extreme" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_CHECK: "auto" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "-1" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "999" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_AGENT: "--bad" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_PROJECT: "-flag" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REMOTE_AGENT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_SETTINGS: "--bad" })).toThrow(ConfigError);
+  });
+
+  it("reads AGY_UPDATE_CHECK and AGY_UPDATE_COOLDOWN_HOURS including zero cooldown", () => {
+    expect(loadConfig({ AGY_UPDATE_CHECK: "off" }).updateCheck).toBe("off");
+    expect(loadConfig({ AGY_UPDATE_CHECK: "NOTIFY" }).updateCheck).toBe("notify");
+    expect(loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "0" }).updateCooldownHours).toBe(0);
+    expect(loadConfig({ AGY_UPDATE_COOLDOWN_HOURS: "48" }).updateCooldownHours).toBe(48);
   });
 
   it("reads AGY_AGENT, AGY_PROJECT, AGY_REMOTE_AGENT, and AGY_SETTINGS", () => {

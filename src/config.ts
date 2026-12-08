@@ -56,6 +56,16 @@ export interface Config {
    * refuses a read-only run that cannot be confined; `off` only watches.
    */
   readOnlyEnforcement: "auto" | "require" | "off";
+  /**
+   * Whether the server checks npm in the background after startup and reports
+   * available releases in `agy_status` / stderr / once-per-session header.
+   */
+  updateCheck: "notify" | "off";
+  /**
+   * Minimum release age in hours before an update is surfaced or installed by
+   * default (supply-chain hijack cooldown). `0` disables the age gate.
+   */
+  updateCooldownHours: number;
 }
 
 /**
@@ -119,6 +129,23 @@ function optionalPositiveInt(name: string, raw: string | undefined): number | un
   return positiveInt(name, raw, 0);
 }
 
+function nonNegativeInt(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
+  if (unset(raw)) return fallback;
+  const n = DECIMAL.test(raw as string) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new ConfigError(name, raw as string, "a non-negative integer");
+  }
+  if (n > max) {
+    throw new ConfigError(name, raw as string, `a non-negative integer no larger than ${max}`);
+  }
+  return n;
+}
+
 const TRUE = new Set(["true", "1", "yes", "on"]);
 const FALSE = new Set(["false", "0", "no", "off"]);
 
@@ -178,6 +205,14 @@ function onFailure(raw: string | undefined): "strict" | "fallback" {
   if (unset(raw)) return "fallback";
   return oneOf("AGY_ON_FAILURE", raw as string, ["strict", "fallback"] as const);
 }
+
+function updateCheck(raw: string | undefined): "notify" | "off" {
+  if (unset(raw)) return "notify";
+  return oneOf("AGY_UPDATE_CHECK", raw as string, ["notify", "off"] as const);
+}
+
+/** Longest release-age cooldown accepted (7 days in hours). */
+export const MAX_UPDATE_COOLDOWN_HOURS = 168;
 
 /**
  * A per-tool override must name a real tool. `AGY_TIMEOUT_DEEPSEARCH` used to be
@@ -253,5 +288,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 2),
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
+    updateCheck: updateCheck(env.AGY_UPDATE_CHECK),
+    updateCooldownHours: nonNegativeInt(
+      "AGY_UPDATE_COOLDOWN_HOURS",
+      env.AGY_UPDATE_COOLDOWN_HOURS,
+      24,
+      MAX_UPDATE_COOLDOWN_HOURS,
+    ),
   };
 }

@@ -49,6 +49,7 @@ function sandbox() {
     AGY_PATH: FAKE_AGY,
     AGY_ASK_MODEL: "false",
     AGY_WARM_SESSIONS: "false",
+    AGY_UPDATE_CHECK: "off",
     XDG_CONFIG_HOME: path.join(dir, "config"),
     XDG_CACHE_HOME: path.join(dir, "cache"),
     FAKE_AGY_PIDS: pids,
@@ -71,8 +72,28 @@ describe("the built server over stdio", () => {
     await Promise.all(clients.splice(0).map((c) => c.close().catch(() => {})));
   });
 
-  async function connect(env: Record<string, string>): Promise<Client> {
-    const client = new Client({ name: "e2e", version: "0" });
+  async function connect(
+    env: Record<string, string>,
+    opts: {
+      versionNegotiation?: ConstructorParameters<typeof Client>[1] extends infer O
+        ? O extends { versionNegotiation?: infer V }
+          ? V
+          : never
+        : never;
+      elicitAnswer?: { action: "accept"; content: Record<string, string> } | { action: "decline" };
+    } = {},
+  ): Promise<Client> {
+    const client = new Client(
+      { name: "e2e", version: "0" },
+      {
+        ...(opts.versionNegotiation ? { versionNegotiation: opts.versionNegotiation } : {}),
+        ...(opts.elicitAnswer ? { capabilities: { elicitation: { form: {} } } } : {}),
+      },
+    );
+    if (opts.elicitAnswer) {
+      const answer = opts.elicitAnswer;
+      client.setRequestHandler("elicitation/create", async () => answer);
+    }
     await client.connect(
       new StdioClientTransport({
         command: process.execPath,
@@ -90,6 +111,62 @@ describe("the built server over stdio", () => {
     expect(client.getServerVersion()?.version).toBe(VERSION);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+  });
+
+  it("negotiates MCP 2026-07-28 (modern era) via server/discover with auto and pinned modes", async () => {
+    const s = sandbox();
+    const autoClient = await connect(s.env, { versionNegotiation: { mode: "auto" } });
+    expect(autoClient.getProtocolEra()).toBe("modern");
+    expect(autoClient.getServerVersion()?.version).toBe(VERSION);
+    const listed = await autoClient.listTools();
+    expect(listed.tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+
+    const pinnedClient = await connect(s.env, {
+      versionNegotiation: { mode: { pin: "2026-07-28" } },
+    });
+    expect(pinnedClient.getProtocolEra()).toBe("modern");
+    // Verify omitting cwd on stateless 2026-07-28 falls back cleanly without push listRoots errors.
+    const omittedCwdCall = await pinnedClient.callTool({
+      name: "delegate",
+      arguments: { prompt: "hello modern default cwd" },
+    });
+    expect(omittedCwdCall.isError).toBeFalsy();
+    expect(textOf(omittedCwdCall)).toContain("session: conv-e2e-1");
+    const call = await pinnedClient.callTool({
+      name: "delegate",
+      arguments: { prompt: "hello modern", cwd: s.work },
+    });
+    expect(call.isError).toBeFalsy();
+    expect(textOf(call)).toContain("session: conv-e2e-1");
+  });
+
+  it.each(["modern", "legacy"] as const)(
+    "completes model-choice elicitation over stdio on %s era",
+    async (era) => {
+      const s = sandbox();
+      const client = await connect(
+        { ...s.env, AGY_ASK_MODEL: "true", AGY_DEFAULT_MODEL: "gemini-flash@latest-high" },
+        {
+          versionNegotiation:
+            era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
+          elicitAnswer: { action: "accept", content: { model: "gemini-3.8-flash-high" } },
+        },
+      );
+      expect(client.getProtocolEra()).toBe(era);
+      const res = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: `elicited on ${era}`, cwd: s.work },
+      });
+      expect(res.isError).toBeFalsy();
+      expect(textOf(res)).toContain("model: gemini-3.8-flash-high");
+    },
+  );
+
+  it("handles --version and --help CLI flags without entering stdio mode", () => {
+    const ver = execFileSync(process.execPath, [SERVER, "--version"], { encoding: "utf8" }).trim();
+    expect(ver).toBe(VERSION);
+    const help = execFileSync(process.execPath, [SERVER, "--help"], { encoding: "utf8" });
+    expect(help).toContain("antigravity-mcp update");
   });
 
   it("delegates, then continues the same session without a resume warning", async () => {
@@ -174,9 +251,7 @@ describe("the built server over stdio", () => {
     const call = client
       .callTool(
         { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: s.work } },
-        {
-          signal: abort.signal,
-        },
+        { signal: abort.signal },
       )
       .catch((e: Error) => e);
     expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);

@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  CLIENT_CAPABILITIES_META_KEY,
   McpServer,
+  inputRequired,
+  inputResponse,
   type CallToolResult,
-  type ElicitRequestFormParams,
-  type ElicitResult,
+  type ClientCapabilities,
+  type InputRequiredResult,
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
@@ -30,6 +33,12 @@ import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import {
+  defaultSkillTargets,
+  formatSkillsStatusLine,
+  inspectInstalledSkills,
+} from "./skills-status.js";
+import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
@@ -51,11 +60,20 @@ export const VERSION: string = (
   }
 ).version;
 
-interface ToolResponse extends CallToolResult {
-  content: { type: "text"; text: string }[];
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-}
+/** Protocol revisions served over stdio via `serveStdio`. */
+export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
+
+/**
+ * Static cache hints emitted on MCP 2026-07-28 responses (the SDK strips them
+ * automatically on 2025-era connections). Tool definitions are immutable for
+ * the lifetime of a server process.
+ */
+export const SERVER_CACHE_HINTS = {
+  "tools/list": { ttlMs: 300_000, cacheScope: "public" as const },
+  "server/discover": { ttlMs: 300_000, cacheScope: "public" as const },
+};
+
+export type ToolResponse = CallToolResult | InputRequiredResult;
 
 interface LegacyHandlerExtra {
   signal?: AbortSignal;
@@ -67,25 +85,24 @@ interface LegacyHandlerExtra {
 }
 
 /**
- * What the SDK hands a tool handler (v2 `ServerContext`), plus a minimal shape
- * so unit tests can invoke the handler directly with just the fields they need.
+ * Narrow request context accepted by tool handlers (v2 `ServerContext`, plus a
+ * minimal legacy shape so unit tests can invoke handlers with just the fields
+ * they exercise).
  */
-type HandlerExtra = Partial<ServerContext> | LegacyHandlerExtra;
-
-function signalOf(extra: HandlerExtra | undefined): AbortSignal | undefined {
-  if (!extra) return undefined;
-  if ("mcpReq" in extra && extra.mcpReq) return extra.mcpReq.signal;
-  return "signal" in extra ? extra.signal : undefined;
+export interface HandlerContext extends LegacyHandlerExtra {
+  mcpReq?: Partial<ServerContext["mcpReq"]>;
 }
 
-function progressTokenOf(extra: HandlerExtra | undefined): string | number | undefined {
-  if (!extra) return undefined;
-  if ("mcpReq" in extra && extra.mcpReq) return extra.mcpReq._meta?.progressToken;
-  return "_meta" in extra ? extra._meta?.progressToken : undefined;
+function signalOf(ctx: HandlerContext | undefined): AbortSignal | undefined {
+  return ctx?.mcpReq?.signal ?? ctx?.signal;
+}
+
+function progressTokenOf(ctx: HandlerContext | undefined): string | number | undefined {
+  return ctx?.mcpReq?._meta?.progressToken ?? ctx?._meta?.progressToken;
 }
 
 function notifyProgressOf(
-  extra: HandlerExtra | undefined,
+  ctx: HandlerContext | undefined,
 ):
   | ((params: {
       progressToken: string | number;
@@ -93,15 +110,10 @@ function notifyProgressOf(
       message?: string;
     }) => Promise<void>)
   | undefined {
-  if (!extra) return undefined;
-  if ("mcpReq" in extra && extra.mcpReq) {
-    const notify = extra.mcpReq.notify;
-    return (params) => notify({ method: "notifications/progress", params });
-  }
-  if ("sendNotification" in extra && extra.sendNotification) {
-    const send = extra.sendNotification;
-    return (params) => send({ method: "notifications/progress", params });
-  }
+  const notify = ctx?.mcpReq?.notify;
+  if (notify) return (params) => notify({ method: "notifications/progress", params });
+  const send = ctx?.sendNotification;
+  if (send) return (params) => send({ method: "notifications/progress", params });
   return undefined;
 }
 
@@ -128,7 +140,12 @@ function deniedNote(d: Delegation): string | undefined {
  * The previous format appended it after raw model output behind a `---` rule,
  * which any analysed file containing `---` could forge.
  */
-export function renderDelegation(d: Delegation, timeoutSec: number, nonce: string): string {
+export function renderDelegation(
+  d: Delegation,
+  timeoutSec: number,
+  nonce: string,
+  updateNotice?: string,
+): string {
   const meta: string[] = [
     `model: ${d.model ?? (d.warm ? "the conversation's own" : "agy default")}`,
   ];
@@ -151,6 +168,7 @@ export function renderDelegation(d: Delegation, timeoutSec: number, nonce: strin
   if (d.truncatedFrom) meta.push(`truncated from ${d.truncatedFrom} chars`);
 
   const warnings: string[] = [];
+  if (updateNotice) warnings.push(updateNotice);
   if (d.timedOut) {
     warnings.push(
       `MAXIMUM RUNTIME EXCEEDED after ${timeoutSec}s — agy was killed at this tool's ` +
@@ -209,7 +227,7 @@ function structuredOf(d: Delegation): Record<string, unknown> | undefined {
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
 function progressReporter(
-  extra: HandlerExtra | undefined,
+  ctx: HandlerContext | undefined,
   scrub: boolean,
   heartbeatMs = DEFAULT_HEARTBEAT_MS,
 ):
@@ -218,8 +236,8 @@ function progressReporter(
       stop: () => void;
     }
   | undefined {
-  const token = progressTokenOf(extra);
-  const send = notifyProgressOf(extra);
+  const token = progressTokenOf(ctx);
+  const send = notifyProgressOf(ctx);
   if (token === undefined || !send) return undefined;
   let last = 0;
   let lastSentAt = Date.now();
@@ -262,8 +280,10 @@ function progressReporter(
 }
 
 /**
- * Resolves a default workspace `cwd` from the client's MCP `roots/list` when
- * the client advertises `roots` capability, falling back cleanly to `process.cwd()`.
+ * Resolves a default workspace `cwd` from the client's MCP `roots/list` on
+ * legacy 2025-11-25 connections when the client advertises `roots` capability.
+ * On stateless MCP 2026-07-28 connections, push `roots/list` is unsupported and
+ * omitted `cwd` falls back to `process.cwd()`.
  */
 function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
   let cached: string | null | undefined;
@@ -296,8 +316,11 @@ function renderStatus(
   effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
   account?: AccountQuota,
   agents: string[] = [],
+  extraLines: readonly string[] = [],
 ): string {
   const lines: string[] = [
+    `server: ${SERVER_NAME} ${VERSION} (${SUPPORTED_PROTOCOL_LABEL})`,
+    ...extraLines,
     `agy ${status.agyVersion}`,
     `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
     status.preference
@@ -378,6 +401,7 @@ function renderFanout(
   timeoutSec: number,
   nonce: string,
   cfg: Config,
+  updateNotice?: string,
 ): string {
   // SEC-M8. The leg heading has to carry the nonce like every other trusted
   // line. A bare "### <model>" is forgeable from inside a leg's own payload, so
@@ -389,69 +413,101 @@ function renderFanout(
       : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
   );
   const answered = results.filter((r) => r.delegation).length;
+  const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}\n` : "";
   return (
-    `[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
+    `${noticeLine}[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
     `Compare them yourself — agreement between models is evidence, not proof.\n\n` +
     parts.join("\n\n")
   );
 }
 
-/** Puts a form in front of the user; undefined when the client cannot show one. */
-export type Elicit = (params: ElicitRequestFormParams) => Promise<ElicitResult>;
+/** Key identifying the model-selection form inside MRTR `inputRequests` / `inputResponses`. */
+export const MODEL_ELICIT_KEY = "model";
 
 /**
- * Asks the user for the model and tier through the client's own UI, records the
- * answer, and reports whether delegation may go ahead.
+ * Builds the 2026-07-28 multi-round-trip `input_required` elicitation prompt
+ * for first-run model selection.
  *
- * The gate's error text asks the *agent* to put the question to the user, but an
- * agent can just accept the default itself. A client that supports elicitation
- * lets the server ask the user directly, which the agent cannot short-circuit.
+ * On 2026-07-28 connections the client fulfils the form and retries the tool
+ * call carrying `ctx.mcpReq.inputResponses`; on 2025-era connections the SDK's
+ * legacy shim intercepts this return value, issues `elicitation/create` over
+ * the live session, and re-enters the handler identically.
  */
-async function askUserForModel(delegator: Delegator, elicit: Elicit): Promise<string | null> {
+async function buildModelElicitation(
+  delegator: Delegator,
+): Promise<{ input: InputRequiredResult } | { error: string }> {
   const [suggested, available] = await Promise.all([
     delegator.defaultChoice(),
     delegator.availableModels(),
   ]);
   const choices = available?.map((m) => ({ const: m.id, title: m.name })) ?? [];
-  if (choices.length === 0)
-    return "Cannot choose a model until agy models can be read. Nothing was dispatched.";
-  const defaultModel = suggested?.model;
-  const result = await elicit({
-    mode: "form",
-    message:
-      (defaultModel
-        ? `Proceed with the default — ${defaultModel} — or choose a listed variant? `
-        : "Choose a listed model variant. ") +
-      "The model ID includes its tier. This choice is saved for this machine.",
-    requestedSchema: {
-      type: "object",
-      properties: {
-        model: {
-          type: "string",
-          title: "Model",
-          oneOf: choices,
-          ...(defaultModel ? { default: defaultModel } : {}),
-        },
-      },
-      required: ["model"],
-    },
-  });
-  if (result.action !== "accept") {
-    return (
-      `The user ${result.action === "decline" ? "declined" : "cancelled"} the model choice, so ` +
-      "nothing was delegated. Ask them what they want, then call `set_model`, or set " +
-      "AGY_ASK_MODEL=false."
-    );
+  if (choices.length === 0) {
+    return { error: "Cannot choose a model until agy models can be read. Nothing was dispatched." };
   }
-  const content = (result.content ?? {}) as Record<string, unknown>;
+  const defaultModel = suggested?.model;
+  return {
+    input: inputRequired({
+      inputRequests: {
+        [MODEL_ELICIT_KEY]: inputRequired.elicit({
+          mode: "form",
+          message:
+            (defaultModel
+              ? `Proceed with the default — ${defaultModel} — or choose a listed variant? `
+              : "Choose a listed model variant. ") +
+            "The model ID includes its tier. This choice is saved for this machine.",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              model: {
+                type: "string",
+                title: "Model",
+                oneOf: choices,
+                ...(defaultModel ? { default: defaultModel } : {}),
+              },
+            },
+            required: ["model"],
+          },
+        }),
+      },
+    }),
+  };
+}
+
+/**
+ * Consumes a retried MRTR elicitation response for model selection.
+ * Returns `null` once the preference is saved, or an error string if the user
+ * declined/cancelled or supplied no usable model.
+ */
+async function applyModelElicitationResponse(
+  delegator: Delegator,
+  ctx: HandlerContext | undefined,
+): Promise<"missing" | { ok: true } | { ok: false; error: string }> {
+  const view = inputResponse(ctx?.mcpReq?.inputResponses, MODEL_ELICIT_KEY);
+  if (view.kind !== "elicit") return "missing";
+  if (view.action !== "accept") {
+    return {
+      ok: false,
+      error:
+        `The user ${view.action === "decline" ? "declined" : "cancelled"} the model choice, so ` +
+        "nothing was delegated. Ask them what they want, then call `set_model`, or set " +
+        "AGY_ASK_MODEL=false.",
+    };
+  }
+  const suggested = await delegator.defaultChoice();
+  const defaultModel = suggested?.model;
+  const content = (view.content ?? {}) as Record<string, unknown>;
   const model = typeof content.model === "string" && content.model ? content.model : defaultModel;
-  if (!model) return "No model was selected; nothing was dispatched.";
+  if (!model) return { ok: false, error: "No model was selected; nothing was dispatched." };
   // Accepting the proposed default uses the same setter as a bare set_model.
   await delegator.setPreference(model === defaultModel ? undefined : model, undefined);
-  return null;
+  return { ok: true };
 }
 
 export interface ToolHandlerOptions {
+  /** Whether the calling client declared form-elicitation support for this request. */
+  canElicit?: (ctx?: HandlerContext) => boolean;
+  updateMonitor?: UpdateMonitor;
+  inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   heartbeatMs?: number;
 }
@@ -460,17 +516,17 @@ export function createToolHandler(
   tool: ToolDef,
   cfg: Config,
   delegator: Delegator,
-  elicitFor: (extra?: HandlerExtra) => Elicit | undefined = () => undefined,
-  opts: ToolHandlerOptions = {},
-): (args: Record<string, unknown>, extra?: HandlerExtra) => Promise<ToolResponse> {
+  options: ToolHandlerOptions = {},
+): (args: Record<string, unknown>, ctx?: HandlerContext) => Promise<ToolResponse> {
   const timeoutSec = timeoutFor(cfg, tool.name);
+  const canElicit = options.canElicit ?? (() => false);
   /**
    * `delegationFailed` is false for a call that was never delegated because the
    * call itself was unusable. Strict mode's "do not do this work yourself"
    * belongs to a failed delegation; on a bad path or argument it told the agent
    * to give up on work it only had to ask for correctly.
    */
-  const failed = (text: string, delegationFailed = true): ToolResponse => ({
+  const failed = (text: string, delegationFailed = true): CallToolResult => ({
     content: [
       {
         type: "text",
@@ -484,22 +540,35 @@ export function createToolHandler(
     ],
     isError: true,
   });
+
   const handle = async (
     args: Record<string, unknown>,
-    extra?: HandlerExtra,
+    ctx?: HandlerContext,
   ): Promise<ToolResponse> => {
     const nonce = makeNonce();
-    const gated = async <T>(delegate: () => Promise<T>): Promise<T> => {
+
+    const gated = async <T>(
+      delegate: () => Promise<T>,
+    ): Promise<{ kind: "done"; value: T } | { kind: "input"; result: InputRequiredResult }> => {
+      // Process any retried MRTR elicitation response BEFORE attempting delegation so a
+      // concurrent `set_model` save can neither bypass a user decline/cancel nor discard
+      // their explicit selection.
+      const answered = await applyModelElicitationResponse(delegator, ctx);
+      if (answered !== "missing") {
+        if (!answered.ok) throw new Error(answered.error);
+        return { kind: "done", value: await delegate() };
+      }
       try {
-        return await delegate();
+        return { kind: "done", value: await delegate() };
       } catch (err) {
-        const elicit = elicitFor(extra);
-        if (!(err instanceof ModelNotChosenError) || !elicit) throw err;
-        const refusal = await askUserForModel(delegator, elicit);
-        if (refusal) throw new Error(refusal);
-        return await delegate();
+        if (!(err instanceof ModelNotChosenError)) throw err;
+        if (!canElicit(ctx)) throw err;
+        const prompt = await buildModelElicitation(delegator);
+        if ("error" in prompt) throw new Error(prompt.error);
+        return { kind: "input", result: prompt.input };
       }
     };
+
     try {
       if (tool.kind === "status") {
         const [available, account, agents] = await Promise.all([
@@ -507,6 +576,12 @@ export function createToolHandler(
           delegator.accountQuota(),
           delegator.availableAgents(),
         ]);
+        const extraLines: string[] = [];
+        if (options.updateMonitor) {
+          extraLines.push(formatUpdateStatusLine(options.updateMonitor.status));
+        }
+        const skillsLine = options.inspectSkills?.();
+        if (skillsLine) extraLines.push(skillsLine);
         return {
           content: [
             {
@@ -518,6 +593,7 @@ export function createToolHandler(
                 await delegator.effectiveRoutes(),
                 account,
                 agents,
+                extraLines,
               ),
             },
           ],
@@ -540,9 +616,9 @@ export function createToolHandler(
       }
 
       const routing = ROUTING_ARGS.parse(args);
-      const progress = progressReporter(extra, cfg.redact, opts.heartbeatMs);
-      const signal = signalOf(extra);
-      const cwd = routing.cwd ?? (opts.defaultCwd ? await opts.defaultCwd() : process.cwd());
+      const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+      const signal = signalOf(ctx);
+      const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
       const base = {
         tool,
         args,
@@ -568,20 +644,28 @@ export function createToolHandler(
           // Also validate direct handler calls before any leg is prepared.
           tool.schema.parse(args);
           const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
-          const results = await gated(() =>
+          const outcome = await gated(() =>
             delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
           );
-          const text = renderFanout(results, timeoutSec, nonce, cfg);
+          if (outcome.kind === "input") return outcome.result;
+          const results = outcome.value;
+          const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+          const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice);
           // A leg that timed out answered with a fragment; if that is all there
           // is, the fan-out failed, just as a single timed-out delegation does.
           if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
           return { content: [{ type: "text", text }] };
         }
 
-        const delegation = await gated(() => delegator.run(base));
+        const outcome = await gated(() => delegator.run(base));
+        if (outcome.kind === "input") return outcome.result;
+        const delegation = outcome.value;
         const structured = structuredOf(delegation);
+        const updateNotice = options.updateMonitor?.consumeHeaderNotice();
         return {
-          content: [{ type: "text", text: renderDelegation(delegation, timeoutSec, nonce) }],
+          content: [
+            { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) },
+          ],
           ...(structured ? { structuredContent: structured } : {}),
           isError: delegation.timedOut || undefined,
         };
@@ -626,20 +710,23 @@ export function createToolHandler(
   };
   // One final egress boundary covers success metadata, denied actions, status,
   // single errors, partial council errors, and all structured results alike.
-  return async (args, extra) => {
-    const response = await handle(args, extra);
-    return cfg.redact ? (redactDeep(response).value as ToolResponse) : response;
+  return async (args, ctx) => {
+    const response = await handle(args, ctx);
+    // InputRequiredResult carries only server-authored schema & model list.
+    if ("resultType" in response && response.resultType === "input_required") return response;
+    return cfg.redact ? (redactDeep(response).value as CallToolResult) : response;
   };
 }
 
 export interface ServerRuntime {
-  createMcpServer(): McpServer;
+  createMcpServer(era?: "modern" | "legacy"): McpServer;
   shutdown(): void;
+  readonly updateMonitor: UpdateMonitor;
 }
 
 /**
  * Starts background environment probes immediately and returns a factory that
- * builds McpServer instances without delaying the MCP `initialize` handshake.
+ * builds McpServer instances without delaying MCP discovery or `initialize`.
  */
 export function createServerRuntime(
   env: Record<string, string | undefined> = process.env,
@@ -650,6 +737,13 @@ export function createServerRuntime(
 
   let activeDelegator: Delegator | undefined;
   let stopped = false;
+
+  const updateMonitor = new UpdateMonitor({
+    currentVersion: VERSION,
+    cooldownHours: cfg.updateCooldownHours,
+    updateCheckMode: cfg.updateCheck,
+    env,
+  });
 
   const ready: Promise<Delegator> = Promise.all([
     probeCapabilities(cfg.agyPath),
@@ -677,11 +771,7 @@ export function createServerRuntime(
           `those features are disabled for this session.`,
       );
     }
-    const delegator = new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
-      confinement,
-      cooldowns: new CooldownRegistry(new FileCooldownStore()),
-      preferences: new FilePreferenceStore(),
-    });
+    const delegator = makeDelegatorInstance(cfg, caps, confinement);
     activeDelegator = delegator;
     if (stopped) delegator.shutdown();
     return delegator;
@@ -690,39 +780,32 @@ export function createServerRuntime(
   const shutdown = () => {
     if (stopped) return;
     stopped = true;
+    updateMonitor.stop();
     activeDelegator?.shutdown();
     removeLogDir();
   };
   installShutdown(shutdown);
 
+  const inspectSkills = () =>
+    formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
+
   return {
     shutdown,
-    createMcpServer: () => {
-      const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: VERSION });
-      const elicitFor = (extra?: HandlerExtra): Elicit | undefined => {
-        if (extra && "mcpReq" in extra && extra.mcpReq?.elicitInput) {
-          const caps = server.server.getClientCapabilities();
-          if (caps?.elicitation?.form) return (params) => extra.mcpReq!.elicitInput(params);
-        }
-        return server.server.getClientCapabilities()?.elicitation?.form
-          ? (params) => server.server.elicitInput(params)
-          : undefined;
-      };
-      const defaultCwd = makeDefaultCwdResolver(server);
-      for (const tool of TOOLS) {
-        server.registerTool(
-          tool.name,
-          {
-            description: tool.description,
-            inputSchema: tool.schema,
-            annotations: tool.annotations,
-          },
-          async (args, ctx) => {
-            const delegator = await ready;
-            const handler = createToolHandler(tool, cfg, delegator, elicitFor, { defaultCwd });
-            return handler(args as Record<string, unknown>, ctx);
-          },
-        );
+    updateMonitor,
+    createMcpServer: (era?: "modern" | "legacy") => {
+      const server = createMcpServerWithTools(cfg, ready, { updateMonitor, inspectSkills });
+      // Start the background npm check only after the client connects:
+      // - 2025-11-25 legacy era: after `notifications/initialized` completes.
+      // - 2026-07-28 modern era: lazily after `serveStdio` invokes the factory on
+      //   the first client message (`server/discover` or request), never before.
+      if (era === "modern") {
+        setImmediate(() => {
+          if (!stopped) updateMonitor.start();
+        });
+      } else {
+        server.server.oninitialized = () => {
+          if (!stopped) updateMonitor.start();
+        };
       }
       return server;
     },
@@ -748,7 +831,7 @@ const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
  *
  * `stop` must be synchronous: the `exit` path cannot await.
  */
-export function installShutdown(stop: () => void, proc: NodeJS.Process = process): void {
+export function installShutdown(stop: () => void, proc: NodeJS.Process = process): () => void {
   let done = false;
   const run = (): void => {
     if (done) return;
@@ -759,6 +842,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
       // Shutdown must never itself throw on the way out.
     }
   };
+  const handlers: Array<[(typeof SHUTDOWN_SIGNALS)[number], () => void]> = [];
   proc.once("exit", run);
   for (const sig of SHUTDOWN_SIGNALS) {
     const handler = () => {
@@ -766,53 +850,103 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
       proc.removeListener(sig, handler);
       proc.kill(proc.pid, sig);
     };
+    handlers.push([sig, handler]);
     proc.once(sig, handler);
   }
+  return () => {
+    proc.removeListener("exit", run);
+    for (const [sig, handler] of handlers) {
+      proc.removeListener(sig, handler);
+    }
+  };
+}
+
+export interface BuildServerOptions {
+  updateMonitor?: UpdateMonitor;
+  inspectSkills?: () => string | undefined;
+}
+
+function makeDelegatorInstance(
+  cfg: Config,
+  caps: Capabilities,
+  confinement: Confinement,
+): Delegator {
+  return new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
+    confinement,
+    cooldowns: new CooldownRegistry(new FileCooldownStore()),
+    preferences: new FilePreferenceStore(),
+  });
+}
+
+function clientCapabilitiesFor(
+  server: McpServer,
+  ctx?: HandlerContext,
+): ClientCapabilities | undefined {
+  const envelope = ctx?.mcpReq?.envelope as Record<string, unknown> | undefined;
+  const modern = envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined;
+  return modern ?? server.server.getClientCapabilities();
+}
+
+function createMcpServerWithTools(
+  cfg: Config,
+  delegatorOrReady: Delegator | Promise<Delegator>,
+  options: BuildServerOptions,
+): McpServer {
+  const server = new McpServer(
+    { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
+    { cacheHints: SERVER_CACHE_HINTS },
+  );
+  // Check per-request client capabilities across both eras: `_meta` envelope on
+  // 2026-07-28, and `initialize`-declared capabilities on 2025-11-25.
+  const canElicit = (ctx?: HandlerContext): boolean =>
+    Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);
+  const defaultCwd = makeDefaultCwdResolver(server);
+  const handlerOpts: ToolHandlerOptions = {
+    canElicit,
+    updateMonitor: options.updateMonitor,
+    inspectSkills: options.inspectSkills,
+    defaultCwd,
+  };
+  for (const tool of TOOLS) {
+    const meta = {
+      description: tool.description,
+      inputSchema: tool.schema,
+      annotations: tool.annotations,
+    };
+    if (delegatorOrReady instanceof Promise) {
+      const handlerReady = delegatorOrReady.then((d) =>
+        createToolHandler(tool, cfg, d, handlerOpts),
+      );
+      server.registerTool(tool.name, meta, async (args, ctx) =>
+        (await handlerReady)(args as Record<string, unknown>, ctx),
+      );
+    } else {
+      const handler = createToolHandler(tool, cfg, delegatorOrReady, handlerOpts);
+      server.registerTool(tool.name, meta, (args, ctx) =>
+        handler(args as Record<string, unknown>, ctx),
+      );
+    }
+  }
+  return server;
 }
 
 export function buildServer(
   cfg: Config,
   caps: Capabilities,
   confinement: Confinement = unavailableConfinement("write confinement was not set up"),
+  options: BuildServerOptions = {},
 ): McpServer {
-  const delegator = new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
-    confinement,
-    cooldowns: new CooldownRegistry(new FileCooldownStore()),
-    preferences: new FilePreferenceStore(),
-  });
-  // Resident agy children are spawned detached and with permissions skipped, so
-  // nothing reaps them if this process just exits. `shutdown()` existed but was
-  // never called, which is why a bridge restart left agy processes behind.
-  installShutdown(() => {
+  const delegator = makeDelegatorInstance(cfg, caps, confinement);
+  const unregisterShutdown = installShutdown(() => {
     delegator.shutdown();
     removeLogDir();
   });
-
-  const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: VERSION });
-  // Client capabilities are only known after the handshake, so look them up per
-  // call. Only a client that can render a form is asked; the SDK throws for a
-  // URL-only elicitation client, which would turn the gate into a crash.
-  const elicitFor = (extra?: HandlerExtra): Elicit | undefined => {
-    if (extra && "mcpReq" in extra && extra.mcpReq?.elicitInput) {
-      const caps = server.server.getClientCapabilities();
-      if (caps?.elicitation?.form) return (params) => extra.mcpReq!.elicitInput(params);
-    }
-    return server.server.getClientCapabilities()?.elicitation?.form
-      ? (params) => server.server.elicitInput(params)
-      : undefined;
+  const server = createMcpServerWithTools(cfg, delegator, options);
+  // Tear down only this instance's delegator and signal hooks on close so
+  // serveStdio probe discard never aborts a shared process-level updateMonitor.
+  server.server.onclose = () => {
+    unregisterShutdown();
+    delegator.shutdown();
   };
-  const defaultCwd = makeDefaultCwdResolver(server);
-  for (const tool of TOOLS) {
-    const handler = createToolHandler(tool, cfg, delegator, elicitFor, { defaultCwd });
-    server.registerTool(
-      tool.name,
-      {
-        description: tool.description,
-        inputSchema: tool.schema,
-        annotations: tool.annotations,
-      },
-      (args, ctx) => handler(args as Record<string, unknown>, ctx),
-    );
-  }
   return server;
 }

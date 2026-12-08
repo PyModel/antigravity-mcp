@@ -124,6 +124,7 @@ try {
     AGY_DELEGATION_DEPTH: "0",
     AGY_ASK_MODEL: "false",
     AGY_WARM_SESSIONS: "false",
+    AGY_UPDATE_CHECK: "off",
     AGY_DEFAULT_MODEL: "gemini-flash@latest-high",
     AGY_EFFORT: "",
     AGY_SANDBOX: "false",
@@ -133,7 +134,18 @@ try {
     XDG_CONFIG_HOME: path.join(temp, "config"),
     XDG_CACHE_HOME: path.join(temp, "cache"),
   });
-  client = new Client({ name: "package-smoke", version: "1.0.0" });
+  const cliVersion = run(
+    path.join(project, "node_modules", ".bin", primaryBin),
+    ["--version"],
+    project,
+  ).trim();
+  assert.equal(cliVersion, pkg.version);
+
+  // Verify MCP 2026-07-28 modern era via auto negotiation (server/discover).
+  client = new Client(
+    { name: "package-smoke-modern", version: "1.0.0" },
+    { versionNegotiation: { mode: "auto" } },
+  );
   await client.connect(
     new StdioClientTransport({
       command: path.join(project, "node_modules", ".bin", primaryBin),
@@ -141,6 +153,7 @@ try {
       stderr: "pipe",
     }),
   );
+  assert.equal(client.getProtocolEra(), "modern");
   assert.equal(client.getServerVersion()?.version, pkg.version);
   assert.equal(client.getServerVersion()?.name, primaryBin);
   assert.equal(client.getServerVersion()?.title, "Antigravity MCP");
@@ -162,7 +175,12 @@ try {
   });
   assert(!next.isError, JSON.stringify(next));
   await client.close();
-  client = new Client({ name: "legacy-executable-smoke", version: "1.0.0" });
+
+  // Verify backward-compatible MCP 2025-11-25 legacy era on the legacy alias bin.
+  client = new Client(
+    { name: "legacy-executable-smoke", version: "1.0.0" },
+    { versionNegotiation: { mode: "legacy" } },
+  );
   await client.connect(
     new StdioClientTransport({
       command: path.join(project, "node_modules", ".bin", "claude-agy-mcp"),
@@ -170,6 +188,7 @@ try {
       stderr: "pipe",
     }),
   );
+  assert.equal(client.getProtocolEra(), "legacy");
   assert.equal(client.getServerVersion()?.name, primaryBin);
   assert.equal(client.getServerVersion()?.version, pkg.version);
   const skillsDir = path.join(temp, "installed-skills");
@@ -181,6 +200,10 @@ try {
   assert(existsSync(path.join(skillsDir, "antigravity-mcp", "SKILL.md")));
   assert(existsSync(path.join(skillsDir, "antigravity-mcp", "scripts", "relay.mjs")));
   assert(existsSync(path.join(skillsDir, "antigravity-mcp-routing", "SKILL.md")));
+  const stamped = JSON.parse(
+    readFileSync(path.join(skillsDir, "antigravity-mcp", ".antigravity-mcp-version"), "utf8"),
+  );
+  assert.equal(stamped.version, pkg.version);
   for (const previous of ["agy-delegate", "agy-delegation"])
     assert.equal(existsSync(path.join(skillsDir, previous)), false);
   const legacyHelp = run(
@@ -190,7 +213,7 @@ try {
   );
   assert(legacyHelp.includes("antigravity-mcp-install-skills"));
   console.log(
-    `Package smoke passed: ${pkg.name}@${pkg.version}, Node ${process.versions.node}, production install, stdio, follow-up, bundled skills`,
+    `Package smoke passed: ${pkg.name}@${pkg.version}, Node ${process.versions.node}, MCP 2026-07-28 + 2025-11-25, production install, stdio, follow-up, stamped skills`,
   );
 } finally {
   await client?.close().catch(() => {});

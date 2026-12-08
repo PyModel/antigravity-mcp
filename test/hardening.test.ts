@@ -18,7 +18,8 @@ import { assertWithinRoots, redact } from "../src/egress.js";
 import { classifyMessage } from "../src/failure.js";
 import { CooldownRegistry, detectQuota, MemoryCooldownStore } from "../src/quota.js";
 import { appendTail, runAgy, sweepStaleLogs } from "../src/runner.js";
-import { createToolHandler } from "../src/server.js";
+import { createToolHandler, type ToolResponse } from "../src/server.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import {
   WarmSessions,
@@ -46,7 +47,10 @@ const request = (tool: string, args: Record<string, unknown>, cwd = "/repo") => 
   cwd,
   timeoutSec: 3600,
 });
-const textOf = (res: { content: { text: string }[] }) => res.content[0]!.text;
+const textOf = (res: ToolResponse) => {
+  const first = (res as CallToolResult).content[0];
+  return first && first.type === "text" ? first.text : "";
+};
 const rejects = (tool: string, args: Record<string, unknown>) =>
   expect(toolNamed(tool).schema.safeParse(args).success, JSON.stringify(args)).toBe(false);
 

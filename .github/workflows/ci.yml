@@ -53,6 +53,28 @@ jobs:
           npm_config_engine_strict: "true"
       - run: docker build -t antigravity-mcp-smoke .
         if: matrix.node == 24
+      - name: Smoke-test non-root Docker image MCP discovery
+        if: matrix.node == 24
+        run: |
+          node -e '
+            const { spawn } = require("node:child_process");
+            const child = spawn("docker", ["run", "--rm", "-i", "antigravity-mcp-smoke"], { stdio: ["pipe", "pipe", "pipe"] });
+            const timer = setTimeout(() => { child.kill("SIGKILL"); process.exit(1); }, 15000);
+            let out = "";
+            child.stdout.on("data", (d) => { out += d; if (out.includes("\n")) child.stdin.end(); });
+            child.stdin.write(JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "server/discover",
+              params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "ci-smoke", version: "1.0.0" } } }
+            }) + "\n");
+            child.on("close", (code) => {
+              clearTimeout(timer);
+              const msg = JSON.parse(out.trim());
+              if (code !== 0 || !msg.result?.supportedVersions?.includes("2026-07-28")) { console.error(out); process.exit(1); }
+              console.log("Docker MCP discovery OK:", out.trim());
+            });
+          '
 
   # The one status the main branch ruleset requires; green only when every
   # platform in the matrix is.
