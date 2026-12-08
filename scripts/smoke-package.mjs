@@ -70,6 +70,16 @@ try {
     ".mcp.json",
     "scripts/install-skills.mjs",
     "scripts/launch-mcp.mjs",
+    "hooks/hooks.json",
+    "hooks/register.js",
+    "hooks/state.js",
+    "hooks/parser.js",
+    "hooks/poller.js",
+    "hooks/ui/spinner.js",
+    "hooks/ui/tool-rows.js",
+    "hooks/ui/above-prompt.js",
+    "hooks/ui/pane.js",
+    "types/index.d.ts",
     "skills/antigravity-mcp/SKILL.md",
     "skills/antigravity-mcp/scripts/relay.mjs",
     "skills/antigravity-mcp-routing/SKILL.md",
@@ -80,7 +90,12 @@ try {
     );
   }
   assert(
-    !packed.files.some((entry) => entry.path.startsWith("test/") || entry.path.startsWith("src/")),
+    !packed.files.some(
+      (entry) =>
+        entry.path.startsWith("test/") ||
+        entry.path.startsWith("test-mod/") ||
+        entry.path.startsWith("src/"),
+    ),
   );
   for (const previous of ["agy-delegate", "agy-delegation"]) {
     assert(
@@ -187,6 +202,18 @@ try {
     arguments: { session_id: "conv-e2e-1", question: "continue package smoke", cwd: work },
   });
   assert(!next.isError, JSON.stringify(next));
+  const modernStatus = await client.callTool({
+    name: "agy_status",
+    arguments: { detail: "live" },
+  });
+  assert(!modernStatus.isError, JSON.stringify(modernStatus));
+  assert.equal(modernStatus.structuredContent?.schemaVersion, 1);
+  assert.equal(modernStatus.structuredContent?.detail, "live");
+  assert(
+    Array.isArray(modernStatus.structuredContent?.recentRuns) &&
+      modernStatus.structuredContent.recentRuns.length >= 1,
+    `expected recentRuns in live status: ${JSON.stringify(modernStatus.structuredContent)}`,
+  );
   await client.close();
 
   // Verify backward-compatible MCP 2025-11-25 legacy era on the legacy alias bin.
@@ -204,6 +231,13 @@ try {
   assert.equal(client.getProtocolEra(), "legacy");
   assert.equal(client.getServerVersion()?.name, primaryBin);
   assert.equal(client.getServerVersion()?.version, pkg.version);
+  const legacyStatus = await client.callTool({
+    name: "agy_status",
+    arguments: { detail: "live" },
+  });
+  assert(!legacyStatus.isError, JSON.stringify(legacyStatus));
+  assert.equal(legacyStatus.structuredContent?.schemaVersion, 1);
+  assert.equal(legacyStatus.structuredContent?.detail, "live");
   const skillsDir = path.join(temp, "installed-skills");
   run(
     path.join(project, "node_modules", ".bin", "antigravity-mcp-install-skills"),

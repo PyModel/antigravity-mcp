@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const MAX_LINES = 1000;
-const DIRS = ["src", "scripts", "skills"];
-const EXTENSIONS = new Set([".ts", ".js", ".mjs", ".cjs"]);
+const DIRS = ["src", "scripts", "skills", "hooks"];
+const EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

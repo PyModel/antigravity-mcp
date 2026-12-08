@@ -10,7 +10,8 @@
  *   5. GitHub Actions workflow invariants (40-char SHA pins, job-scoped write
  *      permissions, job timeouts, `--ignore-scripts` in privileged jobs, no
  *      `fetch-depth: 0` in `ci.yml`, and no large inline `node -e` scripts).
- *   6. Native Claude Code & Codex plugin/marketplace manifest integrity.
+ *   6. Native Claude Code & Codex plugin/marketplace manifest and Claude mod
+ *      sandbox hygiene integrity.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -419,6 +420,94 @@ export function checkPluginManifests(root) {
       errors.push(`.claude-plugin/plugin.json: name must be "${expectedName}"`);
     if (claudePlugin.version !== pkg.version)
       errors.push(`.claude-plugin/plugin.json: version must match ${pkg.version}`);
+    if (typeof claudePlugin.types === "string") {
+      const typesFull = path.resolve(root, claudePlugin.types);
+      if (!existsSync(typesFull)) {
+        errors.push(
+          `.claude-plugin/plugin.json: types file "${claudePlugin.types}" does not exist`,
+        );
+      } else if (/^\s*export\s*\{\s*\}\s*;?/m.test(readFileSync(typesFull, "utf8"))) {
+        errors.push(
+          `${claudePlugin.types}: top-level \`export {}\` is rejected by claude plugin validate`,
+        );
+      }
+    }
+    if (claudePlugin.userConfig && typeof claudePlugin.userConfig === "object") {
+      for (const [key, cfg] of Object.entries(claudePlugin.userConfig)) {
+        if (
+          !cfg ||
+          typeof cfg !== "object" ||
+          typeof cfg.type !== "string" ||
+          typeof cfg.title !== "string" ||
+          typeof cfg.description !== "string"
+        ) {
+          errors.push(
+            `.claude-plugin/plugin.json: userConfig.${key} must specify string type, title, and description`,
+          );
+        }
+      }
+    }
+  }
+  const hooksJsonPath = path.join(root, "hooks", "hooks.json");
+  if (existsSync(hooksJsonPath)) {
+    const hooksManifest = readJson("hooks/hooks.json");
+    if (hooksManifest) {
+      if (!Array.isArray(hooksManifest.modules) || hooksManifest.modules.length === 0) {
+        errors.push("hooks/hooks.json: modules must be a non-empty array");
+      } else {
+        for (const modRel of hooksManifest.modules) {
+          if (typeof modRel !== "string") {
+            errors.push("hooks/hooks.json: module entry must be a string path");
+            continue;
+          }
+          const resolved = path.resolve(path.join(root, "hooks"), modRel);
+          if (
+            !resolved.startsWith(path.resolve(root, "hooks") + path.sep) ||
+            !existsSync(resolved)
+          ) {
+            errors.push(`hooks/hooks.json: module "${modRel}" does not exist inside hooks/`);
+          }
+        }
+      }
+    }
+    const modFiles = walkFiles(path.join(root, "hooks"), (_f, name) =>
+      /\.(?:js|mjs|cjs|ts|tsx)$/.test(name),
+    );
+    const bannedPatterns = [
+      {
+        re: /\bfrom\s+["']node:/,
+        msg: "must not import node:* built-ins in Claude Code mod sandbox",
+      },
+      {
+        re: /\brequire\s*\(\s*["']node:/,
+        msg: "must not require node:* built-ins in Claude Code mod sandbox",
+      },
+      {
+        re: /\b(?:setTimeout|setInterval)\s*\(/,
+        msg: "use $.clock.after / $.clock.every instead of setTimeout/setInterval",
+      },
+      {
+        re: /["']classic\.[A-Za-z]+["']/,
+        msg: "avoid classic.* hooks (blocked under cc-plugin-sec-default)",
+      },
+      {
+        re: /\$\.(?:fs|process|http|env)\b/,
+        msg: "mod must stay UI + MCP only (no $.fs/$.process/$.http/$.env)",
+      },
+    ];
+    for (const file of modFiles) {
+      const rel = path.relative(root, file);
+      const lines = readFileSync(file, "utf8").split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
+        for (const rule of bannedPatterns) {
+          if (rule.re.test(line)) {
+            errors.push(`${rel}:${idx + 1}: ${rule.msg}`);
+          }
+        }
+      });
+    }
   }
   if (claudeMarket) {
     const entry = claudeMarket.plugins?.[0];
