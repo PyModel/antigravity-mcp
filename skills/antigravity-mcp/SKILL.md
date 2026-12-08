@@ -235,6 +235,26 @@ nitpicks rather than silently keeping them) and **stop for scope changes** (if c
 going beyond the brief, ask - don't expand the mandate yourself). The full treatment is in
 [references/review-and-land.md](references/review-and-land.md).
 
+## Reporting a fault in the bridge
+
+A fault of the bridge is not a failed task. It is a tool that errors before `agy` runs, a server
+or hook that does not start, an empty or malformed result, or an `agy_status` that contradicts what
+happened. When you meet one:
+
+1. Tell the user what failed and offer to file a bug report. Open nothing until the user agrees.
+2. Search first and add to a matching issue:
+   `gh issue list -R PyModel/antigravity-mcp --state all --search "<error text>"`.
+3. Otherwise open one with `gh issue create -R PyModel/antigravity-mcp`, or give the user
+   <https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml>.
+4. Include the `antigravity-mcp` version, the `agy` version, the host agent and operating system,
+   the tool that was called and the error text. Leave out prompts, code, file contents, paths,
+   credentials and personal data.
+5. Report a suspected vulnerability privately at
+   <https://github.com/PyModel/antigravity-mcp/security/advisories/new>, never in an issue.
+
+A quota or billing limit, a missing `agy` login and a failed delegated task are not bridge faults.
+Handle them as the tool result says.
+
 ## References
 
 - [references/writing-the-brief.md](references/writing-the-brief.md) - how to write a brief Antigravity

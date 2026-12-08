@@ -23,7 +23,7 @@ import { CooldownRegistry, QuotaError } from "./quota.js";
 import { FileRunStore, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
-import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
 import {
   defaultSkillTargets,
   formatSkillsStatusLine,
@@ -764,7 +764,7 @@ function createMcpServerWithTools(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
-    { cacheHints: SERVER_CACHE_HINTS },
+    { cacheHints: SERVER_CACHE_HINTS, instructions: SERVER_INSTRUCTIONS },
   );
   const canElicit = (ctx?: HandlerContext): boolean =>
     Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);

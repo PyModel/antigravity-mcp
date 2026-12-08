@@ -17,28 +17,33 @@ stays here until it is fixed or moved to a GitHub issue; the change that does so
 
 ## Unattended agent observability (audit of 2026-12-08)
 
-Read at commit `0d5650d884cdd668358713539ff8d92c70c47072`.
+Read at commit `bbb49ba52c2e3f9fa3ed4546656012836db049ed`.
 
 Question: when the server runs unattended, can the calling agent, or the delegated `agy` agent,
 report a fault of the harness or its environment (a missing `dist/` or `agy` binary, a missing or
 expired login, an empty response, a silent tool failure, a time limit)?
 
-Verdict: no. The server reports the result of a delegated task. It has no channel that records a
-fault of the harness itself for a maintainer to read later.
+Verdict: partial. At that commit the server reported the result of a delegated task and nothing
+else. The change that added this file also tells every connected agent to offer the user a GitHub
+bug report for a fault of the bridge. The server still records no fault by itself, and an agent
+gets no instruction when the server never starts (see AG-01).
 
-| Channel                  | What it covers                                                            | Where                                              |
-| ------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------- |
-| Tool result              | The failure of one run, with a `reason` when partial output exists        | `src/server.ts:559`, `src/server.ts:575`           |
-| `get_run`, `list_runs`   | Stored runs: state, error text, partial output, session                   | `src/run-store.ts:40`                              |
-| `agy_status`             | A snapshot of the startup probe, the quota read and the confinement state | `src/capabilities.ts:102`, `src/status-view.ts:91` |
-| Plugin hooks             | Errors shown in the session only; nothing is stored                       | `hooks/state.js:23`                                |
-| A tool to report a fault | None of the twelve tools                                                  | `test/tools.test.ts:5`                             |
+| Channel                   | What it covers                                                            | Where                                                   |
+| ------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Tool result               | The failure of one run, with a `reason` when partial output exists        | `src/server.ts:570`, `src/server.ts:586`                |
+| `get_run`, `list_runs`    | Stored runs: state, error text, partial output, session                   | `src/run-store.ts:40`                                   |
+| `agy_status`              | A snapshot of the startup probe, the quota read and the confinement state | `src/capabilities.ts:102`, `src/status-view.ts:177`     |
+| Plugin hooks              | Errors shown in the session only; nothing is stored                       | `hooks/state.js:25`                                     |
+| MCP `instructions`, skill | Tell the agent to offer a GitHub bug report, with the user's agreement    | `src/identity.ts:16`, `skills/antigravity-mcp/SKILL.md` |
+| A tool to report a fault  | None of the twelve tools                                                  | `test/tools.test.ts:5`                                  |
 
 The delegated `agy` agent has no channel at all: it can only describe a fault in its output text.
 
 ### Recommendation (not built)
 
-Add a `report_issue` tool and one store that the server also writes to by itself:
+A GitHub issue needs an agent that notices the fault, a user who agrees and a network. Add a
+`report_issue` tool and one local store that the server also writes to by itself, so a fault is on
+record without those three:
 
 - Input: `category` (`not_installed`, `auth`, `missing_file`, `empty_response`, `timeout`,
   `sandbox`, `tool_failure`, `other`), `severity` (`blocker`, `degraded`, `minor`), `summary` (at
@@ -76,7 +81,7 @@ Add a `report_issue` tool and one store that the server also writes to by itself
 
 ### AG-02 The failure kind is not stored
 
-- Where: `src/run-manager.ts:273`, `src/server.ts:559`, `src/server.ts:589`
+- Where: `src/run-manager.ts:273`, `src/server.ts:570`, `src/server.ts:600`
 - Trigger: a run fails before it has a session, partial output or a write summary, for example
   `not_installed`, `unauthenticated` or a network failure.
 - Seen: text only. The structured `reason` is sent only when partial output, a session or a write
@@ -136,9 +141,9 @@ Add a `report_issue` tool and one store that the server also writes to by itself
 
 ### AG-07 Plugin hooks show faults in the session only
 
-- Where: `hooks/state.js:23`, `hooks/register.js:86`
+- Where: `hooks/state.js:25`, `hooks/poller.js:120`
 - Trigger: the server is unavailable, or a hook handler throws.
-- Seen: an entry in the plugin's pane; no stored record.
+- Seen: an `unavailable` connection state and a toast in the session; no stored record.
 - Consequence: a fault in an unattended session is gone when the session ends.
 - Proposed fix: write hook faults to the same store as the recommendation.
 - Evidence: candidate. Decide by stopping the server during a session and reading what remains
@@ -146,7 +151,7 @@ Add a `report_issue` tool and one store that the server also writes to by itself
 
 ### AG-08 Smaller reporting gaps
 
-- Where: `src/server.ts:393`, `src/server.ts:523`, `src/runner.ts:595`, `src/update.ts:664`
+- Where: `src/server.ts:396`, `src/server.ts:533`, `src/runner.ts:595`, `src/update.ts:664`
 - Trigger: reading back an interrupted or cancelled run; a run that passes its time limit; a failed
   update check.
 - Seen: a result without an error flag; a time-limit failure with no cause; nothing.

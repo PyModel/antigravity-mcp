@@ -65,6 +65,14 @@ failures before any model turn ran), the bridge automatically fails over on quot
 already executed or produced partial output are never automatically replayed; preserve
 partial output and the session ID, reconcile the observed outcome, then continue deliberately.
 
+When the bridge itself is at fault (a tool errors before `agy` runs, the server or
+a hook does not start, a result is empty or malformed), tell the user and offer to
+file a bug report. Open it only after the user agrees, at
+<https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml>,
+with the versions, host, tool and error text, and without prompts, code, file
+contents, paths, credentials or personal data. A vulnerability goes to
+[SECURITY.md](SECURITY.md), never to an issue.
+
 The bundled `antigravity-mcp` workflow and `antigravity-mcp-routing` companion
 skills describe delegation in detail.
 Hosts without MCP can use the bundled CLI relay; its read-only mode is advisory
