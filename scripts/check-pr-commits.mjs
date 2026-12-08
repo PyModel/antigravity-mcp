@@ -13,6 +13,28 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 
 const GITHUB_PR_COMMITS_CAP = 250;
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+async function fetchWithRetry(fetchFn, url, headers, maxRetries, retryDelayMs) {
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
+      if (res.ok || !TRANSIENT_STATUSES.has(res.status) || attempt === maxRetries) {
+        return res;
+      }
+      await res.body?.cancel().catch(() => {});
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxRetries) throw err;
+    }
+    if (retryDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
 
 export async function fetchPrCommits({
   repo,
@@ -21,6 +43,8 @@ export async function fetchPrCommits({
   apiBase = "https://api.github.com",
   fetchFn = fetch,
   expectedCount,
+  maxRetries = 2,
+  retryDelayMs = 1_000,
 }) {
   const commits = [];
   let page = 1;
@@ -33,7 +57,7 @@ export async function fetchPrCommits({
       "X-GitHub-Api-Version": "2022-11-28",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
-    const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
+    const res = await fetchWithRetry(fetchFn, url, headers, maxRetries, retryDelayMs);
     if (!res.ok) {
       throw new Error(`GitHub PR commits API returned HTTP ${res.status} for ${repo}#${prNumber}`);
     }
@@ -69,7 +93,16 @@ export async function fetchPrCommits({
   return commits;
 }
 
+function assertValidGitRef(ref, label) {
+  const trimmed = typeof ref === "string" ? ref.trim() : "";
+  if (!trimmed || trimmed.startsWith("-")) {
+    throw new Error(`invalid git ref for ${label}: "${String(ref ?? "")}"`);
+  }
+}
+
 export function readLocalGitCommits(fromRef, toRef, cwd = REPO_ROOT) {
+  assertValidGitRef(fromRef, "--from");
+  assertValidGitRef(toRef, "--to");
   const raw = execFileSync("git", ["log", "--format=%h%x1f%B%x1e", `${fromRef}..${toRef}`], {
     cwd,
     encoding: "utf8",
@@ -129,12 +162,26 @@ async function main() {
   let fromRef;
   let toRef;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--from") fromRef = args[++i];
-    else if (args[i] === "--to") toRef = args[++i];
-    else {
+    if (args[i] === "--from") {
+      fromRef = args[++i];
+      if (!fromRef || fromRef.startsWith("-")) {
+        console.error("check-pr-commits: --from requires a git ref");
+        process.exit(2);
+      }
+    } else if (args[i] === "--to") {
+      toRef = args[++i];
+      if (!toRef || toRef.startsWith("-")) {
+        console.error("check-pr-commits: --to requires a git ref");
+        process.exit(2);
+      }
+    } else {
       console.error(`check-pr-commits: unknown argument "${args[i]}"`);
       process.exit(2);
     }
+  }
+  if ((fromRef && !toRef) || (!fromRef && toRef)) {
+    console.error("check-pr-commits: --from and --to must be provided together");
+    process.exit(2);
   }
 
   let commits;

@@ -55,8 +55,24 @@ function sandbox() {
     XDG_CACHE_HOME: path.join(dir, "cache"),
     FAKE_AGY_PIDS: pids,
   };
-  const agyPids = () => readdirSync(pids).map(Number);
-  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const agyPids = () =>
+    readdirSync(pids)
+      .map(Number)
+      .filter((pid) => Number.isFinite(pid));
+  const cleanup = () => {
+    try {
+      for (const pid of agyPids()) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    } catch {
+      // Directory may already be gone.
+    }
+    rmSync(dir, { recursive: true, force: true });
+  };
   return { dir, work, env, agyPids, cleanup };
 }
 

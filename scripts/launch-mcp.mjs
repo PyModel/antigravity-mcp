@@ -101,6 +101,8 @@ export function resolveLaunchPlan({
 
 function runSpawned(command, args) {
   const child = spawn(command, args, { stdio: "inherit" });
+  const signals =
+    process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal) => {
     if (child.exitCode === null && child.signalCode === null) {
       try {
@@ -110,15 +112,17 @@ function runSpawned(command, args) {
       }
     }
   };
-  process.on("SIGINT", forward);
-  process.on("SIGTERM", forward);
+  const detachSignals = () => {
+    for (const sig of signals) process.off(sig, forward);
+  };
+  for (const sig of signals) process.on(sig, forward);
   child.on("error", (err) => {
+    detachSignals();
     console.error(`antigravity-mcp plugin launcher failed (${command}): ${err.message}`);
     process.exit(1);
   });
   child.on("exit", (code, signal) => {
-    process.off("SIGINT", forward);
-    process.off("SIGTERM", forward);
+    detachSignals();
     if (signal) {
       process.kill(process.pid, signal);
       return;

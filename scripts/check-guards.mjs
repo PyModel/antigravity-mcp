@@ -117,6 +117,14 @@ function listMarkdownFiles(root) {
   return walkFiles(root, (_full, name) => name.endsWith(".md"));
 }
 
+function safeDecodeURIComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** 1. Verify every relative markdown link and `#anchor` resolves on disk. */
 export function checkMarkdownLinks(root) {
   const errors = [];
@@ -153,8 +161,9 @@ export function checkMarkdownLinks(root) {
         ) {
           continue;
         }
-        const [rawPath, rawHash] = target.split("#");
-        const decodedPath = rawPath ? decodeURIComponent(rawPath) : "";
+        const [rawPathWithQuery, rawHash] = target.split("#");
+        const rawPath = rawPathWithQuery.split("?")[0];
+        const decodedPath = rawPath ? safeDecodeURIComponent(rawPath) : "";
         const dest = decodedPath
           ? decodedPath.startsWith("/")
             ? path.resolve(root, decodedPath.replace(/^\/+/, ""))
@@ -165,7 +174,7 @@ export function checkMarkdownLinks(root) {
           continue;
         }
         if (rawHash && statSync(dest).isFile() && dest.endsWith(".md")) {
-          const hash = decodeURIComponent(rawHash).toLowerCase();
+          const hash = safeDecodeURIComponent(rawHash).toLowerCase();
           if (!anchorsFor(dest).has(hash)) {
             errors.push(`${relFile}:${idx + 1}: broken anchor "#${rawHash}" in "${target}"`);
           }
@@ -292,9 +301,19 @@ export function checkWorkflows(root) {
     let sawTopPerms = false;
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
-      if (/^permissions:\s*(\{\}|read-all)?\s*(?:#.*)?$/.test(line)) {
+      if (/^permissions:\s*\{[^}]*\}\s*(?:#.*)?$/.test(line)) {
         sawTopPerms = true;
-        inTopPerms = !line.includes("{}");
+        if (/:\s*write\b/.test(line)) {
+          errors.push(
+            `${rel}:${idx + 1}: move write permission from workflow-level to the specific job`,
+          );
+        }
+        inTopPerms = false;
+        continue;
+      }
+      if (/^permissions:\s*(read-all)?\s*(?:#.*)?$/.test(line)) {
+        sawTopPerms = true;
+        inTopPerms = !/\bread-all\b/.test(line);
         continue;
       }
       if (/^permissions:\s*write-all\b/.test(line)) {

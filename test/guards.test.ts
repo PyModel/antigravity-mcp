@@ -11,7 +11,11 @@ import {
   checkWorkflows,
   runAllGuards,
 } from "../scripts/check-guards.mjs";
-import { fetchPrCommits, lintCommitMessages } from "../scripts/check-pr-commits.mjs";
+import {
+  fetchPrCommits,
+  lintCommitMessages,
+  readLocalGitCommits,
+} from "../scripts/check-pr-commits.mjs";
 import { isNonRootDockerUser } from "../scripts/smoke-docker.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -58,6 +62,59 @@ describe("repository cleanup guards", () => {
     expect(errs[0]).toContain('broken relative link "/docs/nope.md"');
     expect(errs[1]).toContain('broken relative link "nope.md"');
     expect(errs[2]).toContain("broken anchor");
+  });
+
+  it("handles malformed percent-encoding and query strings in markdown links without throwing", () => {
+    const root = tempDir();
+    writeFileSync(path.join(root, "README.md"), "# Hello\n");
+    writeFileSync(
+      path.join(root, "doc.md"),
+      [
+        "[ok-query](README.md?raw=1#hello)",
+        "[bad-percent](missing%ZZ.md)",
+        "[bad-anchor](README.md#%E0%A4%A)",
+      ].join("\n"),
+    );
+    const errs = checkMarkdownLinks(root);
+    expect(errs).toHaveLength(2);
+    expect(errs[0]).toContain('broken relative link "missing%ZZ.md"');
+    expect(errs[1]).toContain('broken anchor "#%E0%A4%A"');
+  });
+
+  it("accepts inline read-only workflow permissions and rejects inline write scopes", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
+    writeFileSync(
+      path.join(root, ".github", "workflows", "read.yml"),
+      [
+        "name: Read",
+        "permissions: { contents: read }",
+        "jobs:",
+        "  check:",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 5",
+        "    steps:",
+        "      - run: echo ok",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(root, ".github", "workflows", "write.yml"),
+      [
+        "name: Write",
+        "permissions: { contents: write }",
+        "jobs:",
+        "  check:",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 5",
+        "    steps:",
+        "      - run: echo ok",
+      ].join("\n"),
+    );
+    const errs = checkWorkflows(root);
+    expect(errs.filter((e) => e.includes("read.yml"))).toEqual([]);
+    expect(errs.some((e) => e.includes("write.yml") && e.includes("move write permission"))).toBe(
+      true,
+    );
   });
 
   it("catches undocumented AGY_* config variables", () => {
@@ -276,5 +333,31 @@ describe("repository cleanup guards", () => {
     for (const good of ["node", "node:node", "1000", "1000:1000", "appuser:0"]) {
       expect(isNonRootDockerUser(good), `expected "${good}" to be accepted`).toBe(true);
     }
+  });
+
+  it("retries transient GitHub API failures in fetchPrCommits and rejects option-like git refs", async () => {
+    let attempts = 0;
+    const flakyFetch: typeof fetch = async () => {
+      attempts++;
+      if (attempts === 1) return new Response("service unavailable", { status: 503 });
+      if (attempts === 2) throw new TypeError("transient network error");
+      return new Response(
+        JSON.stringify([{ sha: "1234567abcdef", commit: { message: "feat: retry works" } }]),
+        { status: 200 },
+      );
+    };
+    const commits = await fetchPrCommits({
+      repo: "PyModel/antigravity-mcp",
+      prNumber: 78,
+      fetchFn: flakyFetch,
+      retryDelayMs: 0,
+    });
+    expect(attempts).toBe(3);
+    expect(commits).toEqual([{ sha: "1234567", message: "feat: retry works" }]);
+
+    expect(() => readLocalGitCommits("--all", "HEAD", REPO_ROOT)).toThrow(/invalid git ref/i);
+    expect(() => readLocalGitCommits("HEAD", "--format=raw", REPO_ROOT)).toThrow(
+      /invalid git ref/i,
+    );
   });
 });

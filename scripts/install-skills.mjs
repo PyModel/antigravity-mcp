@@ -301,17 +301,33 @@ async function isSymlink(dest) {
   }
 }
 
-async function symlinkPointsTo(linkPath, expectedTarget) {
+async function entryRealpath(p) {
+  const resolved = path.resolve(p);
+  return path.join(await safeRealpath(path.dirname(resolved)), path.basename(resolved));
+}
+
+async function isManagedCanonicalLink(linkPath, canonicalTarget) {
   try {
     const st = await lstat(linkPath);
     if (!st.isSymbolicLink()) return false;
-    const rawTarget = await readlink(linkPath);
-    const resolvedTarget = path.resolve(path.dirname(linkPath), rawTarget);
-    const [realA, realB] = await Promise.all([
-      safeRealpath(resolvedTarget),
-      safeRealpath(expectedTarget),
+    const [linkEntry, canonicalEntry] = await Promise.all([
+      entryRealpath(linkPath),
+      entryRealpath(canonicalTarget),
     ]);
-    return realA === realB;
+    // The canonical entry itself (even reached via an aliased parent dir) is never
+    // a managed link to itself.
+    if (linkEntry === canonicalEntry) return false;
+    // If the canonical slot itself is a symlink (e.g. to a user-maintained checkout),
+    // do not treat links referencing it as installer-owned canonical copies.
+    try {
+      if ((await lstat(canonicalTarget)).isSymbolicLink()) return false;
+    } catch {
+      // Missing canonical target (dangling managed link) may still be replaced in copy mode.
+    }
+    const rawTarget = await readlink(linkPath);
+    const resolvedTarget = path.resolve(path.dirname(linkEntry), rawTarget);
+    const targetEntry = await entryRealpath(resolvedTarget);
+    return targetEntry === canonicalEntry;
   } catch {
     return false;
   }
@@ -374,7 +390,7 @@ async function installCopy(skill, parent, force, ownedTarget) {
     let previous;
     let preserveBackup = false;
     try {
-      const alreadyOwned = ownedTarget ? await symlinkPointsTo(dest, ownedTarget) : false;
+      const alreadyOwned = ownedTarget ? await isManagedCanonicalLink(dest, ownedTarget) : false;
       if (!force && !alreadyOwned && (await isSymlink(dest))) return { dest, skipped: "symlink" };
       staging = await mkdtemp(path.join(parent, `.${skill.name}.install-`));
       const next = path.join(staging, "next");
@@ -432,7 +448,7 @@ async function installSymlink(skill, parent, canonicalDest, force) {
     if (realParent === realCanonicalParent) {
       return { dest, mode: "canonical" };
     }
-    const alreadyOwned = await symlinkPointsTo(dest, canonicalDest);
+    const alreadyOwned = await isManagedCanonicalLink(dest, canonicalDest);
     if (!force && !alreadyOwned && (await isSymlink(dest))) {
       return { dest, skipped: "symlink" };
     }

@@ -85,6 +85,7 @@ export function inspectInstalledSkills(
   const canonicalRealRoot = safeRealpath(canonicalSkillsDir);
   const reports: InstalledSkillReport[] = [];
   for (const target of targets) {
+    const targetRealDir = safeRealpath(target.dir);
     for (const skill of BUNDLED_SKILL_NAMES) {
       const dest = path.join(target.dir, skill);
       let st;
@@ -95,10 +96,19 @@ export function inspectInstalledSkills(
       }
       let inspectDir = dest;
       if (st.isSymbolicLink()) {
-        const realDest = safeRealpath(dest);
-        const expectedCanonical = canonicalRealRoot
-          ? safeRealpath(path.join(canonicalRealRoot, skill))
-          : null;
+        const canonicalSkillPath = canonicalRealRoot ? path.join(canonicalRealRoot, skill) : null;
+        let canonicalIsRealDir = false;
+        if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
+          try {
+            const canonicalStat = lstatSync(canonicalSkillPath);
+            canonicalIsRealDir = !canonicalStat.isSymbolicLink() && canonicalStat.isDirectory();
+          } catch {
+            canonicalIsRealDir = false;
+          }
+        }
+        const realDest = canonicalIsRealDir ? safeRealpath(dest) : null;
+        const expectedCanonical =
+          canonicalIsRealDir && canonicalSkillPath ? safeRealpath(canonicalSkillPath) : null;
         if (!realDest || !expectedCanonical || realDest !== expectedCanonical) {
           reports.push({ target: target.name, skill, state: "symlink" });
           continue;

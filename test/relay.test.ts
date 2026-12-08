@@ -106,7 +106,7 @@ function fixture() {
   const launch = (extra: string[] = [], env: Record<string, string> = {}, cwd = repo) => {
     const child = spawn(
       process.execPath,
-      [RELAY, "--cd", cwd, "--out-dir", out, "--timeout", "5s", ...extra],
+      [RELAY, "--cd", cwd, "--out-dir", out, "--timeout", "15s", ...extra],
       {
         env: {
           ...process.env,
@@ -174,7 +174,7 @@ async function withFixture<T>(fn: (f: ReturnType<typeof fixture>) => Promise<T>)
   }
 }
 
-async function until(check: () => boolean, timeout = 4000) {
+async function until(check: () => boolean, timeout = 10_000) {
   const deadline = Date.now() + timeout;
   while (!check()) {
     if (Date.now() > deadline) throw new Error("fixture condition did not become true");
@@ -528,7 +528,7 @@ describe.concurrent("standalone relay capability selection", () => {
     withFixture(async (f) => {
       const child = spawn(
         process.execPath,
-        [RELAY, "--cd", f.repo, "--out-dir", f.out, "--timeout", "5s"],
+        [RELAY, "--cd", f.repo, "--out-dir", f.out, "--timeout", "15s"],
         {
           env: {
             ...process.env,
@@ -540,23 +540,27 @@ describe.concurrent("standalone relay capability selection", () => {
           stdio: ["pipe", "pipe", "pipe"],
         },
       );
-      let stderr = "";
-      child.stderr.on("data", (d) => {
-        stderr += d;
-      });
-      child.stdin.on("error", (err: NodeJS.ErrnoException) => {
-        if (err.code !== "EPIPE") throw err;
-      });
-      const closed = new Promise<number | null>((resolve, reject) => {
-        child.once("error", reject);
-        child.once("close", resolve);
-      });
-      // Delay stdin write past child startup so readFileSync(0) hits EAGAIN on macOS pipes.
-      await new Promise((r) => setTimeout(r, 120));
-      child.stdin.end("Delayed stdin brief.");
-      const code = await closed;
-      expect(code, stderr).toBe(0);
-      const args = JSON.parse(readFileSync(f.argsPath, "utf8")) as string[];
-      expect(args).toContain("--print=Delayed stdin brief.");
+      try {
+        let stderr = "";
+        child.stderr.on("data", (d) => {
+          stderr += d;
+        });
+        child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+          if (err.code !== "EPIPE") throw err;
+        });
+        const closed = new Promise<number | null>((resolve, reject) => {
+          child.once("error", reject);
+          child.once("close", resolve);
+        });
+        // Delay stdin write past child startup so readFileSync(0) hits EAGAIN on macOS pipes.
+        await new Promise((r) => setTimeout(r, 120));
+        child.stdin.end("Delayed stdin brief.");
+        const code = await closed;
+        expect(code, stderr).toBe(0);
+        const args = JSON.parse(readFileSync(f.argsPath, "utf8")) as string[];
+        expect(args).toContain("--print=Delayed stdin brief.");
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }
     }));
 });

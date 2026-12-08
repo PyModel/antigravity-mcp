@@ -1195,5 +1195,89 @@ describe("runUpdateCli", () => {
         "win32",
       ),
     ).toBe("C:\\Users\\alice\\AppData\\Roaming\\npm");
+    // Drive-root prefixes must remain absolute (C:\), never drive-relative (C:.).
+    expect(deriveGlobalPrefix("C:\\node_modules\\@pymodel\\antigravity-mcp", "win32")).toBe("C:\\");
+    expect(deriveGlobalPrefix("d:/node_modules/@pymodel/antigravity-mcp", "win32")).toBe("d:\\");
+    expect(
+      deriveGlobalPrefix("relative\\node_modules\\@pymodel\\antigravity-mcp", "win32"),
+    ).toBeUndefined();
+    expect(
+      deriveGlobalPrefix("relative/lib/node_modules/@pymodel/antigravity-mcp", "linux"),
+    ).toBeUndefined();
+  });
+
+  it("preserves literal backslashes in POSIX prefixes across both verified and --no-verify update paths", async () => {
+    expect(
+      deriveGlobalPrefix("/tmp/Node\\Tools/lib/node_modules/@pymodel/antigravity-mcp", "linux"),
+    ).toBe("/tmp/Node\\Tools");
+    expect(
+      deriveGlobalPrefix("/tmp/Node\\Tools/node_modules/@pymodel/antigravity-mcp", "darwin"),
+    ).toBe("/tmp/Node\\Tools");
+
+    if (process.platform === "win32") return;
+    const cacheRoot = tempDir();
+    const backslashPrefix = path.join(tempDir(), "Node\\Tools");
+    const invokedPkgRoot = path.join(
+      backslashPrefix,
+      "lib",
+      "node_modules",
+      "@pymodel",
+      "antigravity-mcp",
+    );
+    mkdirSync(invokedPkgRoot, { recursive: true });
+    const now = Date.parse("2026-12-08T12:00:00Z");
+    const fetchFn: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/latest")) return jsonResponse({ version: "1.2.0" });
+      if (url.includes("/-/npm/v1/attestations/")) {
+        return new Response(makeAttestationsJson(), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return jsonResponse({ time: { "1.2.0": new Date(now - 48 * 3_600_000).toISOString() } });
+    };
+
+    const verifiedCmds: string[][] = [];
+    const verifiedCode = await runUpdateCli([], {
+      currentVersion: "1.1.0",
+      packageRoot: invokedPkgRoot,
+      env: { XDG_CACHE_HOME: cacheRoot },
+      installKind: "global",
+      fetchFn,
+      runCmd: async (_cmd, args, opts) => {
+        verifiedCmds.push([...args]);
+        if (args[0] === "install" && !args.includes("-g") && opts.cwd) {
+          writeFileSync(path.join(opts.cwd, "package-lock.json"), makeStagedLockfile("1.2.0"));
+        }
+        if (args[0] === "audit") return { stdout: '{"invalid":[],"missing":[]}', stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+      stdout: () => {},
+      stderr: () => {},
+      now,
+    });
+    expect(verifiedCode).toBe(0);
+    const verifiedGlobal = verifiedCmds.find((a) => a[0] === "install" && a.includes("-g"));
+    expect(verifiedGlobal![verifiedGlobal!.indexOf("--prefix") + 1]).toBe(backslashPrefix);
+
+    const noVerifyCmds: string[][] = [];
+    const noVerifyCode = await runUpdateCli(["--no-verify"], {
+      currentVersion: "1.1.0",
+      packageRoot: invokedPkgRoot,
+      env: { XDG_CACHE_HOME: cacheRoot },
+      installKind: "global",
+      fetchFn,
+      runCmd: async (_cmd, args) => {
+        noVerifyCmds.push([...args]);
+        return { stdout: "", stderr: "" };
+      },
+      stdout: () => {},
+      stderr: () => {},
+      now,
+    });
+    expect(noVerifyCode).toBe(0);
+    const noVerifyGlobal = noVerifyCmds.find((a) => a[0] === "install" && a.includes("-g"));
+    expect(noVerifyGlobal![noVerifyGlobal!.indexOf("--prefix") + 1]).toBe(backslashPrefix);
   });
 });

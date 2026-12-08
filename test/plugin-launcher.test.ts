@@ -175,15 +175,20 @@ describe("native plugin launcher", () => {
             `#!${process.execPath}`,
             'if (process.argv.includes("--version")) { console.log("9.9.9"); process.exit(0); }',
             'process.on("SIGINT", () => { console.log("GOT_SIGINT"); });',
+            'process.on("SIGHUP", () => { console.log("GOT_SIGHUP"); });',
             'process.on("SIGTERM", () => { console.log("GOT_SIGTERM"); process.exit(0); });',
             'console.log("READY");',
             "setInterval(() => {}, 1000);",
+            "setTimeout(() => process.exit(1), 60_000);",
           ].join("\n"),
         );
         chmodSync(fakeGlobal, 0o755);
+        // Dedicated process group ensures teardown terminates both the launcher
+        // and its spawned fake global binary if an assertion fails mid-test.
         const child = spawn(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
           env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
           stdio: ["ignore", "pipe", "pipe"],
+          detached: true,
         });
         let out = "";
         child.stdout.on("data", (d: Buffer) => {
@@ -204,11 +209,20 @@ describe("native plugin launcher", () => {
           expect(await waitFor("READY", 5_000)).toBe(true);
           child.kill("SIGINT");
           expect(await waitFor("GOT_SIGINT", 5_000)).toBe(true);
+          child.kill("SIGHUP");
+          expect(await waitFor("GOT_SIGHUP", 5_000)).toBe(true);
           child.kill("SIGTERM");
           expect(await waitFor("GOT_SIGTERM", 5_000)).toBe(true);
           expect(await exited).toBe(0);
         } finally {
-          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+          if (child.pid) {
+            try {
+              process.kill(-child.pid, "SIGKILL");
+            } catch {
+              // Process group already exited.
+            }
+          }
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 2_000))]);
         }
       } finally {
         rmSync(tmp, { recursive: true, force: true });

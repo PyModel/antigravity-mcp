@@ -44,11 +44,21 @@ if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
     process.exit(1);
   }
 
-  const child = spawn("docker", ["run", "--rm", "-i", image], {
+  const containerName = `antigravity-mcp-smoke-${process.pid}-${Date.now()}`;
+  const child = spawn("docker", ["run", "--rm", "-i", "--name", containerName, image], {
     stdio: ["pipe", "pipe", "pipe"],
   });
+  child.stdin.on("error", () => {});
 
   const timer = setTimeout(() => {
+    try {
+      execFileSync("docker", ["rm", "-f", containerName], {
+        timeout: 5_000,
+        stdio: "ignore",
+      });
+    } catch {
+      // Container may already have exited.
+    }
     child.kill("SIGKILL");
     console.error(`Docker MCP discovery timed out after 15s for image "${image}"`);
     process.exit(1);

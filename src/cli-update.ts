@@ -467,21 +467,24 @@ export function deriveGlobalPrefix(
   packageRoot: string,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const isUnc = platform === "win32" && /^[\\/]{2}[^\\/]/.test(packageRoot);
-  const normalized =
-    (isUnc ? "//" : "") +
-    (isUnc ? packageRoot.replace(/^[\\/]+/, "") : packageRoot)
-      .replace(/\\/g, "/")
-      .replace(/\/+/g, "/");
-  const markers =
-    platform === "win32" ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
+  const isWin = platform === "win32";
+  const isUnc = isWin && /^[\\/]{2}[^\\/]/.test(packageRoot);
+  const normalized = isWin
+    ? (isUnc ? "//" : "") +
+      (isUnc ? packageRoot.replace(/^[\\/]+/, "") : packageRoot)
+        .replace(/\\/g, "/")
+        .replace(/\/+/g, "/")
+    : packageRoot.replace(/\/+/g, "/");
+  const markers = isWin ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
   for (const marker of markers) {
     const idx = normalized.lastIndexOf(marker);
     if (idx !== -1) {
       const prefix = normalized.slice(0, idx);
-      if (!prefix) return platform === "win32" ? undefined : "/";
+      if (!prefix) return isWin ? undefined : "/";
       if (isUnc && !/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(prefix)) return undefined;
-      return platform === "win32" ? path.win32.normalize(prefix) : prefix;
+      if (!isWin) return prefix.startsWith("/") ? prefix : undefined;
+      const winPrefix = /^[A-Za-z]:$/.test(prefix) ? `${prefix}\\` : path.win32.normalize(prefix);
+      return path.win32.isAbsolute(winPrefix) ? winPrefix : undefined;
     }
   }
   return undefined;

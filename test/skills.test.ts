@@ -600,6 +600,55 @@ describe("install-skills", () => {
     );
   });
 
+  it("preserves a canonical symlink to a maintained checkout in --copy mode without --force", async () => {
+    const home = tempDir();
+    const checkout = path.join(home, "maintained-checkout");
+    const canonicalSkills = path.join(home, ".agents", "skills");
+    const cursorSkills = path.join(home, ".cursor", "skills");
+    mkdirSync(checkout, { recursive: true });
+    mkdirSync(canonicalSkills, { recursive: true });
+    mkdirSync(cursorSkills, { recursive: true });
+    writeFileSync(path.join(checkout, "SKILL.md"), "maintained checkout");
+
+    const canonicalLink = path.join(canonicalSkills, "antigravity-mcp");
+    symlinkSync(checkout, canonicalLink, "dir");
+    const cursorLink = path.join(cursorSkills, "antigravity-mcp");
+    symlinkSync(path.relative(cursorSkills, canonicalLink), cursorLink, "dir");
+
+    const env = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      CODEX_HOME: path.join(home, ".codex"),
+    };
+
+    const codexCopy = await run(process.execPath, [INSTALLER, "--agent", "codex", "--copy"], {
+      env,
+    });
+    expect(codexCopy.stdout).toContain(`skipped antigravity-mcp -> ${canonicalLink}`);
+    expect(lstatSync(canonicalLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(canonicalLink)).toBe(checkout);
+
+    // An agent symlink referencing a canonical symlink (not a genuine canonical copy)
+    // must also be preserved without --force so the agent keeps reading the checkout.
+    const cursorCopy = await run(process.execPath, [INSTALLER, "--agent", "cursor", "--copy"], {
+      env,
+    });
+    expect(cursorCopy.stdout).toContain(`skipped antigravity-mcp -> ${cursorLink}`);
+    expect(lstatSync(cursorLink).isSymbolicLink()).toBe(true);
+
+    // Explicit --force still replaces the canonical symlink with a bundled copy.
+    const forced = await run(
+      process.execPath,
+      [INSTALLER, "--agent", "codex", "--copy", "--force"],
+      { env },
+    );
+    expect(forced.stdout).toContain(`installed antigravity-mcp -> ${canonicalLink}`);
+    expect(lstatSync(canonicalLink).isSymbolicLink()).toBe(false);
+    expect(lstatSync(canonicalLink).isDirectory()).toBe(true);
+  });
+
   it.skipIf(process.platform === "win32")(
     "finishes installing remaining skills and cleaning locks when stdout hits EPIPE",
     async () => {
