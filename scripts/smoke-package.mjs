@@ -97,12 +97,12 @@ try {
       `missing executable: ${bin}`,
     );
   }
-  const requireInstalled = createRequire(path.join(installed, "package.json"));
+  const requireRoot = createRequire(path.join(root, "package.json"));
   const { Client } = await import(
-    pathToFileURL(requireInstalled.resolve("@modelcontextprotocol/sdk/client/index.js")).href
+    pathToFileURL(requireRoot.resolve("@modelcontextprotocol/client")).href
   );
   const { StdioClientTransport } = await import(
-    pathToFileURL(requireInstalled.resolve("@modelcontextprotocol/sdk/client/stdio.js")).href
+    pathToFileURL(requireRoot.resolve("@modelcontextprotocol/client/stdio")).href
   );
   const work = path.join(temp, "work");
   mkdirSync(work);

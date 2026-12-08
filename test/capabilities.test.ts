@@ -18,6 +18,7 @@ const HELP = `Usage of agy:
   --log-file                      Override CLI log file path
   --mode                          Set the agent execution mode
   --output-format                 Output format for print mode
+  --print                         Run in non-interactive print mode
   --print-timeout                 Timeout for print mode wait
   --sandbox                       Run in a sandbox
 `;

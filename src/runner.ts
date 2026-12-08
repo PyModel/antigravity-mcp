@@ -274,7 +274,7 @@ let logDir: string | undefined;
  * Run logs carry prompt text and model output, so they live in a directory only
  * this user can read (mkdtemp creates it 0700), not loose in a shared tmpdir.
  */
-function makeLogPath(): string {
+export function makeLogPath(): string {
   logDir ??= mkdtempSync(path.join(tmpdir(), `${LOG_DIR_PREFIX}${process.pid}-`));
   return path.join(logDir, `${randomUUID()}.log`);
 }
@@ -337,8 +337,11 @@ export function assertPromptIsNotFlagLike(prompt: string): void {
  * process exists. The messages never quote the prompt: Node's own errors for a
  * NUL byte echoed the whole argument back to the caller.
  */
-export function assertPromptIsSendable(prompt: string): void {
-  assertPromptIsNotFlagLike(prompt);
+export function assertPromptIsSendable(
+  prompt: string,
+  opts: { allowLeadingDash?: boolean } = {},
+): void {
+  if (!opts.allowLeadingDash) assertPromptIsNotFlagLike(prompt);
   if (prompt.includes("\0")) {
     throw new InvalidRequestError(
       "Prompt contains a NUL byte, which cannot be passed to agy as a command-line argument.",
@@ -354,15 +357,34 @@ export function assertPromptIsSendable(prompt: string): void {
 }
 
 /**
+ * Resolves `schema` to an absolute file path when it is a file-path argument
+ * rather than inline JSON, so containment checks can gate schema file reads too.
+ */
+export function schemaFilePath(schema: string | undefined, cwd: string): string | undefined {
+  if (schema === undefined) return undefined;
+  const text = schema.trim();
+  if (!text || /^[[{"]/.test(text)) return undefined;
+  return path.isAbsolute(text) ? text : path.resolve(cwd, text);
+}
+
+/**
  * agy (since 1.4) refuses at startup, with exit 1, a `--json-schema` whose root
  * is not `"type": "object"`, as well as plain text and bare type names. An
  * inline schema is checked here so a bad one is rejected before any process
  * or quota is involved, with a reason. A value that does not look like inline
- * JSON may be a schema file path, which only agy can judge.
+ * JSON may be a schema file path, which is also checked against allowed roots.
  */
 export function assertJsonSchemaIsSendable(schema: string | undefined): void {
   if (schema === undefined) return;
+  if (schema.includes("\0")) {
+    throw new InvalidRequestError("`schema` must not contain NUL bytes.");
+  }
   const text = schema.trim();
+  if (/^-/.test(text)) {
+    throw new InvalidRequestError(
+      "`schema` starts with '-', which agy's argument parser would read as a flag.",
+    );
+  }
   if (!/^[[{"]/.test(text)) return;
   let root: unknown;
   try {
@@ -451,8 +473,14 @@ export function permissionArgs(
   };
 
   if (cfg.skipPermissions) push("--dangerously-skip-permissions");
-  // A caller who asked to be confined must not be quietly unconfined.
-  if (req.sandbox ?? cfg.sandbox) require("--sandbox");
+  // An explicit sandbox request (caller or AGY_SANDBOX=true) fails closed when
+  // agy lacks --sandbox. For read-only runs, AGY_READ_ONLY_SANDBOX adds --sandbox
+  // automatically as best-effort defense-in-depth unless explicitly opted out.
+  if (req.sandbox === true || (req.sandbox === undefined && cfg.sandbox)) {
+    require("--sandbox");
+  } else if (req.sandbox !== false && req.mode === "plan" && cfg.readOnlySandbox) {
+    push("--sandbox");
+  }
   // "plan" is the read-only guarantee, so it is required; "accept-edits" only
   // grants authority, and a build that ignores it simply does less.
   if (req.mode === "plan") require("--mode", req.mode);
@@ -480,7 +508,14 @@ export function buildArgs(req: RunRequest, cfg: Config, opts: BuildArgsOptions):
   if (req.jsonSchema) push("--json-schema", req.jsonSchema);
   if (opts.outputFormat) push("--output-format", opts.outputFormat);
 
-  args.push("--print-timeout", `${req.timeoutSec}s`, "-p", req.prompt);
+  // Use `--print=<prompt>` when supported: agy's flag parser always binds the
+  // value with `=`, so prompts starting with `-` (unified diffs, markdown lists,
+  // flag names) are passed verbatim instead of being misread as CLI flags.
+  if (caps.has("--print")) {
+    args.push("--print-timeout", `${req.timeoutSec}s`, `--print=${req.prompt}`);
+  } else {
+    args.push("--print-timeout", `${req.timeoutSec}s`, "-p", req.prompt);
+  }
   return args;
 }
 
@@ -584,7 +619,7 @@ export async function runAgy(
   caps: Capabilities,
   deps: RunnerDeps = {},
 ): Promise<RunResult> {
-  assertPromptIsSendable(req.prompt);
+  assertPromptIsSendable(req.prompt, { allowLeadingDash: caps.has("--print") });
   if (req.signal?.aborted) throw new Error("agy run cancelled by client.");
   if (caps.notInstalled) {
     throw new AgyFailure(

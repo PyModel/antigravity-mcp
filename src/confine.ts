@@ -4,17 +4,18 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 /**
- * Blocks agy, and every process it starts, from writing inside given roots.
+ * Blocks agy, and every process it starts, from writing outside its own state
+ * and temp directories (and always denies writes beneath the workspace roots).
  *
  * agy's plan mode is advisory, so a read-only run cannot be trusted to stay
- * read-only on agy's word. On macOS the kernel sandbox can make it so: agy runs
- * under `sandbox-exec` with a profile that allows everything except writes
- * beneath the workspace roots. agy's own state under the home directory stays
- * writable, so it still runs normally.
+ * read-only on agy's word. On macOS the kernel sandbox denies file writes by
+ * default, allows only `/dev/{null,tty,dtracehelper,zero}`, agy's state dir
+ * (`~/.gemini`), and system temp dirs, and then explicitly denies writes
+ * beneath every workspace root (even if a workspace root lives inside tmpdir).
  *
- * The boundary is narrow on purpose. It covers direct writes by agy and its
- * descendants. A process agy asks launchd or another app to start runs outside
- * the sandbox, which is why the working-tree fingerprint stays on as a backstop.
+ * The boundary covers direct writes by agy and its descendants. A process agy
+ * asks launchd or another app to start runs outside the sandbox, which is why
+ * the working-tree fingerprint stays on as a backstop.
  */
 export interface Confinement {
   /** True when runs can actually be confined on this machine. */
@@ -34,19 +35,28 @@ export interface ProfileShape {
   roots: number;
   ancestors: number;
   carveOuts: number;
+  writableDirs?: number;
 }
 
 /**
  * The profile names every path only by parameter. Paths go through `-D`, so a
  * root containing a quote or a parenthesis can never change the profile's text.
  *
- * Denying writes beneath a root is not enough on its own: renaming a directory
- * above the root moves the tree to a path no rule covers. So each ancestor is
- * also protected from being renamed or removed. Carve-outs come last because a
- * later rule wins, which keeps agy's own state writable when a root holds it.
+ * Writes are denied by default (`(deny file-write*)`). Only standard null/tty
+ * devices and explicit writable dirs (agy's state and temp directories) are
+ * allowed before denying `ROOT_*` and ancestor renames/unlinks. Carve-outs
+ * come last because a later rule wins, keeping agy's own state writable when a
+ * root strictly contains it (e.g. a root at `$HOME`).
  */
 export function sandboxProfile(shape: ProfileShape): string {
+  const writableCount = shape.writableDirs ?? 0;
   const rules = [
+    "(deny file-write*)",
+    '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/zero"))',
+    ...Array.from(
+      { length: writableCount },
+      (_, i) => `(allow file-write* (subpath (param "WRITABLE_${i}")))`,
+    ),
     ...Array.from(
       { length: shape.roots },
       (_, i) => `(deny file-write* (subpath (param "ROOT_${i}")))`,
@@ -129,20 +139,26 @@ export function carveOuts(roots: string[], stateDirs: string[]): string[] {
   return [...out];
 }
 
-export function sandboxConfinement(stateDirs: string[] = [AGY_STATE_DIR]): Confinement {
+export function sandboxConfinement(
+  stateDirs: string[] = [AGY_STATE_DIR],
+  writableDirs: string[] = [...stateDirs, tmpdir(), "/tmp"],
+): Confinement {
   return {
     available: true,
     wrap(file, args, roots) {
       const resolved = confinedRoots(roots);
       if (!resolved.length) throw new Error("confinement needs at least one root");
+      const writable = confinedRoots(writableDirs);
       const ancestors = rootAncestors(resolved);
       const carved = carveOuts(resolved, stateDirs);
       const defines = [
+        ...writable.flatMap((p, i) => ["-D", `WRITABLE_${i}=${p}`]),
         ...resolved.flatMap((p, i) => ["-D", `ROOT_${i}=${p}`]),
         ...ancestors.flatMap((p, i) => ["-D", `ANCESTOR_${i}=${p}`]),
         ...carved.flatMap((p, i) => ["-D", `CARVE_${i}=${p}`]),
       ];
       const profile = sandboxProfile({
+        writableDirs: writable.length,
         roots: resolved.length,
         ancestors: ancestors.length,
         carveOuts: carved.length,

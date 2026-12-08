@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  exhaustedGroupFor,
   formatSpan,
+  groupSiblingsFor,
+  modelMatchesGroupMember,
   parseAccountQuota,
+  parseGroupMembers,
   readAccountQuota,
   renderAccountQuota,
   versionAtLeast,
   type UsageExec,
 } from "../src/account-quota.js";
+import { parseListing } from "../src/models.js";
+import { GEMINI4_LISTING } from "./gemini4-fixture.js";
 
 /** `agy usage --json`, captured verbatim from agy 1.5.22 on 2026-12-02. */
 const USAGE_JSON = JSON.stringify({
@@ -181,5 +187,45 @@ describe("renderAccountQuota", () => {
     expect(formatSpan(30)).toBe("<1m");
     expect(formatSpan(3 * 86_400 + 4 * 3600 + 5 * 60)).toBe("3d 4h 5m");
     expect(formatSpan(7200)).toBe("2h");
+  });
+});
+
+describe("shared quota group membership", () => {
+  const models = parseListing(
+    GEMINI4_LISTING +
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n",
+  );
+
+  it("maps group descriptions to listed model siblings and ignores expired resets", () => {
+    const quota = parseAccountQuota(USAGE_JSON)!;
+    expect(parseGroupMembers(quota.available ? quota.groups[1]!.description : undefined)).toEqual([
+      "Claude Opus 5.5",
+      "Claude Sonnet 5.5",
+    ]);
+    expect(
+      modelMatchesGroupMember(
+        models.find((m) => m.id === "gemini-4-neon-high")!,
+        "Gemini 4 Neon",
+      ),
+    ).toBe(true);
+    expect(
+      modelMatchesGroupMember(
+        models.find((m) => m.id === "gemini-pro-orchestrator-neon")!,
+        "Orchestrator (Neon)",
+      ),
+    ).toBe(true);
+
+    const claudeGroup = groupSiblingsFor("claude-opus-5-5-high", models, quota, NOW);
+    expect(claudeGroup?.groupName).toBe("Claude and GPT models");
+    expect(claudeGroup?.siblings).toEqual(["claude-opus-5-5-high", "claude-sonnet-5-5-high"]);
+    expect(claudeGroup?.exhausted).toBe(true);
+    expect(exhaustedGroupFor("claude-sonnet-5-5-high", models, quota, NOW)?.groupName).toBe(
+      "Claude and GPT models",
+    );
+    expect(exhaustedGroupFor("gemini-4-neon-high", models, quota, NOW)).toBeUndefined();
+    // After the weekly reset timestamp passes, the stale snapshot must not keep blocking.
+    const afterReset = Date.parse("2026-12-05T00:00:00Z");
+    expect(exhaustedGroupFor("claude-sonnet-5-5-high", models, quota, afterReset)).toBeUndefined();
   });
 });

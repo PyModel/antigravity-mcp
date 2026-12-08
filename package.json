@@ -22,17 +22,19 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --target=node18 --external:@modelcontextprotocol/sdk --external:zod --outfile=dist/index.js",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --external:@modelcontextprotocol/server --external:@modelcontextprotocol/core --external:zod --outfile=dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "node -e \"if(process.env.NODE_ENV!=='production'&&process.env.HUSKY!=='0')import('husky').then(m=>m.default())\"",
+    "check:lines": "node scripts/check-file-length.mjs",
     "check:release": "node scripts/check-release.mjs",
     "test:package": "node scripts/smoke-package.mjs",
+    "test:agy-contract": "node scripts/check-agy-contract.mjs",
     "install-skills": "node scripts/install-skills.mjs"
   },
   "keywords": [
@@ -53,12 +55,13 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.6",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.1",

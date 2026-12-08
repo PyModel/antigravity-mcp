@@ -20,7 +20,7 @@ if (argv[0] === "--help") {
   console.log(
     [
       "--output-format --json-schema --mode --effort --disable-slash-commands --add-dir",
-      "--conversation --print-timeout --log-file --sandbox --dangerously-skip-permissions",
+      "--conversation --print --print-timeout --log-file --sandbox --dangerously-skip-permissions",
       "--model -p",
     ].join("\n"),
   );
@@ -31,7 +31,8 @@ if (argv[0] === "models") {
   process.exit(0);
 }
 
-const prompt = valueOf("-p") ?? "";
+const printEq = argv.find((a) => a.startsWith("--print="));
+const prompt = printEq !== undefined ? printEq.slice("--print=".length) : (valueOf("-p") ?? "");
 const requested = valueOf("--conversation");
 const envelope = (response, conversationId) =>
   JSON.stringify({

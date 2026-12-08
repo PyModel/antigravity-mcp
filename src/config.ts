@@ -25,6 +25,8 @@ export interface Config {
   askModel: boolean;
   skipPermissions: boolean;
   sandbox: boolean;
+  /** Request agy's `--sandbox` automatically on read-only (`plan`) runs when supported. */
+  readOnlySandbox: boolean;
   onFailure: "strict" | "fallback";
   /** Most agy processes this server will have running at once. */
   maxConcurrency: number;
@@ -209,11 +211,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ),
     perToolTimeouts: loadPerToolTimeouts(env),
     maxOutputChars: positiveInt("AGY_MAX_OUTPUT_CHARS", env.AGY_MAX_OUTPUT_CHARS, 50_000),
-    defaultModel: env.AGY_DEFAULT_MODEL || "gemini-flash@latest-high",
+    defaultModel: env.AGY_DEFAULT_MODEL || undefined,
     defaultEffort: effort(env.AGY_EFFORT),
     askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, true),
     skipPermissions: bool("AGY_SKIP_PERMISSIONS", env.AGY_SKIP_PERMISSIONS, true),
     sandbox: bool("AGY_SANDBOX", env.AGY_SANDBOX, false),
+    readOnlySandbox: bool("AGY_READ_ONLY_SANDBOX", env.AGY_READ_ONLY_SANDBOX, true),
     onFailure: onFailure(env.AGY_ON_FAILURE),
     maxConcurrency: positiveInt("AGY_MAX_CONCURRENCY", env.AGY_MAX_CONCURRENCY, 2),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),

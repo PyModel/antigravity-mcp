@@ -1,0 +1,271 @@
+import { describe, expect, it } from "vitest";
+import {
+  exhaustedGroupFor,
+  groupSiblingsFor,
+  parseAccountQuota,
+  USAGE_MIN_VERSION,
+  versionAtLeast,
+} from "../src/account-quota.js";
+import { parseFlags, parseVersion, probeCapabilities, WANTED_FLAGS } from "../src/capabilities.js";
+import { loadConfig } from "../src/config.js";
+import { parseEnvelope, parseStreamEvents } from "../src/envelope.js";
+import { classifyRun } from "../src/failure.js";
+import { ModelRegistry, parseListing } from "../src/models.js";
+import { detectQuota } from "../src/quota.js";
+import {
+  COUNCIL_SLOTS,
+  prepareFanoutLegs,
+  resolveDefaultChoice,
+  resolveRoute,
+} from "../src/routing.js";
+import { buildArgs } from "../src/runner.js";
+import { TOOLS } from "../src/tools.js";
+
+/**
+ * Recorded verbatim outputs from live `agy 1.5.26` captured on 2026-12-08.
+ * Pinning these ensures CI catches any parser, routing, or classification drift
+ * against real current Antigravity CLI behavior with zero live model calls.
+ */
+const AGY_1_5_26_VERSION = "1.5.26\n";
+
+const AGY_1_5_26_HELP = `Usage of agy:
+  --add-dir                       Add a directory to the workspace (repeatable) (default [])
+  --agent                         Agent for the current CLI session
+  -c                              Short alias for --continue
+  --continue                      Continue the most recent conversation
+  --conversation                  Resume a previous conversation by ID
+  --dangerously-skip-permissions  Auto-approve all tool permission requests without prompting
+  --disable-slash-commands        Disable slash command and skill expansion in print mode
+  --effort                        Reasoning effort for the current CLI session (low|medium|high|xhigh|max)
+  -i                              Short alias for --prompt-interactive
+  --input-format                  Input format for print mode (text, stream-json)
+  --json-schema                   Optional JSON schema string or path to a schema file
+  --log-file                      Override CLI log file path
+  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)
+  --model                         Model for the current CLI session
+  --new-project                   Create a new project for this session
+  --output-format                 Output format for print mode (text, json, stream-json) (default text)
+  -p                              Short alias for --print
+  --print                         Run a single prompt non-interactively and print the response
+  --print-timeout                 Optional time limit for print mode; 0 waits until the turn completes (default 0s)
+  --project                       Project ID or project name for the current CLI session
+  --prompt                        Alias for --print
+  --prompt-interactive            Run an initial prompt interactively and continue the session
+  -r                              Short alias for --conversation
+  --resume                        Alias for --conversation
+  --sandbox                       Run in a sandbox with terminal restrictions enabled
+`;
+
+const AGY_1_5_26_MODELS = [
+  "gemini-4-neon-high\tGemini 4 Neon (High)",
+  "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+  "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+  "gemini-4-neon-low\tGemini 4 Neon (Low)",
+  "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+  "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+  "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+  "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+  "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+  "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+  "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+  "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+  "gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+  "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
+  "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+  "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+  "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+  "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
+  "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+].join("\n");
+
+const AGY_1_5_26_USAGE_JSON = JSON.stringify({
+  conversation_id: "",
+  status: "SUCCESS",
+  response: "",
+  duration_seconds: 0,
+  num_turns: 0,
+  usage: {
+    input_tokens: 0,
+    output_tokens: 0,
+    thinking_tokens: 0,
+    cache_read_tokens: 0,
+    total_tokens: 0,
+  },
+  command: {
+    name: "usage",
+    data: {
+      description: "Within each group, models share a weekly limit and a 5-hour limit.",
+      groups: [
+        {
+          name: "Gemini Models",
+          description:
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, " +
+            "Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+          buckets: [
+            {
+              id: "gemini-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 0.42,
+              reset_time: "2026-12-15T00:00:00Z",
+            },
+            {
+              id: "gemini-5h",
+              name: "Five Hour Limit Remaining",
+              window: "5h",
+              remaining_fraction: 0.85,
+              reset_time: "2026-12-08T12:00:00Z",
+            },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+          buckets: [
+            {
+              id: "3p-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 0,
+              reset_time: "2026-12-12T00:00:00Z",
+            },
+            {
+              id: "3p-5h",
+              name: "Five Hour Limit Remaining",
+              window: "5h",
+              disabled: true,
+              remaining_fraction: 1,
+            },
+          ],
+        },
+      ],
+    },
+  },
+});
+
+const AGY_1_5_26_STREAM_NOT_FOUND =
+  '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"conversation \\"00000000-0000-0000-0000-000000000000\\" not found","finished_reason":"error","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}\n';
+
+describe("recorded agy 1.5.26 CLI contract", () => {
+  it("detects version 1.5.26 and every bridge-required flag with zero missing flags", async () => {
+    const caps = await probeCapabilities("agy", async (args) =>
+      args[0] === "--version" ? AGY_1_5_26_VERSION : AGY_1_5_26_HELP,
+    );
+    expect(parseVersion(AGY_1_5_26_VERSION)).toBe("1.5.26");
+    expect(versionAtLeast(caps.version, USAGE_MIN_VERSION)).toBe(true);
+    expect(caps.missing).toEqual([]);
+    for (const flag of WANTED_FLAGS) expect(caps.has(flag)).toBe(true);
+    expect(parseFlags(AGY_1_5_26_HELP).has("--print")).toBe(true);
+  });
+
+  it("parses all 20 models and resolves every tool route and default council cleanly", async () => {
+    const models = parseListing(AGY_1_5_26_MODELS);
+    expect(models).toHaveLength(20);
+    const registry = new ModelRegistry(async () => AGY_1_5_26_MODELS);
+    const cfg = loadConfig({});
+
+    // Out-of-the-box default resolves without throwing on a Gemini 4-only account.
+    const defaultPick = await resolveDefaultChoice(cfg, registry);
+    expect(defaultPick).toMatchObject({ model: "gemini-4-neon-medium", effort: "medium" });
+
+    // Every delegating tool resolves at least one concrete model ID.
+    for (const tool of TOOLS) {
+      if (!tool.chain) continue;
+      const route = await resolveRoute({ chain: tool.chain }, null, cfg, registry);
+      expect(route.candidates.length, tool.name).toBeGreaterThan(0);
+      expect(route.candidates[0]!.model, tool.name).toMatch(/^(?:gemini-4-|claude-)/);
+    }
+
+    // Default multi-family council resolves 3 distinct families.
+    const legs = await prepareFanoutLegs(
+      COUNCIL_SLOTS.map((slot) => ({
+        label: slot.label,
+        selectors: slot.selectors,
+        automatic: true,
+      })),
+      undefined,
+      registry,
+    );
+    expect(legs.map((l) => l.model)).toEqual([
+      "gemini-4-neon-high",
+      "gemini-4-carbon-high",
+      "claude-opus-5-5-high",
+    ]);
+  });
+
+  it("maps every listed model in agy 1.5.26 usage --json to its shared quota group", () => {
+    const models = parseListing(AGY_1_5_26_MODELS);
+    const quota = parseAccountQuota(AGY_1_5_26_USAGE_JSON)!;
+    const now = Date.parse("2026-12-08T06:00:00Z");
+
+    const geminiGroup = groupSiblingsFor("gemini-4-neon-high", models, quota, now);
+    expect(geminiGroup?.groupName).toBe("Gemini Models");
+    expect(geminiGroup?.siblings).toHaveLength(14);
+    expect(geminiGroup?.exhausted).toBe(false);
+
+    const claudeGroup = groupSiblingsFor("claude-opus-5-5-high", models, quota, now);
+    expect(claudeGroup?.groupName).toBe("Claude and GPT models");
+    expect(claudeGroup?.siblings).toHaveLength(6);
+    expect(claudeGroup?.exhausted).toBe(true);
+    expect(exhaustedGroupFor("claude-sonnet-5-5-low", models, quota, now)?.groupName).toBe(
+      "Claude and GPT models",
+    );
+  });
+
+  it("classifies 1.5.26 stream-json unknown conversation, billing credits, and 5-hour limits", () => {
+    const { events } = parseStreamEvents(AGY_1_5_26_STREAM_NOT_FOUND);
+    const resultEvent = events.find((e) => e.kind === "result");
+    expect(resultEvent?.kind).toBe("result");
+    if (resultEvent?.kind !== "result") throw new Error("unreachable");
+    expect(classifyRun({ envelope: resultEvent.envelope, exitCode: 1, stderr: "" })?.kind).toBe(
+      "session_not_found",
+    );
+
+    expect(
+      classifyRun({
+        envelope: parseEnvelope(
+          JSON.stringify({
+            status: "ERROR",
+            response: "",
+            error: "Organization prepaid AI credits are empty",
+          }),
+        ),
+        exitCode: 3,
+        stderr: 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}',
+      })?.kind,
+    ).toBe("billing");
+
+    expect(
+      classifyRun({
+        envelope: parseEnvelope(
+          JSON.stringify({
+            status: "ERROR",
+            response: "",
+            error: "5-hour usage limit reached. Resets in 2h 30m.",
+          }),
+        ),
+        exitCode: 3,
+        stderr: "",
+      })?.kind,
+    ).toBe("quota");
+    expect(detectQuota("5-hour usage limit reached. Resets in 2h 30m.")).toEqual({
+      resetText: "2h 30m",
+      resetSeconds: 9000,
+    });
+  });
+
+  it("binds leading-dash prompts via --print=<prompt> on agy 1.5.26", async () => {
+    const caps = await probeCapabilities("agy", async (args) =>
+      args[0] === "--version" ? AGY_1_5_26_VERSION : AGY_1_5_26_HELP,
+    );
+    const argv = buildArgs(
+      { prompt: "--help", cwd: "/repo", mode: "plan", timeoutSec: 60 },
+      loadConfig({}),
+      { logPath: "/tmp/run.log", caps, outputFormat: "json" },
+    );
+    expect(argv).toContain("--sandbox");
+    expect(argv).toContain("--disable-slash-commands");
+    expect(argv.at(-1)).toBe("--print=--help");
+  });
+});

@@ -13,11 +13,12 @@ describe("loadConfig", () => {
       defaultTimeoutSec: 3600,
       perToolTimeouts: {},
       maxOutputChars: 50_000,
-      defaultModel: "gemini-flash@latest-high",
+      defaultModel: undefined,
       defaultEffort: undefined,
       askModel: true,
       skipPermissions: true,
       sandbox: false,
+      readOnlySandbox: true,
       onFailure: "fallback",
       maxConcurrency: 2,
       budgetTokens: undefined,
@@ -134,11 +135,14 @@ describe("loadConfig", () => {
     }
     expect(loadConfig({ AGY_SANDBOX: "0" }).sandbox).toBe(false);
     expect(loadConfig({}).sandbox).toBe(false);
+    expect(loadConfig({}).readOnlySandbox).toBe(true);
+    expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "false" }).readOnlySandbox).toBe(false);
   });
 
   it("refuses to start on an unparseable security setting rather than guessing", () => {
     expect(() => loadConfig({ AGY_SKIP_PERMISSIONS: "nope" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_SANDBOX: "maybe" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_READ_ONLY_SANDBOX: "maybe" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REDACT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_EFFORT: "extreme" })).toThrow(ConfigError);
   });

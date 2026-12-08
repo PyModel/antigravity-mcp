@@ -1,111 +1,75 @@
+import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
 import { Admission } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots, redact, redactDeep } from "./egress.js";
 import { rootInsideState } from "./confine.js";
-import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
-import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
-import { AgyFailure, classifyRun, InvalidRequestError } from "./failure.js";
-import {
-  isEffort,
-  resolveEntry,
-  type Effort,
-  type ModelInfo,
-  type ModelRegistry,
-} from "./models.js";
+import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { AgyFailure, classifyRun, InvalidRequestError, parseAgyError } from "./failure.js";
+import { isEffort, type Effort, type ModelInfo, type ModelRegistry } from "./models.js";
 import {
   MemoryPreferenceStore,
   type ModelPreference,
   type PreferenceStore,
 } from "./preferences.js";
-import { readAccountQuota, type AccountQuota } from "./account-quota.js";
-import { CooldownRegistry, QuotaError } from "./quota.js";
+import {
+  exhaustedGroupFor,
+  groupSiblingsFor,
+  readAccountQuota,
+  USAGE_MIN_VERSION,
+  versionAtLeast,
+  type AccountQuota,
+} from "./account-quota.js";
+import { CooldownRegistry, detectQuota, formatDuration, QuotaError } from "./quota.js";
+import {
+  defaultEntryForEffort,
+  prepareFanoutLegs,
+  resolveDefaultChoice,
+  resolveRoute,
+  resolveSelection,
+  type FanoutLeg,
+  type Route,
+} from "./routing.js";
 import {
   assertJsonSchemaIsSendable,
   assertPromptIsSendable,
   runAgy,
+  schemaFilePath,
   type AgyProcess,
-  type RunnerDeps,
-  type RunProgress,
   truncate,
 } from "./runner.js";
-import { modeFor, TOOLS, type ToolDef } from "./tools.js";
+import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
-import { WarmSessions, WarmTimeout, WarmUnavailable, type WarmDeps } from "./warm.js";
-import { SERVER_NAME } from "./identity.js";
+import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
+import {
+  DelegationDepthError,
+  ModelNotChosenError,
+  NotRepeatedError,
+  READ_ONLY_TREE_MOVED,
+  READ_ONLY_VIOLATION,
+  treeMovedWarning,
+  type Delegation,
+  type DelegationDeps,
+  type DelegationRequest,
+  type ReadOnlyState,
+} from "./delegation-types.js";
 
-export interface DelegationRequest {
-  tool: ToolDef;
-  /** Raw tool arguments; the tool validates them while building its prompt. */
-  args: unknown;
-  cwd: string;
-  dirs?: string[];
-  /** Continue this agy conversation instead of routing to a model. */
-  conversationId?: string;
-  /** Caller-pinned model; skips the tool's chain. */
-  model?: string;
-  effort?: Effort;
-  /** Internal provenance: automatic council members do not bypass cooldowns. */
-  modelOrigin?: "explicit" | "automatic";
-  /** JSON Schema string; fills `structuredOutput`. */
-  jsonSchema?: string;
-  slashCommands?: boolean;
-  write?: boolean;
-  sandbox?: boolean;
-  timeoutSec: number;
-  signal?: AbortSignal;
-  onProgress?: (p: RunProgress) => void;
-}
+export {
+  DelegationDepthError,
+  ModelNotChosenError,
+  NotRepeatedError,
+  READ_ONLY_TREE_MOVED,
+  READ_ONLY_VIOLATION,
+  treeMovedWarning,
+  type Delegation,
+  type DelegationDeps,
+  type DelegationRequest,
+  type ReadOnlyState,
+} from "./delegation-types.js";
 
-/** What one delegation produced. `attempts` carries the only pre-rendered strings. */
-export interface Delegation {
-  output: string;
-  /** The model that answered; undefined when agy chose for itself. */
-  model?: string;
-  /** One line per model skipped or exhausted before this one answered. */
-  attempts: string[];
-  /** Set when model resolution had to degrade. */
-  note?: string;
-  sessionId?: string;
-  timedOut: boolean;
-  finishedReason?: string;
-  /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
-  deniedActions: DeniedAction[];
-  usage: AgyUsage;
-  usageKnown?: boolean;
-  structuredOutput?: unknown;
-  numTurns: number;
-  /** Original length when the output was cut. */
-  truncatedFrom?: number;
-  /** Answered by a resident session rather than a fresh process. */
-  warm: boolean;
-  /** How many credential-shaped strings were scrubbed from the output. */
-  redactions: number;
-  /**
-   * A plan-mode run changed the working tree anyway.
-   *
-   * `true` means the fingerprint moved and the run wrote despite being asked
-   * not to; `false` means it demonstrably did not; `undefined` means the tree
-   * could not be fingerprinted, which is not the same as "nothing happened".
-   */
-  wroteInReadOnlyMode?: boolean;
-  /**
-   * How a plan-mode run was kept read-only; absent for a run allowed to write.
-   * `enforced` means agy and its children were denied writes inside every root.
-   */
-  readOnly?: ReadOnlyState;
-  /**
-   * Whether a continuation actually continued.
-   *
-   * agy before 1.5.20 answered `--conversation <id>` for an id it could not find
-   * from a brand-new conversation, exited 0, and only warned on the side; 1.5.20
-   * and later fail with `session_not_found` instead. Present only when the call
-   * asked to continue a conversation *and* agy reported which one answered:
-   * `resumed: false` means the answer carries none of the history the caller
-   * believes it is continuing. Absent means there is nothing to claim.
-   */
-  continuation?: { requested: string; resumed: boolean };
-}
+const ACCOUNT_QUOTA_TTL_MS = 60_000;
+const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
 
 /** Compares the conversation a call asked for with the one agy says answered. */
 function continuationOf(
@@ -114,106 +78,6 @@ function continuationOf(
 ): Pick<Delegation, "continuation"> {
   if (requested === undefined || reported === undefined) return {};
   return { continuation: { requested, resumed: requested === reported } };
-}
-
-/** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */
-export class ModelNotChosenError extends Error {
-  constructor(suggested: ModelPreference | null, available: ModelInfo[] | null) {
-    const listing = available
-      ? available.map((m) => `- ${m.name}`).join("\n")
-      : "- (agy models could not be listed; run `agy models` yourself)";
-    const fallback = suggested
-      ? `${suggested.model}${suggested.effort ? ` at ${suggested.effort} effort` : ""}`
-      : "agy's own default model";
-    super(
-      "No model has been chosen for this machine yet. Ask the user this, in these words: " +
-        `"Proceed with the default — ${fallback} — or change the model or effort?" ` +
-        "Then call `set_model` once: with no arguments to accept the default, or with the " +
-        "model and effort they chose. The choice is saved and this will not be asked again.\n" +
-        `Models agy offers:\n${listing}\n` +
-        "Set AGY_ASK_MODEL=false to skip this and route on the built-in chains.",
-    );
-    this.name = "ModelNotChosenError";
-  }
-}
-
-export interface DelegationDeps extends RunnerDeps, WarmDeps {
-  /** Where the user\'s `set_model` choice lives; in memory unless given. */
-  preferences?: PreferenceStore;
-  cooldowns?: CooldownRegistry;
-  /** Fingerprints the working tree; injected so tests need no real filesystem. */
-  snapshot?: (cwd: string) => Promise<TreeSnapshot>;
-  /** Reads `agy usage`; injected so tests need no real agy. */
-  accountQuota?: () => Promise<AccountQuota>;
-}
-
-/** One model to try, already reconciled with the effort agy will accept for it. */
-interface Candidate {
-  /** Undefined lets agy choose: a continued conversation, or an unreadable listing. */
-  model?: string;
-  effort?: Effort;
-}
-
-interface Route {
-  candidates: Candidate[];
-  note?: string;
-}
-
-/**
- * A failed run was not retried or failed over, because it may already have
- * taken effect. Re-running a write that half-happened applies it twice.
- */
-export class NotRepeatedError extends Error {
-  constructor(cause: Error, what: "retried" | "failed over to the next model") {
-    super(
-      `${cause.message}\n\nNot ${what}: the request was sent to agy and its outcome may include ` +
-        `file changes or external effects. An unchanged or unreadable working tree cannot ` +
-        `prove that nothing happened. Inspect the working tree and conversation before ` +
-        `deliberately dispatching another turn.`,
-      { cause },
-    );
-    this.name = "NotRepeatedError";
-  }
-}
-
-export interface ReadOnlyState {
-  enforced: boolean;
-  /** Why the run was only watched, when it was not enforced. */
-  reason?: string;
-}
-
-/**
- * The tree moved although agy was denied writes into it. That is not agy
- * ignoring plan mode: something outside its sandbox changed the tree.
- */
-export const READ_ONLY_TREE_MOVED =
-  "WORKING TREE CHANGED — this call ran in plan mode with writes into its roots blocked for agy " +
-  "and every process it started, yet the tree changed while it ran. Another process changed it, " +
-  "or agy reached it through a process started outside its sandbox, such as an app or a launchd " +
-  "job. Inspect the tree before trusting it.";
-
-/** The one wording of the read-only warning, for headers and for errors alike. */
-export const READ_ONLY_VIOLATION =
-  "READ-ONLY VIOLATION — this call ran in plan mode, and the working tree changed while it ran. " +
-  "agy does not enforce plan mode, with the permission bypass on or off, and this run could not " +
-  "be confined, so treat it as having had write access: inspect the tree before trusting it.";
-
-/** The warning for a plan run whose tree moved, worded for how it was kept read-only. */
-export function treeMovedWarning(state: ReadOnlyState | undefined): string {
-  return state?.enforced ? READ_ONLY_TREE_MOVED : READ_ONLY_VIOLATION;
-}
-
-export class DelegationDepthError extends Error {
-  constructor(depth: number, max: number) {
-    super(
-      `Refusing to delegate: this server is already ${depth} delegation(s) deep ` +
-        `(limit ${max}). ${SERVER_NAME} is registered as an MCP server inside the agy ` +
-        `session that called it, so the call would loop host -> agy -> ${SERVER_NAME} -> agy ` +
-        `until the quota is gone. Unregister it with \`agy mcp remove\`, or raise ` +
-        `AGY_MAX_DELEGATION_DEPTH if the nesting is deliberate.`,
-    );
-    this.name = "DelegationDepthError";
-  }
 }
 
 /**
@@ -231,6 +95,10 @@ export class Delegator {
   private readonly depth: number;
   /** Cold agy processes still running, so shutdown can reap what it started. */
   private readonly live = new Set<AgyProcess>();
+  /** Remembers which model started/answered each conversation so warm quota hits cool it too. */
+  private readonly conversationModels = new Map<string, string>();
+  private quotaCache?: { value: AccountQuota; freshUntil: number };
+  private quotaPending?: Promise<AccountQuota>;
 
   constructor(
     private readonly cfg: Config,
@@ -305,6 +173,40 @@ export class Delegator {
     return readAccountQuota(this.cfg.agyPath, this.caps.version);
   }
 
+  /**
+   * Short-lived cached `agy usage --json` snapshot for shared-group cooldown
+   * awareness. Never blocks on unsupported older CLIs and never throws.
+   */
+  private async cachedAccountQuota(forceRefresh = false): Promise<AccountQuota | undefined> {
+    if (!this.deps.accountQuota && !versionAtLeast(this.caps.version, USAGE_MIN_VERSION)) {
+      return undefined;
+    }
+    const now = this.deps.now?.() ?? Date.now();
+    if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
+      return this.quotaCache.value;
+    }
+    if (!this.quotaPending || forceRefresh) {
+      const pending = this.accountQuota()
+        .then((value) => {
+          this.quotaCache = {
+            value,
+            freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
+          };
+          return value;
+        })
+        .catch(() => undefined as unknown as AccountQuota);
+      this.quotaPending = pending;
+      void pending.finally(() => {
+        if (this.quotaPending === pending) this.quotaPending = undefined;
+      });
+    }
+    try {
+      return await this.quotaPending;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The models agy offers, or null when the listing could not be read. */
   availableModels(): Promise<ModelInfo[] | null> {
     return this.models.available();
@@ -312,44 +214,11 @@ export class Delegator {
 
   /**
    * What `set_model` accepts when the user just says "proceed": the configured
-   * default model resolved against the live listing, at the tier its name carries.
+   * default model (or first listed Gemini 4 / legacy default) resolved against
+   * the live listing.
    */
   async defaultChoice(): Promise<ModelPreference | null> {
-    if (!this.cfg.defaultModel) return null;
-    const available = await this.models.available();
-    if (!available) return null;
-    const id = resolveEntry(this.cfg.defaultModel, available);
-    if (!id) {
-      throw new InvalidRequestError(
-        `AGY_DEFAULT_MODEL "${this.cfg.defaultModel}" is not offered by this installation. ` +
-          `Run agy models and choose an available default or call set_model with a listed ID.`,
-      );
-    }
-    const pick = await this.selection(this.cfg.defaultModel, this.cfg.defaultEffort, available);
-    const tier = available.find((m) => m.id === pick.model)?.effort;
-    return { model: pick.model!, ...(isEffort(tier) ? { effort: tier } : {}), setAt: "" };
-  }
-
-  /** Resolve a fixed variant or an intentional family/effort selection exactly once. */
-  private async selection(
-    entry: string,
-    effort: Effort | undefined,
-    available: ModelInfo[],
-  ): Promise<Candidate> {
-    const id = resolveEntry(entry, available);
-    if (!id) {
-      throw new InvalidRequestError(
-        `Model "${entry}" is not available. Run agy models and select a listed model ID.`,
-      );
-    }
-    const fixed = available.find((m) => m.id === entry || m.name === entry);
-    if (fixed && effort && fixed.effort !== effort) {
-      throw new InvalidRequestError(
-        `Model "${entry}" fixes the ${fixed.effort ?? "untiered"} variant; effort "${effort}" ` +
-          `conflicts with that selection. Select the desired listed ID or use a family selector.`,
-      );
-    }
-    return (await this.models.forEffort(id, effort)) ?? { model: id };
+    return resolveDefaultChoice(this.cfg, this.models);
   }
 
   /**
@@ -384,10 +253,11 @@ export class Delegator {
       this.prefs.save(pref);
       return pref;
     }
-    model ??= this.cfg.defaultModel;
-    if (!model)
+    const target = model ?? defaultEntryForEffort(this.cfg, available);
+    if (!target) {
       throw new InvalidRequestError("set_model requires a listed model or configured default.");
-    const pick = await this.selection(model, effort, available);
+    }
+    const pick = await resolveSelection(target, effort, available, this.models);
     const tier = available.find((m) => m.id === pick.model)?.effort;
     const pref: ModelPreference = {
       model: pick.model!,
@@ -418,6 +288,37 @@ export class Delegator {
     return { AGY_DELEGATION_DEPTH: String(this.depth + 1) };
   }
 
+  private rememberConversationModel(
+    conversationId: string | undefined,
+    model: string | undefined,
+  ): void {
+    if (!conversationId || !model) return;
+    if (this.conversationModels.size >= 500 && !this.conversationModels.has(conversationId)) {
+      const oldest = this.conversationModels.keys().next().value;
+      if (oldest !== undefined) this.conversationModels.delete(oldest);
+    }
+    this.conversationModels.set(conversationId, model);
+  }
+
+  private assertSafePathArg(label: string, value: string): void {
+    if (value.includes("\0")) {
+      throw new InvalidRequestError(`${label} must not contain NUL bytes.`);
+    }
+    if (/^\s*-/.test(value)) {
+      throw new InvalidRequestError(
+        `${label} starts with '-', which agy's argument parser would read as a flag.`,
+      );
+    }
+  }
+
+  private normalizeRequest(req: DelegationRequest): DelegationRequest {
+    this.assertSafePathArg("cwd", req.cwd);
+    for (const dir of req.dirs ?? []) this.assertSafePathArg("dirs entry", dir);
+    const cwd = path.resolve(req.cwd);
+    const dirs = req.dirs?.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d)));
+    return { ...req, cwd, ...(dirs ? { dirs } : {}) };
+  }
+
   private assertMayDelegate(req: DelegationRequest): void {
     if (this.depth >= this.cfg.maxDelegationDepth) {
       throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
@@ -427,10 +328,18 @@ export class Delegator {
     // derives workspace roots with dirname(), so validating only the caller's
     // own paths let a file argument equal to an allowed root contribute that
     // root's PARENT as a workspace directory — one level outside containment,
-    // once per call.
+    // once per call. A non-JSON `--json-schema` argument is read as a file by
+    // agy before validation, so it must stay inside allowed roots too.
+    const schemaPath = schemaFilePath(req.jsonSchema, req.cwd);
     assertWithinRoots(
-      [req.cwd, ...this.dirsFor(req), ...req.tool.touchedPaths(req.args, req.cwd)],
+      [
+        req.cwd,
+        ...this.dirsFor(req),
+        ...req.tool.touchedPaths(req.args, req.cwd),
+        ...(schemaPath ? [schemaPath] : []),
+      ],
       this.cfg.allowedRoots,
+      req.cwd,
     );
   }
 
@@ -467,16 +376,19 @@ export class Delegator {
    * derived root can never widen the caller's reach.
    */
   private dirsFor(req: DelegationRequest): string[] {
-    return [...new Set([...(req.dirs ?? []), ...req.tool.extraDirs(req.args, req.cwd)])];
+    const cwd = path.resolve(req.cwd);
+    const raw = [...(req.dirs ?? []), ...req.tool.extraDirs(req.args, cwd)];
+    return [...new Set(raw.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d))))];
   }
 
-  async run(req: DelegationRequest): Promise<Delegation> {
+  async run(rawReq: DelegationRequest): Promise<Delegation> {
+    const req = this.normalizeRequest(rawReq);
+    assertJsonSchemaIsSendable(req.jsonSchema);
     this.assertMayDelegate(req);
     const prompt = req.tool.buildPrompt(req.args, req.cwd);
     // Before the model gate, the queue and the fingerprint: a prompt agy can
     // never receive should cost nothing.
-    assertPromptIsSendable(prompt);
-    assertJsonSchemaIsSendable(req.jsonSchema);
+    assertPromptIsSendable(prompt, { allowLeadingDash: this.caps.has("--print") });
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
@@ -531,90 +443,18 @@ export class Delegator {
     );
   }
 
-  /**
-   * The models to try, in order, each with the `--effort` it will be sent.
-   *
-   * A requested effort belongs to the primary model only — the caller's
-   * `model`, else the user's `set_model` choice, else the chain's head.
-   * Re-tiering the fallbacks as well would turn "Flash (Medium)" back into the
-   * "Flash (High)" that just hit its quota, so they keep the tier their name
-   * carries. No effort is invented for an untiered fallback.
-   */
   private async routeFor(req: DelegationRequest, pref: ModelPreference | null): Promise<Route> {
-    // Continuing a conversation reuses the model it was started with, unless the
-    // caller pinned one — agy honours a model switch on a resumed conversation,
-    // which is how a cheap session gets a second opinion without re-sending it.
-    if (req.conversationId && !req.model) {
-      if (req.effort) {
-        throw new InvalidRequestError(
-          "An effort-only follow_up cannot be verified because this bridge does not know the " +
-            "conversation's current model. Include its listed model ID (or a family selector) " +
-            "with the effort, or omit effort to preserve the conversation's choice.",
-        );
-      }
-      return { candidates: [{}] };
-    }
-
-    const available = await this.models.available();
-    if (req.model) {
-      // A call-local model selection never inherits the saved model's effort.
-      if (available)
-        return { candidates: [await this.selection(req.model, req.effort, available)] };
-      if (!/^[a-z0-9][a-z0-9._-]*$/.test(req.model)) {
-        throw new InvalidRequestError(
-          "Model discovery is unavailable, so a bridge selector or display label cannot be " +
-            "converted to a CLI ID. Check agy models or provide an exact CLI model ID; nothing was dispatched.",
-        );
-      }
-      const resolution = await this.models.resolveChain({ explicit: req.model, chain: [] });
-      const pick = await this.models.forEffort(resolution.models[0], req.effort);
-      return { candidates: [pick ?? { model: resolution.models[0] }], note: resolution.note };
-    }
-
-    if (pref) {
-      if (!available || !resolveEntry(pref.model, available)) {
-        throw new InvalidRequestError(
-          `Saved model "${pref.model}" cannot be verified in agy models. No replacement was ` +
-            `chosen and the saved preference was kept. Run agy models, then call set_model ` +
-            `with an available model ID to recover.`,
-        );
-      }
-      const saved = available.find((m) => m.id === resolveEntry(pref.model, available));
-      if (pref.effort && saved?.effort !== pref.effort) {
-        throw new InvalidRequestError(
-          `Saved model "${pref.model}" and effort "${pref.effort}" disagree with the listing. ` +
-            `Call set_model with the exact variant you intend; the preference was kept unchanged.`,
-        );
-      }
-    }
-
-    // A last-resort default is irrelevant when the chosen tool policy resolves.
-    // Accepting that default through set_model still validates it explicitly.
-    const resolution = await this.models.resolveChain({
-      chain: [...(pref ? [pref.model] : []), ...(req.tool.chain ?? [])],
-      defaultModel: this.cfg.defaultModel,
-    });
-    const tierOf = (id: string) => available?.find((m) => m.id === id)?.effort;
-
-    const candidates: Candidate[] = [];
-    for (const [i, model] of resolution.models.entries()) {
-      if (!model) {
-        candidates.push({});
-        continue;
-      }
-      // Request effort deliberately re-tiers an automatic choice. A fixed saved
-      // choice otherwise keeps its own tier, regardless of environment defaults.
-      const primaryEffort = req.effort ?? (pref ? undefined : this.cfg.defaultEffort);
-      const pick =
-        i === 0
-          ? await this.models.forEffort(model, primaryEffort)
-          : tierOf(model)
-            ? { model }
-            : await this.models.forEffort(model, undefined);
-      const candidate: Candidate = pick ?? { model };
-      if (!candidates.some((c) => c.model === candidate.model)) candidates.push(candidate);
-    }
-    return { candidates, ...(resolution.note ? { note: resolution.note } : {}) };
+    return resolveRoute(
+      {
+        conversationId: req.conversationId,
+        model: req.model,
+        effort: req.effort,
+        chain: req.tool.chain,
+      },
+      pref,
+      this.cfg,
+      this.models,
+    );
   }
 
   /** Configured policy and effective IDs are distinct status facts. */
@@ -699,15 +539,57 @@ export class Delegator {
     }
   }
 
-  /** Legacy releases stored display labels; honor a uniquely mapped label too. */
+  /**
+   * Checks per-model cooldowns (including legacy display labels) and exhausted
+   * shared quota groups from `agy usage --json`.
+   */
   private async coolingFor(model: string): Promise<string | undefined> {
     const available = await this.models.available();
     const row = available?.find((item) => item.id === model);
     const aliases = new Set([model]);
-    if (row && available?.filter((item) => item.name === row.name).length === 1)
+    if (row && available?.filter((item) => item.name === row.name).length === 1) {
       aliases.add(row.name);
+    }
     const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
-    return longest ? this.cooldowns.describe(longest.model) : undefined;
+    if (longest) return `quota cooldown, ${this.cooldowns.describe(longest.model)} left`;
+
+    if (available) {
+      const quota = await this.cachedAccountQuota();
+      const now = this.deps.now?.() ?? Date.now();
+      const exhausted = quota ? exhaustedGroupFor(model, available, quota, now) : undefined;
+      if (exhausted) {
+        const when =
+          exhausted.resetSeconds !== undefined
+            ? `, ${formatDuration(exhausted.resetSeconds)} left`
+            : "";
+        return `shared quota group "${exhausted.groupName}" exhausted${when}`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Cools down the exhausted model and, when `agy usage --json` confirms its
+   * shared quota group is exhausted (or the error names a shared 5-hour/weekly
+   * group limit), cools down sibling models in the same group too.
+   */
+  private async recordQuotaCooldown(
+    model: string,
+    resetSeconds: number | undefined,
+    errorMessage: string,
+  ): Promise<void> {
+    this.cooldowns.set(model, resetSeconds);
+    const available = await this.models.available();
+    if (!available) return;
+    const quota = await this.cachedAccountQuota(true);
+    if (!quota?.available) return;
+    const now = this.deps.now?.() ?? Date.now();
+    const group = groupSiblingsFor(model, available, quota, now);
+    if (!group) return;
+    if (group.exhausted || GROUP_LIMIT_RE.test(errorMessage)) {
+      const duration = resetSeconds ?? group.resetSeconds;
+      for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
+    }
   }
 
   private async attempt(req: DelegationRequest, prompt: string, route: Route): Promise<Delegation> {
@@ -735,8 +617,10 @@ export class Delegator {
         });
         // Every observed result spent these tokens, including an error/empty
         // answer. Recording only successes made failed warm turns invisible.
-        this.ledger.record(undefined, envelope.usage, envelope.usageKnown);
-        const classified = classifyRun({ envelope, exitCode: 0, stderr: "" });
+        const knownModel = this.conversationModels.get(conversationId);
+        this.ledger.record(knownModel, envelope.usage, envelope.usageKnown);
+        const warmStderr = envelope.stderr ?? "";
+        const classified = classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
         if (envelope.finishedReason === "print_timeout" || !classified) {
           return this.finish({
             output: envelope.response.trim(),
@@ -755,14 +639,23 @@ export class Delegator {
             warm: true,
           });
         }
-        const failure = new AgyFailure(
-          classified?.kind ?? "agy_error",
-          classified?.message ?? "The resident agy session did not complete.",
-        );
+        const details = parseAgyError(warmStderr);
+        const quotaInfo =
+          classified.kind === "quota"
+            ? detectQuota(`${envelope.quotaLog ?? ""}\n${warmStderr}\n${envelope.error ?? ""}`)
+            : null;
+        const failure = quotaInfo
+          ? new QuotaError(knownModel, quotaInfo)
+          : new AgyFailure(
+              classified.kind,
+              classified.message || "The resident agy session did not complete.",
+              knownModel,
+            );
         failure.usage = envelope.usage;
         failure.usageKnown = envelope.usageKnown;
+        if (details) failure.details = details;
         failure.partialOutput = envelope.response;
-        if (failure.kind !== "session_not_found") {
+        if (classified.kind !== "session_not_found") {
           failure.conversationId = envelope.conversationId ?? conversationId;
         }
         failure.finishedReason = envelope.finishedReason;
@@ -772,10 +665,16 @@ export class Delegator {
         await this.warm.invalidate(conversationId);
         // agy refused the id before creating a session, so no turn ran. Its
         // usage is already recorded above; the bare failure carries none.
-        if (failure.kind === "session_not_found") {
-          throw new AgyFailure(failure.kind, failure.message);
+        if (classified.kind === "session_not_found") {
+          throw new AgyFailure("session_not_found", failure.message);
         }
-        throw new NotRepeatedError(failure, "retried");
+        if (classified.kind === "quota" && knownModel) {
+          await this.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
+        }
+        throw new NotRepeatedError(
+          failure,
+          classified.kind === "quota" ? "failed over to the next model" : "retried",
+        );
       } catch (err) {
         if (err instanceof WarmTimeout) {
           this.ledger.record(undefined, err.usage ?? EMPTY_USAGE, Boolean(err.usage));
@@ -810,7 +709,7 @@ export class Delegator {
       const pinned = i === 0 && req.model !== undefined && req.modelOrigin !== "automatic";
       const cooling = model && !pinned ? await this.coolingFor(model) : undefined;
       if (cooling !== undefined) {
-        attempts.push(`${model}: quota cooldown, ${cooling} left`);
+        attempts.push(`${model}: ${cooling}`);
         continue;
       }
       try {
@@ -830,9 +729,10 @@ export class Delegator {
         }
         // `failover` is granted to quota alone. A quota classified from stderr or
         // the envelope rather than the log is still an exhausted model: record
-        // the cooldown, or every later call re-burns it before failing over.
+        // the cooldown (and shared quota-group siblings when exhausted), or every
+        // later call re-burns it before failing over.
         const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-        this.cooldowns.set(model, reset);
+        await this.recordQuotaCooldown(model, reset, (err as Error).message);
         throw new NotRepeatedError(err as Error, "failed over to the next model");
       }
     }
@@ -896,6 +796,7 @@ export class Delegator {
     );
 
     this.ledger.record(model, result.usage, result.usageKnown);
+    this.rememberConversationModel(result.conversationId ?? req.conversationId, model);
     return this.finish({
       output: result.output,
       ...(model ? { model } : {}),
@@ -927,7 +828,7 @@ export class Delegator {
    */
   async runMany(
     req: DelegationRequest,
-    legs: { model?: string; prompt?: string; label: string; automatic?: boolean }[],
+    legs: FanoutLeg[],
     /** The caller listed the models itself, rather than taking the default council. */
     opts: { modelsChosen?: boolean } = {},
   ): Promise<{ label: string; delegation?: Delegation; error?: string }[]> {
@@ -942,49 +843,7 @@ export class Delegator {
     // Resolve only the selected fan-out mode. A tasks-only call must not depend
     // on council availability, and no explicit council may partially dispatch
     // before a later invalid member/alias is discovered.
-    let prepared = legs;
-    if (legs.some((leg) => leg.model !== undefined)) {
-      const available = await this.models.available();
-      if (!available) {
-        throw new InvalidRequestError(
-          "Cannot verify council membership because agy models could not be read. " +
-            "Nothing was dispatched. Check the CLI and authentication, then try again.",
-        );
-      }
-      prepared = [];
-      const effective = new Set<string>();
-      const unavailable: string[] = [];
-      for (const leg of legs) {
-        if (!leg.model) {
-          prepared.push(leg);
-          continue;
-        }
-        if (leg.automatic && !resolveEntry(leg.model, available)) {
-          unavailable.push(leg.label);
-          continue;
-        }
-        const pick = await this.selection(leg.model, req.effort, available);
-        const id = pick.model!;
-        if (effective.has(id)) {
-          if (leg.automatic) continue;
-          throw new InvalidRequestError(
-            `Council selections resolve to the same model "${id}" more than once. ` +
-              "Choose distinct listed variants; nothing was dispatched.",
-          );
-        }
-        effective.add(id);
-        prepared.push({ ...leg, model: id });
-      }
-      if (!prepared.length) {
-        throw new InvalidRequestError(
-          "None of the default council's models are listed by this agy account. " +
-            "Pass explicit available models or use a single-model call; nothing was dispatched.",
-        );
-      }
-      // Missing automatic members are visible without spending a paid leg.
-      for (const label of unavailable)
-        prepared.push({ label: `${label} (unavailable)`, automatic: true });
-    }
+    const prepared = await prepareFanoutLegs(legs, req.effort, this.models);
     return Promise.all(
       prepared.map(async (leg) => {
         if (leg.automatic && !leg.model)

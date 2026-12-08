@@ -27,15 +27,15 @@ export const MIN_COOLDOWN_SEC = 60;
  * exhaustion. A 429 counts only with a status word beside it.
  */
 export const QUOTA_RE =
-  /RESOURCE_EXHAUSTED|ResourceExhausted|\b(?:code|status|HTTP)[\s:=]*429\b|\b429 Too Many Requests\b|quota (?:exceeded|reached|exhausted)/im;
+  /RESOURCE_EXHAUSTED|ResourceExhausted|\b(?:code|status|HTTP)[\s:=]*429\b|\b429 Too Many Requests\b|quota (?:exceeded|reached|exhausted)|\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\s+(?:reached|exceeded|exhausted)\b|\bhit your (?:5-hour|five-hour|weekly) (?:usage )?limit\b/im;
 
 /**
  * Requires at least one component, so an unparseable duration reports itself as
  * unknown instead of matching the empty string and being read as "no reset".
- * Days are included: agy emits multi-day resets ("Resets in 1d2h30m") and the
- * h/m/s-only form silently downgraded those to the 15-minute default.
+ * Days and optional spaces are included: agy emits both compact ("1d2h30m")
+ * and spaced ("3d 4h 5m") reset durations.
  */
-const RESET_RE = /Resets in ((?:\d+d)?(?:\d+h)?(?:\d+m)?(?:\d+s)?)/;
+const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)/;
 
 export interface QuotaInfo {
   resetText?: string;
@@ -43,7 +43,7 @@ export interface QuotaInfo {
 }
 
 export function parseResetDuration(text: string): number | undefined {
-  const m = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text.trim());
+  const m = /^(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(text.trim());
   if (!m || !m.slice(1).some(Boolean)) return undefined;
   const seconds =
     Number(m[1] ?? 0) * 86_400 +

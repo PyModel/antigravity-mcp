@@ -55,9 +55,13 @@ const PATTERNS: [FailureKind, RegExp][] = [
   // agy >= 1.5.20 refuses an unknown --conversation up front instead of
   // silently answering from a new conversation.
   ["session_not_found", /\bconversation "[^"\n]*" not found\b|\btrajectory not found\b/i],
-  // agy >= 1.5.17. Before it, an empty Gemini Enterprise prepaid wallet was
-  // reported as an exhausted model quota and could not be told apart.
-  ["billing", /prepaid (?:balance is insufficient|wallet is empty)/i],
+  // agy >= 1.5.17 (expanded in 1.5.25 for prepaid AI credits). Before 1.5.17, an
+  // empty Gemini Enterprise prepaid wallet was reported as an exhausted model
+  // quota and could not be told apart.
+  [
+    "billing",
+    /prepaid (?:balance is insufficient|wallet is empty|AI credits (?:are )?(?:empty|exhausted|insufficient))/i,
+  ],
   ["invalid_model", /invalid model selection|is not recognized as a known model/i],
   ["quota", QUOTA_RE],
   [

@@ -39,8 +39,8 @@ function within(candidate: string, root: string): boolean {
  * `realpath(3)`, exactly as given; only a tail that does not exist yet — where
  * no link can be — is joined on lexically.
  */
-export function canonical(p: string): string {
-  const absolute = path.isAbsolute(p) ? p : `${process.cwd()}${path.sep}${p}`;
+export function canonical(p: string, baseDir: string = process.cwd()): string {
+  const absolute = path.isAbsolute(p) ? p : `${path.resolve(baseDir)}${path.sep}${p}`;
   const parts = absolute.split(path.sep);
   for (let cut = parts.length; cut > 0; cut--) {
     const head = parts.slice(0, cut).join(path.sep) || path.sep;
@@ -57,11 +57,11 @@ export function canonical(p: string): string {
  * Throws unless every path sits under one of `roots`, symlinks followed.
  * An empty `roots` means unrestricted — the default, so existing setups are unchanged.
  */
-export function assertWithinRoots(paths: string[], roots: string[]): void {
+export function assertWithinRoots(paths: string[], roots: string[], baseDir?: string): void {
   if (roots.length === 0) return;
-  const resolvedRoots = roots.map(canonical);
+  const resolvedRoots = roots.map((r) => canonical(r));
   for (const p of paths) {
-    const resolved = canonical(p);
+    const resolved = canonical(p, baseDir);
     if (!resolvedRoots.some((r) => within(resolved, r))) {
       throw new PathNotAllowedError(p, resolvedRoots);
     }

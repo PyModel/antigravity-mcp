@@ -32,6 +32,7 @@ export const WANTED_FLAGS = [
   "--disable-slash-commands",
   "--add-dir",
   "--conversation",
+  "--print",
   "--print-timeout",
   "--log-file",
   "--sandbox",

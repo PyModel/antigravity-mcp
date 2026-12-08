@@ -1,22 +1,35 @@
 import { spawn } from "node:child_process";
+import { rm } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
 import type { Confinement } from "./confine.js";
 import type { Config } from "./config.js";
-import { clipPartialOutput, commandFor, permissionArgs, type RunMode } from "./runner.js";
+import {
+  appendTail,
+  clipPartialOutput,
+  commandFor,
+  makeLogPath,
+  permissionArgs,
+  type RunMode,
+} from "./runner.js";
 import {
   AgyFailure,
   InvalidRequestError,
   MAX_RAW_OUTPUT_BYTES,
   OutputLimitError,
+  parseAgyError,
 } from "./failure.js";
+import { LogTail } from "./logtail.js";
 import {
   parseStreamEvents,
   type AgyEnvelope,
   type AgyUsage,
   type DeniedAction,
 } from "./envelope.js";
+
+const MAX_WARM_STDERR_CHARS = 256 * 1024;
+const MAX_WARM_LOG_CHARS = 256 * 1024;
 
 /**
  * A resident agy process that answers one turn per NDJSON line on its stdin.
@@ -31,14 +44,29 @@ export function turnMessage(prompt: string): string {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
 }
 
+export interface SessionExitInfo {
+  spawnError?: NodeJS.ErrnoException;
+  exitCode?: number | null;
+}
+
 export interface SessionProcess {
   write(line: string): void;
   onData(cb: (chunk: string) => void): void;
   /** Fires once the process is gone and its stdout is fully delivered. */
-  onExit(cb: () => void): void;
+  onExit(cb: (info?: SessionExitInfo) => void): void;
   kill(signal: NodeJS.Signals): void;
+  /** Bounded stderr tail captured since the last `clearStderr()` call. */
+  stderr?(): string;
+  clearStderr?(): void;
   /** Actual process/pipe termination, when supplied by the native adapter. */
   wait?(): Promise<void>;
+}
+
+export interface WarmTurnEnvelope extends AgyEnvelope {
+  /** Bounded stderr captured during this warm turn, when available. */
+  stderr?: string;
+  /** Bounded run-log tail captured during this warm turn, when available. */
+  quotaLog?: string;
 }
 
 export interface SessionSpawnOptions {
@@ -59,9 +87,13 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   const decoder = new StringDecoder("utf8");
+  const errDecoder = new StringDecoder("utf8");
+  let errBuf = "";
+  let exitInfo: SessionExitInfo = {};
   const done = new Promise<void>((resolve) => {
     let fallback: NodeJS.Timeout | undefined;
-    child.once("exit", () => {
+    child.once("exit", (code) => {
+      exitInfo = { ...exitInfo, exitCode: code };
       // A helper can outlive the resident and hold its pipes open. Keep group
       // teardown separate from merely noticing the leader's exit.
       if (child.pid !== undefined) {
@@ -71,15 +103,22 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
           /* group already gone */
         }
       }
-      fallback = setTimeout(resolve, 2000);
+      fallback = setTimeout(() => {
+        errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
+        resolve();
+      }, 2000);
       fallback.unref();
     });
-    child.once("close", () => {
+    child.once("close", (code) => {
       if (fallback) clearTimeout(fallback);
+      exitInfo = { ...exitInfo, exitCode: code ?? exitInfo.exitCode ?? null };
+      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
       resolve();
     });
-    child.once("error", () => {
+    child.once("error", (err) => {
       if (fallback) clearTimeout(fallback);
+      exitInfo = { ...exitInfo, spawnError: err as NodeJS.ErrnoException };
+      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
       resolve();
     });
   });
@@ -90,9 +129,11 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   child.stdin?.on("error", () => {});
   child.stdout?.on("error", () => {});
   child.stderr?.on("error", () => {});
-  // Nothing here needs the resident process's stderr, but an unread pipe fills
-  // and agy then blocks on its next write, mid-turn, until the turn times out.
-  child.stderr?.resume();
+  // Drain stderr into a bounded tail so an unread pipe never stalls agy while
+  // still retaining AGY_ERROR / diagnostic text when a warm turn fails.
+  child.stderr?.on("data", (d: Buffer) => {
+    errBuf = appendTail(errBuf, errDecoder.write(d), MAX_WARM_STDERR_CHARS).text;
+  });
   return {
     write: (line) => {
       const stdin = child.stdin;
@@ -111,7 +152,11 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     onExit: (cb) => {
       // "close", not "exit": the result line can still be in the pipe when the
       // process has already exited, and it must reach onData before this fires.
-      void done.then(cb);
+      void done.then(() => cb(exitInfo));
+    },
+    stderr: () => errBuf,
+    clearStderr: () => {
+      errBuf = "";
     },
     wait: () => done,
     kill: (signal) => {
@@ -186,6 +231,8 @@ interface Session {
   confinedTo: string;
   policyKey: string;
   proc: SessionProcess;
+  logPath?: string;
+  logTail?: LogTail;
   buffer: string;
   /** Raw UTF-8 bytes received this turn, including complete events already consumed. */
   outputBytes: number;
@@ -302,11 +349,16 @@ export class WarmSessions {
   }
 
   private policyKey(opts: TurnOptions): string {
+    const mode = opts.mode ?? "plan";
+    const sandbox =
+      opts.sandbox === true ||
+      (opts.sandbox === undefined &&
+        (this.cfg.sandbox || (mode === "plan" && this.cfg.readOnlySandbox)));
     return JSON.stringify({
       dirs: [...new Set((opts.dirs ?? []).map((d) => resolvePath(d)))].sort(),
-      sandbox: opts.sandbox ?? this.cfg.sandbox,
+      sandbox,
       slashCommands: opts.slashCommands === true,
-      mode: opts.mode ?? "plan",
+      mode,
     });
   }
 
@@ -324,7 +376,7 @@ export class WarmSessions {
     cwd: string,
     prompt: string,
     opts: TurnOptions,
-  ): Promise<AgyEnvelope> {
+  ): Promise<WarmTurnEnvelope> {
     if (!this.enabled) throw new WarmUnavailable("warm sessions are disabled");
     if (opts.signal?.aborted) throw new Error("agy run cancelled by client.");
 
@@ -363,6 +415,7 @@ export class WarmSessions {
     session.busy = true;
     session.outputBytes = Buffer.byteLength(session.buffer);
     session.lastUsed = this.now();
+    session.proc.clearStderr?.();
     this.arm(session);
 
     let deadline: NodeJS.Timeout | undefined;
@@ -407,9 +460,42 @@ export class WarmSessions {
           reject(new WarmUnavailable(`could not write to resident session: ${String(err)}`));
         }
       });
-      const usage = usageDelta(envelope.usage, session.usageSoFar);
-      session.usageSoFar = envelope.usage;
-      return { ...envelope, usage };
+      const turnStderr = session.proc.stderr?.() ?? "";
+      let turnLog = "";
+      if (session.logTail) {
+        turnLog = appendTail(
+          "",
+          await session.logTail.read().catch(() => ""),
+          MAX_WARM_LOG_CHARS,
+        ).text;
+      }
+      if (envelope.usageKnown) {
+        const usage = usageDelta(envelope.usage, session.usageSoFar);
+        session.usageSoFar = {
+          inputTokens: Math.max(session.usageSoFar.inputTokens, envelope.usage.inputTokens),
+          outputTokens: Math.max(session.usageSoFar.outputTokens, envelope.usage.outputTokens),
+          thinkingTokens: Math.max(
+            session.usageSoFar.thinkingTokens,
+            envelope.usage.thinkingTokens,
+          ),
+          cacheReadTokens: Math.max(
+            session.usageSoFar.cacheReadTokens,
+            envelope.usage.cacheReadTokens,
+          ),
+          totalTokens: Math.max(session.usageSoFar.totalTokens, envelope.usage.totalTokens),
+        };
+        return {
+          ...envelope,
+          usage,
+          ...(turnStderr ? { stderr: turnStderr } : {}),
+          ...(turnLog ? { quotaLog: turnLog } : {}),
+        };
+      }
+      return {
+        ...envelope,
+        ...(turnStderr ? { stderr: turnStderr } : {}),
+        ...(turnLog ? { quotaLog: turnLog } : {}),
+      };
     } finally {
       if (deadline) clearTimeout(deadline);
       opts.signal?.removeEventListener("abort", onAbort);
@@ -439,6 +525,8 @@ export class WarmSessions {
       cwd,
     ];
     for (const dir of opts.dirs ?? []) if (dir !== cwd) args.push("--add-dir", dir);
+    const logPath = this.caps.has("--log-file") ? makeLogPath() : undefined;
+    if (logPath) args.push("--log-file", logPath);
     args.push(
       ...permissionArgs(
         {
@@ -460,6 +548,7 @@ export class WarmSessions {
         ...(this.deps.env ? { env: this.deps.env } : {}),
       });
     } catch (err) {
+      if (logPath) void rm(logPath, { force: true }).catch(() => {});
       // Nothing started, so nothing ran: a cold run is the right fallback.
       throw new WarmUnavailable(`could not start a resident session: ${(err as Error).message}`);
     }
@@ -469,6 +558,7 @@ export class WarmSessions {
       confinedTo: confinementKey(opts.confineTo),
       policyKey: this.policyKey(opts),
       proc,
+      ...(logPath ? { logPath, logTail: new LogTail(logPath) } : {}),
       buffer: "",
       outputBytes: 0,
       alive: true,
@@ -484,7 +574,7 @@ export class WarmSessions {
       },
     };
     session.proc.onData((chunk) => this.consume(session, chunk));
-    session.proc.onExit(() => {
+    session.proc.onExit((info) => {
       session.alive = false;
       session.exited = true;
       if (session.killTimer) {
@@ -493,12 +583,21 @@ export class WarmSessions {
         delete session.killTimer;
       }
       this.terminating.delete(session);
-      // Sent means agy may have run it: that is uncertain, never "run it cold".
-      session.pending?.reject(
-        session.pending.sent
-          ? this.uncertain(session, "process exited mid-turn")
-          : new WarmUnavailable("resident agy session exited mid-turn"),
-      );
+      if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
+      // An async spawn error (e.g. ENOENT/EACCES) means the child never started,
+      // even if stdin.write buffered the turn line before the error fired.
+      if (info?.spawnError) {
+        session.pending?.reject(
+          new WarmUnavailable(`resident agy failed to start: ${info.spawnError.message}`),
+        );
+      } else {
+        // Sent means agy may have run it: that is uncertain, never "run it cold".
+        session.pending?.reject(
+          session.pending.sent
+            ? this.uncertain(session, "process exited mid-turn")
+            : new WarmUnavailable("resident agy session exited mid-turn"),
+        );
+      }
       this.forget(session);
     });
     this.sessions.set(conversationId, session);
@@ -572,10 +671,15 @@ export class WarmSessions {
   }
 
   private uncertain(session: Session, why: string): WarmTurnUncertain {
-    return Object.assign(new WarmTurnUncertain(why), {
+    const stderr = session.proc.stderr?.().trim() ?? "";
+    const details = stderr ? parseAgyError(stderr) : undefined;
+    const excerpt = stderr ? stderr.split("\n").slice(-5).join("\n").slice(-500) : "";
+    const reason = excerpt ? `${why}; stderr: ${excerpt}` : why;
+    return Object.assign(new WarmTurnUncertain(reason), {
       usageKnown: false,
       conversationId: session.key,
       finishedReason: "interrupted",
+      ...(details ? { details } : {}),
       ...(session.pending?.text
         ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) }
         : {}),
@@ -591,6 +695,7 @@ export class WarmSessions {
     }
     session.alive = false;
     this.forget(session);
+    if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
     if (!session.exited) this.terminating.add(session);
     session.pending?.reject(
       session.pending.sent

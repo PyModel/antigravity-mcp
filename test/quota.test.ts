@@ -122,6 +122,10 @@ describe("reset duration parsing (COR-M1)", () => {
     // The log poller is the only channel for quota, so this must not be brittle.
     expect(detectQuota("google.api_core.exceptions.ResourceExhausted: 429")).not.toBeNull();
     expect(detectQuota("quota exceeded for this model")).not.toBeNull();
+    expect(detectQuota("5-hour usage limit reached. Resets in 3h 10m")).toEqual({
+      resetText: "3h 10m",
+      resetSeconds: 3 * 3600 + 10 * 60,
+    });
     expect(detectQuota("everything is fine")).toBeNull();
   });
 });

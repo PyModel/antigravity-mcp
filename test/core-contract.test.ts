@@ -180,6 +180,118 @@ describe("current model selection and stored choices", () => {
     expect(b.delegator.status().preference?.effort).toBe(pref.effort);
     expect(JSON.stringify(forms)).not.toContain('"default":"high"');
   });
+
+  it("routes Gemini 4 accounts cleanly out of the box when AGY_DEFAULT_MODEL is unset", async () => {
+    const listing =
+      GEMINI4_LISTING +
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+    const agy = fakeAgy({ answer: "ok" });
+    const { cfg, delegator } = makeDelegator({
+      spawn: agy.spawn,
+      listing: async () => listing,
+      cfg: { askModel: false, defaultModel: undefined },
+    });
+    live.push(delegator);
+
+    expect((await delegator.defaultChoice())?.model).toBe("gemini-4-neon-medium");
+    expect((await delegator.run(request())).model).toBe("gemini-4-hydrogen-high");
+    expect(
+      (
+        await delegator.run(
+          request({ tool: toolNamed("adversarial_review"), args: { content: "review me" } }),
+        )
+      ).model,
+    ).toBe("gemini-4-neon-high");
+
+    const council = await createToolHandler(
+      toolNamed("delegate_many"),
+      cfg,
+      delegator,
+    )({ prompt: "Compare" });
+    expect(council.isError).toBeUndefined();
+    expect(agy.runs.slice(2).map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "gemini-4-carbon-high",
+      "claude-opus-5-5-high",
+    ]);
+
+    const pref = await delegator.setPreference(undefined, "high");
+    expect(pref.model).toBe("gemini-4-neon-high");
+  });
+
+  it("cools sibling models when a shared quota group is exhausted", async () => {
+    const listing =
+      GEMINI4_LISTING +
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+    let geminiExhausted = false;
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    const agy = fakeAgy((args) => {
+      if (valueOf(args, "--model") === "gemini-4-neon-high") {
+        geminiExhausted = true;
+        return {
+          envelope: { status: "ERROR", error: "5-hour usage limit reached" },
+          exitCode: 1,
+        };
+      }
+      return { answer: "ok" };
+    });
+    const { delegator } = makeDelegator({
+      spawn: agy.spawn,
+      listing: async () => listing,
+      now: () => now,
+      accountQuota: async () => ({
+        available: true,
+        groups: [
+          {
+            name: "Gemini Models",
+            description:
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen",
+            buckets: [
+              {
+                name: "Five Hour Limit Remaining",
+                window: "5h",
+                remainingFraction: geminiExhausted ? 0 : 0.5,
+                resetTime: "2026-12-08T02:00:00Z",
+                disabled: false,
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+            buckets: [
+              {
+                name: "Weekly Limit Remaining",
+                window: "weekly",
+                remainingFraction: 0.4,
+                resetTime: "2026-12-10T00:00:00Z",
+                disabled: false,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    live.push(delegator);
+
+    await expect(
+      delegator.run(
+        request({ tool: toolNamed("adversarial_review"), args: { content: "review" } }),
+      ),
+    ).rejects.toThrow(/Not failed over/);
+
+    // Next independent adversarial_review skips all exhausted Gemini siblings and routes to Claude.
+    const next = await delegator.run(
+      request({ tool: toolNamed("adversarial_review"), args: { content: "independent review" } }),
+    );
+    expect(next.model).toBe("claude-opus-5-5-high");
+    expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "claude-opus-5-5-high",
+    ]);
+  });
 });
 
 describe("fan-out resolves only its requested mode", () => {

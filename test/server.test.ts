@@ -7,7 +7,7 @@ import {
   VERSION,
   type Elicit,
 } from "../src/server.js";
-import type { ElicitRequestFormParams } from "@modelcontextprotocol/sdk/types.js";
+import type { ElicitRequestFormParams } from "@modelcontextprotocol/server";
 import { type Delegation } from "../src/delegation.js";
 import type { Config } from "../src/config.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
@@ -211,6 +211,22 @@ describe("createToolHandler", () => {
       expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("call `set_model`");
       expect(textOf(res)).toContain("Gemini 3.1 Pro (Low)");
+      expect(textOf(res)).toContain("gemini-3.8-flash-high at high effort");
+      expect(agy.runs).toHaveLength(0);
+    });
+
+    it("falls back to agy's own default wording when model listing is unavailable", async () => {
+      const agy = fakeAgy({ answer: "the answer" });
+      const { cfg, delegator } = makeDelegator({
+        spawn: agy.spawn,
+        cfg: { askModel: true },
+        listing: async () => {
+          throw new Error("offline");
+        },
+      });
+      const handler = createToolHandler(toolNamed("web_lookup"), cfg, delegator);
+      const res = await handler({ query: "docs" });
+      expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("agy's own default model");
       expect(agy.runs).toHaveLength(0);
     });
@@ -422,7 +438,8 @@ describe("createToolHandler", () => {
     const text = textOf(await handler({}));
     expect(text).toContain("agy 1.2.0");
     expect(text).toContain("quota cooldowns: none");
-    expect(text).toContain("adversarial_review: gemini-flash@latest-high");
+    expect(text).toContain("adversarial_review: gemini-neon@latest-high");
+    expect(text).toContain("adversarial_review: gemini-3.8-flash-high");
     expect(agy.runs).toHaveLength(0);
   });
 
@@ -495,6 +512,36 @@ describe("createToolHandler", () => {
     expect(text).toMatch(/\[antigravity-mcp [0-9a-f]{12}\] leg: gemini-3\.8-flash-high/);
     expect(text).toContain("answer from gemini-3.1-pro-high");
     expect(agy.runs).toHaveLength(2);
+  });
+
+  it("emits periodic progress heartbeats during silent runs and stops when finished", async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((r) => (release = r));
+    const agy = fakeAgy({ answer: "done", hold });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator, () => undefined, {
+      heartbeatMs: 20,
+    });
+    const notes: { progress: number; message?: string }[] = [];
+    const call = handler(
+      { prompt: "silent work" },
+      {
+        _meta: { progressToken: "tok-1" },
+        sendNotification: async (n) => {
+          notes.push({ progress: n.params.progress, message: n.params.message });
+        },
+      },
+    );
+    await new Promise((r) => setTimeout(r, 70));
+    release();
+    const res = await call;
+    expect(res.isError).toBeUndefined();
+    expect(notes.length).toBeGreaterThanOrEqual(2);
+    expect(notes.every((n, i) => i === 0 || n.progress > notes[i - 1]!.progress)).toBe(true);
+    expect(notes.some((n) => n.message === "agy running...")).toBe(true);
+    const countAtEnd = notes.length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(notes.length).toBe(countAtEnd);
   });
 });
 

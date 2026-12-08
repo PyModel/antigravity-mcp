@@ -170,6 +170,7 @@ export const testConfig: Config = {
   askModel: false,
   skipPermissions: true,
   sandbox: false,
+  readOnlySandbox: true,
   onFailure: "fallback",
   maxConcurrency: 2,
   budgetTokens: undefined,
