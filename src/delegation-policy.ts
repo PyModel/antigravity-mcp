@@ -366,6 +366,8 @@ export function buildDelegatorStatus(parts: {
   runs: RunManager;
   warm: WarmSessions;
   depth: number;
+  /** false skips the run-store read; the live status view reports in-memory runs instead. */
+  includeRecent?: boolean;
 }) {
   const { cfg, caps, confinement, prefs, ledger, cooldowns, admission, runs, warm, depth } = parts;
   const enforced = cfg.readOnlyEnforcement !== "off" && confinement?.available === true;
@@ -399,9 +401,10 @@ export function buildDelegatorStatus(parts: {
       ...(cfg.maxQueueWaitSec !== undefined ? { maxQueueWaitSec: cfg.maxQueueWaitSec } : {}),
     },
     activeRuns: { running: active.running, queued: queuedWithPos },
-    recentRuns: runs
-      .list({ limit: 8 })
-      .filter((r) => r.state !== "queued" && r.state !== "running"),
+    recentRuns:
+      parts.includeRecent === false
+        ? []
+        : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
     warm: warm.stats(),
     depth,
     perToolEfforts: cfg.perToolEfforts,

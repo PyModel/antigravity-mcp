@@ -245,7 +245,7 @@ export function createToolHandler(
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
         const detail = parsed.detail ?? "full";
-        const status = delegator.status();
+        const status = delegator.status({ includeRecent: detail !== "live" });
         const observedAt = Date.now();
         const activeRuns = delegator.activeRuns();
         const recentRuns = delegator.recentRuns();

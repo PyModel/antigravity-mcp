@@ -852,3 +852,27 @@ describe("A15: server.ts reuses tools.ts schemas for list_runs and set_model val
     expect(listingSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("A6: live agy_status skips the run-store disk read", () => {
+  it("does not call runStore.list for detail=live but does for full status", async () => {
+    const store = new MemoryRunStore();
+    const listSpy = vi.spyOn(store, "list");
+    const cfg = { ...testConfig, askModel: false, warmSessions: false };
+    const delegator = new Delegator(
+      cfg,
+      new ModelRegistry(async () => LISTING),
+      fullCaps,
+      { runStore: store, snapshot: async () => ({ method: "none" as const }) },
+      {},
+    );
+    liveDelegators.push(delegator);
+    const statusHandler = createToolHandler(toolNamed("agy_status"), cfg, delegator);
+
+    listSpy.mockClear();
+    expect(asCall(await statusHandler({ detail: "live" })).isError).toBeFalsy();
+    expect(listSpy).not.toHaveBeenCalled();
+
+    expect(delegator.status().recentRuns).toEqual([]);
+    expect(listSpy).toHaveBeenCalled();
+  });
+});

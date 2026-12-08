@@ -136,8 +136,9 @@ export class Delegator {
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
-  status() {
+  status(opts: { includeRecent?: boolean } = {}) {
     return buildDelegatorStatus({
+      ...(opts.includeRecent === false ? { includeRecent: false } : {}),
       cfg: this.cfg,
       caps: this.caps,
       confinement: this.deps.confinement,
