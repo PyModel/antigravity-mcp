@@ -73,6 +73,45 @@ export function renderLiveStatus(
   return `[${SERVER_NAME} ${nonce}] live status\n${lines.join("\n")}`;
 }
 
+const MAX_STRUCTURED_STATUS_BYTES = 48_000;
+const MAX_STRUCTURED_MODELS = 40;
+
+/**
+ * Bounds serialized `agy_status` `structuredContent` below host MCP text caps
+ * (~64-100 KB) so clients that serialize `structuredContent` into `content[0]`
+ * never truncate the JSON and break parsing.
+ */
+function capStatusStructured(payload: AgyStatusStructured): AgyStatusStructured {
+  if (JSON.stringify(payload).length <= MAX_STRUCTURED_STATUS_BYTES) return payload;
+  const out: AgyStatusStructured = { ...payload };
+  if (Array.isArray(out.models) && out.models.length > MAX_STRUCTURED_MODELS) {
+    const prefId = out.preference?.model;
+    const kept = out.models.slice(0, MAX_STRUCTURED_MODELS);
+    if (prefId && !kept.some((m) => m.id === prefId)) {
+      const prefModel = out.models.find((m) => m.id === prefId);
+      if (prefModel) kept[kept.length - 1] = prefModel;
+    }
+    out.models = kept;
+  }
+  if (JSON.stringify(out).length <= MAX_STRUCTURED_STATUS_BYTES) return out;
+  if (out.recentRuns.length > 0) {
+    let recent = [...out.recentRuns];
+    while (
+      recent.length > 1 &&
+      JSON.stringify({ ...out, recentRuns: recent }).length > MAX_STRUCTURED_STATUS_BYTES
+    ) {
+      recent = recent.slice(0, Math.max(1, Math.floor(recent.length / 2)));
+    }
+    out.recentRuns = recent;
+  }
+  if (JSON.stringify(out).length <= MAX_STRUCTURED_STATUS_BYTES) return out;
+  if (Array.isArray(out.agents) && out.agents.length > 20) out.agents = out.agents.slice(0, 20);
+  if (out.recentRuns.length > 0 && JSON.stringify(out).length > MAX_STRUCTURED_STATUS_BYTES) {
+    out.recentRuns = [];
+  }
+  return out;
+}
+
 export function buildStatusStructured(input: {
   detail: "live" | "full";
   version: string;
@@ -88,7 +127,7 @@ export function buildStatusStructured(input: {
   skillsLine?: string;
   now?: number;
 }): AgyStatusStructured {
-  return {
+  return capStatusStructured({
     schemaVersion: 1,
     detail: input.detail,
     capturedAt: input.now ?? Date.now(),
@@ -159,7 +198,7 @@ export function buildStatusStructured(input: {
     ...(input.agents !== undefined ? { agents: [...input.agents] } : {}),
     ...(input.updateLine ? { updateLine: input.updateLine } : {}),
     ...(input.skillsLine ? { skillsLine: input.skillsLine } : {}),
-  };
+  });
 }
 
 export function buildSetModelStructured(pref: ModelPreference): SetModelStructured {
