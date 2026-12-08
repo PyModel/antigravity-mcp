@@ -134,7 +134,20 @@ jobs:
             echo "::error::npm still does not serve $PACKAGE@$VERSION after 10 minutes. Re-run: gh workflow run release.yml -f tag=$TAG"
             exit 1
           fi
-          ./mcp-publisher login github-oidc
+          # GitHub's OIDC token endpoint can return a transient 5xx (v2.1.0 got a 503).
+          logged_in=false
+          for attempt in 1 2 3 4 5; do
+            if ./mcp-publisher login github-oidc; then
+              logged_in=true
+              break
+            fi
+            echo "MCP Registry login attempt $attempt failed."
+            [ "$attempt" -lt 5 ] && sleep 15
+          done
+          if [ "$logged_in" != true ]; then
+            echo "::error::MCP Registry login failed. Re-run: gh workflow run release.yml -f tag=$TAG"
+            exit 1
+          fi
           # The registry can read npm through a cache that lags this runner's view.
           for attempt in 1 2 3 4 5; do
             ./mcp-publisher publish server.json && exit 0
