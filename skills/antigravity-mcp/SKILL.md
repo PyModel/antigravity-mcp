@@ -53,13 +53,13 @@ Choose the available dispatch path, then apply the review loop below:
    version, the models on offer, the resolved model chain per tool, quota cooldowns, in-flight runs,
    and whether a `set_model` choice has already been recorded.
 
-3. **Settle the model once, if `agy_status` shows no choice recorded.** With the default
-   `AGY_ASK_MODEL=true`, a host that supports form elicitation can show the choice before the
-   first delegation. Other hosts receive an actionable error asking for `set_model`; no task
-   is dispatched until the choice is settled. Record a choice the user already authorized
-   without asking again. Otherwise use the form or ask once, then call `set_model`. The choice
-   is saved per machine. An explicit per-call `model` selects that call's model without this gate;
-   `AGY_ASK_MODEL=false` skips the gate but still honors an existing saved preference.
+3. **Settle the model (optional unless `AGY_ASK_MODEL=true`).** By default (`AGY_ASK_MODEL=false`),
+   delegations route immediately on the built-in Gemini 4-first chains and honor any saved
+   `set_model` choice. When `AGY_ASK_MODEL=true` and `agy_status` shows no choice recorded, a host
+   that supports form elicitation shows the choice before the first delegation, and other hosts
+   receive an actionable error asking for `set_model`. Record a choice the user already authorized
+   without asking again; otherwise ask once and call `set_model` (saved per machine). An explicit
+   per-call `model` overrides the saved choice for that call.
 
 4. **Know the working root.** Pass it as `cwd` on every call; add sibling repos or a base worktree
    through `dirs`.
@@ -168,24 +168,30 @@ What that means in practice, and what the bridge does about it:
 
 - **agy's plan mode is advisory.** Read-only tools pass `--mode plan`, but verified against agy 1.2.1
   and again against 1.2.2: a plan-mode run creates files, with the permission bypass on or off.
-- **So on macOS the bridge enforces read-only with deny-by-default file-write confinement.** Plan-mode
-  runs execute under `sandbox-exec` with `(deny file-write*)` globally, allowing writes only to standard
-  null/tty devices, `~/.gemini`, and temp directories while explicitly denying writes beneath workspace
-  roots and ancestor renames/unlinks, and automatically pass `--sandbox` (`AGY_READ_ONLY_SANDBOX=true`).
-  The header says `read-only: enforced, writes blocked outside agy state/temp`. Where the sandbox cannot
-  run (Linux, or a sandboxed bridge) the header says `read-only: watched, not enforced`, and
-  `AGY_READ_ONLY_ENFORCEMENT=require` refuses the run instead. A process agy launches outside its own
-  process tree (through an app or launchd) still escapes it.
+- **So on macOS the bridge enforces workspace-scoped file-write confinement by default.** Plan-mode
+  runs execute under `sandbox-exec` blocking writes beneath workspace roots (`cwd` and `dirs`) and
+  ancestor renames/unlinks while letting shell tools, web search, caches, `~/.gemini`, and local
+  MCP helper servers outside the workspace run normally. The header says
+  `read-only: enforced, workspace writes blocked`. Set `AGY_READ_ONLY_ENFORCEMENT=strict` for
+  deny-by-default global write confinement (`read-only: enforced, writes blocked outside agy state/temp`).
+  `AGY_READ_ONLY_SANDBOX` defaults to `false` because `agy --sandbox` (`exebox`) collides with macOS
+  `sandbox-exec` and breaks shell commands; opt in with `sandbox: true` or `AGY_READ_ONLY_SANDBOX=true`.
+  Where the sandbox cannot run (Linux, or a sandboxed bridge) the header says
+  `read-only: watched, not enforced`, and `AGY_READ_ONLY_ENFORCEMENT=require` or `strict` refuses
+  the run instead. A process agy launches outside its own process tree (through an app or launchd)
+  still escapes it.
 - **The bridge watches in both modes.** It fingerprints the working tree around every plan-mode run
   and warns `READ-ONLY VIOLATION` or, under enforcement, `WORKING TREE CHANGED` when the tree moved.
   Absence of a warning is only a bounded snapshot observation; it does not prove the run had no
   effects. A run it could not fingerprint makes no clean-tree claim. Files git ignores are covered by size and mtime only,
   dependency and build trees such as `node_modules` as one entry, and any other writer during the
   run moves it too.
-- **A dispatched turn is not automatically repeated by the bridge.** A network error, quota error,
-  partial output, or cancellation can follow local or external side effects. Inspect the available
-  result and workspace before an intentional continuation. An unchanged fingerprint cannot prove
-  that nothing happened. Native CLI retries remain the CLI's responsibility.
+- **Safe automatic recovery without blind write replay.** The bridge automatically fails over on
+  quota/`invalid_model` and retries a transient network error once only when safe (a read-only run
+  whose working tree did not move and emitted no partial output, or a zero-turn/zero-token failure
+  before any turn ran). Once a writable run has executed turns or produced partial output, the
+  bridge refuses automatic replay (`NotRepeatedError`); inspect the result and workspace before an
+  intentional continuation. Native CLI retries remain the CLI's responsibility.
 - **The denied-actions note only appears when the grant is off.** With the default grant you will not
   see one, so its absence proves nothing. The violation warning is the signal to trust.
 - **A restriction that cannot be enforced fails the call.** If the installed agy does not support
@@ -197,8 +203,9 @@ What that means in practice, and what the bridge does about it:
   agy has a shell under the bypass and can reach anything the user running it can. It is also a server-level
   environment variable in the MCP registration, not a per-call argument.
 
-**On macOS, read-only (`plan`) runs block direct file writes outside agy state/temp dirs; `write: true`
-dispatches are not sandboxed at all.** Treat a write dispatch as running with your own shell access. If a task genuinely must not touch the rest of the disk, say so and have the human
+**On macOS, read-only (`plan`) runs block direct file writes into the workspace roots by default
+(or outside `~/.gemini`/temp under `AGY_READ_ONLY_ENFORCEMENT=strict`); `write: true` dispatches
+are not sandboxed at all.** Treat a write dispatch as running with your own shell access. If a task genuinely must not touch the rest of the disk, say so and have the human
 arrange isolation outside the bridge - a container, a throwaway checkout, or a restricted account.
 
 **The raw relay has its own contract.** It passes `--disable-slash-commands` by default (`--slash-commands`

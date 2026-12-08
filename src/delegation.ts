@@ -4,7 +4,7 @@ import { Admission } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots, redact, redactDeep } from "./egress.js";
 import { rootInsideState } from "./confine.js";
-import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
+import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { AgyFailure, classifyRun, InvalidRequestError, parseAgyError } from "./failure.js";
 import { isEffort, type Effort, type ModelInfo, type ModelRegistry } from "./models.js";
@@ -43,12 +43,15 @@ import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
 import {
+  canSafelyRepeat,
+  continuationOf,
   DelegationDepthError,
   ModelNotChosenError,
   NotRepeatedError,
   READ_ONLY_TREE_MOVED,
   READ_ONLY_VIOLATION,
   treeMovedWarning,
+  waitRetryBackoff,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
@@ -69,16 +72,8 @@ export {
 } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
+const DEFAULT_RETRY_DELAY_MS = 500;
 const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
-
-/** Compares the conversation a call asked for with the one agy says answered. */
-function continuationOf(
-  requested: string | undefined,
-  reported: string | undefined,
-): Pick<Delegation, "continuation"> {
-  if (requested === undefined || reported === undefined) return {};
-  return { continuation: { requested, resumed: requested === reported } };
-}
 
 /**
  * Runs a tool's prompt through agy, walking the tool's model chain and skipping
@@ -129,10 +124,16 @@ export class Delegator {
     depth: number;
     preference: ModelPreference | null;
     askModel: boolean;
-    readOnly: { policy: Config["readOnlyEnforcement"]; enforced: boolean; reason?: string };
+    readOnly: {
+      policy: Config["readOnlyEnforcement"];
+      enforced: boolean;
+      mode?: "workspace" | "strict";
+      reason?: string;
+    };
   } {
     const confinement = this.deps.confinement;
     const enforced = this.cfg.readOnlyEnforcement !== "off" && confinement?.available === true;
+    const mode = enforced ? (confinement?.mode ?? "workspace") : undefined;
     return {
       preference: this.prefs.load(),
       askModel: this.cfg.askModel,
@@ -149,6 +150,7 @@ export class Delegator {
       readOnly: {
         policy: this.cfg.readOnlyEnforcement,
         enforced,
+        ...(mode ? { mode } : {}),
         ...(enforced
           ? {}
           : {
@@ -379,7 +381,7 @@ export class Delegator {
     if (rootInsideState([req.cwd, ...this.dirsFor(req)])) {
       return { enforced: false, reason: "a root is inside agy's own state directory" };
     }
-    return { enforced: true };
+    return { enforced: true, mode: confinement.mode ?? "workspace" };
   }
 
   /** The roots a read-only run is confined against, when it is confined at all. */
@@ -424,11 +426,15 @@ export class Delegator {
     // Fingerprints report local changes; they never authorize replay.
     const plan = modeFor(req.tool, req.write) === "plan";
     const readOnly = this.readOnlyFor(req);
-    if (readOnly && !readOnly.enforced && this.cfg.readOnlyEnforcement === "require") {
+    if (
+      readOnly &&
+      !readOnly.enforced &&
+      (this.cfg.readOnlyEnforcement === "require" || this.cfg.readOnlyEnforcement === "strict")
+    ) {
       throw new AgyFailure(
         "agy_error",
         `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=require forbids falling back to watching the tree.`,
+          `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
       );
     }
     const roots = [req.cwd, ...this.dirsFor(req)];
@@ -445,7 +451,14 @@ export class Delegator {
         const before = plan ? await fingerprint() : { method: "none" as const };
         let result: Delegation;
         try {
-          result = await this.attemptWithInventoryRefresh(req, prompt, route);
+          result = await this.attemptWithInventoryRefresh(
+            req,
+            prompt,
+            route,
+            plan,
+            before,
+            fingerprint,
+          );
         } catch (err) {
           // A plan run that wrote and then failed still wrote; the failure must
           // not swallow the evidence.
@@ -547,14 +560,15 @@ export class Delegator {
     req: DelegationRequest,
     prompt: string,
     route: Route,
+    readOnlyPlan: boolean,
+    before: TreeSnapshot,
+    fingerprint: () => Promise<TreeSnapshot>,
   ): Promise<Delegation> {
     try {
-      return await this.attempt(req, prompt, route);
+      return await this.attempt(req, prompt, route, readOnlyPlan, before, fingerprint);
     } catch (err) {
       const cause = err instanceof NotRepeatedError ? err.cause : err;
       if (cause instanceof AgyFailure && cause.kind === "invalid_model") this.models.invalidate();
-      // Error text is not proof that the entire agent turn was never admitted.
-      // Refresh discovery for the next deliberate call; never resend this turn.
       throw err;
     }
   }
@@ -612,8 +626,16 @@ export class Delegator {
     }
   }
 
-  private async attempt(req: DelegationRequest, prompt: string, route: Route): Promise<Delegation> {
+  private async attempt(
+    req: DelegationRequest,
+    prompt: string,
+    route: Route,
+    readOnlyPlan: boolean,
+    before: TreeSnapshot,
+    fingerprint: () => Promise<TreeSnapshot>,
+  ): Promise<Delegation> {
     const attempts: string[] = [];
+    const retryDelayMs = this.deps.timing?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
     // A follow-up on a live conversation is the case a resident process is for.
     if (this.warmEligible(req)) {
@@ -734,28 +756,62 @@ export class Delegator {
         attempts.push(`${model}: ${cooling}`);
         continue;
       }
-      try {
-        return await this.runOnce(req, prompt, model, effort, attempts, route.note);
-      } catch (err) {
-        this.recordFailedSpend(model, err);
-        const quota =
-          err instanceof QuotaError || (err instanceof AgyFailure && err.policy.failover);
-        if (!quota || !model) {
-          if (
-            err instanceof AgyFailure &&
-            (err.kind === "network" || err.kind === "invalid_model")
-          ) {
-            throw new NotRepeatedError(err, "retried");
+      let retriedNetwork = false;
+      while (true) {
+        try {
+          return await this.runOnce(req, prompt, model, effort, attempts, route.note);
+        } catch (err) {
+          this.recordFailedSpend(model, err);
+          const quota =
+            err instanceof QuotaError || (err instanceof AgyFailure && err.policy.failover);
+          const network = err instanceof AgyFailure && err.kind === "network";
+          const invalidModel = err instanceof AgyFailure && err.kind === "invalid_model";
+          if (!quota && !network && !invalidModel) throw err;
+
+          const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
+          const repeatable = canSafelyRepeat(err, readOnlyPlan, treeMoved);
+          let budgetAllowsRetry = true;
+          if (repeatable) {
+            try {
+              this.ledger.assertWithinBudget();
+            } catch {
+              budgetAllowsRetry = false;
+            }
+          }
+
+          if (quota && model) {
+            const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
+            await this.recordQuotaCooldown(model, reset, (err as Error).message);
+            if (!repeatable) {
+              throw new NotRepeatedError(err as Error, "failed over to the next model");
+            }
+            if (!budgetAllowsRetry) throw err;
+            attempts.push(
+              `${model}: quota exhausted${reset !== undefined ? ` (resets in ${formatDuration(reset)})` : ""}`,
+            );
+            if (route.candidates.length === 1) throw err;
+            break;
+          }
+          if (network) {
+            if (!repeatable) throw new NotRepeatedError(err, "retried");
+            if (!budgetAllowsRetry || retriedNetwork) throw err;
+            retriedNetwork = true;
+            attempts.push(`${model ?? "default"}: transient network error; retried once`);
+            await waitRetryBackoff(retryDelayMs, req.signal);
+            continue;
+          }
+          if (invalidModel) {
+            this.models.invalidate();
+            if (!repeatable) throw new NotRepeatedError(err, "retried");
+            if (!budgetAllowsRetry) throw err;
+            if (i + 1 < route.candidates.length) {
+              attempts.push(`${model ?? "default"}: model unavailable; fell back`);
+              break;
+            }
+            throw err;
           }
           throw err;
         }
-        // `failover` is granted to quota alone. A quota classified from stderr or
-        // the envelope rather than the log is still an exhausted model: record
-        // the cooldown (and shared quota-group siblings when exhausted), or every
-        // later call re-burns it before failing over.
-        const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-        await this.recordQuotaCooldown(model, reset, (err as Error).message);
-        throw new NotRepeatedError(err as Error, "failed over to the next model");
       }
     }
 
