@@ -8,6 +8,7 @@ import {
   clipCols,
   clipStart,
   displayWidth,
+  fitCols,
   formatClock,
   formatTokens,
   sanitizeText,
@@ -17,7 +18,7 @@ import { ACTIVE_STATES, PROBLEM_STATES, lookOf } from "../store.js";
 import {
   headerLine,
   metaLines,
-  progressLine,
+  progressParts,
   rowSegments,
   shortRunId,
   taskTitle,
@@ -47,46 +48,111 @@ function blank(ctx) {
   return ctx.Text({ children: [" "] });
 }
 
-/** One selectable task row: a plain Button whose children are the row's segments. */
+/** One selectable task row: colored selection cursor/ID, title, state, and active elapsed. */
 export function taskRow(ctx, task) {
   const selected = ctx.selected?.id === task.id;
   const quiet = !selected && task.state === "completed";
+  const activeTime = selected || task.state === "running";
   const seg = rowSegments(task, ctx.cols, ctx.now, selected);
+  const lead = `${seg.marker}${seg.id}`;
   return ctx.Button({
     key: `agy-task-${task.id}`,
     plain: true,
     onPress: () => ctx.act.select(task.id),
     children: [
-      ctx.Text({ bold: selected, dimColor: quiet, children: [`${seg.marker}${seg.body}`] }),
-      ctx.Text({ color: seg.color, bold: selected, dimColor: quiet, children: [seg.state] }),
-      ...(seg.tail ? [ctx.Text({ dimColor: !selected, children: [seg.tail] })] : []),
+      ctx.Text({
+        ...(selected ? { color: "success", bold: true } : { dimColor: quiet }),
+        children: [lead],
+      }),
+      ctx.Text({ bold: selected, dimColor: quiet, children: [seg.title] }),
+      ctx.Text({ color: seg.color, bold: selected, children: [seg.state] }),
+      ...(seg.tail
+        ? [
+            ctx.Text({
+              ...(activeTime ? { color: seg.color, bold: selected } : { dimColor: true }),
+              children: [seg.tail],
+            }),
+          ]
+        : []),
     ],
   });
+}
+
+function sepOf(ctx) {
+  return typeof ctx.sep === "string" ? ctx.sep : " | ";
 }
 
 function progressRow(ctx, task) {
-  const look = lookOf(task.state);
-  const line = progressLine(task, ctx.now);
-  const word = look.word;
-  const rest = line.slice(word.length);
-  return ctx.Box({
-    flexDirection: "row",
-    children: [
-      ctx.Text({ color: look.color, bold: true, children: [truncateCols(word, ctx.cols)] }),
-      // `rest` is built from clean parts and starts with " | ": keep its spacing.
-      ctx.Text({
-        wrap: "truncate-end",
-        children: [clipCols(rest, Math.max(1, ctx.cols - word.length))],
-      }),
-    ],
-  });
+  const sep = sepOf(ctx);
+  const sepW = displayWidth(sep);
+  const parts = progressParts(task, ctx.now);
+  const children = [];
+  let used = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    const needSep = i > 0 ? sepW : 0;
+    const room = ctx.cols - used - needSep;
+    if (room < 3) break;
+    const text = truncateCols(p.text, room);
+    if (!text) break;
+    if (i > 0) children.push(ctx.Text({ dimColor: true, children: [sep] }));
+    const { text: _ignored, ...style } = p;
+    children.push(ctx.Text({ ...style, children: [text] }));
+    used += needSep + displayWidth(text);
+  }
+  return ctx.Box({ flexDirection: "row", children });
 }
 
-/** The selected task's whole name, wrapped to at most `maxRows` rows. */
+/**
+ * Word-wraps clean single-line text into at most `maxRows` lines of width
+ * `<= cols`, cutting the final line with `...` when more text remains.
+ */
+function wrapToLines(raw, cols, maxRows) {
+  const clean = sanitizeText(raw, 2000);
+  if (!clean || cols <= 0 || maxRows <= 0) return [""];
+  if (maxRows === 1 || displayWidth(clean) <= cols) return [clipCols(clean, cols)];
+  const words = clean.split(" ");
+  const lines = [];
+  let cur = "";
+  let i = 0;
+  while (i < words.length && lines.length < maxRows) {
+    const word = words[i];
+    const isLast = lines.length === maxRows - 1;
+    const candidate = cur ? `${cur} ${word}` : word;
+    if (displayWidth(candidate) <= cols) {
+      cur = candidate;
+      i += 1;
+      continue;
+    }
+    if (isLast) {
+      const rest = [cur, ...words.slice(i)].filter(Boolean).join(" ");
+      lines.push(clipCols(rest, cols));
+      cur = "";
+      i = words.length;
+      break;
+    }
+    if (cur) {
+      lines.push(cur);
+      cur = "";
+      continue;
+    }
+    // Single unbroken token wider than `cols`: take a cell chunk and continue.
+    const chunk = clipCols(word, cols);
+    const takeLen = chunk.endsWith("...") ? chunk.length - 3 : chunk.length;
+    const piece = word.slice(0, Math.max(1, takeLen));
+    lines.push(piece);
+    words[i] = word.slice(piece.length);
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
+
+/** The selected task's whole name, word-wrapped to at most `maxRows` rows. */
 function titleRows(ctx, task, maxRows) {
   const full = taskTitle(task);
-  const rows = Math.min(maxRows, Math.max(1, Math.ceil(displayWidth(full) / ctx.cols)));
-  const text = rows === 1 ? truncateCols(full, ctx.cols) : clipCols(full, rows * ctx.cols);
+  const lines = wrapToLines(full, ctx.cols, maxRows);
+  const rows = lines.length;
+  const text = rows === 1 ? lines[0] : lines.join(" ");
   return {
     rows,
     el: ctx.Text({ bold: true, wrap: rows === 1 ? "truncate-end" : "wrap", children: [text] }),
@@ -100,11 +166,17 @@ function eventRows(ctx, task) {
     .reverse()
     .map((ev) => {
       const step = ev.step > 0 ? `s${ev.step}${ev.stepType ? ` ${ev.stepType}` : ""}` : "update";
-      return dim(
-        ctx,
-        `${formatClock(ev.at)} ${step}: ${sanitizeText(ev.text, 300) || "(no preview)"}`,
-      );
+      const preview = sanitizeText(String(ev.text ?? "").replace(/^…+/, ""), 300) || "(no preview)";
+      return dim(ctx, `${formatClock(ev.at)} ${step}: ${preview}`);
     });
+}
+
+function refusalSummaryLine(ctx) {
+  const refused = Array.isArray(ctx.tasks.refused) ? ctx.tasks.refused : [];
+  if (refused.length === 0) return null;
+  const reason = refused.find((r) => r.error)?.error;
+  const head = `${refused.length} ${refused.length === 1 ? "call" : "calls"} not started`;
+  return dim(ctx, reason ? `${head}: ${sanitizeText(reason, 160)}` : head);
 }
 
 function emptyState(ctx) {
@@ -115,14 +187,26 @@ function emptyState(ctx) {
   return lines;
 }
 
+/** Active rows for Live: newest first, with the selected active task pinned. */
+function liveActive(ctx, count) {
+  if (count <= 0 || ctx.tasks.active.length === 0) return [];
+  const ordered = ctx.tasks.active.slice(0, count);
+  const sel = ctx.selected;
+  if (sel && ACTIVE_STATES.has(sel.state) && !ordered.some((t) => t.id === sel.id)) {
+    ordered[ordered.length - 1] = sel;
+  }
+  return ordered;
+}
+
 /** Finished rows for Live: problems first, then the newest successes; the selected one kept. */
 function liveFinished(ctx, count) {
+  if (count <= 0) return [];
   const { finished } = ctx.tasks;
   const problems = finished.filter((t) => PROBLEM_STATES.has(t.state));
   const rest = finished.filter((t) => !PROBLEM_STATES.has(t.state));
   const ordered = [...problems, ...rest].slice(0, count);
   const sel = ctx.selected;
-  if (sel && !ACTIVE_STATES.has(sel.state) && count > 0 && !ordered.some((t) => t.id === sel.id)) {
+  if (sel && !ACTIVE_STATES.has(sel.state) && !ordered.some((t) => t.id === sel.id)) {
     ordered[ordered.length - 1] = sel;
   }
   return ordered;
@@ -136,7 +220,18 @@ function liveFinished(ctx, count) {
  */
 export function liveBody(ctx) {
   const { tasks, selected } = ctx;
-  if (tasks.active.length === 0 && tasks.finished.length === 0) return emptyState(ctx);
+  const refused = Array.isArray(tasks.refused) ? tasks.refused : [];
+  if (tasks.active.length === 0 && tasks.finished.length === 0) {
+    if (refused.length > 0) {
+      const lines = [refusalSummaryLine(ctx)];
+      if (ctx.cols >= 40 && ctx.budget >= 2) {
+        lines.push(dim(ctx, "Ask Claude to delegate work to AGY; each task shows here."));
+      }
+      return lines;
+    }
+    return emptyState(ctx);
+  }
+  const sep = sepOf(ctx);
   let avail = ctx.budget;
   const out = [];
   const header = headerLine(ctx.cols);
@@ -144,15 +239,18 @@ export function liveBody(ctx) {
     out.push(ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] }));
     avail -= 1;
   }
-  const primary = selected ? 2 : 0;
-  const activeRows = tasks.active.slice(0, Math.max(tasks.active.length ? 1 : 0, avail - primary));
+  const primary = selected ? Math.min(2, avail) : 0;
+  const refusalRow = refused.length > 0 && avail - primary >= 2 ? refusalSummaryLine(ctx) : null;
+  if (refusalRow) avail -= 1;
+  const activeCount = Math.max(0, Math.min(tasks.active.length, avail - primary));
+  const activeRows = liveActive(ctx, activeCount);
   avail -= activeRows.length + primary;
-  const minFinished = tasks.active.length === 0 ? 1 : 0;
-  const finishedRows = liveFinished(ctx, Math.max(minFinished, Math.min(3, avail)));
+  const finishedRows = liveFinished(ctx, Math.max(0, Math.min(3, avail)));
   avail -= finishedRows.length;
   for (const t of activeRows) out.push(taskRow(ctx, t));
   for (const t of finishedRows) out.push(taskRow(ctx, t));
-  if (!selected) return out;
+  if (refusalRow) out.push(refusalRow);
+  if (!selected || primary === 0) return out;
 
   if (avail >= 3) {
     out.push(blank(ctx));
@@ -160,14 +258,23 @@ export function liveBody(ctx) {
   }
   const title = titleRows(ctx, selected, avail >= 4 ? 2 : 1);
   avail -= title.rows - 1;
-  out.push(title.el, progressRow(ctx, selected));
+  out.push(title.el);
+  if (primary >= 2) out.push(progressRow(ctx, selected));
   const ws = workspaceLine(selected, ctx.cols);
-  const secondary = [...(ws ? [ws] : []), ...metaLines(selected)];
-  if (selected.error) secondary.push(`error: ${sanitizeText(selected.error, 400)}`);
+  const secondary = [...(ws ? [ws] : []), ...metaLines(selected, sep)];
   for (const line of secondary.slice(0, Math.max(0, avail))) {
-    out.push(line.startsWith("error: ") ? plain(ctx, line, { color: "error" }) : dim(ctx, line));
+    out.push(dim(ctx, line));
   }
   avail -= Math.min(secondary.length, Math.max(0, avail));
+  if (selected.error && avail > 0) {
+    const errLines = wrapToLines(
+      `error: ${sanitizeText(selected.error, 400)}`,
+      ctx.cols,
+      Math.min(3, avail),
+    );
+    for (const line of errLines) out.push(plain(ctx, line, { color: "error" }));
+    avail -= errLines.length;
+  }
   for (const row of eventRows(ctx, selected).slice(0, Math.max(0, avail))) out.push(row);
   return out;
 }
@@ -178,31 +285,46 @@ const HISTORY_SOURCE =
 /** History: finished runs, newest first, a page at a time; problems can be filtered. */
 export function historyBody(ctx) {
   const { tasks, selected } = ctx;
+  const sep = sepOf(ctx);
   const onlyProblems = ctx.historyFilter === "failed";
   const all = tasks.finished;
   const list = onlyProblems ? all.filter((t) => PROBLEM_STATES.has(t.state)) : all;
   const problems = all.filter((t) => PROBLEM_STATES.has(t.state)).length;
-  const out = [dim(ctx, HISTORY_SOURCE)];
-  out.push(
-    ctx.Box({
-      flexDirection: "row",
-      columnGap: 2,
-      children: [
-        ctx.Text({
-          children: [
-            truncateCols(`${all.length} finished, ${problems} need a look`, ctx.cols - 22),
-          ],
-        }),
-        ctx.Button({
-          key: "agy-history-filter",
-          label: onlyProblems ? "Show all" : "Problems only",
-          hotkey: "f",
-          plain: true,
-          onPress: ctx.act.toggleFilter,
-        }),
-      ],
-    }),
-  );
+  const out = [];
+  const summary = `${all.length} finished, ${problems} ${problems === 1 ? "needs" : "need"} a look`;
+  const filterLabel =
+    ctx.cols < 34
+      ? onlyProblems
+        ? "All"
+        : "Problems"
+      : onlyProblems
+        ? "Show all"
+        : "Problems only";
+  const filterBtn = ctx.Button({
+    key: "agy-history-filter",
+    label: filterLabel,
+    hotkey: "f",
+    plain: true,
+    onPress: ctx.act.toggleFilter,
+  });
+  const filterGap = ctx.cols < 34 ? 1 : 2;
+  const countRoom = ctx.cols - (3 + displayWidth(filterLabel)) - filterGap;
+  // Drop the source note only when stacked filter rows would crowd out the list.
+  if (countRoom >= 8 || ctx.budget > 4) out.push(dim(ctx, HISTORY_SOURCE));
+  if (countRoom >= 8) {
+    out.push(
+      ctx.Box({
+        flexDirection: "row",
+        columnGap: filterGap,
+        children: [
+          ctx.Text({ wrap: "truncate-end", children: [truncateCols(summary, countRoom)] }),
+          filterBtn,
+        ],
+      }),
+    );
+  } else {
+    out.push(plain(ctx, summary), filterBtn);
+  }
   if (list.length === 0) {
     out.push(
       dim(
@@ -212,23 +334,39 @@ export function historyBody(ctx) {
           : "No finished runs in this server process yet.",
       ),
     );
+    const refLine = refusalSummaryLine(ctx);
+    if (refLine && out.length < ctx.budget) out.push(refLine);
     return out;
   }
-  const detail =
+  const refLine = refusalSummaryLine(ctx);
+  let showRefusals = Boolean(refLine);
+  let showDetail =
     selected && !ACTIVE_STATES.has(selected.state) && list.some((t) => t.id === selected.id);
-  const header = headerLine(ctx.cols);
-  const fixed = out.length + (header ? 1 : 0) + 1 + (detail ? 2 : 0);
-  const pageSize = Math.max(2, ctx.budget - fixed);
+  let header = headerLine(ctx.cols);
+  const fixedRows = () =>
+    out.length + (header ? 1 : 0) + 1 + (showDetail ? 2 : 0) + (showRefusals ? 1 : 0);
+  if (ctx.budget - fixedRows() < 1) showRefusals = false;
+  if (ctx.budget - fixedRows() < 1) showDetail = false;
+  if (ctx.budget - fixedRows() < 1) header = null;
+  const pageSize = Math.max(1, ctx.budget - fixedRows());
   const pages = Math.max(1, Math.ceil(list.length / pageSize));
   const page = Math.min(ctx.historyPage ?? 0, pages - 1);
   if (header) out.push(ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] }));
   for (const t of list.slice(page * pageSize, (page + 1) * pageSize)) out.push(taskRow(ctx, t));
-  const nav = [ctx.Text({ dimColor: true, children: [`page ${page + 1}/${pages}`] })];
+  if (showRefusals && refLine) out.push(refLine);
+  const narrowNav = ctx.cols < 32;
+  const tinyNav = ctx.cols < 20;
+  const pageText = tinyNav
+    ? `${page + 1}/${pages}`
+    : narrowNav
+      ? `p.${page + 1}/${pages}`
+      : `page ${page + 1}/${pages}`;
+  const nav = [ctx.Text({ dimColor: true, children: [pageText] })];
   if (page + 1 < pages) {
     nav.push(
       ctx.Button({
         key: "agy-history-older",
-        label: "Older",
+        label: tinyNav ? ">" : narrowNav ? "Old" : "Older",
         hotkey: "n",
         plain: true,
         onPress: () => ctx.act.page(page + 1),
@@ -239,33 +377,35 @@ export function historyBody(ctx) {
     nav.push(
       ctx.Button({
         key: "agy-history-newer",
-        label: "Newer",
+        label: tinyNav ? "<" : narrowNav ? "New" : "Newer",
         hotkey: "p",
         plain: true,
         onPress: () => ctx.act.page(page - 1),
       }),
     );
   }
-  out.push(ctx.Box({ flexDirection: "row", columnGap: 2, children: nav }));
-  if (detail) {
+  out.push(ctx.Box({ flexDirection: "row", columnGap: narrowNav ? 1 : 2, children: nav }));
+  if (showDetail) {
     out.push(progressRow(ctx, selected));
     out.push(
       selected.error
         ? plain(ctx, `error: ${selected.error}`, { color: "error" })
-        : dim(ctx, metaLines(selected)[0]),
+        : dim(ctx, metaLines(selected, sep)[0]),
     );
   }
   return out;
 }
 
 const FILE_WORDS = { A: "added", M: "modified", D: "deleted", T: "type", R: "renamed" };
+const FILE_COLORS = { A: "success", M: "warning", D: "error", T: "ide", R: "ide" };
 
 /** Files: what the selected run changed, as the server tracked it, never inferred. */
 export function filesBody(ctx) {
   const { selected, detail } = ctx;
+  const sep = sepOf(ctx);
   if (!selected) return [dim(ctx, "No task selected. Pick one on the Live or History tab.")];
   const out = [
-    plain(ctx, `${taskTitle(selected)} | ${lookOf(selected.state).word}`, { bold: true }),
+    plain(ctx, `${taskTitle(selected)}${sep}${lookOf(selected.state).word}`, { bold: true }),
   ];
   if (!selected.runId) {
     out.push(dim(ctx, "No run id yet; the file list shows once the server names the run."));
@@ -288,8 +428,17 @@ export function filesBody(ctx) {
   const rec = [];
   if (detail.runState) rec.push(`record: ${detail.runState}`);
   if (detail.finishedReason) rec.push(`finished: ${detail.finishedReason}`);
-  if (rec.length) out.push(dim(ctx, rec.join(" | ")));
-  if (detail.cwd) out.push(dim(ctx, `workspace ${clipStart(detail.cwd, ctx.cols - 10)}`));
+  if (rec.length) out.push(dim(ctx, rec.join(sep)));
+  if (detail.cwd) {
+    out.push(
+      dim(
+        ctx,
+        ctx.cols > 14
+          ? `workspace ${clipStart(detail.cwd, Math.max(4, ctx.cols - 10))}`
+          : clipStart(detail.cwd, ctx.cols),
+      ),
+    );
+  }
   if (detail.error) out.push(plain(ctx, `error: ${detail.error}`, { color: "error" }));
   if (detail.scopeViolation) {
     out.push(
@@ -320,17 +469,34 @@ export function filesBody(ctx) {
       `${files.total} file(s) this run changed${files.truncated ? ", list cut by the server" : ""}`,
     ),
   );
-  const room = Math.max(1, ctx.budget - out.length - 2);
+  const avail = Math.max(0, ctx.budget - out.length);
+  const showFooter = avail >= 3;
+  const maxEntries = Math.max(1, avail - (showFooter ? 1 : 0));
+  const needsMore = files.list.length > maxEntries || files.total > files.list.length;
+  const room = Math.max(1, maxEntries - (needsMore && maxEntries > 1 ? 1 : 0));
   const shown = files.list.slice(0, room);
+  const compactFiles = ctx.cols < 40;
   for (const f of shown) {
-    const word = (FILE_WORDS[f.code] ?? f.code).padEnd(8);
-    const tag = f.gitignored ? " [gitignored]" : "";
-    out.push(aligned(ctx, `${word} ${clipStart(f.path, ctx.cols - 9 - tag.length)}${tag}`));
+    const word = compactFiles ? sanitizeText(f.code, 1) : (FILE_WORDS[f.code] ?? f.code).padEnd(8);
+    const tag = f.gitignored ? (compactFiles ? " [ign]" : " [gitignored]") : "";
+    const prefixW = displayWidth(word) + 1;
+    const pathRoom = Math.max(4, ctx.cols - prefixW - tag.length);
+    const color = FILE_COLORS[f.code];
+    out.push(
+      ctx.Box({
+        flexDirection: "row",
+        children: [
+          ctx.Text({ ...(color ? { color } : {}), children: [word] }),
+          ctx.Text({ wrap: "truncate-end", children: [` ${clipStart(f.path, pathRoom)}`] }),
+          ...(tag ? [ctx.Text({ dimColor: true, children: [tag] })] : []),
+        ],
+      }),
+    );
   }
   if (files.list.length > shown.length || files.total > files.list.length) {
     out.push(dim(ctx, `... ${files.total - shown.length} more; get_run lists them all`));
   }
-  out.push(dim(ctx, "Server write tracking; names only, no diff preview."));
+  if (showFooter) out.push(dim(ctx, "Server write tracking; names only, no diff preview."));
   return out;
 }
 
@@ -364,17 +530,37 @@ function quotaLines(ctx) {
   for (const g of quota.groups.slice(0, 4)) {
     out.push(plain(ctx, sanitizeText(g.name, 40), { bold: true }));
     for (const b of (g.buckets ?? []).slice(0, 4)) {
-      const name = sanitizeText(b.window ?? b.name ?? "?", 6).padEnd(6);
+      const name = fitCols(b.window ?? b.name ?? "?", 6);
       if (b.disabled) {
-        out.push(aligned(ctx, `  ${name}off`, { dimColor: true }));
+        out.push(aligned(ctx, `  ${name} off`, { dimColor: true }));
         continue;
       }
-      const left =
-        typeof b.remainingFraction === "number"
-          ? `${String(Math.round(b.remainingFraction * 100)).padStart(3)}% left`
-          : "left not reported";
+      const pct =
+        typeof b.remainingFraction === "number" ? Math.round(b.remainingFraction * 100) : null;
+      const left = pct !== null ? `${String(pct).padStart(3)}% left` : "left not reported";
+      const leftColor =
+        pct === null ? undefined : pct >= 50 ? "success" : pct >= 15 ? "warning" : "error";
       const reset = resetWords(b.resetTime, ctx.now);
-      out.push(aligned(ctx, `  ${name}${left}${reset ? `  ${reset}` : ""}`));
+      out.push(
+        ctx.Box({
+          flexDirection: "row",
+          children: [
+            ctx.Text({ dimColor: true, children: [`  ${name} `] }),
+            ctx.Text({
+              ...(leftColor ? { color: leftColor } : { dimColor: true }),
+              children: [left],
+            }),
+            ...(reset
+              ? [
+                  ctx.Text({
+                    dimColor: true,
+                    children: [clipCols(`  ${reset}`, Math.max(0, ctx.cols - 18))],
+                  }),
+                ]
+              : []),
+          ],
+        }),
+      );
     }
   }
   return out;
@@ -393,22 +579,28 @@ function defaultWords(snap) {
 export function modelsBody(ctx) {
   const snap = ctx.snapshot;
   const agy = snap?.server?.agyVersion;
+  const budget = Math.max(2, ctx.budget ?? 20);
   const out = [
     plain(ctx, `Provider: Antigravity via agy ${agy ? sanitizeText(agy, 20) : "(not reported)"}`),
     plain(ctx, `Default for new tasks: ${defaultWords(snap)}`),
   ];
+  const models = Array.isArray(snap?.models) ? snap.models.slice(0, MAX_MODEL_BUTTONS) : null;
+  const reserveForSwitch = models && models.length > 0 && budget >= 6 ? 2 : 0;
+  const pushInfo = (el) => {
+    if (out.length < budget - reserveForSwitch) out.push(el);
+  };
   if (ctx.selected) {
-    out.push(
+    pushInfo(
       plain(
         ctx,
         `Selected task ran on: ${ctx.selected.model ? sanitizeText(ctx.selected.model, 40) : "not reported"}`,
       ),
     );
   }
-  out.push(...quotaLines(ctx));
+  for (const el of quotaLines(ctx)) pushInfo(el);
   const cooldowns = Array.isArray(snap?.cooldowns) ? snap.cooldowns : [];
   if (cooldowns.length) {
-    out.push(
+    pushInfo(
       plain(
         ctx,
         `cooldown: ${cooldowns.map((c) => `${sanitizeText(c.model, 30)} ${c.secondsLeft}s`).join(", ")}`,
@@ -421,22 +613,49 @@ export function modelsBody(ctx) {
     const byModel = Array.isArray(spend.byModel) ? spend.byModel : [];
     const runs = byModel.reduce((n, r) => n + (r.runs ?? 0), 0);
     const unknown = byModel.reduce((n, r) => n + (r.unknownRuns ?? 0), 0);
-    out.push(
+    pushInfo(
       dim(
         ctx,
         `this server: ${formatTokens(spend.totalTokens)}${spend.budgetTokens ? `/${formatTokens(spend.budgetTokens)}` : ""} tok over ${runs} run(s)${unknown ? `, ${unknown} with incomplete usage` : ""}`,
       ),
     );
   }
-  const models = Array.isArray(snap?.models) ? snap.models.slice(0, MAX_MODEL_BUTTONS) : null;
   if (!models) {
-    out.push(dim(ctx, "Model list: not loaded yet. Refresh (r) loads it."));
+    if (out.length < budget)
+      out.push(dim(ctx, "Model list: not loaded yet. Refresh (r) loads it."));
     return out;
   }
-  out.push(dim(ctx, "Use sets the default on this machine; a model named in a call still wins."));
+  const roomAfterInfo = Math.max(0, budget - out.length);
+  if (roomAfterInfo === 0) return out;
+  const showNote = roomAfterInfo > models.length || roomAfterInfo >= 3;
+  if (showNote) {
+    out.push(dim(ctx, "Use sets the machine default; a model named in a call wins."));
+  }
   const current = snap?.preference?.model;
-  models.forEach((m, index) => {
+  const listRoom = Math.max(0, budget - out.length);
+  const needsMore = models.length > listRoom;
+  const showCount = needsMore ? Math.max(1, listRoom - 1) : models.length;
+  let shown = models.slice(0, showCount).map((m, index) => ({ m, index }));
+  if (
+    current &&
+    shown.length > 0 &&
+    !shown.some(({ m }) => m.id === current) &&
+    models.some((m) => m.id === current)
+  ) {
+    const idx = models.findIndex((m) => m.id === current);
+    shown[shown.length - 1] = { m: models[idx], index: idx };
+  }
+  const narrow = ctx.cols < 24;
+  const labelRoom = Math.max(4, ctx.cols - (narrow ? 6 : 10));
+  for (const { m, index } of shown) {
     const isCurrent = current === m.id;
+    const btnText = narrow
+      ? isCurrent
+        ? "> Def"
+        : "  Use"
+      : isCurrent
+        ? "> Default"
+        : "  Use    ";
     out.push(
       ctx.Box({
         flexDirection: "row",
@@ -445,34 +664,41 @@ export function modelsBody(ctx) {
           ctx.Button({
             key: `agy-model-${index}`,
             plain: true,
-            onPress: () => ctx.act.setModel(m.id),
+            onPress: isCurrent ? () => {} : () => ctx.act.setModel(m.id),
             children: [
-              ctx.Text({ bold: isCurrent, children: [isCurrent ? "> Default" : "  Use    "] }),
+              ctx.Text({
+                ...(isCurrent ? { color: "success", bold: true } : { color: "ide" }),
+                children: [btnText],
+              }),
             ],
           }),
           ctx.Text({
             wrap: "truncate-end",
             dimColor: !isCurrent,
             children: [
-              truncateCols(
-                `${m.id}${m.name && m.name !== m.id ? ` - ${m.name}` : ""}`,
-                Math.max(10, ctx.cols - 11),
-              ),
+              truncateCols(`${m.id}${m.name && m.name !== m.id ? ` - ${m.name}` : ""}`, labelRoom),
             ],
           }),
         ],
       }),
     );
-  });
+  }
+  if (needsMore && out.length < budget) {
+    out.push(dim(ctx, `... ${models.length - shown.length} more model(s)`));
+  }
   return out;
 }
 
 /** Output view: the selected run's output, neutralized and cut to the rows that fit. */
 export function outputBody(ctx) {
   const { selected, detail } = ctx;
+  const sep = sepOf(ctx);
   const runId = selected?.runId;
-  const title = `Output | run ${shortRunId(runId)}${detail?.output?.partial ? " | partial" : ""}`;
-  const out = [plain(ctx, title, { bold: true })];
+  const tabLabel = ctx.tab ? ctx.tab[0].toUpperCase() + ctx.tab.slice(1) : null;
+  const titleParts = ["Output", `run ${shortRunId(runId)}`];
+  if (detail?.output?.partial) titleParts.push("partial");
+  if (tabLabel && ctx.cols >= 44) titleParts.push(`from ${tabLabel}`);
+  const out = [plain(ctx, titleParts.join(sep), { bold: true })];
   if (!runId) return [...out, dim(ctx, "This task has no run id yet.")];
   if (!detail || detail.runId !== runId || (detail.status === "loading" && !detail.output)) {
     return [...out, dim(ctx, "Loading output...")];

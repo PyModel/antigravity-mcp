@@ -93,14 +93,17 @@ test("wide Live: identity, transport and freshness, tabs, the task table and the
   expect(all).toContain("connected");
   expect(all).toContain("live");
   expect(all.some((t) => /^  ID +TASK +STATE +ELAPSED$/.test(t))).toBe(true);
-  // Selected row: marker, short id, name; state word in its own colored segment.
-  expect(all.some((t) => t.startsWith("> 9f2c1a Refactor the session"))).toBe(true);
-  expect(all.some((t) => t.startsWith("  0a0b0c "))).toBe(true);
+  // Selected row: marker+short id in green, title in bright white, state and elapsed colored.
+  expect(all).toContain("> 9f2c1a");
+  expect(all.some((t) => t.startsWith(" Refactor the session"))).toBe(true);
+  expect(all).toContain("  0a0b0c");
   expect(all).toContain("failed     ");
-  // Detail: whole name wrapped, step, workspace, honest call outcome.
+  // Detail: whole name wrapped, colored progress segments, workspace, honest call outcome.
   expect(all.some((t) => t.includes("cannot overwrite a newer one"))).toBe(true);
   expect(all).toContain("running");
-  expect(all.some((t) => /^ \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/.test(t))).toBe(true);
+  expect(all).toContain("step 3 tool_call");
+  expect(all.some((t) => /^elapsed \d+s$/.test(t))).toBe(true);
+  expect(all).toContain("1.8k tok");
   expect(all.some((t) => t === "workspace /work/apps/api")).toBe(true);
   expect(
     all.some((t) => t.includes("call returned a run id; the run goes on in the background")),
@@ -143,7 +146,7 @@ test("medium and compact widths keep task and state; full detail stays on the se
   expect(c).toContain("wait");
   expect(c).toContain("intr");
   for (const t of c) expect(t.length).toBeLessThanOrEqual(34);
-  expect(await compact.find({ type: "Text", text: "1 " })).toBeDefined();
+  expect(await compact.find({ key: "agy-tab-history" })).toBeDefined(); // the host draws "2: "
   expect(await compact.find({ type: "Text", text: "Hist" })).toBeDefined();
   await compact.unmount();
 });
@@ -179,7 +182,7 @@ test("short panes drop events, then metadata, then finished rows; name, state an
   const short = await $.ui.mount(paneProps(64, 8));
   const s = await texts(short);
   expect(s.some((x) => / s\d+ tool_call: /.test(x))).toBe(false);
-  expect(s.some((x) => x.startsWith("run run_m1abc"))).toBe(false);
+  expect(s.some((x) => x.includes("run 9f2c1a"))).toBe(false);
   expect(s.some((x) => x.startsWith("> 9f2c1a"))).toBe(true);
   expect(s.some((x) => x === "running")).toBe(true);
   expect(await short.find({ key: "agy-inspect" })).toBeDefined();
@@ -241,9 +244,9 @@ test("Inspect loads the record: files this run changed, relative words, long pat
   const t = await texts(pane);
   expect(mcpCalls.some((c) => c.tool === "get_run" && c.args?.include_output === false)).toBe(true);
   expect(t).toContain("3 file(s) this run changed");
-  expect(t).toContain("modified src/session/refresh.ts");
-  expect(t.some((x) => /^added    \.\.\..*component-implementation\.tsx$/.test(x))).toBe(true);
-  expect(t.some((x) => x.endsWith("[gitignored]"))).toBe(true);
+  expect(t.join("")).toContain("modified src/session/refresh.ts");
+  expect(t.join("")).toMatch(/added    \.\.\..*component-implementation\.tsx/);
+  expect(t).toContain(" [gitignored]");
   expect(t).toContain("Server write tracking; names only, no diff preview.");
   expect(t).toContain("workspace /work/very/long/workspace/path/for/the/project");
   for (const x of t) expect(x.length).toBeLessThanOrEqual(60);
@@ -310,13 +313,17 @@ test("Models: provider, configured default vs the model that ran, quota with res
   expect(t).toContain("Default for new tasks: gemini-4-neon-high (high)");
   expect(t).toContain("Selected task ran on: gemini-3.8-flash-high");
   expect(t).toContain("Gemini 4");
-  expect(t).toContain("  5h     82% left  resets 14:05");
-  expect(t).toContain("  week  left not reported");
-  expect(t.some((x) => x.startsWith("Use sets the default on this machine"))).toBe(true);
+  expect(t.join("")).toContain("  5h      82% left  resets 14:05");
+  expect(t.join("")).toContain("  week   left not reported");
+  expect(t).toContain("Use sets the machine default; a model named in a call wins.");
   await pane.press({ key: "agy-refresh" });
   expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.force_refresh === true)).toBe(
     true,
   );
+  // Pressing the already-active default model is a no-op.
+  await pane.press({ key: "agy-model-0" });
+  await clock.advance(50);
+  expect(mcpCalls.some((c) => c.tool === "set_model")).toBe(false);
   await pane.press({ key: "agy-model-1" });
   await clock.advance(50);
   expect(
@@ -485,5 +492,177 @@ test("a legacy saved tab name opens Models; a reload finds the monitor still up"
   await clock.advance(400);
   const pane = await $.ui.mount(paneProps(64, 24));
   expect(await pane.find({ type: "Text", text: /^Provider: Antigravity/ })).toBeDefined();
+  await pane.unmount();
+});
+
+test("narrow widths, 6-char quota buckets, wrapped errors, active selection pinning and screen-reader mode stay aligned", async ($, on) => {
+  const activeRuns = Array.from({ length: 5 }, (_, i) =>
+    liveRun({
+      runId: `run_act_${String(i).padStart(8, "0")}`,
+      startedAt: 9_500 - i * 100,
+      tokens: i === 0 ? 1_284_500 : 800,
+    }),
+  );
+  const { clock } = stubSession(on, {
+    screenReader: true,
+    status: () =>
+      snapshot({
+        activeRuns,
+        recentRuns: [
+          recentRun({
+            runId: RUN_B,
+            status: "error",
+            error:
+              'Saved model "gemini-4-neon-xhigh" cannot be verified in agy models; run set_model with an available ID.',
+          }),
+        ],
+        quota: {
+          available: true,
+          groups: [
+            {
+              name: "Gemini 4",
+              buckets: [
+                { window: "weekly", remainingFraction: 1, disabled: false, resetTime: "14:05" },
+                { window: "weekly", disabled: true },
+              ],
+            },
+          ],
+        },
+        models: Array.from({ length: 8 }, (_, i) => ({
+          id: i === 0 ? "gemini-4-neon-high" : `model-candidate-${i}`,
+          name: `Candidate ${i}`,
+        })),
+      }),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+
+  // Screen-reader mode uses comma separators and omits box-drawing rules; 1.3M tokens format compactly.
+  const srPane = await $.ui.mount(paneProps(64, 24));
+  const sr = await texts(srPane);
+  expect(sr.some((x) => x.includes("1.3M tok"))).toBe(true);
+  expect(sr.some((x) => x.includes("─"))).toBe(false);
+  expect(sr).toContain(", ");
+  // Select the failed run: long error wraps across multiple lines within column bounds.
+  await srPane.press({ key: `agy-task-${RUN_B}` });
+  const errLines = (await texts(srPane)).filter(
+    (x) => x.startsWith("error: ") || x.includes("run set_model with an available ID."),
+  );
+  expect(errLines.length).toBeGreaterThanOrEqual(2);
+  for (const l of errLines) expect(l.length).toBeLessThanOrEqual(60);
+  // Select the 5th active task, then mount a short pane: selection stays pinned in the list.
+  await srPane.press({ key: "agy-task-run_act_00000004" });
+  await srPane.unmount();
+
+  const shortLive = await $.ui.mount(paneProps(64, 8));
+  expect(await shortLive.find({ key: "agy-task-run_act_00000004" })).toBeDefined();
+  await shortLive.unmount();
+
+  // Models tab: 6-char quota bucket keeps an explicit space gutter; short pane respects row budget.
+  await $.command.run({ command: "agy", args: "models" });
+  const modelsTall = await $.ui.mount(paneProps(64, 30));
+  const mt = await texts(modelsTall);
+  expect(mt.join("")).toContain("  weekly 100% left  resets 14:05");
+  expect(mt).toContain("  weekly off");
+  await modelsTall.unmount();
+
+  const modelsShort = await $.ui.mount(paneProps(64, 8));
+  expect((await texts(modelsShort)).length).toBeLessThan(20);
+  await modelsShort.unmount();
+
+  // History tab: singular "1 needs a look" and ultra-narrow cols (20) never explode width.
+  await $.command.run({ command: "agy", args: "history" });
+  const histWide = await $.ui.mount(paneProps(64, 16));
+  expect(await texts(histWide)).toContain("1 finished, 1 needs a look");
+  await histWide.unmount();
+
+  const histTiny = await $.ui.mount(paneProps(20, 8));
+  for (const x of await texts(histTiny)) expect(x.length).toBeLessThanOrEqual(20);
+  await histTiny.unmount();
+});
+
+test("refused pre-dispatch calls merge into one dim line, keep real finished runs visible, and show full model at 64 cols", async ($, on) => {
+  const RUN_OK = "run_m1abe_819178c2";
+  const { clock } = stubSession(on, {
+    status: () =>
+      snapshot({
+        activeRuns: [
+          liveRun({
+            runId: RUN_A,
+            model: "gemini-3.1-pro-high",
+            stepIndex: 2,
+            stepType: "",
+            tokens: 0,
+            preview: "…Running the refresh tests",
+          }),
+        ],
+        recentRuns: [
+          recentRun({
+            runId: RUN_B,
+            model: "gemini-3.1-pro-high",
+            status: "error",
+            error: "agy exited 2",
+            finishedAt: 15_000,
+          }),
+          recentRun({
+            runId: RUN_OK,
+            model: "gemini-3.1-pro-high",
+            status: "ok",
+            finishedAt: 16_000,
+          }),
+        ],
+      }),
+  });
+  on("tool.call", () => ({
+    isError: true,
+    result: 'Saved model "gemini-4-neon-xhigh" cannot be verified in agy models.',
+  }));
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  for (let i = 1; i <= 6; i += 1) {
+    await $.tool.call({
+      tool: PLUGIN_DELEGATE,
+      tool_use_id: `tu-ref-${i}`,
+      prompt: `refused ${i}`,
+    });
+  }
+  await clock.advance(500);
+
+  // Band counts only the 1 real failed run (def31b/RUN_B), never the 6 refusals.
+  const band = await $.ui.mount({
+    plugin: "antigravity-mcp",
+    component: "AbovePrompt",
+    requestId: "antigravity-mcp",
+    surface: "terminal",
+    viewport: { columns: 120, rows: 30 },
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking: false,
+      maxRows: 6,
+      bodyColumns: 90,
+      scroll: { offset: 0, bodyRows: 6 },
+      view: {},
+    },
+  });
+  const bandText = await band.find({ type: "Text", text: /1 needs a look/ });
+  expect(bandText?.text).not.toContain("7 need a look");
+  await band.unmount();
+
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+  const pane = await $.ui.mount(paneProps(64, 24));
+  const t = await texts(pane);
+  // All three real runs are listed, not crowded out by the 6 refusals.
+  expect(t.some((x) => x.includes("9f2c1a"))).toBe(true);
+  expect(t.some((x) => x.includes("0a0b0c"))).toBe(true);
+  expect(t.some((x) => x.includes("819178"))).toBe(true);
+  // The 6 refusals merge into one line; no "tokens ?" appears; full model id is visible.
+  expect(t.some((x) => x.startsWith("6 calls not started:"))).toBe(true);
+  expect(t.some((x) => x.includes("tokens ?"))).toBe(false);
+  expect(t.some((x) => x.includes("tokens not reported"))).toBe(true);
+  expect(t.some((x) => x.startsWith("gemini-3.1-pro-high | run 9f2c1a"))).toBe(true);
+  expect(t.some((x) => x.includes("…Running"))).toBe(false);
+  expect(t.some((x) => x.includes("Running the refresh tests"))).toBe(true);
   await pane.unmount();
 });

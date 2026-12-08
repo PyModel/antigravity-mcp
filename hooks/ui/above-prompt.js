@@ -9,7 +9,7 @@
  * - Nothing to say, a survey, or a collapsed band: the band is left to others.
  * Sized to `e.props.bodyColumns`; plain separators for screen readers.
  */
-import { formatElapsed, sanitizeText, truncateCols } from "../parser.js";
+import { displayWidth, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
 import { STALE_AFTER_MS } from "../poller.js";
 import {
   readActiveCalls,
@@ -32,6 +32,7 @@ import { connectionWords, taskTitle } from "./look.js";
 import { openMonitor } from "./pane.js";
 
 const BUTTON_COLS = 16;
+const SHORT_BUTTON_COLS = 9;
 
 /** The one problem worth a line: transport first, then a refresh that failed. */
 function actionableProblem(connection, fresh) {
@@ -86,30 +87,85 @@ export async function renderAbovePrompt($, e, next, opts) {
     });
   }
 
-  const parts = [];
+  const compactBtn = cols < 32;
+  const buttonLabel = compactBtn ? "Monitor" : "Open monitor";
+  const btnCols = compactBtn ? SHORT_BUTTON_COLS : BUTTON_COLS;
+  const lineBudget = Math.max(4, cols - btnCols);
+
+  const prefixParts = [];
   const active = summaryText(summary);
-  if (active) parts.push(active);
+  if (active) prefixParts.push(active);
   if (attention.length) {
-    parts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`);
+    prefixParts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`);
   }
+  const suffixParts = [];
+  if (problem) suffixParts.push(problem);
+  else if (f.word === "stale" && summary.active > 0) suffixParts.push("stale");
+
+  const parts = [...prefixParts];
   const newest = summary.newest ?? attention[0] ?? null;
   if (newest) {
     const elapsed = summary.newest ? elapsedOf(newest, now) : undefined;
-    parts.push(
-      `${sanitizeText(taskTitle(newest), 48)}${elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : ""}`,
-    );
+    const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
+    const reserved =
+      4 +
+      displayWidth(prefixParts.join(sep)) +
+      (prefixParts.length ? sep.length : 0) +
+      (suffixParts.length ? sep.length + displayWidth(suffixParts.join(sep)) : 0) +
+      displayWidth(elapsedStr);
+    const titleCap = Math.max(16, Math.min(100, lineBudget - reserved));
+    parts.push(`${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}`);
   }
-  if (problem) parts.push(problem);
-  else if (f.word === "stale" && summary.active > 0) parts.push("stale");
-  const line = truncateCols(`AGY ${parts.join(sep)}`, Math.max(12, cols - BUTTON_COLS));
+  parts.push(...suffixParts);
+  const line = truncateCols(`AGY ${parts.join(sep)}`, lineBudget);
+  const lineChildren = [];
+  if (problem) {
+    lineChildren.push(Text({ color: "error", wrap: "truncate-end", children: [line] }));
+  } else {
+    const segs = [{ text: "AGY", bold: true }];
+    if (active) segs.push({ text: active, color: "warning" });
+    if (attention.length) {
+      segs.push({
+        text: `${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`,
+        color: "error",
+      });
+    }
+    if (newest) {
+      const elapsed = summary.newest ? elapsedOf(newest, now) : undefined;
+      const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
+      const reserved =
+        4 +
+        displayWidth(prefixParts.join(sep)) +
+        (prefixParts.length ? sep.length : 0) +
+        (suffixParts.length ? sep.length + displayWidth(suffixParts.join(sep)) : 0) +
+        displayWidth(elapsedStr);
+      const titleCap = Math.max(16, Math.min(100, lineBudget - reserved));
+      segs.push({ text: `${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}` });
+    }
+    for (const s of suffixParts) segs.push({ text: s, color: "warning" });
+    let used = 0;
+    const sepW = displayWidth(sep);
+    for (let i = 0; i < segs.length; i += 1) {
+      const glue = i === 0 ? "" : i === 1 ? " " : sep;
+      const needGlue = i === 0 ? 0 : i === 1 ? 1 : sepW;
+      const room = lineBudget - used - needGlue;
+      if (room <= 0) break;
+      const text = truncateCols(segs[i].text, room);
+      if (!text) break;
+      if (glue) lineChildren.push(Text({ dimColor: i > 1, children: [glue] }));
+      const { text: _t, ...style } = segs[i];
+      lineChildren.push(Text({ ...style, children: [text] }));
+      used += needGlue + displayWidth(text);
+    }
+  }
   return Box({
     flexDirection: "row",
-    columnGap: 2,
+    columnGap: compactBtn ? 1 : 2,
     children: [
-      Text({ wrap: "truncate-end", ...(problem ? { color: "error" } : {}), children: [line] }),
+      Box({ flexDirection: "row", children: lineChildren }),
       Button({
         key: "agy-open-monitor",
-        label: "Open monitor",
+        label: buttonLabel,
         plain: true,
         onPress: async () => {
           await openMonitor($);

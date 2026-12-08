@@ -34,6 +34,12 @@ function toolUse(id: string, over: Record<string, unknown> = {}) {
   } as const;
 }
 
+async function joinedTexts(view: {
+  findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>>;
+}) {
+  return (await view.findAll({ type: "Text" })).map((t) => t.text).join("");
+}
+
 test("an answered call: live progress while it runs, then model, tokens and session from the trusted header", async ($, on) => {
   let serverActive = true;
   const { clock, mcpCalls, statusLines } = stubSession(on, {
@@ -61,22 +67,20 @@ test("an answered call: live progress while it runs, then model, tokens and sess
   expect(statusLines.filter((l) => l !== undefined)).toEqual([]); // the band carries it
 
   const running = await $.ui.mount(toolUse("tu-1", { isRunning: true }));
-  expect(
-    await running.find({
-      type: "Text",
-      text: /^agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
-    }),
-  ).toBeDefined();
+  expect(await joinedTexts(running)).toMatch(
+    /^agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
+  );
   await running.unmount();
 
   await clock.advance(2500);
   await call;
 
   const done = await $.ui.mount(toolUse("tu-1"));
-  const line = await done.find({ type: "Text", text: /gemini-4-neon-high/ });
-  expect(line?.text).toContain("2.1k tok");
-  expect(line?.text).toContain("session conv-live-1");
-  expect(line?.text).not.toContain("SPOOFED");
+  const doneLine = await joinedTexts(done);
+  expect(doneLine).toContain("gemini-4-neon-high");
+  expect(doneLine).toContain("2.1k tok");
+  expect(doneLine).toContain("session conv-live-1");
+  expect(doneLine).not.toContain("SPOOFED");
   await done.unmount();
 
   // Expanded rows (ctrl+o) are the engine's own.
@@ -117,16 +121,13 @@ test("a background call is dispatched, not done: the run stays active after the 
   await clock.advance(1000);
 
   const row = await $.ui.mount(toolUse("tu-bg"));
-  expect(
-    await row.find({
-      type: "Text",
-      text: /^agy \| run 9f2c1a dispatched \| running \| step 3 .*\/agy to watch$/,
-    }),
-  ).toBeDefined();
+  expect(await joinedTexts(row)).toMatch(
+    /^agy \| run 9f2c1a dispatched \| running \| step 3 .*\/agy to watch$/,
+  );
   await row.unmount();
 
   const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-  expect(await band.find({ type: "Text", text: /^AGY 1 running \| long refactor/ })).toBeDefined();
+  expect(await joinedTexts(band)).toMatch(/^AGY 1 running \| long refactor/);
   expect(await band.find({ key: "agy-open-monitor" })).toBeDefined();
   await band.unmount();
 
@@ -138,9 +139,7 @@ test("a background call is dispatched, not done: the run stays active after the 
   runState = "done";
   await clock.advance(2100);
   const after = await $.ui.mount(toolUse("tu-bg"));
-  expect(
-    await after.find({ type: "Text", text: /run 9f2c1a dispatched \| now done/ }),
-  ).toBeDefined();
+  expect(await joinedTexts(after)).toMatch(/run 9f2c1a dispatched \| now done/);
   await after.unmount();
 
   const idleBand = await $.ui.mount({ ...bandProps(), surface: "terminal" });
@@ -205,8 +204,9 @@ test("the band: aggregate with Open monitor while closed, nothing redundant whil
   await pane.unmount();
 
   const closed = await $.ui.mount({ ...bandProps({ bodyColumns: 50 }), surface: "terminal" });
-  const text = await closed.find({ type: "Text", text: /^AGY 1 running, 1 queued/ });
-  expect((text?.text ?? "").length).toBeLessThanOrEqual(50 - 16);
+  const closedText = await joinedTexts(closed);
+  expect(closedText).toMatch(/^AGY 1 running, 1 queued/);
+  expect(closedText.length).toBeLessThanOrEqual(50 - 16);
   await closed.press({ key: "agy-open-monitor" });
   expect(opens.length).toBe(2);
   await closed.unmount();
@@ -253,9 +253,7 @@ test("the band keeps a failure that finished while the monitor was closed, until
   await clock.advance(25_000);
 
   const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-  expect(
-    await band.find({ type: "Text", text: /^AGY 1 needs a look \| risky change$/ }),
-  ).toBeDefined();
+  expect(await joinedTexts(band)).toMatch(/^AGY 1 needs a look \| risky change$/);
   expect(await band.find({ key: "agy-open-monitor" })).toBeDefined();
   await band.unmount();
 
@@ -290,7 +288,7 @@ test(
     await clock.advance(500);
 
     const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-    expect(await band.find({ type: "Text", text: /^AGY 1 running, / })).toBeDefined();
+    expect(await joinedTexts(band)).toMatch(/^AGY 1 running, /);
     await band.unmount();
 
     const spin = await $.ui.mount({
@@ -409,12 +407,9 @@ test("ToolGroup counts task calls, background ones and failures; status tools ke
       ],
     },
   });
-  expect(
-    await group.find({
-      type: "Text",
-      text: /^agy: 3 task calls \| 1 running \| 1 in background \| 1\.5k tok$/,
-    }),
-  ).toBeDefined();
+  expect(await joinedTexts(group)).toMatch(
+    /^agy: 3 task calls \| 1 running \| 1 in background \| 1\.5k tok$/,
+  );
   await group.unmount();
 
   const statusRow = await $.ui.mount({

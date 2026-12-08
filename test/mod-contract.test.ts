@@ -5,11 +5,15 @@
 // change on either side fails here.
 import { describe, expect, it } from "vitest";
 import {
+  MOD_SCHEMA_VERSION,
   clipCols,
   clipStart,
+  describeUnrecognizedStatus,
   displayWidth,
   extractFencedOutput,
+  extractStructuredContent,
   fitCols,
+  formatTokensOrUnknown,
   neutralizeOutput,
   parseNonceHeader,
   redactSecrets,
@@ -26,6 +30,7 @@ import {
   summarize,
   summaryText,
 } from "../hooks/store.js";
+import { scrubPreview } from "../src/live-runs.js";
 import { renderDelegation, renderDetachedRun, renderRunRecord } from "../src/render.js";
 import type { Delegation } from "../src/delegation-types.js";
 import type { RunRecord } from "../src/run-store.js";
@@ -188,6 +193,60 @@ describe("server header -> mod parser contract", () => {
   });
 });
 
+describe("structured status extraction and diagnostics", () => {
+  it("validates one status shape across structuredContent and whole-JSON text blocks", () => {
+    const valid = { schemaVersion: MOD_SCHEMA_VERSION, detail: "live", activeRuns: [] };
+    expect(extractStructuredContent({ structuredContent: valid })).toEqual(valid);
+    expect(
+      extractStructuredContent({
+        content: [{ type: "text", text: JSON.stringify(valid) }],
+        isError: false,
+      }),
+    ).toEqual(valid);
+    expect(extractStructuredContent({ structuredContent: { answer: 42 } })).toBeNull();
+    expect(
+      extractStructuredContent({ content: [{ type: "text", text: '{"answer":42}' }] }),
+    ).toBeNull();
+  });
+
+  it("skips a malformed earlier JSON block and still parses a valid whole block after it", () => {
+    const res = {
+      content: [
+        { type: "text", text: "{not valid json" },
+        { type: "text", text: '{"schemaVersion":1,"detail":"full","models":[]}' },
+      ],
+      isError: false,
+    };
+    expect(extractStructuredContent(res)).toMatchObject({ schemaVersion: 1, detail: "full" });
+  });
+
+  it("rejects schemaVersion 2 across all paths and reports both mod and server versions", () => {
+    const future = {
+      schemaVersion: 2,
+      detail: "live",
+      server: { version: "3.0.0" },
+    };
+    const asText = { content: [{ type: "text", text: JSON.stringify(future) }], isError: false };
+    expect(extractStructuredContent({ structuredContent: future })).toBeNull();
+    expect(extractStructuredContent(asText)).toBeNull();
+    const msg = describeUnrecognizedStatus(asText);
+    expect(msg).toContain("mod schema 1");
+    expect(msg).toContain("3.0.0");
+    expect(msg).toContain("schema 2");
+  });
+
+  it("clips scrubPreview at the end of the latest line without mid-word leading cuts", () => {
+    const multi = "Reading src/a.ts\nSearching for token writers\nRunning the refresh tests\n";
+    expect(scrubPreview(multi, true, 200)).toBe("Running the refresh tests");
+    const longLine = "Inspecting " + "abcdefghij ".repeat(25);
+    const clipped = scrubPreview(longLine, true, 40);
+    expect(clipped.startsWith("Inspecting ")).toBe(true);
+    expect(clipped.endsWith("...")).toBe(true);
+    expect(clipped.length).toBeLessThanOrEqual(40);
+    expect(formatTokensOrUnknown(undefined, false)).toBe("tokens not reported");
+  });
+});
+
 describe("display neutralizing", () => {
   it("drops OSC hyperlinks, bidi overrides and C1 controls and folds whitespace", () => {
     const raw = "a\u001b]8;;https://x.test\u0007link\u001b]8;;\u0007 ‮evil\u0085 b\n\tc";
@@ -198,14 +257,19 @@ describe("display neutralizing", () => {
     expect(sanitizeText("abcdefghij", 6)).toBe("abc...");
   });
 
-  it("measures and cuts by terminal cells, wide characters counting two", () => {
+  it("measures and cuts by terminal cells, wide characters and ZWJ emoji counting two", () => {
     expect(displayWidth("abc")).toBe(3);
     expect(displayWidth("全角")).toBe(4);
     expect(displayWidth("é")).toBe(1);
+    expect(displayWidth("👩🏽‍💻 Priya")).toBe(8);
+    expect(displayWidth("🦊 Fox")).toBe(6);
     const cut = clipCols("全角全角全角", 7);
     expect(displayWidth(cut)).toBeLessThanOrEqual(7);
     expect(cut.endsWith("...")).toBe(true);
     expect(displayWidth(fitCols("全角", 6))).toBe(6);
+    expect(clipCols("23 finished, 5 need a look", 0)).toBe("");
+    expect(clipCols("23 finished, 5 need a look", -2)).toBe("");
+    expect(clipStart("/a/b/c/d.ts", -2)).toBe("");
   });
 
   it("keeps the end of a long path", () => {
@@ -442,6 +506,29 @@ describe("task store", () => {
     const list = (ev as Record<string, Array<{ at: number; step: number }>>)["run_a_00000001"];
     expect(list.map((e) => e.step)).toEqual([3, 4, 5]);
     expect(list.map((e) => e.at)).toEqual([300, 400, 500]);
+  });
+
+  it("keeps refused pre-dispatch calls out of finished slots and attentionOf", () => {
+    const tasks = buildTasks({
+      snapshot: { activeRuns: [], recentRuns: [recentRun()] },
+      snapshotAt: 10_000,
+      activeCalls: {},
+      completedCalls: {
+        "tu-ref-1": call({
+          toolUseId: "tu-ref-1",
+          outcome: "error",
+          isError: true,
+          error: "Saved model cannot be verified",
+          durationMs: 0,
+        }),
+      },
+    });
+    expect(tasks.finished).toHaveLength(1);
+    expect(tasks.refused).toHaveLength(1);
+    expect(tasks.refused[0]?.state).toBe("not_started");
+    expect(tasks.refused[0]?.durationMs).toBeUndefined();
+    expect(tasks.refused[0]?.finishedAt).toBeUndefined();
+    expect(attentionOf(tasks, 0)).toHaveLength(0);
   });
 
   it("keeps freshness apart from connection and reports timeouts and staleness", () => {

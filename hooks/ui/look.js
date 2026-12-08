@@ -7,8 +7,16 @@
  * next to a word, and selection is marked with `>` plus bold, so nothing
  * depends on color alone.
  */
-import { clipStart, fitCols, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
-import { elapsedOf, lookOf } from "../store.js";
+import {
+  clipStart,
+  displayWidth,
+  fitCols,
+  formatElapsed,
+  formatTokens,
+  sanitizeText,
+  truncateCols,
+} from "../parser.js";
+import { ACTIVE_STATES, PROBLEM_STATES, elapsedOf, lookOf } from "../store.js";
 
 /** Width tiers for task rows, measured on the body columns the surface reports. */
 export function tierOf(cols) {
@@ -41,75 +49,100 @@ export function headerLine(cols) {
 }
 
 /**
- * One task row as text segments: `[marker, body, stateWord, tail]`, so the
- * caller colors only the state word. Exactly `cols` wide or less.
+ * One task row as text segments: `[marker, id, title, state, tail]`, so the
+ * caller colors selection (`marker + id`), state, and active elapsed time
+ * independently. Exactly `cols` wide or less.
  */
 export function rowSegments(task, cols, now, selected) {
   const look = lookOf(task.state);
   const marker = selected ? "> " : "  ";
   const elapsed = elapsedOf(task, now);
-  const time = elapsed === undefined ? "--" : formatElapsed(elapsed);
+  const time =
+    task.state === "not_started" ? "" : elapsed === undefined ? "--" : formatElapsed(elapsed);
   const tier = tierOf(cols);
   if (tier === "table") {
     const taskW = Math.max(8, cols - 2 - ID_W - STATE_W - TIME_W - 3);
+    const id = fitCols(shortRunId(task.runId), ID_W);
+    const title = ` ${fitCols(taskTitle(task), taskW)} `;
     return {
       marker,
-      body: `${fitCols(shortRunId(task.runId), ID_W)} ${fitCols(taskTitle(task), taskW)} `,
+      id,
+      title,
+      body: `${id}${title}`,
       state: fitCols(look.word, STATE_W),
       tail: ` ${time.padStart(TIME_W)}`,
       color: look.color,
     };
   }
   if (tier === "medium") {
-    const stateW = Math.max(look.word.length, 6);
-    const taskW = Math.max(6, cols - 2 - stateW - 1);
+    const taskW = Math.max(6, cols - 2 - STATE_W - 1);
+    const word = truncateCols(look.word, STATE_W);
+    const pad = Math.max(0, STATE_W - displayWidth(word));
+    const title = `${fitCols(taskTitle(task), taskW)} `;
     return {
       marker,
-      body: `${fitCols(taskTitle(task), taskW)} `,
-      state: fitCols(look.word, stateW),
-      tail: "",
+      id: "",
+      title,
+      body: title,
+      state: word,
+      tail: pad > 0 ? " ".repeat(pad) : "",
       color: look.color,
     };
   }
   const stateW = 4;
   const taskW = Math.max(4, cols - 2 - stateW - 1);
+  const title = `${fitCols(taskTitle(task), taskW)} `;
   return {
     marker,
-    body: `${fitCols(taskTitle(task), taskW)} `,
+    id: "",
+    title,
+    body: title,
     state: fitCols(look.short, stateW),
     tail: "",
     color: look.color,
   };
 }
 
-/** Progress words that never pose as a percentage: step, fan-out legs, elapsed. */
-export function progressLine(task, now) {
+/**
+ * Structured progress segments with semantic colors (never raw hex):
+ * state word in its state color, active step in bright text, active/problem
+ * elapsed time matching state, and known tokens in `success`.
+ */
+export function progressParts(task, now) {
   const look = lookOf(task.state);
-  const parts = [look.word];
+  const parts = [{ text: look.word, color: look.color, bold: true }];
   if (task.state === "running") {
-    if (task.fanout) parts.push(`${task.fanout.done}/${task.fanout.total} legs answered`);
+    if (task.fanout) parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs answered` });
     else if (task.stepIndex > 0) {
-      parts.push(
-        `step ${task.stepIndex}${task.stepType ? ` ${sanitizeText(task.stepType, 20)}` : ""}`,
-      );
+      parts.push({
+        text: `step ${task.stepIndex}${task.stepType ? ` ${sanitizeText(task.stepType, 20)}` : ""}`,
+      });
     }
   } else if (task.fanout) {
-    parts.push(`${task.fanout.done}/${task.fanout.total} legs answered`);
+    parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs answered` });
   }
   const elapsed = elapsedOf(task, now);
   if (elapsed !== undefined) {
-    parts.push(
+    const text =
       task.state === "queued"
         ? `waiting ${formatElapsed(elapsed)}`
-        : `elapsed ${formatElapsed(elapsed)}`,
-    );
+        : `elapsed ${formatElapsed(elapsed)}`;
+    const accent = ACTIVE_STATES.has(task.state) || PROBLEM_STATES.has(task.state);
+    parts.push(accent ? { text, color: look.color } : { text, dimColor: true });
   }
   if (task.tokensKnown && typeof task.tokens === "number") {
-    parts.push(`${task.tokens >= 1000 ? `${(task.tokens / 1000).toFixed(1)}k` : task.tokens} tok`);
+    parts.push({ text: `${formatTokens(task.tokens)} tok`, color: "success" });
   } else {
-    parts.push("tokens ?");
+    parts.push({ text: "tokens not reported", dimColor: true });
   }
-  return parts.join(" | ");
+  return parts;
+}
+
+/** Progress words that never pose as a percentage: step, fan-out legs, elapsed. */
+export function progressLine(task, now, sep = " | ") {
+  return progressParts(task, now)
+    .map((p) => p.text)
+    .join(sep);
 }
 
 const OUTCOME_WORDS = {
@@ -120,13 +153,18 @@ const OUTCOME_WORDS = {
   denied: "call was denied",
 };
 
-/** Secondary metadata lines for the selected task: ids, the model that ran it, the call outcome. */
-export function metaLines(task) {
-  const id = task.runId ? `run ${sanitizeText(task.runId, 40)}` : "no run id yet";
+/** Secondary metadata lines for the selected task: model first so 64-col panes never clip it. */
+export function metaLines(task, sep = " | ") {
   const model = task.model
-    ? `ran on ${sanitizeText(task.model, 40)}${task.effort ? ` (${sanitizeText(task.effort, 10)})` : ""}`
-    : "model: not reported";
-  const lines = [`${id} | ${task.tool} | ${model} | ${task.write ? "may write" : "read-only"}`];
+    ? `${sanitizeText(task.model, 40)}${task.effort ? ` (${sanitizeText(task.effort, 10)})` : ""}`
+    : "model not reported";
+  const id =
+    task.state === "not_started"
+      ? "never dispatched"
+      : task.runId
+        ? `run ${shortRunId(task.runId)}`
+        : "no run id yet";
+  const lines = [[model, id, task.tool, task.write ? "may write" : "read-only"].join(sep)];
   const tail = [];
   if (task.callOutcome && OUTCOME_WORDS[task.callOutcome]) {
     tail.push(OUTCOME_WORDS[task.callOutcome]);
@@ -135,7 +173,7 @@ export function metaLines(task) {
     tail.push("the server no longer reports this run; Inspect loads its record");
   }
   if (task.deniedActions > 0) tail.push(`${task.deniedActions} tool action(s) auto-denied`);
-  if (tail.length) lines.push(tail.join(" | "));
+  if (tail.length) lines.push(tail.join(sep));
   return lines;
 }
 
@@ -165,11 +203,11 @@ export function connectionWords(connection) {
 }
 
 /** Compact identity: bridge and agy versions; models live in the Models tab. */
-export function identityLine(snapshot) {
-  if (!snapshot) return "antigravity-mcp | versions not loaded yet";
+export function identityLine(snapshot, sep = " | ") {
+  if (!snapshot) return `antigravity-mcp${sep}versions not loaded yet`;
   const srv = snapshot.server ?? {};
   return truncateCols(
-    `${srv.name ?? "antigravity-mcp"} ${srv.version ?? "?"} | agy ${srv.agyVersion ?? "not reported"}`,
+    `${srv.name ?? "antigravity-mcp"} ${srv.version ?? "?"}${sep}agy ${srv.agyVersion ?? "not reported"}`,
     400,
   );
 }

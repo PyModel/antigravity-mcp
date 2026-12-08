@@ -13,6 +13,7 @@
 
 export const PLUGIN_NAME = "antigravity-mcp";
 export const PANE_ID = "antigravity-mcp";
+export const MOD_SCHEMA_VERSION = 1;
 
 /** Tools that start agy work: each call is a task the monitor tracks. */
 export const TASK_TOOLS = new Set([
@@ -107,38 +108,56 @@ export function sanitizeText(value, maxLen = 200) {
   return cut(clean, maxLen);
 }
 
-// Terminal cells per code point: combining marks and joiners take none; East
-// Asian wide/fullwidth characters and emoji take two.
-const ZERO_WIDTH_RE = /^[\p{Mn}\p{Me}‍︀-️]$/u;
+// Terminal cells per grapheme cluster: combining marks take none; East Asian
+// wide/fullwidth characters and presentation emoji (including ZWJ sequences) take two.
+const GRAPHEME_SEG =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+const ZERO_WIDTH_CLUSTER_RE = /^[\p{Mn}\p{Me}\u200d\ufe00-\ufe0f]+$/u;
+const EMOJI_WIDE_RE = /\ufe0f|[\u{1f000}-\u{1ffff}]/u;
+const PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
 const WIDE_RE =
-  /^[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]$/u;
+  /^[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]$/u;
 
-function cellWidth(ch) {
-  if (ZERO_WIDTH_RE.test(ch)) return 0;
-  return WIDE_RE.test(ch) ? 2 : 1;
+function graphemesOf(text) {
+  const s = String(text ?? "");
+  if (!GRAPHEME_SEG) return [...s];
+  const out = [];
+  for (const { segment } of GRAPHEME_SEG.segment(s)) out.push(segment);
+  return out;
+}
+
+function cellWidth(cluster) {
+  if (!cluster || ZERO_WIDTH_CLUSTER_RE.test(cluster)) return 0;
+  if (PICTOGRAPHIC_RE.test(cluster) && EMOJI_WIDE_RE.test(cluster)) return 2;
+  const first = [...cluster][0];
+  return WIDE_RE.test(first) ? 2 : 1;
 }
 
 /** Display width of a string in terminal cells. */
 export function displayWidth(text) {
   let w = 0;
-  for (const ch of String(text ?? "")) w += cellWidth(ch);
+  for (const g of graphemesOf(text)) w += cellWidth(g);
   return w;
 }
 
 function takeCells(text, cells) {
+  if (cells <= 0) return "";
   let out = "";
   let w = 0;
-  for (const ch of text) {
-    const cw = cellWidth(ch);
+  for (const g of graphemesOf(text)) {
+    const cw = cellWidth(g);
     if (w + cw > cells) break;
-    out += ch;
+    out += g;
     w += cw;
   }
   return out;
 }
 
 function cut(text, maxLen) {
-  const n = typeof maxLen === "number" && maxLen > 0 ? Math.floor(maxLen) : 80;
+  const n = typeof maxLen === "number" && Number.isFinite(maxLen) ? Math.floor(maxLen) : 80;
+  if (n <= 0) return "";
   if (displayWidth(text) <= n) return text;
   if (n <= 3) return takeCells(text, n);
   return `${takeCells(text, n - 3)}...`;
@@ -155,17 +174,19 @@ export function clipCols(text, maxCols) {
 
 /** Keeps the end of a long path: `.../pkg/src/file.ts` within `maxCols` cells. */
 export function clipStart(text, maxCols) {
+  const n = typeof maxCols === "number" && Number.isFinite(maxCols) ? Math.floor(maxCols) : 80;
+  if (n <= 0) return "";
   const s = sanitizeText(typeof text === "string" ? text : String(text ?? ""), 2000);
-  if (displayWidth(s) <= maxCols) return s;
-  if (maxCols <= 3) return takeCells(s, maxCols);
-  const chars = [...s];
+  if (displayWidth(s) <= n) return s;
+  if (n <= 3) return takeCells(s, n);
+  const clusters = graphemesOf(s);
   let w = 0;
-  let i = chars.length;
-  while (i > 0 && w + cellWidth(chars[i - 1]) <= maxCols - 3) {
+  let i = clusters.length;
+  while (i > 0 && w + cellWidth(clusters[i - 1]) <= n - 3) {
     i -= 1;
-    w += cellWidth(chars[i]);
+    w += cellWidth(clusters[i]);
   }
-  return `...${chars.slice(i).join("")}`;
+  return `...${clusters.slice(i).join("")}`;
 }
 
 /** Pads or cuts to exactly `width` cells. */
@@ -211,9 +232,9 @@ export function formatTokens(count) {
   return String(Math.round(n));
 }
 
-/** Token count, or `tokens ?` when the count is unknown (never a false 0). */
+/** Token count, or `tokens not reported` when the count is unknown (never a false 0). */
 export function formatTokensOrUnknown(count, known = true) {
-  if (!known || typeof count !== "number" || !Number.isFinite(count)) return "tokens ?";
+  if (!known || typeof count !== "number" || !Number.isFinite(count)) return "tokens not reported";
   return `${formatTokens(count)} tok`;
 }
 
@@ -254,16 +275,65 @@ export function extractTextFromResult(raw) {
   return parts.join("\n");
 }
 
-/** `structuredContent` of an MCP result, when present. */
-export function extractStructuredContent(raw) {
-  if (!raw || typeof raw !== "object") return null;
+function isStatusShape(v) {
+  return Boolean(
+    v &&
+    typeof v === "object" &&
+    !Array.isArray(v) &&
+    v.schemaVersion === MOD_SCHEMA_VERSION &&
+    (v.detail === "live" || v.detail === "full"),
+  );
+}
+
+/** Candidate JSON objects in an MCP tool result (structuredContent or whole JSON text blocks). */
+function statusCandidates(raw) {
+  if (!raw || typeof raw !== "object") return [];
+  const out = [];
   if (raw.structuredContent && typeof raw.structuredContent === "object") {
-    return raw.structuredContent;
+    out.push(raw.structuredContent);
   }
   if (raw.result && typeof raw.result === "object" && raw.result.structuredContent) {
-    return raw.result.structuredContent;
+    out.push(raw.result.structuredContent);
+  }
+  const blocks = Array.isArray(raw.content) ? raw.content : [];
+  for (const block of blocks) {
+    const text = block && block.type === "text" && typeof block.text === "string" ? block.text : "";
+    if (!text.trimStart().startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push(parsed);
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+/**
+ * The structured status, validated with one shape check across all host shapes:
+ * `structuredContent` where the host passes it, or a whole JSON text block
+ * (Claude Code 2.1.339's `$.mcp.call` drops `structuredContent` and replaces
+ * `content` with its serialized JSON as the sole text block).
+ */
+export function extractStructuredContent(raw) {
+  for (const candidate of statusCandidates(raw)) {
+    if (isStatusShape(candidate)) return candidate;
   }
   return null;
+}
+
+/** Neutral diagnostic when `agy_status` answered in an unrecognised format or schema version. */
+export function describeUnrecognizedStatus(raw) {
+  for (const candidate of statusCandidates(raw)) {
+    if (typeof candidate.schemaVersion === "number") {
+      const srvVer =
+        typeof candidate.server?.version === "string"
+          ? ` ${sanitizeText(candidate.server.version, 24)}`
+          : "";
+      return `status format not recognised (mod schema ${MOD_SCHEMA_VERSION}, server${srvVer} schema ${candidate.schemaVersion})`;
+    }
+  }
+  return `status format not recognised (mod schema ${MOD_SCHEMA_VERSION}, server unknown)`;
 }
 
 /**

@@ -13,6 +13,7 @@
  *   next tool call, `/agy`, monitor open or Refresh resumes it.
  */
 import {
+  describeUnrecognizedStatus,
   extractFencedOutput,
   extractStructuredContent,
   extractTextFromResult,
@@ -195,6 +196,8 @@ async function runStatusRequest($, detail, opts) {
   }
   if (detail === "full")
     await patchFreshness($, { status: "refreshing", lastAttemptAt: startedAt });
+  // Standard MCP clients return `structuredContent`; Claude Code's `$.mcp.call`
+  // delivers that same structured object serialized whole as `content[0].text`.
   const args =
     detail === "full"
       ? { detail: "full", ...(opts.forceRefresh ? { force_refresh: true } : {}) }
@@ -234,7 +237,7 @@ async function runStatusRequest($, detail, opts) {
       lastAttemptAt: startedAt,
       error: res?.isError
         ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
-        : "agy_status returned no structured status",
+        : describeUnrecognizedStatus(res),
     });
     return null;
   }

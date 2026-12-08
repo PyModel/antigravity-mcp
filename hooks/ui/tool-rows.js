@@ -20,11 +20,11 @@ import {
 } from "../parser.js";
 import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
 import { buildTasks, lookOf } from "../store.js";
-import { progressLine, shortRunId } from "./look.js";
+import { progressLine, progressParts, shortRunId } from "./look.js";
 
 const SEP = " | ";
 
-export function formatCompletedTelemetry(record, fallbackHeader) {
+export function formatCompletedTelemetry(record, fallbackHeader, sep = SEP) {
   const parts = ["agy"];
   const model = record?.model ?? fallbackHeader?.model;
   if (model) parts.push(sanitizeText(model, 42) + (record?.effort ? ` (${record.effort})` : ""));
@@ -39,7 +39,7 @@ export function formatCompletedTelemetry(record, fallbackHeader) {
   if (typeof tokens === "number" && tokens > 0) {
     parts.push(`${formatTokens(tokens)} tok${incomplete ? " (lower bound)" : ""}`);
   } else {
-    parts.push("tokens ?");
+    parts.push("tokens not reported");
   }
   if (typeof record?.durationMs === "number" && record.durationMs > 0) {
     parts.push(formatElapsed(record.durationMs));
@@ -59,33 +59,35 @@ export function formatCompletedTelemetry(record, fallbackHeader) {
   if (record?.truncatedFrom || fallbackHeader?.truncatedFrom) warnings.push("truncated");
   if (record?.failover || fallbackHeader?.failover) warnings.push("failover");
   if (warnings.length > 0) parts.push(`! ${warnings.join(", ")}`);
-  return parts.join(SEP);
+  return parts.join(sep);
 }
 
 /** Line for a call that returned a run id while its run goes on. */
-export function formatDispatchedLine(record, task, now) {
+export function formatDispatchedLine(record, task, now, sep = SEP) {
   const id = shortRunId(record.runId);
   if (task && task.runId === record.runId) {
     const look = lookOf(task.state);
     if (task.state === "running" || task.state === "queued") {
-      return `agy${SEP}run ${id} dispatched${SEP}${progressLine(task, now)}${SEP}/agy to watch`;
+      return `agy${sep}run ${id} dispatched${sep}${progressLine(task, now, sep)}${sep}/agy to watch`;
     }
-    return `agy${SEP}run ${id} dispatched${SEP}now ${look.word}${SEP}/agy for output`;
+    return `agy${sep}run ${id} dispatched${sep}now ${look.word}${sep}/agy for output`;
   }
-  return `agy${SEP}run ${id} dispatched${SEP}${record.runState ?? "state unknown"}${SEP}/agy to watch`;
+  return `agy${sep}run ${id} dispatched${sep}${record.runState ?? "state unknown"}${sep}/agy to watch`;
 }
 
 async function loadTasks($) {
-  const [activeCalls, completedCalls, snapshot, fresh, now] = await Promise.all([
+  const [activeCalls, completedCalls, snapshot, fresh, now, info] = await Promise.all([
     readActiveCalls($),
     readCompletedCalls($),
     readSnapshot($),
     readFreshness($),
     $.clock.now(),
+    $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
   return {
     completedCalls,
     now,
+    sep: info?.isScreenReader ? ", " : SEP,
     tasks: buildTasks({
       snapshot,
       snapshotAt: fresh.lastSuccessAt ?? undefined,
@@ -100,31 +102,123 @@ function findTaskForCall(tasks, toolUseId) {
   return null;
 }
 
+function joinColoredParts(Box, Text, parts, sep) {
+  const children = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i > 0) children.push(Text({ dimColor: true, children: [sep] }));
+    const { text, ...style } = parts[i];
+    children.push(Text({ ...style, children: [text] }));
+  }
+  return Box({ flexDirection: "row", paddingLeft: 2, children });
+}
+
+function completedTelemetryParts(record, fallbackHeader) {
+  const parts = [{ text: "agy", dimColor: true }];
+  const model = record?.model ?? fallbackHeader?.model;
+  if (model) {
+    parts.push({
+      text: sanitizeText(model, 42) + (record?.effort ? ` (${record.effort})` : ""),
+      dimColor: true,
+    });
+  }
+  if (record?.warm || fallbackHeader?.warm) parts.push({ text: "warm", dimColor: true });
+  const fanout = record?.fanout ?? fallbackHeader?.fanout;
+  if (fanout) parts.push({ text: `${fanout.answered}/${fanout.total} legs`, dimColor: true });
+  const readOnly = record?.readOnly ?? fallbackHeader?.readOnly;
+  if (readOnly) {
+    parts.push({
+      text: readOnly.enforced ? "read-only enforced" : "read-only watched",
+      dimColor: true,
+    });
+  }
+
+  const tokens = record?.tokens ?? fallbackHeader?.tokens;
+  const incomplete = record?.usageIncomplete || fallbackHeader?.usageIncomplete;
+  if (typeof tokens === "number" && tokens > 0) {
+    parts.push({
+      text: `${formatTokens(tokens)} tok${incomplete ? " (lower bound)" : ""}`,
+      color: "success",
+    });
+  } else {
+    parts.push({ text: "tokens not reported", dimColor: true });
+  }
+  if (typeof record?.durationMs === "number" && record.durationMs > 0) {
+    parts.push({ text: formatElapsed(record.durationMs), dimColor: true });
+  }
+  const sessionId = record?.sessionId ?? fallbackHeader?.sessionId;
+  if (sessionId) parts.push({ text: `session ${sanitizeText(sessionId, 24)}`, dimColor: true });
+
+  const warnings = [];
+  if (record?.timedOut || fallbackHeader?.timedOut) warnings.push("TIMED OUT");
+  if (record?.wroteInReadOnlyMode || fallbackHeader?.wroteInReadOnlyMode) {
+    warnings.push("TREE CHANGED IN READ-ONLY");
+  }
+  const denied = record?.deniedActions ?? fallbackHeader?.deniedActions ?? 0;
+  if (denied > 0) warnings.push(`${denied} denied`);
+  const redactions = record?.redactions ?? fallbackHeader?.redactions ?? 0;
+  if (redactions > 0) warnings.push(`${redactions} redacted`);
+  if (record?.truncatedFrom || fallbackHeader?.truncatedFrom) warnings.push("truncated");
+  if (record?.failover || fallbackHeader?.failover) warnings.push("failover");
+  if (warnings.length > 0) {
+    parts.push({ text: `! ${warnings.join(", ")}`, color: "error" });
+  }
+  return parts;
+}
+
+function dispatchedParts(record, task, now) {
+  const id = shortRunId(record.runId);
+  const head = [
+    { text: "agy", dimColor: true },
+    { text: `run ${id} dispatched`, color: "planMode" },
+  ];
+  if (task && task.runId === record.runId) {
+    const look = lookOf(task.state);
+    if (task.state === "running" || task.state === "queued") {
+      return [...head, ...progressParts(task, now), { text: "/agy to watch", dimColor: true }];
+    }
+    return [
+      ...head,
+      { text: `now ${look.word}`, color: look.color },
+      { text: "/agy for output", dimColor: true },
+    ];
+  }
+  return [
+    ...head,
+    { text: record.runState ?? "state unknown", dimColor: true },
+    { text: "/agy to watch", dimColor: true },
+  ];
+}
+
 export async function renderToolUse($, e, next, opts) {
   if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
   const parsedTool = parseAgyToolName(e.props.tool);
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, completedCalls, now } = await loadTasks($);
-  let line = null;
+  const { tasks, completedCalls, now, sep } = await loadTasks($);
+  let parts = null;
   if (e.props.isRunning) {
     const task = findTaskForCall(tasks, e.props.tool_use_id);
-    line = task ? `agy${SEP}${progressLine(task, now)}` : `agy${SEP}starting`;
+    parts = task
+      ? [{ text: "agy", dimColor: true }, ...progressParts(task, now)]
+      : [
+          { text: "agy", dimColor: true },
+          { text: "starting", color: "warning" },
+        ];
   } else {
     const record = completedCalls[e.props.tool_use_id] ?? null;
     if (record?.outcome === "dispatched" && record.runId) {
-      line = formatDispatchedLine(record, tasks.byId.get(record.runId) ?? null, now);
+      parts = dispatchedParts(record, tasks.byId.get(record.runId) ?? null, now);
     } else {
       const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
-      if (record || fallback) line = formatCompletedTelemetry(record, fallback);
+      if (record || fallback) parts = completedTelemetryParts(record, fallback);
     }
   }
-  if (!line) return theirs;
+  if (!parts) return theirs;
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, Text({ dimColor: true, wrap: "truncate-end", children: [line] })],
+    children: [theirs, joinColoredParts(Box, Text, parts, sep)],
   });
 }
 
@@ -139,7 +233,11 @@ export async function renderToolGroup($, e, next, opts) {
   if (agyCalls.length === 0) return next(e);
 
   const theirs = await next(e);
-  const completed = await readCompletedCalls($);
+  const [completed, info] = await Promise.all([
+    readCompletedCalls($),
+    $.session.info().catch(() => ({ isScreenReader: false })),
+  ]);
+  const sep = info?.isScreenReader ? ", " : SEP;
   let running = 0;
   let errored = 0;
   let dispatched = 0;
@@ -156,15 +254,20 @@ export async function renderToolGroup($, e, next, opts) {
       if (hdr?.tokens) totalTokens += hdr.tokens;
     }
   }
-  const parts = [`agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`];
-  if (running > 0) parts.push(`${running} running`);
-  if (dispatched > 0) parts.push(`${dispatched} in background`);
-  if (errored > 0) parts.push(`${errored} failed`);
-  if (totalTokens > 0) parts.push(`${formatTokens(totalTokens)} tok`);
+  const parts = [
+    {
+      text: `agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`,
+      dimColor: true,
+    },
+  ];
+  if (running > 0) parts.push({ text: `${running} running`, color: "warning" });
+  if (dispatched > 0) parts.push({ text: `${dispatched} in background`, color: "planMode" });
+  if (errored > 0) parts.push({ text: `${errored} failed`, color: "error" });
+  if (totalTokens > 0) parts.push({ text: `${formatTokens(totalTokens)} tok`, color: "success" });
 
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, Text({ dimColor: true, children: [parts.join(SEP)] })],
+    children: [theirs, joinColoredParts(Box, Text, parts, sep)],
   });
 }

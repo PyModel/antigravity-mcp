@@ -15,7 +15,7 @@
  * the drawing. Opening or refreshing never submits work, and closing the
  * pane cancels nothing. A drawing failure falls back to a one-line notice.
  */
-import { PANE_ID, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
+import { PANE_ID, displayWidth, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
 import {
   clearStopPause,
   fetchRunDetail,
@@ -56,10 +56,10 @@ export const PANE_COLUMNS = 64;
 export const PANE_ROWS = 8;
 
 const TABS = [
-  { id: "live", label: "Live", short: "Live", hotkey: "1" },
-  { id: "history", label: "History", short: "Hist", hotkey: "2" },
-  { id: "files", label: "Files", short: "File", hotkey: "3" },
-  { id: "models", label: "Models", short: "Mdl", hotkey: "4" },
+  { id: "live", label: "Live", short: "Live", tiny: "L", hotkey: "1" },
+  { id: "history", label: "History", short: "Hist", tiny: "H", hotkey: "2" },
+  { id: "files", label: "Files", short: "File", tiny: "F", hotkey: "3" },
+  { id: "models", label: "Models", short: "Mdl", tiny: "M", hotkey: "4" },
 ];
 
 function swallow(p) {
@@ -156,24 +156,26 @@ function actionsFor($, ctx) {
 }
 
 function tabsRow(ctx) {
-  const short = ctx.cols < 48;
+  const tiny = ctx.cols < 30;
+  const short = !tiny && ctx.cols < 48;
   return ctx.Box({
     flexDirection: "row",
-    columnGap: short ? 1 : 2,
+    columnGap: tiny ? (ctx.cols >= 20 ? 1 : 0) : short ? 1 : 2,
     children: TABS.map((t) => {
-      const on = ctx.tab === t.id && ctx.view === "list";
+      const isOrigin = ctx.tab === t.id;
+      const on = isOrigin && ctx.view === "list";
       return ctx.Button({
         key: `agy-tab-${t.id}`,
         hotkey: t.hotkey,
         plain: true,
         onPress: () => ctx.act.tab(t.id),
         children: [
-          ctx.Text({ dimColor: !on, children: [t.hotkey + " "] }),
           ctx.Text({
             bold: on,
-            underline: on,
+            // Keep the origin tab underlined in Output view so Back has clear wayfinding.
+            underline: isOrigin,
             dimColor: !on,
-            children: [short ? t.short : t.label],
+            children: [tiny ? t.tiny : short ? t.short : t.label],
           }),
         ],
       });
@@ -189,7 +191,7 @@ function identityRow(ctx) {
       ctx.Text({
         dimColor: true,
         wrap: "truncate-end",
-        children: [truncateCols(identityLine(ctx.snapshot), Math.max(4, ctx.cols - 4))],
+        children: [truncateCols(identityLine(ctx.snapshot, ctx.sep), Math.max(4, ctx.cols - 4))],
       }),
     ],
   });
@@ -198,30 +200,42 @@ function identityRow(ctx) {
 function statusRow(ctx) {
   const conn = connectionWords(ctx.connection);
   const fresh = freshnessOf(ctx.fresh, ctx.now, STALE_AFTER_MS);
-  const parts = [ctx.Text({ color: conn.color, children: [conn.word] })];
-  let used = conn.word.length;
-  const add = (text, props = {}) => {
-    const room = ctx.cols - used - 3;
+  const sep = ctx.sep;
+  const sepW = displayWidth(sep);
+  const connText = truncateCols(conn.word, ctx.cols);
+  const parts = [ctx.Text({ color: conn.color, children: [connText] })];
+  let used = displayWidth(connText);
+  const add = (text, props = {}, maxRoom = Infinity) => {
+    const room = Math.min(maxRoom, ctx.cols - used - sepW);
     if (room < 4) return;
     const t = truncateCols(text, room);
+    if (!t) return;
     parts.push(
-      ctx.Text({ dimColor: true, children: [" | "] }),
+      ctx.Text({ dimColor: true, children: [sep] }),
       ctx.Text({ ...props, children: [t] }),
     );
-    used += t.length + 3;
+    used += displayWidth(t) + sepW;
   };
   if (ctx.connection?.status === "unavailable") {
     add(conn.hint, { dimColor: true });
   } else {
     add(fresh.word, { color: fresh.color });
-    if (fresh.age !== undefined) {
-      add(
-        fresh.word === "live" || fresh.word === "refreshing"
+    const ageText =
+      fresh.age !== undefined
+        ? fresh.word === "live" || fresh.word === "refreshing"
           ? `updated ${formatElapsed(fresh.age)} ago`
-          : `last update ${formatElapsed(fresh.age)} ago`,
-        { dimColor: true },
-      );
+          : `last update ${formatElapsed(fresh.age)} ago`
+        : null;
+    // Say why a refresh failed while reserving room for the last-update age when both fit.
+    if (fresh.word === "Refresh failed" && ctx.fresh?.error) {
+      const ageNeed = ageText ? displayWidth(ageText) + sepW : 0;
+      const errMax =
+        ageNeed > 0 && ctx.cols - used - sepW - ageNeed >= 12
+          ? ctx.cols - used - sepW - ageNeed
+          : Infinity;
+      add(sanitizeText(ctx.fresh.error, 200), { color: "error" }, errMax);
     }
+    if (ageText) add(ageText, { dimColor: true });
   }
   return ctx.Box({ flexDirection: "row", children: parts });
 }
@@ -229,11 +243,15 @@ function statusRow(ctx) {
 function actionsRow(ctx) {
   const buttons = [];
   const hasRun = Boolean(ctx.selected?.runId);
+  const micro = ctx.cols < 19;
+  const tiny = !micro && ctx.cols < 30;
+  const compact = !micro && !tiny && ctx.cols < 44;
+  const lbl = (full, comp, tin, mic) => (micro ? mic : tiny ? tin : compact ? comp : full);
   if (ctx.view === "output") {
     buttons.push(
       ctx.Button({
         key: "agy-back",
-        label: "Back",
+        label: lbl("Back", "Back", "Bk", "B"),
         hotkey: "b",
         plain: true,
         onPress: ctx.act.back,
@@ -243,14 +261,14 @@ function actionsRow(ctx) {
     buttons.push(
       ctx.Button({
         key: "agy-inspect",
-        label: "Inspect",
+        label: lbl("Inspect", "Info", "In", "I"),
         hotkey: "i",
         plain: true,
         onPress: ctx.act.inspect,
       }),
       ctx.Button({
         key: "agy-output",
-        label: "Output",
+        label: lbl("Output", "Out", "Ou", "O"),
         hotkey: "o",
         plain: true,
         onPress: ctx.act.output,
@@ -260,21 +278,21 @@ function actionsRow(ctx) {
   buttons.push(
     ctx.Button({
       key: "agy-refresh",
-      label: "Refresh",
+      label: lbl("Refresh", "Ref", "Rf", "R"),
       hotkey: "r",
       plain: true,
       onPress: ctx.act.refresh,
     }),
     ctx.Button({
       key: "agy-close",
-      label: "Close",
+      label: lbl("Close", "Close", "X", "C"),
       hotkey: "c",
       plain: true,
-      dimColor: true,
       onPress: ctx.act.close,
     }),
   );
-  return ctx.Box({ flexDirection: "row", columnGap: ctx.cols < 48 ? 1 : 2, children: buttons });
+  const colGap = micro ? 0 : tiny ? (ctx.cols >= 22 ? 1 : 0) : ctx.cols < 48 ? 1 : 2;
+  return ctx.Box({ flexDirection: "row", columnGap: colGap, children: buttons });
 }
 
 /** The desktop app's minimized seat: a glance, no controls. */
@@ -298,8 +316,6 @@ async function drawPane($, e) {
     16,
     typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : PANE_COLUMNS,
   );
-  const pad = bodyCols >= 60 ? 2 : bodyCols >= 44 ? 1 : 0;
-  const cols = bodyCols - pad * 2;
   const rows = Math.max(
     4,
     typeof e.props.scroll?.bodyRows === "number" ? e.props.scroll.bodyRows : 20,
@@ -319,6 +335,7 @@ async function drawPane($, e) {
     historyFilter,
     historyPage,
     now,
+    info,
   ] = await Promise.all([
     readPaneTab($),
     readPaneView($),
@@ -333,6 +350,7 @@ async function drawPane($, e) {
     readHistoryFilter($),
     readHistoryPage($),
     $.clock.now(),
+    $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
   const tasks = buildTasks({
     snapshot,
@@ -341,7 +359,11 @@ async function drawPane($, e) {
     completedCalls,
   });
   const selected = resolveSelection(tasks, selectedId);
-  // Blank rows between header, body and actions only when the pane is tall.
+  const isScreenReader = Boolean(info?.isScreenReader);
+  const framed = e.props.placement === "dock" && bodyCols >= 56 && rows >= 18 && !isScreenReader;
+  const pad = framed ? 1 : bodyCols >= 60 ? 2 : bodyCols >= 44 ? 1 : 0;
+  const cols = bodyCols - pad * 2 - (framed ? 2 : 0);
+  // Clean whitespace breathing room between header, body and actions when tall.
   const gap = rows >= 14 ? 1 : 0;
   const ctx = {
     Box,
@@ -350,6 +372,8 @@ async function drawPane($, e) {
     cols,
     rows,
     now,
+    isScreenReader,
+    sep: isScreenReader ? ", " : " | ",
     tab,
     view,
     tasks,
@@ -361,7 +385,7 @@ async function drawPane($, e) {
     detail,
     historyFilter,
     historyPage,
-    budget: Math.max(1, rows - 4 - gap * 2),
+    budget: Math.max(1, rows - 4 - gap * 2 - (framed ? 2 : 0)),
   };
   ctx.act = actionsFor($, ctx);
 
@@ -382,6 +406,14 @@ async function drawPane($, e) {
   return Box({
     flexDirection: "column",
     paddingX: pad,
+    ...(framed
+      ? {
+          borderStyle: "single",
+          borderColor: "promptBorder",
+          borderDimColor: true,
+          minHeight: rows,
+        }
+      : {}),
     children: [
       identityRow(ctx),
       statusRow(ctx),

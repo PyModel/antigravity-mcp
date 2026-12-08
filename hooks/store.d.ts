@@ -10,6 +10,7 @@ export type TaskState =
   | "timed_out"
   | "cancelled"
   | "interrupted"
+  | "not_started"
   | "unknown";
 
 export type CallOutcome = "running" | "answered" | "dispatched" | "error" | "denied";
@@ -46,6 +47,7 @@ export interface Task {
 export interface Tasks {
   active: Task[];
   finished: Task[];
+  refused: Task[];
   byId: Map<string, Task>;
 }
 

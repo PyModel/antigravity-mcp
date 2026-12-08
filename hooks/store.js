@@ -35,7 +35,7 @@ export function attentionOf(tasks, since) {
 
 /** Word, theme color and one-glyph ASCII mark for each state; color never stands alone. */
 export const STATE_LOOK = {
-  starting: { word: "starting", short: "start", mark: ".", color: "subtle" },
+  starting: { word: "starting", short: "init", mark: ".", color: "subtle" },
   queued: { word: "queued", short: "wait", mark: ".", color: "subtle" },
   running: { word: "running", short: "run", mark: "*", color: "warning" },
   completed: { word: "done", short: "done", mark: "+", color: "success" },
@@ -43,6 +43,7 @@ export const STATE_LOOK = {
   timed_out: { word: "timed out", short: "time", mark: "!", color: "error" },
   cancelled: { word: "cancelled", short: "canc", mark: "-", color: "subtle" },
   interrupted: { word: "interrupted", short: "intr", mark: "!", color: "warning" },
+  not_started: { word: "not started", short: "none", mark: "-", color: "subtle" },
   unknown: { word: "unknown", short: "?", mark: "?", color: "subtle" },
 };
 
@@ -142,8 +143,12 @@ function fromRecentRun(rec) {
 
 function fromCallRecord(call, snapshotAt) {
   const headerState = call.runState ? normalizeRunState(call.runState) : null;
+  const isRefusal = !call.runId && (call.outcome === "error" || call.outcome === "denied");
   let state;
-  if (call.outcome === "dispatched") {
+  if (isRefusal) {
+    // Refused before dispatch: call outcome only, never a failed run or elapsed 0s.
+    state = "not_started";
+  } else if (call.outcome === "dispatched") {
     // The call returned while the run went on. A snapshot taken after that
     // which no longer lists the run cannot say how it ended.
     state =
@@ -268,14 +273,19 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
   const active = all
     .filter((t) => ACTIVE_STATES.has(t.state))
     .sort((a, b) => rankActive(a) - rankActive(b) || (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const refused = all
+    .filter((t) => t.state === "not_started")
+    .sort(
+      (a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0) || String(b.id).localeCompare(String(a.id)),
+    );
   const finished = all
-    .filter((t) => !ACTIVE_STATES.has(t.state))
+    .filter((t) => !ACTIVE_STATES.has(t.state) && t.state !== "not_started")
     .sort(
       (a, b) =>
         (b.finishedAt ?? b.startedAt ?? 0) - (a.finishedAt ?? a.startedAt ?? 0) ||
         String(b.id).localeCompare(String(a.id)),
     );
-  return { active, finished, byId: new Map(all.map((t) => [t.id, t])) };
+  return { active, finished, refused, byId: new Map(all.map((t) => [t.id, t])) };
 }
 
 function TASK_TOOL_OK(tool) {

@@ -2,6 +2,7 @@
 
 export declare const PLUGIN_NAME: string;
 export declare const PANE_ID: string;
+export declare const MOD_SCHEMA_VERSION: number;
 export declare const TASK_TOOLS: Set<string>;
 export declare const AGY_TOOL_NAMES: string[];
 export declare const AGY_TOOL_RE: RegExp;
@@ -60,6 +61,7 @@ export declare function formatElapsed(ms: number): string;
 export declare function formatClock(epochMs: number): string;
 export declare function extractTextFromResult(raw: unknown): string;
 export declare function extractStructuredContent(raw: unknown): Record<string, unknown> | null;
+export declare function describeUnrecognizedStatus(raw: unknown): string;
 export declare function taskLabelFromInput(tool: string, input: Record<string, unknown>): string;
 export declare function parseNonceHeader(rawText: string): ParsedHeader | null;
 export declare function extractFencedOutput(

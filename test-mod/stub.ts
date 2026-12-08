@@ -238,11 +238,13 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     if (e.tool === "agy_status") {
       const delay = opts.statusDelayMs ? opts.statusDelayMs(args) : 0;
       if (delay > 0) await clock.sleep(delay);
+      // As Claude Code 2.1.339's $.mcp.call answers: content and isError only,
+      // with structuredContent serialized whole as the sole text block.
+      const structured = opts.status ? opts.status(args) : snapshot();
       return {
         value: {
-          content: [{ type: "text", text: "status ok" }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           isError: false,
-          structuredContent: opts.status ? opts.status(args) : snapshot(),
         },
       };
     }
@@ -251,13 +253,7 @@ export function stubSession(on: On, opts: StubOpts = {}) {
       return { value: { content: [{ type: "text", text: r.text }], isError: r.isError ?? false } };
     }
     if (e.tool === "set_model") {
-      return {
-        value: {
-          content: [{ type: "text", text: "model set" }],
-          isError: false,
-          structuredContent: { schemaVersion: 1, model: args.model },
-        },
-      };
+      return { value: { content: [{ type: "text", text: "model set" }], isError: false } };
     }
     return { value: { content: [{ type: "text", text: "ok" }], isError: false } };
   });
