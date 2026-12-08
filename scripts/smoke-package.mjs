@@ -20,23 +20,33 @@ const root = path.dirname(fileURLToPath(new URL("../package.json", import.meta.u
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const temp = mkdtempSync(path.join(tmpdir(), "agy-package-smoke-"));
 let client;
-const run = (command, args, cwd) =>
+const run = (command, args, cwd, extraEnv = {}) =>
   execFileSync(command, args, {
     cwd,
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, HUSKY: "0", NODE_ENV: "production" },
+    env: { ...process.env, HUSKY: "0", NODE_ENV: "production", ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
 try {
   // Verify npm ci --omit=dev itself, including the prepare lifecycle that used
   // to call an absent Husky. This is also the Docker production dependency shape.
+  // npm ci checks devDependency engines in package-lock.json even under --omit=dev,
+  // and dev tooling (commitlint, vitest, lint-staged) requires Node >=22.12 while
+  // runtime consumers support Node >=20; the consumer tarball install below still
+  // runs with engine-strict enabled on every Node version.
   const prod = path.join(temp, "production-ci");
   mkdirSync(prod);
   for (const file of ["package.json", "package-lock.json"])
     copyFileSync(path.join(root, file), path.join(prod, file));
-  run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], prod);
+  const majorNode = Number(process.versions.node.split(".")[0]);
+  run(
+    "npm",
+    ["ci", "--omit=dev", "--no-audit", "--no-fund"],
+    prod,
+    majorNode < 22 ? { npm_config_engine_strict: "false" } : {},
+  );
   assert.equal(existsSync(path.join(prod, "node_modules", ".bin", "husky")), false);
 
   const packResult = JSON.parse(
