@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.0](https://github.com/PyModel/antigravity-mcp/compare/v2.1.1...v2.2.0) (2026-12-08)
+
+
+### Features
+
+* **mod:** rebuild Claude Code AGY monitor with semantic color UI and docs ([#96](https://github.com/PyModel/antigravity-mcp/issues/96)) ([bbb49ba](https://github.com/PyModel/antigravity-mcp/commit/bbb49ba52c2e3f9fa3ed4546656012836db049ed))
+* tell connected agents how to report a bridge fault ([#98](https://github.com/PyModel/antigravity-mcp/issues/98)) ([07f43eb](https://github.com/PyModel/antigravity-mcp/commit/07f43ebe3370e46cbee1dadd5fa4ddaf3a951d49))
+
 ## [2.1.1](https://github.com/PyModel/antigravity-mcp/compare/v2.1.0...v2.1.1) (2026-12-08)
 
 
