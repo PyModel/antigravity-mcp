@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -31,19 +31,38 @@ const LOG_DIR_PREFIX = `${SERVER_NAME}-`;
 const LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
 let logDir: string | undefined;
 
+function isUsableLogDir(dir: string, getUid: (() => number) | undefined = process.getuid): boolean {
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return false;
+    if (getUid && st.uid !== getUid()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Run logs carry prompt text and model output, so they live in a directory only
  * this user can read (mkdtemp creates it 0700), not loose in a shared tmpdir.
  */
 export function makeLogPath(): string {
-  logDir ??= mkdtempSync(path.join(tmpdir(), `${LOG_DIR_PREFIX}${process.pid}-`));
+  if (!logDir || !isUsableLogDir(logDir)) {
+    logDir = mkdtempSync(path.join(tmpdir(), `${LOG_DIR_PREFIX}${process.pid}-`));
+  }
   return path.join(logDir, `${randomUUID()}.log`);
 }
 
 /** Removes this process's log directory; for shutdown, so it must be synchronous. */
 export function removeLogDir(): void {
-  if (logDir) rmSync(logDir, { recursive: true, force: true });
+  const dir = logDir;
   logDir = undefined;
+  if (!dir) return;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best-effort shutdown cleanup (e.g. open handle on Windows); sweepStaleLogs cleans leftovers.
+  }
 }
 
 function isRunning(pid: number): boolean {

@@ -13,6 +13,50 @@ import path from "node:path";
 import type { CooldownStore } from "./quota.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
+export interface RenameAtomicOptions {
+  platform?: NodeJS.Platform;
+  rename?: (from: string, to: string) => void;
+  sleepMs?: (ms: number) => void;
+  maxAttempts?: number;
+  baseDelayMs?: number;
+}
+
+const WIN_RETRYABLE_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(sleepBuf, 0, 0, ms);
+}
+
+/**
+ * Renames `from` over `to`, retrying briefly on Windows when antivirus or
+ * search indexers transiently hold the target with EPERM/EACCES/EBUSY.
+ */
+export function renameAtomicSync(from: string, to: string, opts: RenameAtomicOptions = {}): void {
+  const platform = opts.platform ?? process.platform;
+  const doRename = opts.rename ?? renameSync;
+  if (platform !== "win32") {
+    doRename(from, to);
+    return;
+  }
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 5);
+  const baseDelayMs = opts.baseDelayMs ?? 15;
+  const sleep = opts.sleepMs ?? sleepSyncMs;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      doRename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= maxAttempts || !code || !WIN_RETRYABLE_RENAME_CODES.has(code)) {
+        throw err;
+      }
+      sleep(baseDelayMs * attempt);
+    }
+  }
+}
+
 /** `$XDG_CACHE_HOME/antigravity-mcp`, or `~/.cache/antigravity-mcp`. */
 export function cacheDir(env: Record<string, string | undefined> = process.env): string {
   return path.join(env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), SERVER_NAME);
@@ -64,7 +108,11 @@ export class FileCooldownStore implements CooldownStore {
   private readonly recordsDir: string;
   private own: Record<string, number> = {};
 
-  constructor(dir?: string, legacyDir?: string) {
+  constructor(
+    dir?: string,
+    legacyDir?: string,
+    private readonly renameOpts?: RenameAtomicOptions,
+  ) {
     const currentDir = dir ?? cacheDir();
     const previousDir = legacyDir ?? (dir === undefined ? legacyCacheDir() : undefined);
     this.readDirs = [...new Set([currentDir, ...(previousDir === undefined ? [] : [previousDir])])];
@@ -137,7 +185,7 @@ export class FileCooldownStore implements CooldownStore {
         mode: 0o600,
         flag: "wx",
       });
-      renameSync(tmp, file);
+      renameAtomicSync(tmp, file, this.renameOpts);
     } catch {
       try {
         rmSync(tmp, { force: true });

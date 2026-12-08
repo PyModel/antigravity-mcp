@@ -179,15 +179,17 @@ function abortUnverified(reason: string): never {
   );
 }
 
+function isPlainObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
 function parseJsonObj(
   raw: string,
   label: string,
 ): { ok: true; value: Record<string, unknown> } | { ok: false; reason: string } {
   try {
     const v: unknown = JSON.parse(raw);
-    return typeof v === "object" && v !== null
-      ? { ok: true, value: v as Record<string, unknown> }
-      : fail(`${label} did not return a JSON object`);
+    return isPlainObj(v) ? { ok: true, value: v } : fail(`${label} did not return a JSON object`);
   } catch {
     return fail(`${label} returned invalid JSON`);
   }
@@ -254,13 +256,12 @@ export function extractStagedPackageIntegrity(
 ): { ok: true; sha512Hex: string } | { ok: false; reason: string } {
   const parsed = parseJsonObj(lockfileJson, "staged package-lock.json");
   if (!parsed.ok) return parsed;
-  const packages = parsed.value.packages as
-    Record<string, { version?: unknown; integrity?: unknown; resolved?: unknown }> | undefined;
-  if (!packages || typeof packages !== "object")
-    return fail("staged lockfile is missing packages map");
+  const packages = parsed.value.packages;
+  if (!isPlainObj(packages)) return fail("staged lockfile is missing packages map");
   const prefix = `${expectedRegistry.replace(/\/+$/, "")}/`;
   for (const [key, pkg] of Object.entries(packages)) {
     if (key === "") continue;
+    if (!isPlainObj(pkg)) return fail(`staged lockfile entry for ${key} is not an object`);
     if (typeof pkg.resolved !== "string" || !pkg.resolved.startsWith(prefix))
       return fail(
         `staged lockfile resolved ${key} from unexpected source "${String(pkg.resolved ?? "missing")}" (expected ${prefix})`,
@@ -269,7 +270,7 @@ export function extractStagedPackageIntegrity(
       return fail(`staged lockfile is missing a sha512 integrity hash for ${key}`);
   }
   const entry = packages[`node_modules/${pkgName}`];
-  if (!entry) return fail(`staged lockfile is missing ${pkgName}`);
+  if (!isPlainObj(entry)) return fail(`staged lockfile is missing ${pkgName}`);
   if (entry.version !== expectedVersion)
     return fail(
       `staged lockfile resolved ${pkgName}@${String(entry.version)}, expected ${expectedVersion}`,
@@ -291,10 +292,15 @@ export function verifySlsaAttestation(
 ): { ok: true; repository: string; workflowPath: string } | { ok: false; reason: string } {
   const parsed = parseJsonObj(rawJson, "npm attestations endpoint");
   if (!parsed.ok) return parsed;
-  const atts = parsed.value.attestations as
-    Array<{ predicateType?: string; bundle?: { dsseEnvelope?: { payload?: string } } }> | undefined;
-  const b64 = atts?.find((a) => a.predicateType === SLSA_PREDICATE_TYPE)?.bundle?.dsseEnvelope
-    ?.payload;
+  const atts = parsed.value.attestations;
+  if (!Array.isArray(atts))
+    return fail(`${pkgName}@${expectedVersion} is missing a SLSA provenance attestation`);
+  const slsaAtt = atts.find(
+    (a): a is Record<string, unknown> => isPlainObj(a) && a.predicateType === SLSA_PREDICATE_TYPE,
+  );
+  const bundle = isPlainObj(slsaAtt?.bundle) ? slsaAtt.bundle : undefined;
+  const dsse = isPlainObj(bundle?.dsseEnvelope) ? bundle.dsseEnvelope : undefined;
+  const b64 = typeof dsse?.payload === "string" ? dsse.payload : "";
   if (!b64) return fail(`${pkgName}@${expectedVersion} is missing a SLSA provenance attestation`);
   const parsedPayload = parseJsonObj(
     Buffer.from(b64, "base64").toString("utf8"),
@@ -308,43 +314,45 @@ export function verifySlsaAttestation(
     return fail(
       `provenance payload predicateType mismatch: got "${String(decoded.predicateType ?? "missing")}"`,
     );
-  const subjects = decoded.subject as
-    Array<{ name?: string; digest?: { sha512?: string } }> | undefined;
+  const subjects = decoded.subject;
+  if (!Array.isArray(subjects))
+    return fail(`provenance subject does not match ${pkgName}@${expectedVersion}`);
   const purls = [
     `pkg:npm/${pkgName.replace(/^@/, "%40")}@${expectedVersion}`,
     `pkg:npm/${pkgName}@${expectedVersion}`,
   ];
-  const subject = subjects?.find((s) => s.name && purls.includes(s.name));
+  const subject = subjects.find(
+    (s): s is Record<string, unknown> =>
+      isPlainObj(s) && typeof s.name === "string" && purls.includes(s.name),
+  );
   if (!subject) return fail(`provenance subject does not match ${pkgName}@${expectedVersion}`);
-  if (subject.digest?.sha512?.toLowerCase() !== expectedSha512Hex.toLowerCase())
+  const digest = isPlainObj(subject.digest) ? subject.digest : undefined;
+  if (
+    typeof digest?.sha512 !== "string" ||
+    digest.sha512.toLowerCase() !== expectedSha512Hex.toLowerCase()
+  )
     return fail("provenance subject sha512 digest does not match staged tarball integrity");
-  const predicate = decoded.predicate as
-    | {
-        buildDefinition?: {
-          buildType?: string;
-          externalParameters?: { workflow?: { repository?: string; path?: string } };
-        };
-        runDetails?: { builder?: { id?: string } };
-      }
-    | undefined;
-  if (predicate?.buildDefinition?.buildType !== EXPECTED_PROVENANCE_BUILD_TYPE)
-    return fail(
-      `provenance buildType mismatch: got "${predicate?.buildDefinition?.buildType ?? "missing"}"`,
-    );
-  if (predicate?.runDetails?.builder?.id !== EXPECTED_PROVENANCE_BUILDER)
-    return fail(
-      `provenance builder mismatch: got "${predicate?.runDetails?.builder?.id ?? "missing"}"`,
-    );
-  const wf = predicate.buildDefinition.externalParameters?.workflow;
+  const predicate = isPlainObj(decoded.predicate) ? decoded.predicate : undefined;
+  const buildDef = isPlainObj(predicate?.buildDefinition) ? predicate.buildDefinition : undefined;
+  if (buildDef?.buildType !== EXPECTED_PROVENANCE_BUILD_TYPE)
+    return fail(`provenance buildType mismatch: got "${String(buildDef?.buildType ?? "missing")}"`);
+  const runDetails = isPlainObj(predicate?.runDetails) ? predicate.runDetails : undefined;
+  const builder = isPlainObj(runDetails?.builder) ? runDetails.builder : undefined;
+  if (builder?.id !== EXPECTED_PROVENANCE_BUILDER)
+    return fail(`provenance builder mismatch: got "${String(builder?.id ?? "missing")}"`);
+  const extParams = isPlainObj(buildDef.externalParameters)
+    ? buildDef.externalParameters
+    : undefined;
+  const wf = isPlainObj(extParams?.workflow) ? extParams.workflow : undefined;
   if (wf?.repository !== expectedRepo)
     return fail(
-      `provenance repository mismatch: got "${wf?.repository ?? "missing"}", expected "${expectedRepo}"`,
+      `provenance repository mismatch: got "${String(wf?.repository ?? "missing")}", expected "${expectedRepo}"`,
     );
   if (wf?.path !== expectedWorkflow)
     return fail(
-      `provenance workflow mismatch: got "${wf?.path ?? "missing"}", expected "${expectedWorkflow}"`,
+      `provenance workflow mismatch: got "${String(wf?.path ?? "missing")}", expected "${expectedWorkflow}"`,
     );
-  return { ok: true, repository: wf.repository, workflowPath: wf.path };
+  return { ok: true, repository: wf.repository as string, workflowPath: wf.path as string };
 }
 
 async function readLockOwnerFile(
@@ -646,9 +654,13 @@ async function installVerified(
     if (sig.verified !== undefined) {
       // npm >=11.12 returns Sigstore-verified attestation bundles directly from audit signatures.
       const record = sig.verified.find(
-        (r) => r.name === PACKAGE_NAME && r.version === targetVersion,
+        (r) => isPlainObj(r) && r.name === PACKAGE_NAME && r.version === targetVersion,
       );
-      if (!record?.attestationBundles?.length) {
+      if (
+        !record ||
+        !Array.isArray(record.attestationBundles) ||
+        !record.attestationBundles.length
+      ) {
         abortUnverified(
           `${PACKAGE_NAME}@${targetVersion} was not confirmed in npm's Sigstore-verified attestations`,
         );
@@ -660,7 +672,10 @@ async function installVerified(
         `${registry}/-/npm/v1/attestations/${encodeURIComponent(PACKAGE_NAME)}@${targetVersion}`,
         { timeoutMs: ATTESTATION_TIMEOUT_MS, userAgent: `${SERVER_NAME}/${currentVersion}` },
       );
-      if (!attRes.ok) abortUnverified(`npm attestations endpoint returned HTTP ${attRes.status}`);
+      if (!attRes.ok) {
+        await attRes.body?.cancel().catch(() => {});
+        abortUnverified(`npm attestations endpoint returned HTTP ${attRes.status}`);
+      }
       attestationJson = await readBoundedText(attRes, MAX_ATTESTATION_BYTES);
     }
     const slsa = verifySlsaAttestation(attestationJson, targetVersion, integrity.sha512Hex);
