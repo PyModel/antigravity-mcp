@@ -7,22 +7,22 @@ import { basename, dirname, join, relative, resolve } from "node:path";
  * macOS Seatbelt write confinement for both read-only and write-scoped runs.
  *
  * Read-only runs (`wrap`):
- * - `strict` mode (default): denies all file writes by default, allows standard
+ * - `workspace` mode (default): allows writes outside the workspace (caches,
+ *   sockets, MCP helpers) while strictly denying writes under `ROOT_*` and
+ *   ancestor directory renames/unlinks, with carve-outs (`CARVE_*`) for state
+ *   dirs nested inside a root and caller-approved writable scratch folders.
+ * - `strict` mode (opt-in): denies all file writes by default, allows standard
  *   character & PTY devices (`/dev/null`, `/dev/tty`, `/dev/ptmx`, `/dev/ttys*`,
  *   `/dev/dtracehelper`, `/dev/zero`), agy's state dir (`~/.gemini`), system temp
  *   dirs, then denies every workspace root (`ROOT_*`) and ancestor rename/unlink,
- *   and finally applies carve-outs (`CARVE_*`) for state dirs nested inside a root
- *   plus explicit caller-approved writable scratch folders.
- * - `workspace` mode: allows default writes outside the workspace (caches, sockets,
- *   MCP helpers) while denying writes under `ROOT_*` and ancestor renames/unlinks,
- *   with the same carve-outs.
+ *   and applies the same carve-outs (`CARVE_*`).
  *
  * Write-scoped runs (`wrapWrite`):
  * - Denies all file writes by default except standard/PTY devices, agy's state dir,
  *   temp dirs, explicit scratch dirs, and either the workspace roots (`scope: "workspace"`)
  *   or exact named files/directories (`scope: "paths"`).
  */
-export type ConfinementMode = "strict" | "workspace";
+export type ConfinementMode = "workspace" | "strict";
 
 export interface ReadOnlyWrapOptions {
   /** Caller-approved writable scratch folders carved out of read-only confinement. */
@@ -44,7 +44,7 @@ export interface WriteConfinementSpec {
 export interface Confinement {
   /** True when runs can actually be confined on this machine. */
   readonly available: boolean;
-  /** Default read-only confinement mode when available. */
+  /** Scope of macOS read-only confinement when available (`workspace` default, `strict` deny-all). */
   readonly mode?: ConfinementMode;
   /** Why confinement is unavailable, for the response header and agy_status. */
   readonly reason?: string;
@@ -88,9 +88,15 @@ export interface ProfileShape {
 /**
  * Generates a read-only Seatbelt profile. Every path is passed via `-D`, never
  * interpolated into the profile text, preventing Seatbelt syntax injection.
+ *
+ * In `workspace` mode (default), `(allow default)` leaves caches, sockets, and
+ * MCP helpers outside the workspace working while denying writes under `ROOT_*`
+ * and ancestor renames/unlinks. In `strict` mode, `(deny file-write*)` denies
+ * all writes except standard/PTY devices and explicit `WRITABLE_*` dirs.
+ * Carve-outs come last so later rules win for agy state or explicit scratch dirs.
  */
 export function sandboxProfile(shape: ProfileShape): string {
-  const strict = shape.strict ?? true;
+  const strict = shape.strict ?? shape.writableDirs !== undefined;
   const writableCount = strict ? (shape.writableDirs ?? 0) : 0;
   const rules = [
     ...(strict
@@ -262,15 +268,11 @@ export function classifyWriteTargets(paths: string[]): { dirs: string[]; files: 
 
 export function sandboxConfinement(
   stateDirs: string[] = [AGY_STATE_DIR],
-  writableDirsOrOpts: string[] | { mode?: ConfinementMode; writableDirs?: string[] } = [
-    ...stateDirs,
-    tmpdir(),
-    "/tmp",
-  ],
+  writableDirsOrOpts: string[] | { mode?: ConfinementMode; writableDirs?: string[] } = {},
 ): Confinement {
   const defaultMode: ConfinementMode = Array.isArray(writableDirsOrOpts)
     ? "strict"
-    : (writableDirsOrOpts.mode ?? "strict");
+    : (writableDirsOrOpts.mode ?? "workspace");
   const baseWritableDirs = Array.isArray(writableDirsOrOpts)
     ? writableDirsOrOpts
     : (writableDirsOrOpts.writableDirs ?? [...stateDirs, tmpdir(), "/tmp"]);
@@ -357,7 +359,7 @@ const realRun: ProbeRun = (file, args) =>
 export async function probeConfinement(
   platform: NodeJS.Platform = process.platform,
   run: ProbeRun = realRun,
-  mode: ConfinementMode = "strict",
+  mode: ConfinementMode = "workspace",
 ): Promise<Confinement> {
   if (platform !== "darwin") {
     return unavailableConfinement(`no write confinement is implemented for ${platform}`);

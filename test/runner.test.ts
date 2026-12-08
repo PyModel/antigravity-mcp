@@ -71,7 +71,7 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--conversation")).toBe("abc-123");
   });
 
-  it("passes mode and effort as separate flags from the model and respects readOnlySandbox", () => {
+  it("passes mode and effort as separate flags and keeps read-only --sandbox opt-in", () => {
     const out = args({
       prompt: "q",
       cwd: "/repo",

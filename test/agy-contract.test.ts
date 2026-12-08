@@ -279,12 +279,12 @@ describe("recorded agy 1.5.26 CLI contract", () => {
     expect(argv).not.toContain("--sandbox");
     expect(argv).toContain("--disable-slash-commands");
     expect(argv.at(-1)).toBe("--print=--help");
-    const optIn = buildArgs(
+    const sandboxed = buildArgs(
       { prompt: "--help", cwd: "/repo", mode: "plan", timeoutSec: 60 },
       loadConfig({ AGY_READ_ONLY_SANDBOX: "true" }),
       { logPath: "/tmp/run.log", caps, outputFormat: "json" },
     );
-    expect(optIn).toContain("--sandbox");
+    expect(sandboxed).toContain("--sandbox");
   });
 
   it("keeps tracked upstream changelog metadata in sync and parses agy agents output", () => {

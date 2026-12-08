@@ -636,7 +636,7 @@ export function createServerRuntime(
     env,
   });
 
-  const confineMode = cfg.readOnlyEnforcement === "workspace" ? "workspace" : "strict";
+  const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
   const ready: Promise<Delegator> = Promise.all([
     probeCapabilities(cfg.agyPath),
     cfg.readOnlyEnforcement === "off"
@@ -646,8 +646,8 @@ export function createServerRuntime(
     if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
       console.error(
         `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
-          (cfg.readOnlyEnforcement === "require"
-            ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
+          (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict"
+            ? `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement}, so read-only tools will refuse to run.`
             : "they will be watched, not enforced."),
       );
     }

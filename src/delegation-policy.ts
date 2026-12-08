@@ -8,12 +8,23 @@ import {
   type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
+import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { isEffort, type Effort, type ModelInfo, type ModelRegistry } from "./models.js";
 import type { ModelPreference } from "./preferences.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
+import { truncate } from "./runner.js";
+import type { WriteSummary } from "./run-store.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
-import type { DelegationRequest, ReadOnlyState } from "./delegation-types.js";
+import {
+  captureFileManifest,
+  createPreRunBackup,
+  diffFileManifests,
+  finalizeBackup,
+  type BackupHandle,
+  type FileManifest,
+} from "./write-tracker.js";
+import type { Delegation, DelegationRequest, ReadOnlyState } from "./delegation-types.js";
 
 export interface SetPreferenceOptions {
   reviewerModel?: string;
@@ -64,7 +75,7 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
 }
 
 export function readOnlyModeFor(cfg: Config): ConfinementMode {
-  return cfg.readOnlyEnforcement === "workspace" ? "workspace" : "strict";
+  return cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
 }
 
 export function readOnlyStateFor(
@@ -88,7 +99,7 @@ export function readOnlyStateFor(
   if (rootInsideState([req.cwd, ...dirsForRequest(req)])) {
     return { enforced: false, reason: "a root is inside agy's own state directory" };
   }
-  return { enforced: true };
+  return { enforced: true, mode: confinement.mode ?? readOnlyModeFor(cfg) };
 }
 
 export function confineTargetsFor(
@@ -229,5 +240,61 @@ export async function buildUpdatedPreference(
     ...(reviewerEffort ? { reviewerEffort } : {}),
     ...(toolEfforts && Object.keys(toolEfforts).length ? { toolEfforts } : {}),
     setAt: new Date().toISOString(),
+  };
+}
+
+/** Scrubs secrets before truncating output so no secret fragment can survive cut boundaries. */
+export function finishDelegation(
+  cfg: Config,
+  partial: Omit<Delegation, "redactions" | "truncatedFrom">,
+): Delegation {
+  const scrubbed = cfg.redact ? redact(partial.output) : { text: partial.output, count: 0 };
+  const structured =
+    cfg.redact && partial.structuredOutput !== undefined
+      ? redactDeep(partial.structuredOutput)
+      : undefined;
+  const cut = truncate(scrubbed.text, cfg.maxOutputChars);
+  return {
+    ...partial,
+    ...(structured ? { structuredOutput: structured.value } : {}),
+    output: cut.text,
+    ...(cut.from !== undefined ? { truncatedFrom: cut.from } : {}),
+    redactions: scrubbed.count + (structured?.count ?? 0),
+  };
+}
+
+/** Captures a pre-run manifest (and optional backup) and returns a collector for post-run diffing. */
+export async function startWriteTracking(opts: {
+  runId: string;
+  roots: string[];
+  cwd: string;
+  writePaths?: string[];
+  backup: boolean;
+  scopeLabel?: string;
+  allowedPaths?: string[];
+  onSummary: (summary: WriteSummary) => void;
+}): Promise<() => Promise<WriteSummary | undefined>> {
+  const beforeManifest: FileManifest = await captureFileManifest(opts.roots, {
+    includePaths: opts.writePaths,
+  });
+  const backupHandle: BackupHandle | undefined = opts.backup
+    ? await createPreRunBackup(opts.runId, beforeManifest)
+    : undefined;
+  return async () => {
+    const afterManifest = await captureFileManifest(opts.roots, {
+      includePaths: opts.writePaths,
+      previous: beforeManifest,
+    });
+    const summary = await diffFileManifests(beforeManifest, afterManifest, {
+      cwd: opts.cwd,
+      scopeLabel: opts.scopeLabel,
+      allowedWritePaths: opts.allowedPaths,
+    });
+    if (backupHandle) {
+      const keptDir = await finalizeBackup(backupHandle, summary);
+      if (keptDir) summary.backupDir = keptDir;
+    }
+    opts.onSummary(summary);
+    return summary;
   };
 }

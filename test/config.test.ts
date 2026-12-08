@@ -22,7 +22,7 @@ describe("loadConfig", () => {
       defaultProject: undefined,
       remoteAgent: false,
       settings: undefined,
-      askModel: true,
+      askModel: false,
       skipPermissions: true,
       sandbox: false,
       readOnlySandbox: false,
@@ -121,6 +121,7 @@ describe("loadConfig", () => {
     expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "require" }).readOnlyEnforcement).toBe(
       "require",
     );
+    expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "strict" }).readOnlyEnforcement).toBe("strict");
     expect(loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "off" }).readOnlyEnforcement).toBe("off");
     expect(() => loadConfig({ AGY_READ_ONLY_ENFORCEMENT: "yes" })).toThrow(ConfigError);
   });

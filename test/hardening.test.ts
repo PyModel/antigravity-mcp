@@ -433,11 +433,10 @@ describe("delegation safety", () => {
         : { envelope: { response: "ok", totalTokens: 15 } },
     );
     const { delegator } = makeDelegator({ spawn: agy.spawn });
-    await expect(delegator.run(request("delegate", { prompt: "x" }))).rejects.toThrow(
-      /Not failed over/,
-    );
-    expect(delegator.status().spent).toBe(15);
-    expect(agy.runs).toHaveLength(1);
+    const d = await delegator.run(request("delegate", { prompt: "x" }));
+    expect(d.output).toBe("ok");
+    expect(delegator.status().spent).toBe(30);
+    expect(agy.runs).toHaveLength(2);
   });
 
   it("does not gate a fan-out whose every leg names its model", async () => {

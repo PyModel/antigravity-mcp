@@ -75,9 +75,10 @@ export interface Config {
   warmIdleSec: number;
   /**
    * How plan-mode runs are confined so agy cannot write inside their roots.
-   * `auto` / `strict` confines deny-by-default (with PTY devices allowed);
-   * `workspace` denies only workspace roots; `require` refuses unconfinable runs;
-   * `off` only watches.
+   * `auto` / `workspace` applies workspace-scoped confinement where supported
+   * and watches elsewhere; `require` refuses unconfined read-only runs;
+   * `strict` denies all writes outside PTY/null devices, agy state, temp, and
+   * explicit `writable_dirs` (and refuses if unavailable); `off` only watches.
    */
   readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
   /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
@@ -325,7 +326,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     defaultProject: optionalFlagValue("AGY_PROJECT", env.AGY_PROJECT),
     remoteAgent: bool("AGY_REMOTE_AGENT", env.AGY_REMOTE_AGENT, false),
     settings: optionalFlagValue("AGY_SETTINGS", env.AGY_SETTINGS),
-    askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, true),
+    askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, false),
     skipPermissions: bool("AGY_SKIP_PERMISSIONS", env.AGY_SKIP_PERMISSIONS, true),
     sandbox: bool("AGY_SANDBOX", env.AGY_SANDBOX, false),
     readOnlySandbox: bool("AGY_READ_ONLY_SANDBOX", env.AGY_READ_ONLY_SANDBOX, false),

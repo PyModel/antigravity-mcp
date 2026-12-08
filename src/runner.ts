@@ -152,6 +152,8 @@ export interface RunTiming {
   pollMs?: number;
   graceMs?: number;
   killGraceMs?: number;
+  /** Backoff before a single safe retry after a transient network error. */
+  retryDelayMs?: number;
 }
 
 export interface RunnerDeps {

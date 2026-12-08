@@ -1,9 +1,9 @@
 import { listAgents, type Capabilities } from "./capabilities.js";
 import { Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
-import { assertWithinRoots, canonical, redact, redactDeep } from "./egress.js";
+import { assertWithinRoots, canonical } from "./egress.js";
 import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
-import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
+import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
 import type { Effort, ModelInfo, ModelRegistry } from "./models.js";
@@ -35,38 +35,34 @@ import {
   runAgy,
   schemaFilePath,
   type AgyProcess,
-  truncate,
 } from "./runner.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
-import { MemoryRunStore, type RunRecord, type WriteSummary } from "./run-store.js";
+import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
 import {
-  captureFileManifest,
-  createPreRunBackup,
-  diffFileManifests,
-  finalizeBackup,
-  type BackupHandle,
-  type FileManifest,
-} from "./write-tracker.js";
-import {
   buildUpdatedPreference,
   confineTargetsFor,
   dirsForRequest,
+  finishDelegation,
   normalizeDelegationRequest,
   readOnlyStateFor,
+  startWriteTracking,
   writeConfinementPlanFor,
   type SetPreferenceOptions,
 } from "./delegation-policy.js";
 import {
+  canSafelyRepeat,
+  continuationOf,
   DelegationDepthError,
   ModelNotChosenError,
   NotRepeatedError,
   READ_ONLY_TREE_MOVED,
   READ_ONLY_VIOLATION,
   treeMovedWarning,
+  waitRetryBackoff,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
@@ -87,21 +83,13 @@ export {
 export type { SetPreferenceOptions } from "./delegation-policy.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
+const DEFAULT_RETRY_DELAY_MS = 500;
 const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
-
-function continuationOf(
-  requested: string | undefined,
-  reported: string | undefined,
-): Pick<Delegation, "continuation"> {
-  if (requested === undefined || reported === undefined) return {};
-  return { continuation: { requested, resumed: requested === reported } };
-}
 
 export type DispatchOutcome =
   | { kind: "completed"; delegation: Delegation; deduplicated?: boolean }
   | { kind: "detached"; record: RunRecord; queuePosition?: number; deduplicated?: boolean }
   | { kind: "saved"; record: RunRecord; deduplicated: true };
-
 /**
  * Runs a tool's prompt through agy with dual-lane priority admission, persistent
  * run lifecycle tracking, read-only/write confinement, per-run write diffs &
@@ -144,6 +132,9 @@ export class Delegator {
   status() {
     const confinement = this.deps.confinement;
     const enforced = this.cfg.readOnlyEnforcement !== "off" && confinement?.available === true;
+    const mode = enforced
+      ? (confinement?.mode ?? (this.cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace"))
+      : undefined;
     const active = this.runs.active();
     const queuedWithPos = active.queued
       .map((r) => ({ ...r, queuePosition: this.admission.queuePosition(r.runId) }))
@@ -189,6 +180,7 @@ export class Delegator {
       readOnly: {
         policy: this.cfg.readOnlyEnforcement,
         enforced,
+        ...(mode ? { mode } : {}),
         ...(enforced
           ? {}
           : {
@@ -381,7 +373,6 @@ export class Delegator {
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
     }
-
     const excludeFamilies = [...(req.excludeModelFamilies ?? [])];
     if (req.differentFamilyFromSession) {
       const priorModel = this.lookupConversationModel(req.differentFamilyFromSession);
@@ -400,11 +391,15 @@ export class Delegator {
       pref,
     );
     const readOnly = readOnlyStateFor(req, this.cfg, this.deps.confinement);
-    if (readOnly && !readOnly.enforced && this.cfg.readOnlyEnforcement === "require") {
+    if (
+      readOnly &&
+      !readOnly.enforced &&
+      (this.cfg.readOnlyEnforcement === "require" || this.cfg.readOnlyEnforcement === "strict")
+    ) {
       throw new AgyFailure(
         "agy_error",
         `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=require forbids falling back to watching the tree.`,
+          `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
       );
     }
     const writePlan = writeConfinementPlanFor(req, roots, this.cfg, this.deps.confinement);
@@ -486,32 +481,18 @@ export class Delegator {
               route.candidates[0]?.model ?? this.lookupConversationModel(req.conversationId),
             );
             const beforeSnap = plan ? await fingerprintTree() : { method: "none" as const };
-            let beforeManifest: FileManifest | undefined;
-            let backupHandle: BackupHandle | undefined;
-            if (!plan) {
-              beforeManifest = await captureFileManifest(roots, { includePaths: req.writePaths });
-              if (req.backup ?? this.cfg.writeBackup) {
-                backupHandle = await createPreRunBackup(ctx.runId, beforeManifest);
-              }
-            }
-            const collectWriteSummary = async (): Promise<WriteSummary | undefined> => {
-              if (plan || !beforeManifest) return undefined;
-              const afterManifest = await captureFileManifest(roots, {
-                includePaths: req.writePaths,
-                previous: beforeManifest,
-              });
-              const summary = await diffFileManifests(beforeManifest, afterManifest, {
-                cwd: req.cwd,
-                scopeLabel: writePlan.label,
-                allowedWritePaths: writePlan.allowedPaths,
-              });
-              if (backupHandle) {
-                const keptDir = await finalizeBackup(backupHandle, summary);
-                if (keptDir) summary.backupDir = keptDir;
-              }
-              ctx.onWriteSummary(summary);
-              return summary;
-            };
+            const collectWriteSummary = plan
+              ? undefined
+              : await startWriteTracking({
+                  runId: ctx.runId,
+                  roots,
+                  cwd: req.cwd,
+                  writePaths: req.writePaths,
+                  backup: req.backup ?? this.cfg.writeBackup,
+                  scopeLabel: writePlan.label,
+                  allowedPaths: writePlan.allowedPaths,
+                  onSummary: (summary) => ctx.onWriteSummary(summary),
+                });
             const managedReq: DelegationRequest = {
               ...req,
               signal: ctx.signal,
@@ -529,6 +510,9 @@ export class Delegator {
                 route,
                 ctx.runId,
                 ctx.onSessionId,
+                plan,
+                beforeSnap,
+                fingerprintTree,
                 writePlan.spec,
               );
             } catch (err) {
@@ -539,7 +523,7 @@ export class Delegator {
               ) {
                 err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
               }
-              if (!plan) {
+              if (collectWriteSummary) {
                 const writeSummary = await collectWriteSummary();
                 if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
               }
@@ -556,7 +540,7 @@ export class Delegator {
                 ...(wrote !== undefined ? { wroteInReadOnlyMode: wrote } : {}),
               };
             }
-            const writeSummary = await collectWriteSummary();
+            const writeSummary = await collectWriteSummary?.();
             return {
               ...result,
               runId: ctx.runId,
@@ -647,19 +631,7 @@ export class Delegator {
   }
 
   private finish(partial: Omit<Delegation, "redactions" | "truncatedFrom">): Delegation {
-    const scrubbed = this.cfg.redact ? redact(partial.output) : { text: partial.output, count: 0 };
-    const structured =
-      this.cfg.redact && partial.structuredOutput !== undefined
-        ? redactDeep(partial.structuredOutput)
-        : undefined;
-    const cut = truncate(scrubbed.text, this.cfg.maxOutputChars);
-    return {
-      ...partial,
-      ...(structured ? { structuredOutput: structured.value } : {}),
-      output: cut.text,
-      ...(cut.from !== undefined ? { truncatedFrom: cut.from } : {}),
-      redactions: scrubbed.count + (structured?.count ?? 0),
-    };
+    return finishDelegation(this.cfg, partial);
   }
 
   private warmEligible(req: DelegationRequest): boolean {
@@ -680,10 +652,23 @@ export class Delegator {
     route: Route,
     runId: string,
     onSessionId: (id: string) => void,
+    readOnlyPlan: boolean,
+    before: TreeSnapshot,
+    fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
   ): Promise<Delegation> {
     try {
-      return await this.attempt(req, prompt, route, runId, onSessionId, writeConfinement);
+      return await this.attempt(
+        req,
+        prompt,
+        route,
+        runId,
+        onSessionId,
+        readOnlyPlan,
+        before,
+        fingerprint,
+        writeConfinement,
+      );
     } catch (err) {
       const cause = err instanceof NotRepeatedError ? err.cause : err;
       if (cause instanceof AgyFailure && cause.kind === "invalid_model") this.models.invalidate();
@@ -739,9 +724,13 @@ export class Delegator {
     route: Route,
     runId: string,
     onSessionId: (id: string) => void,
+    readOnlyPlan: boolean,
+    before: TreeSnapshot,
+    fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
   ): Promise<Delegation> {
     const attempts: string[] = [];
+    const retryDelayMs = this.deps.timing?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
     if (this.warmEligible(req)) {
       const warmResult = await runWarmAttempt(req, prompt, {
@@ -767,35 +756,73 @@ export class Delegator {
         attempts.push(`${model}: ${cooling}`);
         continue;
       }
-      try {
-        return await this.runOnce(
-          req,
-          prompt,
-          model,
-          effort,
-          attempts,
-          route.note,
-          runId,
-          onSessionId,
-          writeConfinement,
-        );
-      } catch (err) {
-        const attributed = model ?? this.lookupConversationModel(req.conversationId);
-        this.recordFailedSpend(attributed, err, runId, req.tool.name);
-        const quota =
-          err instanceof QuotaError || (err instanceof AgyFailure && err.policy.failover);
-        if (!quota || !model) {
-          if (
-            err instanceof AgyFailure &&
-            (err.kind === "network" || err.kind === "invalid_model")
-          ) {
-            throw new NotRepeatedError(err, "retried");
+      let retriedNetwork = false;
+      while (true) {
+        try {
+          return await this.runOnce(
+            req,
+            prompt,
+            model,
+            effort,
+            attempts,
+            route.note,
+            runId,
+            onSessionId,
+            writeConfinement,
+          );
+        } catch (err) {
+          const attributed = model ?? this.lookupConversationModel(req.conversationId);
+          this.recordFailedSpend(attributed, err, runId, req.tool.name);
+          const quota =
+            err instanceof QuotaError || (err instanceof AgyFailure && err.policy.failover);
+          const network = err instanceof AgyFailure && err.kind === "network";
+          const invalidModel = err instanceof AgyFailure && err.kind === "invalid_model";
+          if (!quota && !network && !invalidModel) throw err;
+
+          const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
+          const repeatable = canSafelyRepeat(err, readOnlyPlan, treeMoved);
+          let budgetAllowsRetry = true;
+          if (repeatable) {
+            try {
+              this.ledger.assertWithinBudget();
+            } catch {
+              budgetAllowsRetry = false;
+            }
+          }
+
+          if (quota && model) {
+            const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
+            await this.recordQuotaCooldown(model, reset, (err as Error).message);
+            if (!repeatable) {
+              throw new NotRepeatedError(err as Error, "failed over to the next model");
+            }
+            if (!budgetAllowsRetry) throw err;
+            attempts.push(
+              `${model}: quota exhausted${reset !== undefined ? ` (resets in ${formatDuration(reset)})` : ""}`,
+            );
+            if (route.candidates.length === 1) throw err;
+            break;
+          }
+          if (network) {
+            if (!repeatable) throw new NotRepeatedError(err, "retried");
+            if (!budgetAllowsRetry || retriedNetwork) throw err;
+            retriedNetwork = true;
+            attempts.push(`${model ?? "default"}: transient network error; retried once`);
+            await waitRetryBackoff(retryDelayMs, req.signal);
+            continue;
+          }
+          if (invalidModel) {
+            this.models.invalidate();
+            if (!repeatable) throw new NotRepeatedError(err, "retried");
+            if (!budgetAllowsRetry) throw err;
+            if (i + 1 < route.candidates.length) {
+              attempts.push(`${model ?? "default"}: model unavailable; fell back`);
+              break;
+            }
+            throw err;
           }
           throw err;
         }
-        const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-        await this.recordQuotaCooldown(model, reset, (err as Error).message);
-        throw new NotRepeatedError(err as Error, "failed over to the next model");
       }
     }
 

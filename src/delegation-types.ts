@@ -65,6 +65,8 @@ export interface DelegationRequest {
 
 export interface ReadOnlyState {
   enforced: boolean;
+  /** Scope of macOS write confinement when enforced (`workspace` default, `strict` deny-all). */
+  mode?: "workspace" | "strict";
   /** Why the run was only watched, when it was not enforced. */
   reason?: string;
 }
@@ -105,7 +107,8 @@ export interface Delegation {
   wroteInReadOnlyMode?: boolean;
   /**
    * How a plan-mode run was kept read-only; absent for a run allowed to write.
-   * `enforced` means agy and its children were denied writes outside allowed state/temp dirs.
+   * `enforced` means agy and its children were denied writes to the workspace
+   * (`mode: "workspace"`, default) or outside allowed state/temp dirs (`mode: "strict"`).
    */
   readOnly?: ReadOnlyState;
   /** Caller-approved writable scratch dirs carved out for this run. */
@@ -211,4 +214,58 @@ export class DelegationDepthError extends Error {
     );
     this.name = "DelegationDepthError";
   }
+}
+
+/** True when agy failed before executing a turn, producing output, or spending tokens. */
+export function isZeroTurnFailure(err: unknown): boolean {
+  const meta = err as { numTurns?: number; partialOutput?: string; usage?: AgyUsage } | undefined;
+  return (
+    meta?.numTurns === 0 &&
+    !meta.partialOutput &&
+    (meta.usage === undefined || meta.usage.totalTokens === 0)
+  );
+}
+
+/**
+ * True when repeating or failing over a failed attempt cannot double-apply a
+ * write: either agy failed before running any turn, or the call ran in
+ * read-only plan mode with no partial output and no working-tree movement.
+ */
+export function canSafelyRepeat(
+  err: unknown,
+  readOnlyPlan: boolean,
+  treeMoved: boolean | undefined,
+): boolean {
+  if (treeMoved === true) return false;
+  if (isZeroTurnFailure(err)) return true;
+  if (!readOnlyPlan) return false;
+  const meta = err as { partialOutput?: string } | undefined;
+  return !meta?.partialOutput;
+}
+
+/** Abortable delay between automatic transient network retries. */
+export function waitRetryBackoff(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("agy run cancelled by client."));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Compares the conversation a call asked for with the one agy says answered. */
+export function continuationOf(
+  requested: string | undefined,
+  reported: string | undefined,
+): Pick<Delegation, "continuation"> {
+  if (requested === undefined || reported === undefined) return {};
+  return { continuation: { requested, resumed: requested === reported } };
 }

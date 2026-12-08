@@ -99,7 +99,9 @@ export function renderDelegation(
   if (d.readOnly) {
     meta.push(
       d.readOnly.enforced
-        ? "read-only: enforced, writes blocked outside agy state/temp"
+        ? d.readOnly.mode === "strict"
+          ? "read-only: enforced, writes blocked outside agy state/temp"
+          : "read-only: enforced, workspace writes blocked"
         : `read-only: watched, not enforced (${d.readOnly.reason})`,
     );
   }
@@ -396,8 +398,10 @@ export function renderStatus(
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
-        ? "enforced, writes blocked outside agy state/temp"
-        : status.readOnly.policy === "require"
+        ? status.readOnly.mode === "strict"
+          ? "enforced, writes blocked outside agy state/temp"
+          : "enforced, workspace writes blocked"
+        : status.readOnly.policy === "require" || status.readOnly.policy === "strict"
           ? `refused, they cannot be confined — ${status.readOnly.reason}`
           : `watched, not enforced — ${status.readOnly.reason}`
     } (AGY_READ_ONLY_ENFORCEMENT=${status.readOnly.policy})`,
