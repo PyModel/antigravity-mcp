@@ -132,9 +132,14 @@ function decodeObject(line: string): Record<string, unknown> | null {
  * that happens to contain a JSON line with a `status` field would pass for one.
  */
 export function parseEnvelope(stdout: string): AgyEnvelope | null {
-  const lines = stdout.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const o = decodeObject(lines[i]!);
+  // Scan backwards with lastIndexOf instead of splitting the entire multi-MB
+  // stream into an array of lines: the final envelope sits at the tail.
+  let end = stdout.length;
+  while (end > 0) {
+    const nl = stdout.lastIndexOf("\n", end - 1);
+    const line = stdout.slice(nl + 1, end);
+    end = nl;
+    const o = decodeObject(line);
     if (!o) continue;
     const env = str(o.event) === "result" ? resultEnvelope(o) : shape(o);
     if (env) return env;

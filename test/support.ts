@@ -164,6 +164,9 @@ export const testConfig: Config = {
   agyPath: "agy",
   defaultTimeoutSec: 3600,
   perToolTimeouts: {},
+  perToolEfforts: {},
+  perToolModels: {},
+  reviewerModel: undefined,
   maxOutputChars: 50_000,
   defaultModel: undefined,
   defaultEffort: undefined,
@@ -177,7 +180,11 @@ export const testConfig: Config = {
   readOnlySandbox: false,
   onFailure: "fallback",
   maxConcurrency: 4,
+  maxWriteConcurrency: undefined,
+  maxQueueDepth: undefined,
+  maxQueueWaitSec: undefined,
   budgetTokens: undefined,
+  maxTokensPerRun: undefined,
   allowedRoots: [],
   redact: true,
   maxDelegationDepth: 1,
@@ -185,6 +192,11 @@ export const testConfig: Config = {
   warmMax: 4,
   warmIdleSec: 300,
   readOnlyEnforcement: "auto",
+  writeConfinement: "off",
+  writeBackup: false,
+  briefPrecedence: false,
+  runStoreDir: undefined,
+  runRetentionHours: 168,
   updateCheck: "off",
   updateCooldownHours: 24,
 };
@@ -204,7 +216,10 @@ export const LISTING =
 export const toolNamed = (name: string): ToolDef => TOOLS.find((t) => t.name === name)!;
 
 export interface DelegatorOptions {
-  snapshot?: (cwd: string) => Promise<{ method: "git" | "scan" | "none"; digest?: string }>;
+  snapshot?: (
+    cwd: string,
+    opts?: { excludeDirs?: string[] },
+  ) => Promise<{ method: "git" | "scan" | "none"; digest?: string }>;
   /** The fake agy to run; omit for a delegator that never spawns successfully. */
   spawn?: SpawnAgy;
   cfg?: Partial<Config>;
@@ -218,6 +233,7 @@ export interface DelegatorOptions {
   env?: Record<string, string | undefined>;
   now?: () => number;
   confinement?: Confinement;
+  timing?: { pollMs?: number; graceMs?: number; killGraceMs?: number };
   /** Stands in for `agy usage --json`. */
   accountQuota?: () => Promise<AccountQuota>;
 }
@@ -233,6 +249,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawn: opts.spawn,
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
+      ...(opts.timing ? { timing: opts.timing } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       listAgents: async () => [],
       timing: FAST_TIMING,

@@ -107,10 +107,13 @@ export interface FanoutLeg {
 }
 
 export interface RouteRequest {
+  toolName?: string;
   conversationId?: string;
   model?: string;
   effort?: Effort;
   chain?: string[];
+  /** Model families (or vendor prefixes like "gemini" / "claude") to exclude from routing. */
+  excludeFamilies?: string[];
 }
 
 /** Resolve a fixed variant or an intentional family/effort selection exactly once. */
@@ -192,14 +195,39 @@ export function defaultEntryForEffort(cfg: Config, available: ModelInfo[]): stri
   return candidate ?? available[0]?.id;
 }
 
+/** True when `info` belongs to any family or vendor prefix in `excluded`. */
+export function matchesExcludedFamily(info: ModelInfo, excluded: readonly string[]): boolean {
+  const fam = info.family.toLowerCase();
+  for (const raw of excluded) {
+    const needle = raw.trim().toLowerCase();
+    if (!needle) continue;
+    if (fam === needle || fam.startsWith(`${needle}-`)) return true;
+  }
+  return false;
+}
+
+/** Resolves a model ID, display name, or family string into a normalized family name. */
+export function familyOfModel(modelOrFamily: string, available: ModelInfo[] | null): string {
+  if (available) {
+    const id = resolveEntry(modelOrFamily, available);
+    const info = available.find((m) => m.id === (id ?? modelOrFamily) || m.name === modelOrFamily);
+    if (info) return info.family;
+  }
+  return modelOrFamily.trim().toLowerCase();
+}
+
 /**
  * The models to try, in order, each with the `--effort` it will be sent.
  *
- * A requested effort belongs to the primary model only — the caller's
- * `model`, else the user's `set_model` choice, else the chain's head.
- * Re-tiering the fallbacks as well would turn a lower-tier fallback back into
- * the higher tier that just hit its quota, so they keep the tier their name
- * carries. No effort is invented for an untiered fallback.
+ * Precedence:
+ *  - Explicit per-call `model` wins unconditionally.
+ *  - `adversarial_review` prefers dedicated `pref.reviewerModel` / `AGY_REVIEWER_MODEL`
+ *    / `AGY_MODEL_ADVERSARIAL_REVIEW` ahead of its chain instead of the implementer's `pref.model`.
+ *  - Any tool with `AGY_MODEL_<TOOL>` leads with that model.
+ *  - `excludeFamilies` (e.g. from `different_family_from_session` or `exclude_model_family`)
+ *    filters out every candidate in those families (including `pref.model`) so reviews stay independent.
+ *  - Per-tool effort defaults (`pref.toolEfforts[tool]`, `AGY_EFFORT_<TOOL>`) re-tier the
+ *    primary model cleanly to its listed sibling when available.
  */
 export async function resolveRoute(
   req: RouteRequest,
@@ -235,7 +263,15 @@ export async function resolveRoute(
     return { candidates: [pick ?? { model: resolution.models[0] }], note: resolution.note };
   }
 
-  if (pref) {
+  const toolName = req.toolName;
+  const isReview = toolName === "adversarial_review";
+  const dedicatedReviewer = isReview
+    ? (pref?.reviewerModel ?? cfg.reviewerModel ?? cfg.perToolModels["adversarial_review"])
+    : undefined;
+  const perToolModel = toolName && !isReview ? cfg.perToolModels[toolName] : undefined;
+  const useSavedDefault = Boolean(pref) && !dedicatedReviewer && !perToolModel;
+
+  if (useSavedDefault && pref) {
     if (!available || !resolveEntry(pref.model, available)) {
       throw new InvalidRequestError(
         `Saved model "${pref.model}" cannot be verified in agy models. No replacement was ` +
@@ -252,27 +288,78 @@ export async function resolveRoute(
     }
   }
 
+  const leadModel = dedicatedReviewer ?? perToolModel ?? (pref ? pref.model : undefined);
+  const excludeList = (req.excludeFamilies ?? [])
+    .map((f) => familyOfModel(f, available))
+    .filter(Boolean);
+
   const resolution = await models.resolveChain({
-    chain: [...(pref ? [pref.model] : []), ...(req.chain ?? [])],
+    chain: [...(leadModel ? [leadModel] : []), ...(req.chain ?? [])],
     defaultModel: cfg.defaultModel,
   });
+
+  const filteredModels =
+    excludeList.length > 0 && available
+      ? resolution.models.filter((id) => {
+          if (!id) return true;
+          const info = available.find((m) => m.id === id);
+          return !info || !matchesExcludedFamily(info, excludeList);
+        })
+      : resolution.models;
+
+  // If the tool's own chain was exhausted after family exclusion, search the full live
+  // inventory for any other family (preferring high/medium tiers) before failing.
+  let finalModels = filteredModels;
+  if (excludeList.length > 0 && available && finalModels.length === 0) {
+    const others = available.filter((m) => !matchesExcludedFamily(m, excludeList));
+    if (others.length === 0) {
+      throw new InvalidRequestError(
+        `No available model outside excluded family (${excludeList.join(", ")}). ` +
+          `Available: ${available.map((m) => m.id).join(", ")}.`,
+      );
+    }
+    const preferredOrder = ["high", "medium", "xhigh", "low", "thinking", undefined];
+    others.sort(
+      (a, b) =>
+        preferredOrder.indexOf(a.effort) - preferredOrder.indexOf(b.effort) ||
+        a.id.localeCompare(b.id),
+    );
+    finalModels = others.map((m) => m.id);
+  }
+
   const tierOf = (id: string) => available?.find((m) => m.id === id)?.effort;
+  const toolEffortDefault =
+    (toolName ? pref?.toolEfforts?.[toolName] : undefined) ??
+    (isReview && dedicatedReviewer ? pref?.reviewerEffort : undefined) ??
+    (toolName ? cfg.perToolEfforts[toolName] : undefined);
+  const explicitEffort = req.effort;
+  const primaryEffort =
+    explicitEffort ?? toolEffortDefault ?? (pref ? undefined : cfg.defaultEffort);
 
   const candidates: Candidate[] = [];
-  for (const [i, model] of resolution.models.entries()) {
+  for (const [i, model] of finalModels.entries()) {
     if (!model) {
       candidates.push({});
       continue;
     }
-    // Request effort deliberately re-tiers an automatic choice. A fixed saved
-    // choice otherwise keeps its own tier, regardless of environment defaults.
-    const primaryEffort = req.effort ?? (pref ? undefined : cfg.defaultEffort);
-    const pick =
-      i === 0
-        ? await models.forEffort(model, primaryEffort)
-        : tierOf(model)
-          ? { model }
-          : await models.forEffort(model, undefined);
+    let pick: Candidate | undefined;
+    if (i === 0) {
+      if (explicitEffort) {
+        pick = await models.forEffort(model, explicitEffort);
+      } else if (primaryEffort) {
+        try {
+          pick = await models.forEffort(model, primaryEffort);
+        } catch {
+          // A per-tool or env default effort that a model does not offer falls
+          // back to the model's own tier rather than breaking automatic routing.
+          pick = { model };
+        }
+      } else {
+        pick = { model };
+      }
+    } else {
+      pick = tierOf(model) ? { model } : await models.forEffort(model, undefined);
+    }
     const candidate: Candidate = pick ?? { model };
     if (!candidates.some((c) => c.model === candidate.model)) candidates.push(candidate);
   }

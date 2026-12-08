@@ -275,6 +275,7 @@ describe("recorded agy 1.5.26 CLI contract", () => {
       loadConfig({}),
       { logPath: "/tmp/run.log", caps, outputFormat: "json" },
     );
+    // Default AGY_READ_ONLY_SANDBOX=false avoids colliding with macOS sandbox-exec.
     expect(argv).not.toContain("--sandbox");
     expect(argv).toContain("--disable-slash-commands");
     expect(argv.at(-1)).toBe("--print=--help");

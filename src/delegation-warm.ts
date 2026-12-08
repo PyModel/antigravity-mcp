@@ -1,0 +1,167 @@
+import type { Config } from "./config.js";
+import type { Confinement } from "./confine.js";
+import { EMPTY_USAGE } from "./envelope.js";
+import { AgyFailure, classifyRun, parseAgyError } from "./failure.js";
+import { detectQuota, QuotaError } from "./quota.js";
+import type { UsageLedger } from "./usage.js";
+import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
+import { confineTargetsFor, dirsForRequest } from "./delegation-policy.js";
+import { NotRepeatedError, type Delegation, type DelegationRequest } from "./delegation-types.js";
+
+function continuationOf(
+  requested: string | undefined,
+  reported: string | undefined,
+): Pick<Delegation, "continuation"> {
+  if (requested === undefined || reported === undefined) return {};
+  return { continuation: { requested, resumed: requested === reported } };
+}
+
+export interface WarmAttemptContext {
+  cfg: Config;
+  confinement?: Confinement;
+  warm: WarmSessions;
+  ledger: UsageLedger;
+  knownModel?: string;
+  runId: string;
+  attempts: string[];
+  onSessionId: (id: string) => void;
+  finish: (partial: Omit<Delegation, "redactions" | "truncatedFrom">) => Delegation;
+  recordQuotaCooldown: (
+    model: string,
+    resetSeconds: number | undefined,
+    errorMessage: string,
+  ) => Promise<void>;
+  recordFailedSpend: (
+    model: string | undefined,
+    err: unknown,
+    runId?: string,
+    tool?: string,
+  ) => void;
+}
+
+/**
+ * Attempts to answer a read-only follow-up on a resident warm agy session.
+ * Returns `Delegation` if handled, or `null` when warm is unavailable and the
+ * caller should fall back to a fresh cold agy process.
+ */
+export async function runWarmAttempt(
+  req: DelegationRequest,
+  prompt: string,
+  ctx: WarmAttemptContext,
+): Promise<Delegation | null> {
+  const conversationId = req.conversationId!;
+  const { knownModel, runId, attempts } = ctx;
+  try {
+    ctx.ledger.assertWithinBudget();
+    const { confineTo, confineOpts } = confineTargetsFor(req, ctx.cfg, ctx.confinement);
+    const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
+    const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
+      timeoutMs: req.timeoutSec * 1000,
+      dirs,
+      slashCommands: req.slashCommands,
+      ...(req.agent ? { agent: req.agent } : {}),
+      ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
+      sandbox: req.sandbox,
+      ...(confineTo ? { confineTo } : {}),
+      ...(confineOpts ? { confineOpts } : {}),
+      ...(req.signal ? { signal: req.signal } : {}),
+      ...(req.onProgress
+        ? {
+            onProgress: (text: string) =>
+              req.onProgress?.({ text, stepIndex: 0, stepType: "agent_response", tokens: 0 }),
+          }
+        : {}),
+    });
+    ctx.ledger.record(knownModel, envelope.usage, envelope.usageKnown, {
+      runId,
+      tool: req.tool.name,
+      reason: envelope.finishedReason ?? "warm turn omitted complete usage block",
+    });
+    const warmStderr = envelope.stderr ?? "";
+    const classified = classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
+    if (envelope.finishedReason === "print_timeout" || !classified) {
+      const sid = envelope.conversationId ?? conversationId;
+      ctx.onSessionId(sid);
+      return ctx.finish({
+        output: envelope.response.trim(),
+        ...(knownModel ? { model: knownModel } : {}),
+        attempts,
+        sessionId: sid,
+        ...continuationOf(conversationId, envelope.conversationId),
+        timedOut: envelope.finishedReason === "print_timeout",
+        ...(envelope.finishedReason ? { finishedReason: envelope.finishedReason } : {}),
+        deniedActions: envelope.deniedActions,
+        usage: envelope.usage,
+        usageKnown: envelope.usageKnown,
+        ...(envelope.structuredOutput !== undefined
+          ? { structuredOutput: envelope.structuredOutput }
+          : {}),
+        numTurns: envelope.numTurns,
+        warm: true,
+      });
+    }
+    const details = parseAgyError(warmStderr);
+    const quotaInfo =
+      classified.kind === "quota"
+        ? detectQuota(`${envelope.quotaLog ?? ""}\n${warmStderr}\n${envelope.error ?? ""}`)
+        : null;
+    const failure = quotaInfo
+      ? new QuotaError(knownModel, quotaInfo)
+      : new AgyFailure(
+          classified.kind,
+          classified.message || "The resident agy session did not complete.",
+          knownModel,
+        );
+    Object.assign(failure, {
+      usage: envelope.usage,
+      usageKnown: envelope.usageKnown,
+      ...(details ? { details } : {}),
+      partialOutput: envelope.response,
+      ...(classified.kind !== "session_not_found"
+        ? { conversationId: envelope.conversationId ?? conversationId }
+        : {}),
+      finishedReason: envelope.finishedReason,
+      numTurns: envelope.numTurns,
+      deniedActions: envelope.deniedActions,
+      structuredOutput: envelope.structuredOutput,
+    });
+    await ctx.warm.invalidate(conversationId);
+    if (classified.kind === "session_not_found") {
+      throw new AgyFailure("session_not_found", failure.message);
+    }
+    if (classified.kind === "quota" && knownModel) {
+      await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
+    }
+    throw new NotRepeatedError(
+      failure,
+      classified.kind === "quota" ? "failed over to the next model" : "retried",
+    );
+  } catch (err) {
+    if (err instanceof WarmTimeout) {
+      ctx.ledger.record(knownModel, err.usage ?? EMPTY_USAGE, Boolean(err.usage), {
+        runId,
+        tool: req.tool.name,
+        reason: "warm session turn timed out before complete usage",
+      });
+      return ctx.finish({
+        output: err.text.trim(),
+        ...(knownModel ? { model: knownModel } : {}),
+        attempts,
+        sessionId: err.conversationId ?? conversationId,
+        timedOut: true,
+        finishedReason: err.finishedReason ?? "print_timeout",
+        deniedActions: err.deniedActions ?? [],
+        usage: err.usage ?? EMPTY_USAGE,
+        usageKnown: Boolean(err.usage),
+        numTurns: err.numTurns ?? 0,
+        warm: true,
+      });
+    }
+    if (err instanceof WarmUnavailable) {
+      attempts.push(`warm session unavailable (${err.message}); ran a fresh agy process`);
+      return null;
+    }
+    ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
+    throw err;
+  }
+}

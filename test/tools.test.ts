@@ -2,15 +2,18 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, modeFor, resolveFiles } from "../src/tools.js";
 
 describe("TOOLS", () => {
-  it("defines the nine tools", () => {
+  it("defines the twelve tools", () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual([
       "adversarial_review",
       "agy_status",
       "analyze_files",
+      "cancel_run",
       "deep_search",
       "delegate",
       "delegate_many",
       "follow_up",
+      "get_run",
+      "list_runs",
       "set_model",
       "web_lookup",
     ]);
@@ -33,9 +36,13 @@ describe("TOOLS", () => {
 
   it("declares a model chain for every tool that picks its own model", () => {
     for (const t of TOOLS) {
-      // follow_up reuses the model of the session it continues; agy_status and
-      // set_model never reach agy at all, so none of them declares a chain.
-      if (["follow_up", "agy_status", "set_model"].includes(t.name))
+      // follow_up reuses the model of the session it continues; control/status
+      // tools never reach agy at all, so none of them declares a chain.
+      if (
+        ["follow_up", "agy_status", "set_model", "get_run", "list_runs", "cancel_run"].includes(
+          t.name,
+        )
+      )
         expect(t.chain).toBeUndefined();
       else expect(t.chain?.length).toBeGreaterThan(0);
     }

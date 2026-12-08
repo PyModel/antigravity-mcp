@@ -116,7 +116,16 @@ export interface Redaction {
  * is far more often a git SHA in a code review than a secret, and redacting
  * those would make the tool's own output useless.
  */
+/**
+ * Single-pass necessary-condition prefilter covering every pattern in
+ * KNOWN_SECRETS, URL_CREDENTIALS, and ASSIGNED_SECRET. Clean text skips all 12
+ * replacement passes in O(n) with zero allocations.
+ */
+const MAYBE_SECRET =
+  /sk-|[srp]k_(?:live|test)_|gh[pousr]_|glpat-|npm_|AKIA|ASIA|AIza|xox[abprs]-|eyJ|PRIVATE KEY|:\/\/[^\s/:@]+:|SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY/i;
+
 export function redact(text: string): Redaction {
+  if (!text || !MAYBE_SECRET.test(text)) return { text, count: 0 };
   let count = 0;
   let out = text;
   for (const [label, re] of KNOWN_SECRETS) {

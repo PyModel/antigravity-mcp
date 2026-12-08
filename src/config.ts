@@ -14,6 +14,18 @@ export interface Config {
    * (e.g. AGY_TIMEOUT_DEEP_SEARCH), keyed by lowercased tool name.
    */
   perToolTimeouts: Record<string, number>;
+  /**
+   * Per-tool effort defaults from AGY_EFFORT_<TOOL_NAME> env vars
+   * (e.g. AGY_EFFORT_ADVERSARIAL_REVIEW=high, AGY_EFFORT_DELEGATE=xhigh).
+   */
+  perToolEfforts: Record<string, Effort>;
+  /**
+   * Per-tool model overrides from AGY_MODEL_<TOOL_NAME> env vars
+   * (e.g. AGY_MODEL_ADVERSARIAL_REVIEW=claude-opus-5-5-high).
+   */
+  perToolModels: Record<string, string>;
+  /** Dedicated default reviewer model for `adversarial_review` (`AGY_REVIEWER_MODEL`). */
+  reviewerModel: string | undefined;
   maxOutputChars: number;
   defaultModel: string | undefined;
   /** Reasoning tier applied when a tool does not ask for one. */
@@ -33,13 +45,24 @@ export interface Config {
   askModel: boolean;
   skipPermissions: boolean;
   sandbox: boolean;
-  /** Request agy's `--sandbox` automatically on read-only (`plan`) runs when supported. */
+  /**
+   * Request agy's `--sandbox` automatically on read-only (`plan`) runs when supported.
+   * Defaults to `false` because agy's own `--sandbox` collides with macOS `sandbox-exec`.
+   */
   readOnlySandbox: boolean;
   onFailure: "strict" | "fallback";
   /** Most agy processes this server will have running at once. */
   maxConcurrency: number;
+  /** Most concurrent write runs allowed; reserves remaining slots for read-only runs. */
+  maxWriteConcurrency: number | undefined;
+  /** Hard cap on queued runs waiting for admission (`AGY_MAX_QUEUE_DEPTH`). */
+  maxQueueDepth: number | undefined;
+  /** Maximum seconds a run may wait in the admission queue before failing fast. */
+  maxQueueWaitSec: number | undefined;
   /** Hard stop once this many tokens have been spent since startup. */
   budgetTokens: number | undefined;
+  /** Default per-run token ceiling (`AGY_MAX_TOKENS_PER_RUN`). */
+  maxTokensPerRun: number | undefined;
   /** Absolute roots that `cwd`, `dirs` and `files` may not escape. Empty = unrestricted. */
   allowedRoots: string[];
   /** Scrub credential-shaped strings out of returned text. */
@@ -51,13 +74,23 @@ export interface Config {
   warmMax: number;
   warmIdleSec: number;
   /**
-   * Whether plan-mode runs are confined so agy cannot write inside their roots.
-   * `auto` applies workspace-scoped confinement where supported and watches
-   * elsewhere; `require` refuses unconfined read-only runs; `strict` denies
-   * all writes outside agy state/temp dirs (and refuses if unavailable);
-   * `off` only watches.
+   * How plan-mode runs are confined so agy cannot write inside their roots.
+   * `auto` / `workspace` applies workspace-scoped confinement where supported
+   * and watches elsewhere; `require` refuses unconfined read-only runs;
+   * `strict` denies all writes outside PTY/null devices, agy state, temp, and
+   * explicit `writable_dirs` (and refuses if unavailable); `off` only watches.
    */
-  readOnlyEnforcement: "auto" | "require" | "strict" | "off";
+  readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
+  /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
+  writeConfinement: "off" | "workspace" | "require";
+  /** Snapshot pre-run file backups automatically for write runs (`AGY_WRITE_BACKUP`). */
+  writeBackup: boolean;
+  /** Prepend explicit brief-precedence authority directive over AGENTS.md/global rules. */
+  briefPrecedence: boolean;
+  /** Optional directory for persisted run records (`AGY_RUN_STORE_DIR`). */
+  runStoreDir: string | undefined;
+  /** Hours to retain finished run records on disk (`AGY_RUN_RETENTION_HOURS`). */
+  runRetentionHours: number;
   /**
    * Whether the server checks npm in the background after startup and reports
    * available releases in `agy_status` / stderr / once-per-session header.
@@ -126,9 +159,13 @@ function durationSec(name: string, raw: string | undefined, fallback: number): n
   return positiveInt(name, raw, fallback, MAX_DURATION_SEC);
 }
 
-function optionalPositiveInt(name: string, raw: string | undefined): number | undefined {
+function optionalPositiveInt(
+  name: string,
+  raw: string | undefined,
+  max = Number.MAX_SAFE_INTEGER,
+): number | undefined {
   if (unset(raw)) return undefined;
-  return positiveInt(name, raw, 0);
+  return positiveInt(name, raw, 0, max);
 }
 
 function nonNegativeInt(
@@ -198,13 +235,20 @@ export function parseRoots(raw: string | undefined, delimiter: string = path.del
     .filter((s) => s.length > 0);
 }
 
-function readOnlyEnforcement(raw: string | undefined): "auto" | "require" | "strict" | "off" {
+function readOnlyEnforcement(
+  raw: string | undefined,
+): "auto" | "strict" | "workspace" | "require" | "off" {
   if (unset(raw)) return "auto";
   return oneOf(
     "AGY_READ_ONLY_ENFORCEMENT",
     raw as string,
-    ["auto", "require", "strict", "off"] as const,
+    ["auto", "strict", "workspace", "require", "off"] as const,
   );
+}
+
+function writeConfinement(raw: string | undefined): "off" | "workspace" | "require" {
+  if (unset(raw)) return "off";
+  return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
 }
 
 function onFailure(raw: string | undefined): "strict" | "fallback" {
@@ -220,33 +264,32 @@ function updateCheck(raw: string | undefined): "notify" | "off" {
 /** Longest release-age cooldown accepted (7 days in hours). */
 export const MAX_UPDATE_COOLDOWN_HOURS = 168;
 
-/**
- * A per-tool override must name a real tool. `AGY_TIMEOUT_DEEPSEARCH` used to be
- * accepted and silently never applied, so the operator believed a limit was in
- * force that was not.
- */
-function loadPerToolTimeouts(env: Record<string, string | undefined>): Record<string, number> {
-  const out: Record<string, number> = {};
+/** Generic strict per-tool env loader (`PREFIX_<TOOL>`). */
+function loadPerTool<T>(
+  env: Record<string, string | undefined>,
+  prefix: string,
+  parseVal: (key: string, raw: string) => T,
+): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const [key, raw] of Object.entries(env)) {
-    if (!key.startsWith("AGY_TIMEOUT_")) continue;
-    const tool = key.slice("AGY_TIMEOUT_".length).toLowerCase();
-    if (!tool) continue;
-    if (unset(raw)) continue;
+    if (!key.startsWith(prefix)) continue;
+    const tool = key.slice(prefix.length).toLowerCase();
+    if (!tool || unset(raw)) continue;
     if (!TOOLS_BY_NAME.has(tool)) {
       throw new ConfigError(
         key,
         raw as string,
-        `AGY_TIMEOUT_<TOOL> for a tool this server has (${[...TOOLS_BY_NAME.keys()].join(", ")})`,
+        `${prefix}<TOOL> for a tool this server has (${[...TOOLS_BY_NAME.keys()].join(", ")})`,
       );
     }
-    out[tool] = durationSec(key, raw, 0);
+    out[tool] = parseVal(key, raw as string);
   }
   return out;
 }
 
 /** How long one tool's run may take. The whole precedence rule lives here. */
-export function timeoutFor(cfg: Config, toolName: string): number {
-  return cfg.perToolTimeouts[toolName] ?? cfg.defaultTimeoutSec;
+export function timeoutFor(cfg: Config, toolName: string, overrideSec?: number): number {
+  return overrideSec ?? cfg.perToolTimeouts[toolName] ?? cfg.defaultTimeoutSec;
 }
 
 /**
@@ -272,7 +315,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_TIMEOUT,
       durationSec("AGY_MAX_RUNTIME", env.AGY_MAX_RUNTIME, 3600),
     ),
-    perToolTimeouts: loadPerToolTimeouts(env),
+    perToolTimeouts: loadPerTool(env, "AGY_TIMEOUT_", (k, v) => durationSec(k, v, 0)),
+    perToolEfforts: loadPerTool(env, "AGY_EFFORT_", (k, v) => oneOf(k, v, EFFORTS)),
+    perToolModels: loadPerTool(env, "AGY_MODEL_", (k, v) => optionalFlagValue(k, v) ?? ""),
+    reviewerModel: optionalFlagValue("AGY_REVIEWER_MODEL", env.AGY_REVIEWER_MODEL),
     maxOutputChars: positiveInt("AGY_MAX_OUTPUT_CHARS", env.AGY_MAX_OUTPUT_CHARS, 50_000),
     defaultModel: env.AGY_DEFAULT_MODEL || undefined,
     defaultEffort: effort(env.AGY_EFFORT),
@@ -286,7 +332,18 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     readOnlySandbox: bool("AGY_READ_ONLY_SANDBOX", env.AGY_READ_ONLY_SANDBOX, false),
     onFailure: onFailure(env.AGY_ON_FAILURE),
     maxConcurrency: positiveInt("AGY_MAX_CONCURRENCY", env.AGY_MAX_CONCURRENCY, 4),
+    maxWriteConcurrency: optionalPositiveInt(
+      "AGY_MAX_WRITE_CONCURRENCY",
+      env.AGY_MAX_WRITE_CONCURRENCY,
+    ),
+    maxQueueDepth: optionalPositiveInt("AGY_MAX_QUEUE_DEPTH", env.AGY_MAX_QUEUE_DEPTH),
+    maxQueueWaitSec: optionalPositiveInt(
+      "AGY_MAX_QUEUE_WAIT_SEC",
+      env.AGY_MAX_QUEUE_WAIT_SEC,
+      MAX_DURATION_SEC,
+    ),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),
+    maxTokensPerRun: optionalPositiveInt("AGY_MAX_TOKENS_PER_RUN", env.AGY_MAX_TOKENS_PER_RUN),
     allowedRoots: parseRoots(env.AGY_ALLOWED_ROOTS),
     redact: bool("AGY_REDACT", env.AGY_REDACT, true),
     maxDelegationDepth: positiveInt("AGY_MAX_DELEGATION_DEPTH", env.AGY_MAX_DELEGATION_DEPTH, 1),
@@ -294,6 +351,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 4),
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
+    writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
+    writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
+    briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),
+    runStoreDir: optionalFlagValue("AGY_RUN_STORE_DIR", env.AGY_RUN_STORE_DIR),
+    runRetentionHours: positiveInt(
+      "AGY_RUN_RETENTION_HOURS",
+      env.AGY_RUN_RETENTION_HOURS,
+      168,
+      8760,
+    ),
     updateCheck: updateCheck(env.AGY_UPDATE_CHECK),
     updateCooldownHours: nonNegativeInt(
       "AGY_UPDATE_COOLDOWN_HOURS",

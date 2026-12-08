@@ -7,11 +7,16 @@ import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
 export type { Effort } from "./models.js";
 
-/** The model and tier the user chose once for this machine. */
+/** The model, reviewer model, and per-tool effort tiers the user chose for this machine. */
 export interface ModelPreference {
   /** A canonical agy model ID. Legacy display-name choices remain readable. */
   model: string;
   effort?: Effort;
+  /** Optional dedicated default model for `adversarial_review` (keeps reviews independent). */
+  reviewerModel?: string;
+  reviewerEffort?: Effort;
+  /** Optional per-tool effort overrides (e.g. `{ adversarial_review: "high", delegate: "xhigh" }`). */
+  toolEfforts?: Record<string, Effort>;
   /** ISO timestamp of when it was chosen. */
   setAt: string;
 }
@@ -28,6 +33,15 @@ export function configDir(env: Record<string, string | undefined> = process.env)
 
 export function legacyConfigDir(env: Record<string, string | undefined> = process.env): string {
   return path.join(env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), LEGACY_SERVER_NAME);
+}
+
+function parseToolEfforts(raw: unknown): Record<string, Effort> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, Effort> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (isEffort(v)) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -70,9 +84,15 @@ export class FilePreferenceStore implements PreferenceStore {
       if (typeof raw !== "object" || raw === null) return null;
       const o = raw as Record<string, unknown>;
       if (typeof o.model !== "string" || !o.model.trim()) return null;
+      const reviewerModel =
+        typeof o.reviewerModel === "string" && o.reviewerModel.trim() ? o.reviewerModel : undefined;
+      const toolEfforts = parseToolEfforts(o.toolEfforts);
       return {
         model: o.model,
         ...(isEffort(o.effort) ? { effort: o.effort } : {}),
+        ...(reviewerModel ? { reviewerModel } : {}),
+        ...(isEffort(o.reviewerEffort) ? { reviewerEffort: o.reviewerEffort } : {}),
+        ...(toolEfforts ? { toolEfforts } : {}),
         setAt: typeof o.setAt === "string" ? o.setAt : "",
       };
     } catch {
@@ -98,9 +118,15 @@ export class FilePreferenceStore implements PreferenceStore {
 export class MemoryPreferenceStore implements PreferenceStore {
   private pref: ModelPreference | null = null;
   load(): ModelPreference | null {
-    return this.pref ? { ...this.pref } : null;
+    if (!this.pref) return null;
+    return {
+      ...this.pref,
+      ...(this.pref.toolEfforts ? { toolEfforts: { ...this.pref.toolEfforts } } : {}),
+    };
   }
   save(pref: ModelPreference | null): void {
-    this.pref = pref ? { ...pref } : null;
+    this.pref = pref
+      ? { ...pref, ...(pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {}) }
+      : null;
   }
 }
