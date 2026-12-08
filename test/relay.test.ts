@@ -34,6 +34,7 @@ const FAKE = [
   "#!/usr/bin/env node",
   "const fs = require('node:fs'); const cp = require('node:child_process');",
   "const args = process.argv.slice(2);",
+  "if (args[0] === '--version') { if (process.env.RELAY_FIXTURE_NO_VERSION) process.exit(1); console.log(process.env.RELAY_FIXTURE_VERSION || '1.5.26'); process.exit(0); }",
   "if (args[0] === 'changelog') { console.log('1.5.14: fixture'); process.exit(0); }",
   "if (args[0] === 'models') { console.log(process.env.RELAY_FIXTURE_MODELS); process.exit(0); }",
   "fs.writeFileSync(process.env.RELAY_FIXTURE_ARGS, JSON.stringify(args));",
@@ -446,5 +447,25 @@ describe("standalone relay capability selection", () => {
     expect(code).toBe(2);
     expect(result).toBe(null);
     expect(existsSync(f.argsPath)).toBe(false);
+  });
+
+  it("uses agy --version when supported, falls back to changelog, passes --disable-slash-commands by default, and supports --slash-commands opt-in", async () => {
+    const f = fixture();
+    const first = await f.launch([], { RELAY_FIXTURE_VERSION: "1.5.26" }).done;
+    expect(first.code).toBe(0);
+    expect(first.result?.agyVersion).toBe("1.5.26");
+    expect(first.result?.slashCommands).toBe(false);
+    expect(JSON.parse(readFileSync(f.argsPath, "utf8"))).toContain("--disable-slash-commands");
+
+    const fLegacy = fixture();
+    const legacy = await fLegacy.launch([], { RELAY_FIXTURE_NO_VERSION: "1" }).done;
+    expect(legacy.code).toBe(0);
+    expect(legacy.result?.agyVersion).toBe("1.5.14");
+
+    const f2 = fixture();
+    const second = await f2.launch(["--slash-commands"], { RELAY_FIXTURE_VERSION: "1.5.26" }).done;
+    expect(second.code).toBe(0);
+    expect(second.result?.slashCommands).toBe(true);
+    expect(JSON.parse(readFileSync(f2.argsPath, "utf8"))).not.toContain("--disable-slash-commands");
   });
 });
