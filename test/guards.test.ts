@@ -245,6 +245,39 @@ describe("repository cleanup guards", () => {
     expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
   });
 
+  it("serves the Claude plugin only from the release-promoted stable branch", () => {
+    const marketplaceErrors = (entry: Record<string, unknown>): string[] => {
+      const root = tempDir();
+      mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
+      writeFileSync(
+        path.join(root, "package.json"),
+        JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "2.0.0" }),
+      );
+      writeFileSync(
+        path.join(root, ".claude-plugin", "marketplace.json"),
+        JSON.stringify({ plugins: [{ name: "antigravity-mcp", ...entry }] }),
+      );
+      return checkPluginManifests(root).filter((e) =>
+        e.startsWith(".claude-plugin/marketplace.json"),
+      );
+    };
+    const stable = { source: "github", repo: "PyModel/antigravity-mcp", ref: "stable" };
+    const sourceError = (entry: Record<string, unknown>) =>
+      marketplaceErrors(entry).some((e) => e.includes("plugins[0].source"));
+    // A path source serves main, which carries the next version before npm publishes it.
+    const pathSource = marketplaceErrors({ version: "2.0.0", source: "./" });
+    expect(pathSource.some((e) => e.includes("plugins[0].source"))).toBe(true);
+    expect(pathSource.some((e) => e.includes("plugins[0].version"))).toBe(true);
+    // npm 12 refuses the tarball URL Claude Code passes to `npm pack` (EALLOWREMOTE).
+    expect(sourceError({ source: { source: "npm", package: "@pymodel/antigravity-mcp" } })).toBe(
+      true,
+    );
+    expect(sourceError({ source: { ...stable, ref: "main" } })).toBe(true);
+    expect(sourceError({ source: { ...stable, sha: "a".repeat(40) } })).toBe(true);
+    expect(marketplaceErrors({ source: stable, version: "2.0.0" })).toHaveLength(1);
+    expect(marketplaceErrors({ source: stable })).toEqual([]);
+  });
+
   it("catches Claude Code mod manifest errors and sandbox violations in hooks/", () => {
     const root = tempDir();
     mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
@@ -271,7 +304,14 @@ describe("repository cleanup guards", () => {
     writeFileSync(path.join(root, "types", "index.d.ts"), "export {};\n");
     writeFileSync(
       path.join(root, ".claude-plugin", "marketplace.json"),
-      JSON.stringify({ plugins: [{ name: "antigravity-mcp", version: "2.0.0", source: "./" }] }),
+      JSON.stringify({
+        plugins: [
+          {
+            name: "antigravity-mcp",
+            source: { source: "github", repo: "PyModel/antigravity-mcp", ref: "stable" },
+          },
+        ],
+      }),
     );
     writeFileSync(
       path.join(root, ".mcp.json"),

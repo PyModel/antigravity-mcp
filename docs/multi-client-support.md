@@ -31,9 +31,13 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   claude plugin install antigravity-mcp@pymodel-antigravity-mcp
   ```
 
+  The marketplace entry installs the plugin from this repository's `stable` branch.
+  The release workflow fast-forwards `stable` to a release tag only after npm serves
+  that version, so Claude Code never offers a plugin whose server is not on npm yet.
   The plugin's `.mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
-  which prefers a local built `dist/index.js`, falls back to a matching global
-  `antigravity-mcp`, and finally runs version-pinned `npx -y @pymodel/antigravity-mcp@<version>`.
+  which prefers a local built `dist/index.js` whose dependencies resolve, falls back to a
+  matching global `antigravity-mcp`, and finally runs version-pinned
+  `npx -y @pymodel/antigravity-mcp@<version>`.
   Claude Code namespaces plugin-provided MCP tools as
   `mcp__plugin_antigravity-mcp_antigravity__<tool>`.
 

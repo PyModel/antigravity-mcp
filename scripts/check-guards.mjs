@@ -546,12 +546,25 @@ export function checkPluginManifests(root) {
     } else {
       if (entry.name !== expectedName)
         errors.push(`.claude-plugin/marketplace.json: plugins[0].name must be "${expectedName}"`);
-      if (entry.version !== pkg.version)
+      // main carries the next version before release.yml publishes it to npm, and
+      // the launcher's fallback runs `npx <pkg>@<plugin version>`. The plugin is
+      // served from the `stable` branch, which release.yml advances only after npm
+      // serves the release; plugin.json at that ref supplies the version.
+      // (An npm source is refused by npm 12's allow-remote=none default.)
+      if (Object.hasOwn(entry, "version"))
         errors.push(
-          `.claude-plugin/marketplace.json: plugins[0].version must match ${pkg.version}`,
+          ".claude-plugin/marketplace.json: plugins[0].version must be omitted; .claude-plugin/plugin.json carries the version",
         );
-      if (typeof entry.source !== "string" || !existsSync(path.resolve(root, entry.source)))
-        errors.push(`.claude-plugin/marketplace.json: invalid plugins[0].source "${entry.source}"`);
+      const source = entry.source;
+      if (
+        source?.source !== "github" ||
+        typeof source.repo !== "string" ||
+        source.ref !== "stable" ||
+        Object.keys(source).some((key) => !["source", "repo", "ref"].includes(key))
+      )
+        errors.push(
+          '.claude-plugin/marketplace.json: plugins[0].source must be {"source":"github","repo":"<owner>/<repo>","ref":"stable"} so installs see only published releases',
+        );
     }
   }
   if (claudeMcp) {
