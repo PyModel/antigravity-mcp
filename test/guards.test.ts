@@ -245,7 +245,7 @@ describe("repository cleanup guards", () => {
     expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
   });
 
-  it("serves the Claude plugin only from published npm releases", () => {
+  it("serves the Claude plugin only from the release-promoted stable branch", () => {
     const marketplaceErrors = (entry: Record<string, unknown>): string[] => {
       const root = tempDir();
       mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
@@ -261,18 +261,21 @@ describe("repository cleanup guards", () => {
         e.startsWith(".claude-plugin/marketplace.json"),
       );
     };
+    const stable = { source: "github", repo: "PyModel/antigravity-mcp", ref: "stable" };
+    const sourceError = (entry: Record<string, unknown>) =>
+      marketplaceErrors(entry).some((e) => e.includes("plugins[0].source"));
     // A path source serves main, which carries the next version before npm publishes it.
-    const gitSource = marketplaceErrors({ version: "2.0.0", source: "./" });
-    expect(gitSource.some((e) => e.includes("plugins[0].source"))).toBe(true);
-    expect(gitSource.some((e) => e.includes("plugins[0].version"))).toBe(true);
-    expect(
-      marketplaceErrors({
-        source: { source: "npm", package: "@pymodel/antigravity-mcp", version: "2.0.0" },
-      }).some((e) => e.includes("plugins[0].source")),
-    ).toBe(true);
-    expect(
-      marketplaceErrors({ source: { source: "npm", package: "@pymodel/antigravity-mcp" } }),
-    ).toEqual([]);
+    const pathSource = marketplaceErrors({ version: "2.0.0", source: "./" });
+    expect(pathSource.some((e) => e.includes("plugins[0].source"))).toBe(true);
+    expect(pathSource.some((e) => e.includes("plugins[0].version"))).toBe(true);
+    // npm 12 refuses the tarball URL Claude Code passes to `npm pack` (EALLOWREMOTE).
+    expect(sourceError({ source: { source: "npm", package: "@pymodel/antigravity-mcp" } })).toBe(
+      true,
+    );
+    expect(sourceError({ source: { ...stable, ref: "main" } })).toBe(true);
+    expect(sourceError({ source: { ...stable, sha: "a".repeat(40) } })).toBe(true);
+    expect(marketplaceErrors({ source: stable, version: "2.0.0" })).toHaveLength(1);
+    expect(marketplaceErrors({ source: stable })).toEqual([]);
   });
 
   it("catches Claude Code mod manifest errors and sandbox violations in hooks/", () => {
@@ -305,7 +308,7 @@ describe("repository cleanup guards", () => {
         plugins: [
           {
             name: "antigravity-mcp",
-            source: { source: "npm", package: "@pymodel/antigravity-mcp" },
+            source: { source: "github", repo: "PyModel/antigravity-mcp", ref: "stable" },
           },
         ],
       }),

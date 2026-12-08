@@ -546,21 +546,24 @@ export function checkPluginManifests(root) {
     } else {
       if (entry.name !== expectedName)
         errors.push(`.claude-plugin/marketplace.json: plugins[0].name must be "${expectedName}"`);
-      // The marketplace is read from main, which carries the next version before
-      // release.yml publishes it to npm. An unpinned npm source only ever resolves
-      // a published release; plugin.json supplies the version Claude Code compares.
+      // main carries the next version before release.yml publishes it to npm, and
+      // the launcher's fallback runs `npx <pkg>@<plugin version>`. The plugin is
+      // served from the `stable` branch, which release.yml advances only after npm
+      // serves the release; plugin.json at that ref supplies the version.
+      // (An npm source is refused by npm 12's allow-remote=none default.)
       if (Object.hasOwn(entry, "version"))
         errors.push(
           ".claude-plugin/marketplace.json: plugins[0].version must be omitted; .claude-plugin/plugin.json carries the version",
         );
       const source = entry.source;
       if (
-        source?.source !== "npm" ||
-        source.package !== pkg.name ||
-        Object.keys(source).some((key) => key !== "source" && key !== "package")
+        source?.source !== "github" ||
+        typeof source.repo !== "string" ||
+        source.ref !== "stable" ||
+        Object.keys(source).some((key) => !["source", "repo", "ref"].includes(key))
       )
         errors.push(
-          `.claude-plugin/marketplace.json: plugins[0].source must be {"source":"npm","package":"${pkg.name}"} so installs resolve only published releases`,
+          '.claude-plugin/marketplace.json: plugins[0].source must be {"source":"github","repo":"<owner>/<repo>","ref":"stable"} so installs see only published releases',
         );
     }
   }

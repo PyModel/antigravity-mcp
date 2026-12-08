@@ -45,6 +45,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      npm_published: ${{ steps.npm.outputs.published }}
+      version: ${{ steps.npm.outputs.version }}
     env:
       TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
       PACKAGE: "@pymodel/antigravity-mcp"
@@ -94,6 +97,7 @@ jobs:
           fi
       - run: npm run check:release
       - name: Publish to npm (trusted publishing, provenance)
+        id: npm
         run: |
           set -euo pipefail
           if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
@@ -101,6 +105,8 @@ jobs:
           else
             npm publish --access public --provenance
           fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Install mcp-publisher
         run: |
           set -euo pipefail
@@ -156,3 +162,60 @@ jobs:
           done
           echo "::error::MCP Registry publish failed. Re-run: gh workflow run release.yml -f tag=$TAG"
           exit 1
+
+  # Claude Code installs the plugin from the `stable` branch
+  # (.claude-plugin/marketplace.json). main carries the next version before npm
+  # serves it, and the plugin launcher falls back to `npx <pkg>@<plugin version>`,
+  # so stable moves to a release tag only once npm serves that version. It runs
+  # even when the MCP Registry step above fails, because npm already has the release.
+  promote-stable:
+    needs: [version, publish]
+    if: >-
+      !cancelled() && needs.publish.outputs.npm_published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      PACKAGE: "@pymodel/antigravity-mcp"
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Wait until npm serves the release
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == "v$VERSION" ]] || { echo "::error::tag '$TAG' does not match version '$VERSION'"; exit 1; }
+          for _ in $(seq 1 60); do
+            if [ "$(npm view "$PACKAGE@$VERSION" version --prefer-online 2>/dev/null)" = "$VERSION" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::npm still does not serve $PACKAGE@$VERSION after 10 minutes. Re-run: gh workflow run release.yml -f tag=$TAG"
+          exit 1
+      - name: Fast-forward stable to the release tag
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          if ! gh api "repos/$REPO/git/ref/heads/stable" >/dev/null 2>&1; then
+            gh api -X POST "repos/$REPO/git/refs" -f ref=refs/heads/stable -f sha="$sha" >/dev/null
+            echo "Created stable at $TAG ($sha)."
+            exit 0
+          fi
+          status="$(gh api "repos/$REPO/compare/stable...$sha" --jq .status)"
+          case "$status" in
+            ahead)
+              # force=false: GitHub refuses anything but a fast-forward.
+              gh api -X PATCH "repos/$REPO/git/refs/heads/stable" -f sha="$sha" -F force=false >/dev/null
+              echo "Advanced stable to $TAG ($sha)."
+              ;;
+            identical | behind)
+              echo "stable already contains $TAG; leaving it."
+              ;;
+            *)
+              echo "::error::stable and $TAG have diverged ($status); refusing to move stable."
+              exit 1
+              ;;
+          esac

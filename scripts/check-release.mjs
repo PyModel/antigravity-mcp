@@ -24,10 +24,11 @@ assert.equal(
   claudePlugin.name,
   "Claude marketplace entry name must match .claude-plugin/plugin.json",
 );
+const repoSlug = /github\.com\/([^/]+\/[^/.]+)/.exec(pkg.repository?.url ?? "")?.[1];
 assert.deepEqual(
   claudeMarketplace.plugins?.[0]?.source,
-  { source: "npm", package: pkg.name },
-  "Claude marketplace entry must install the published npm package",
+  { source: "github", repo: repoSlug, ref: "stable" },
+  "Claude marketplace entry must install from this repository's release-promoted stable branch",
 );
 assert.equal(codexPlugin.name, primaryBin, "Codex plugin name must match primary package bin");
 assert.equal(
