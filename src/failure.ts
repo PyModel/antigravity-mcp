@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { AGY_STATE_DIR } from "./confine.js";
 import type { AgyEnvelope, AgyUsage, DeniedAction } from "./envelope.js";
 import { QUOTA_RE } from "./quota.js";
 
@@ -13,7 +15,7 @@ export type FailureKind =
   | "invalid_model"
   | "unauthenticated"
   | "network"
-  | "empty"
+  | "empty_response"
   | "agy_error"
   | "not_installed";
 
@@ -33,7 +35,7 @@ const POLICY: Record<FailureKind, FailurePolicy> = {
   invalid_model: { failover: false, retryOnce: false },
   unauthenticated: { failover: false, retryOnce: false },
   network: { failover: false, retryOnce: false },
-  empty: { failover: false, retryOnce: false },
+  empty_response: { failover: false, retryOnce: false },
   agy_error: { failover: false, retryOnce: false },
   not_installed: { failover: false, retryOnce: false },
 };
@@ -169,6 +171,30 @@ function kindOf(text: string, structured: FailureKind | undefined): FailureKind 
 }
 
 /**
+ * A print timeout never reaches here (the runner and warm path detect it first).
+ * In headless mode agy auto-denies a tool it cannot ask about, abandons the turn
+ * and still exits 0 with SUCCESS and no answer; the denial is recorded only in
+ * its session store, not in the envelope (#71).
+ */
+function emptyResponseMessage(conversationId: string | undefined, stderr: string): string {
+  const store = join(
+    AGY_STATE_DIR,
+    "antigravity-cli",
+    "conversations",
+    `${conversationId || "<session_id>"}.db`,
+  );
+  const lines = [
+    "agy reported SUCCESS with an empty response: the turn ended without an answer.",
+    "A common cause is a tool agy auto-denied mid-run (headless mode cannot ask for permission).",
+    `agy records the reason in its session store: ${store} (table steps, column error_details).`,
+    "Check it before re-running; a retry repeats the whole turn and its token cost.",
+  ];
+  const text = stderr.trim();
+  if (text) lines.push(`agy stderr:\n${text}`);
+  return lines.join("\n");
+}
+
+/**
  * The failure a finished run represents, or null when it produced a real answer.
  * A run with denied actions is *not* a failure — it answered, just with less
  * authority than it wanted; the caller is told about the denials separately.
@@ -200,10 +226,8 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
     }
     if (!envelope.response.trim()) {
       return {
-        kind: "empty",
-        message:
-          "agy reported SUCCESS with an empty response — the turn produced no answer " +
-          "(usually its print-timeout elapsed mid-run).",
+        kind: "empty_response",
+        message: emptyResponseMessage(envelope.conversationId, stderr),
       };
     }
     return null;
