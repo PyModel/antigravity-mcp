@@ -651,6 +651,10 @@ npm run test:agy-contract # optional read-only live agy CLI contract check (0 mo
 npm run sync:agy-changelog # sync official google-antigravity/antigravity-cli release & changelog
 ```
 
+## Reporting a problem
+
+The server tells every connected agent, in its MCP `instructions`, how to report a fault of the bridge itself: offer the user a bug report, open it only after the user agrees, and leave out prompts, code, file contents, paths, credentials and personal data. The bundled skill carries the same steps. File a bug with the [bug report form](https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml). A quota or billing limit, a missing `agy` login and a failed delegated task are not bridge faults. Audit findings that have no issue yet are in the [issues ledger](issues_ledger.md).
+
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) — engineering guardrails, Linear issue/PR sync workflow, conventional commits, prettier, and regression tests. Vulnerabilities go through [SECURITY.md](SECURITY.md), never a public issue.

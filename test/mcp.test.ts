@@ -54,6 +54,20 @@ describe("the server over MCP", () => {
     });
   });
 
+  it("tells the client's agent how to report a fault of the bridge itself", () => {
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain(
+      "https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml",
+    );
+    expect(instructions).toContain(
+      "https://github.com/PyModel/antigravity-mcp/security/advisories/new",
+    );
+    expect(instructions).toMatch(/only after the user agrees/);
+    expect(instructions).toMatch(/Leave out prompts, code, file contents, paths, credentials/);
+    expect(instructions).toMatch(/is not a fault of the bridge/);
+    expect(instructions.length).toBeLessThanOrEqual(1500);
+  });
+
   it("uses MCP roots/list as default cwd when the client advertises roots and cwd is omitted", async () => {
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const rootClient = new Client(
