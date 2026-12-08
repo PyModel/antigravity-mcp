@@ -8,3 +8,4 @@ docs/*
 !docs/multi-client-support.md
 !docs/research/
 !docs/audits/
+!docs/upstream/

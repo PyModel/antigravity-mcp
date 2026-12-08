@@ -35,6 +35,7 @@
     "check:release": "node scripts/check-release.mjs",
     "test:package": "node scripts/smoke-package.mjs",
     "test:agy-contract": "node scripts/check-agy-contract.mjs",
+    "sync:agy-changelog": "node scripts/sync-agy-changelog.mjs",
     "install-skills": "node scripts/install-skills.mjs"
   },
   "keywords": [

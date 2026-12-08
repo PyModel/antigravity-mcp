@@ -49,4 +49,20 @@ for (const file of ["CONTRIBUTING.md", ".github/PULL_REQUEST_TEMPLATE.md"]) {
   const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   assert.ok(text.includes("check:lines"), `${file} must document the single-file line-length gate`);
 }
-console.log(`Release metadata agrees on ${pkg.name}@${pkg.version}`);
+const upstreamState = read("docs/upstream/agy-cli-state.json");
+const upstreamTs = readFileSync(new URL("../src/upstream-agy.ts", import.meta.url), "utf8");
+const upstreamMirror = readFileSync(
+  new URL("../docs/upstream/AGY_CLI_CHANGELOG.md", import.meta.url),
+  "utf8",
+);
+assert.ok(
+  upstreamTs.includes(`UPSTREAM_AGY_VERSION = ${JSON.stringify(upstreamState.latestVersion)}`),
+  "src/upstream-agy.ts version must match docs/upstream/agy-cli-state.json",
+);
+assert.ok(
+  upstreamMirror.includes(`\`${upstreamState.latestVersion}\``),
+  "docs/upstream/AGY_CLI_CHANGELOG.md must match docs/upstream/agy-cli-state.json",
+);
+console.log(
+  `Release metadata agrees on ${pkg.name}@${pkg.version} (upstream agy ${upstreamState.latestVersion})`,
+);
