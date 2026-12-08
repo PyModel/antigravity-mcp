@@ -186,6 +186,7 @@ export function renderFanout(
   nonce: string,
   cfg: Config,
   updateNotice?: string,
+  runId?: string,
 ): string {
   const parts = results.map((r) =>
     r.delegation
@@ -194,9 +195,10 @@ export function renderFanout(
   );
   const answered = results.filter((r) => r.delegation).length;
   const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}\n` : "";
+  const runLine = runId ? `\n[${SERVER_NAME} ${nonce}] run: ${runId}` : "";
   return (
     `${noticeLine}[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
-    `Compare them yourself — agreement between models is evidence, not proof.\n\n` +
+    `Compare them yourself — agreement between models is evidence, not proof.${runLine}\n\n` +
     parts.join("\n\n")
   );
 }

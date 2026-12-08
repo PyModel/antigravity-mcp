@@ -76,38 +76,100 @@ export function renderLiveStatus(
 const MAX_STRUCTURED_STATUS_BYTES = 48_000;
 const MAX_STRUCTURED_MODELS = 40;
 
+function jsonByteLength(payload: unknown): number {
+  return Buffer.byteLength(JSON.stringify(payload), "utf8");
+}
+
+function trimModelList(
+  models: NonNullable<AgyStatusStructured["models"]>,
+  limit: number,
+  prefId: string | undefined,
+): NonNullable<AgyStatusStructured["models"]> {
+  if (models.length <= limit) return models;
+  if (limit <= 0) return [];
+  const kept = models.slice(0, limit);
+  if (prefId && !kept.some((m) => m.id === prefId)) {
+    const prefModel = models.find((m) => m.id === prefId);
+    if (prefModel) kept[kept.length - 1] = prefModel;
+  }
+  return kept;
+}
+
 /**
  * Bounds serialized `agy_status` `structuredContent` below host MCP text caps
- * (~64-100 KB) so clients that serialize `structuredContent` into `content[0]`
- * never truncate the JSON and break parsing.
+ * (~64-100 KB) by UTF-8 byte length so clients that serialize `structuredContent`
+ * into `content[0]` never truncate the JSON and break parsing.
  */
 function capStatusStructured(payload: AgyStatusStructured): AgyStatusStructured {
-  if (JSON.stringify(payload).length <= MAX_STRUCTURED_STATUS_BYTES) return payload;
+  if (jsonByteLength(payload) <= MAX_STRUCTURED_STATUS_BYTES) return payload;
   const out: AgyStatusStructured = { ...payload };
+  const prefId = out.preference?.model;
   if (Array.isArray(out.models) && out.models.length > MAX_STRUCTURED_MODELS) {
-    const prefId = out.preference?.model;
-    const kept = out.models.slice(0, MAX_STRUCTURED_MODELS);
-    if (prefId && !kept.some((m) => m.id === prefId)) {
-      const prefModel = out.models.find((m) => m.id === prefId);
-      if (prefModel) kept[kept.length - 1] = prefModel;
-    }
-    out.models = kept;
+    out.models = trimModelList(out.models, MAX_STRUCTURED_MODELS, prefId);
   }
-  if (JSON.stringify(out).length <= MAX_STRUCTURED_STATUS_BYTES) return out;
+  if (jsonByteLength(out) <= MAX_STRUCTURED_STATUS_BYTES) return out;
   if (out.recentRuns.length > 0) {
     let recent = [...out.recentRuns];
     while (
       recent.length > 1 &&
-      JSON.stringify({ ...out, recentRuns: recent }).length > MAX_STRUCTURED_STATUS_BYTES
+      jsonByteLength({ ...out, recentRuns: recent }) > MAX_STRUCTURED_STATUS_BYTES
     ) {
       recent = recent.slice(0, Math.max(1, Math.floor(recent.length / 2)));
     }
     out.recentRuns = recent;
   }
-  if (JSON.stringify(out).length <= MAX_STRUCTURED_STATUS_BYTES) return out;
+  if (jsonByteLength(out) <= MAX_STRUCTURED_STATUS_BYTES) return out;
   if (Array.isArray(out.agents) && out.agents.length > 20) out.agents = out.agents.slice(0, 20);
-  if (out.recentRuns.length > 0 && JSON.stringify(out).length > MAX_STRUCTURED_STATUS_BYTES) {
+  if (out.recentRuns.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
     out.recentRuns = [];
+  }
+  if (jsonByteLength(out) <= MAX_STRUCTURED_STATUS_BYTES) return out;
+  if (Array.isArray(out.agents) && out.agents.length > 0) out.agents = [];
+  if (out.routes !== undefined && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    delete out.routes;
+  }
+  if (out.skillsLine !== undefined && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    delete out.skillsLine;
+  }
+  if (out.updateLine !== undefined && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    delete out.updateLine;
+  }
+  if (out.spend.byModel.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    let byModel = [...out.spend.byModel].sort((a, b) => b.totalTokens - a.totalTokens);
+    while (byModel.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+      byModel = byModel.length === 1 ? [] : byModel.slice(0, Math.floor(byModel.length / 2));
+      out.spend = { ...out.spend, byModel };
+    }
+  }
+  if (out.warm.keys.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    out.warm = { ...out.warm, keys: [] };
+  }
+  if (out.cooldowns.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    out.cooldowns = [];
+  }
+  if (Array.isArray(out.models) && out.models.length > 1) {
+    let limit = out.models.length;
+    while (limit > 1 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+      limit = Math.max(1, Math.floor(limit / 2));
+      out.models = trimModelList(out.models, limit, prefId);
+    }
+  }
+  if (out.activeRuns.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    out.activeRuns = out.activeRuns.map((r) => ({ ...r, preview: "" }));
+  }
+  if (
+    Array.isArray(out.models) &&
+    out.models.length > 0 &&
+    jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES
+  ) {
+    out.models = prefId
+      ? out.models
+          .filter((m) => m.id === prefId)
+          .map((m) => ({ id: m.id, name: m.id, ...(m.effort ? { effort: m.effort } : {}) }))
+      : [];
+  }
+  if (out.quota !== null && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    out.quota = null;
   }
   return out;
 }
