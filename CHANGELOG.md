@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/PyModel/antigravity-mcp/compare/v2.2.0...v2.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **test:** isolate fixture git runs from detached auto-maintenance ([#99](https://github.com/PyModel/antigravity-mcp/issues/99)) ([62004a5](https://github.com/PyModel/antigravity-mcp/commit/62004a5ab8c130079d72c8bfbbdea0c91bc96b43))
+
 ## [2.2.0](https://github.com/PyModel/antigravity-mcp/compare/v2.1.1...v2.2.0) (2026-12-08)
 
 
