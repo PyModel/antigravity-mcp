@@ -1,6 +1,6 @@
 # Antigravity MCP: coding-agent setup
 
-Verified against the official host documentation on **2026-11-21**.
+Verified against official host docs and local installed CLIs (`agy 1.5.26`, `claude 2.1.339`, `codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) on **2026-12-08**.
 
 Antigravity MCP is a third-party MCP stdio server that lets coding agents delegate
 work to Google's Antigravity CLI (`agy`). This project is maintained independently;
@@ -63,6 +63,7 @@ trusted project:
     "antigravity": {
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/antigravity-mcp/dist/index.js"],
+      "exposure": "direct",
       "timeout": 3660
     }
   }
@@ -70,8 +71,12 @@ trusted project:
 ```
 
 Pi's `timeout` is in **seconds**, defaults to 60, and resets on progress
-notifications. Check connections with `pi mcp list` or `/mcp`. Run `/reload` after
-changing the file during a session.
+notifications (this bridge sends periodic progress heartbeats every 15s when a
+`progressToken` is attached). Recent Pi releases (`pi 1.8.0+`) default `pi mcp add`
+to `--exposure codemode`, which hides MCP tools inside a JavaScript sandbox; pass
+`--exposure direct` (or `--exposure deferred`) so Pi exposes `delegate`,
+`analyze_files`, `adversarial_review`, and `agy_status` directly. Check connections
+with `pi mcp list` or `/mcp`. Run `/reload` after changing the file during a session.
 
 Current Pi does not require a third-party MCP adapter. An installed extension
 that registers `/mcp`, such as `pi-mcp-adapter`, replaces the built-in integration
@@ -120,6 +125,9 @@ Merge this table into `~/.codex/config.toml` for user scope, or
 `.codex/config.toml` for a trusted project:
 
 ```toml
+# Optional top-level setting: prevent tools from disappearing on turn 1 while startup completes.
+mcp_optional_startup_grace_ms = 0
+
 [mcp_servers.antigravity]
 command = "/absolute/path/to/node"
 args = ["/absolute/path/to/antigravity-mcp/dist/index.js"]
@@ -129,13 +137,17 @@ tool_timeout_sec = 3660
 
 Run `codex mcp list` or use `/mcp` in the CLI. Both timeout values use **seconds**;
 the documented defaults are 10 seconds for startup and 60 seconds for a tool.
-Use the longer tool timeout for delegation.
+Because `@pymodel/antigravity-mcp` runs its `agy` capability and sandbox probes
+asynchronously without blocking MCP `initialize`, startup is immediate even under
+Codex's default 10s limit; setting `startup_timeout_sec = 30` and
+`mcp_optional_startup_grace_ms = 0` adds extra headroom on cold `npx` downloads.
+Use the longer `tool_timeout_sec = 3660` for delegation.
 
 Codex CLI and its IDE integration share the host's MCP configuration. A hosted
 chat does not automatically read a local `config.toml` or gain access to the local
 process. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
-The documented CLI registration syntax was also checked against local
-`codex-cli 0.172.0-alpha.2`; no server was registered during that check.
+The documented CLI registration syntax was verified against local
+`codex-cli 0.174.0`; no user config was modified during that check.
 
 ## Claude Code
 
@@ -275,13 +287,19 @@ previews and does not write. See the
 
 ## npm installation
 
-These commands register the canonical npm package. For Pi, Codex,
-and OpenCode, keep the timeout settings from their configuration sections;
+These commands register the canonical npm package (requires **Node.js 20+**). For
+Pi, Codex, and OpenCode, keep the timeout settings from their configuration sections;
 registration alone does not add those custom values.
 
+> [!NOTE]
+> Never run local `npm i @pymodel/antigravity-mcp` inside an application repository
+> (especially pnpm or Yarn monorepos, where npm Arborist can fail pruning `.pnpm`
+> symlinks). Always launch via `npx -y @pymodel/antigravity-mcp` or install globally
+> with `npm install -g @pymodel/antigravity-mcp`.
+
 ```bash
-# Pi: user scope by default; add -l for project scope.
-pi mcp add antigravity -- npx -y @pymodel/antigravity-mcp
+# Pi: user scope by default; add -l for project scope; --exposure direct exposes tools directly.
+pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
 
 # OpenCode: project scope by default; add --global for user scope.
 opencode mcp add antigravity -- npx -y @pymodel/antigravity-mcp

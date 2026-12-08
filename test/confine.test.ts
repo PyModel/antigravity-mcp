@@ -51,7 +51,9 @@ function recordingConfinement() {
 
 describe("sandboxProfile", () => {
   it("names roots only by parameter, so no path can change the profile text", () => {
-    const profile = sandboxProfile({ roots: 2, ancestors: 1, carveOuts: 1 });
+    const profile = sandboxProfile({ roots: 2, ancestors: 1, carveOuts: 1, writableDirs: 1 });
+    expect(profile).toContain("(deny file-write*)");
+    expect(profile).toContain('(allow file-write* (subpath (param "WRITABLE_0")))');
     expect(profile).toContain('(deny file-write* (subpath (param "ROOT_0")))');
     expect(profile).toContain('(deny file-write* (subpath (param "ROOT_1")))');
     expect(profile).toContain('(deny file-write-unlink (literal (param "ANCESTOR_0")))');
@@ -383,6 +385,28 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
     await run(cmd.file, cmd.args);
     expect(existsSync(join(state, "ok"))).toBe(true);
     expect(existsSync(join(root, "blocked"))).toBe(false);
+  });
+
+  it("blocks writes outside workspace roots when not in allowed state/temp dirs", async () => {
+    const base = mkdtempSync(join(tmpdir(), "confined-strict-"));
+    const root = join(base, "repo");
+    const state = join(base, "state");
+    const unallowed = join(base, "unallowed");
+    mkdirSync(root);
+    mkdirSync(state);
+    mkdirSync(unallowed);
+    const cmd = sandboxConfinement([state], [state]).wrap(
+      "/bin/sh",
+      [
+        "-c",
+        `echo x > "${root}/blocked"; echo x > "${unallowed}/blocked"; echo x > "${state}/allowed"`,
+      ],
+      [root],
+    );
+    await run(cmd.file, cmd.args);
+    expect(existsSync(join(root, "blocked"))).toBe(false);
+    expect(existsSync(join(unallowed, "blocked"))).toBe(false);
+    expect(existsSync(join(state, "allowed"))).toBe(true);
   });
 
   it("blocks a write that reaches the root through a symlinked spelling", async () => {

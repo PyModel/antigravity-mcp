@@ -43,9 +43,18 @@ describe("buildArgs", () => {
       "json",
       "--print-timeout",
       "3600s",
-      "-p",
-      "hi",
+      "--print=hi",
     ]);
+  });
+
+  it("uses -p on older agy builds without --print and binds leading-dash prompts when --print exists", () => {
+    const legacy = buildArgs({ prompt: "hi", cwd: "/repo", timeoutSec: 600 }, cfg, {
+      logPath: "/tmp/run.log",
+      caps: oldCaps,
+    });
+    expect(legacy.slice(-2)).toEqual(["-p", "hi"]);
+    const dashed = args({ prompt: "--- a/foo.ts\n+++ b/foo.ts", cwd: "/repo", timeoutSec: 600 });
+    expect(dashed.at(-1)).toBe("--print=--- a/foo.ts\n+++ b/foo.ts");
   });
 
   it("adds --conversation and --sandbox when set", () => {
@@ -62,7 +71,7 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--conversation")).toBe("abc-123");
   });
 
-  it("passes mode and effort as separate flags from the model", () => {
+  it("passes mode and effort as separate flags from the model and enables read-only sandbox by default", () => {
     const out = args({
       prompt: "q",
       cwd: "/repo",
@@ -74,6 +83,21 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--mode")).toBe("plan");
     expect(valueOf(out, "--effort")).toBe("low");
     expect(valueOf(out, "--model")).toBe("Gemini 3.8 Flash (High)");
+    expect(out).toContain("--sandbox");
+
+    const optOut = args(
+      { prompt: "q", cwd: "/repo", mode: "plan", timeoutSec: 600 },
+      { ...cfg, readOnlySandbox: false },
+    );
+    expect(optOut).not.toContain("--sandbox");
+    const explicitOff = args({
+      prompt: "q",
+      cwd: "/repo",
+      mode: "plan",
+      sandbox: false,
+      timeoutSec: 600,
+    });
+    expect(explicitOff).not.toContain("--sandbox");
   });
 
   it("repeats --add-dir for every extra workspace root, without duplicating cwd", () => {
@@ -136,6 +160,37 @@ describe("buildArgs", () => {
         caps: oldCaps,
       }),
     ).toThrow(/does not support --sandbox/);
+  });
+
+  it("passes --agent, --project, --remote-agent, and operator --settings and fails closed when unsupported", () => {
+    const out = args(
+      {
+        prompt: "q",
+        cwd: "/repo",
+        agent: "egm-design",
+        project: "proj-1",
+        remoteAgent: true,
+        timeoutSec: 600,
+      },
+      { ...cfg, settings: '{"colorScheme":"dark"}' },
+    );
+    expect(valueOf(out, "--agent")).toBe("egm-design");
+    expect(valueOf(out, "--project")).toBe("proj-1");
+    expect(out).toContain("--remote-agent");
+    expect(valueOf(out, "--settings")).toBe('{"colorScheme":"dark"}');
+
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", agent: "egm-design", timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --agent/);
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", remoteAgent: true, timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --remote-agent/);
   });
 });
 
@@ -374,6 +429,8 @@ describe("assertJsonSchemaIsSendable", () => {
     ["[1,2]", /root is `"type": "object"`/],
     ['"string"', /root is `"type": "object"`/],
     ["{not json", /not valid JSON/],
+    ["--help", /starts with '-'/],
+    ["schemas/a\0b.json", /NUL/],
   ])("refuses %s before anything is spawned", (schema, message) => {
     expect(() => assertJsonSchemaIsSendable(schema)).toThrow(InvalidRequestError);
     expect(() => assertJsonSchemaIsSendable(schema)).toThrow(message);

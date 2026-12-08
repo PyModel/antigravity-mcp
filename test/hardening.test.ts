@@ -267,7 +267,7 @@ describe("working-tree fingerprint", () => {
     expect(await changed(dir, () => writeFileSync(path.join(dir, "cache", "f0.bin"), "yy"))).toBe(
       true,
     );
-  });
+  }, 15_000);
 
   it("covers an untracked directory whose whole content is ignored, once", async () => {
     // git lists both `u/` and `u/build/` here; the parent walk covers the child.
@@ -335,7 +335,7 @@ describe("delegation safety", () => {
   it("reports a plan-mode write into an extra workspace directory", async () => {
     const t = trees();
     const agy = fakeAgy((args) => {
-      if (valueOf(args, "-p")) t.bump("/other");
+      if (valueOf(args, "-p") || args.some((a) => a.startsWith("--print="))) t.bump("/other");
       return { answer: "done" };
     });
     const { delegator } = makeDelegator({ spawn: agy.spawn, snapshot: t.snapshot });

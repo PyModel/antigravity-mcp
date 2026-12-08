@@ -3,8 +3,8 @@ import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { VERSION } from "../src/server.js";
 import { TOOLS } from "../src/tools.js";
 
@@ -156,15 +156,15 @@ describe("the built server over stdio", () => {
     expect(s.agyPids()).toEqual([]);
   });
 
-  it("refuses a prompt agy would parse as a flag", async () => {
+  it("passes a prompt starting with '-' safely via --print= without flag injection", async () => {
     const s = sandbox();
     const client = await connect(s.env);
     const res = await client.callTool({
       name: "delegate",
       arguments: { prompt: "--version", cwd: s.work },
     });
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toMatch(/starts with '-'/);
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toContain("echo: --version");
   });
 
   it("kills agy when the client cancels the call, even one that ignores SIGTERM", async () => {
@@ -172,9 +172,12 @@ describe("the built server over stdio", () => {
     const client = await connect(s.env);
     const abort = new AbortController();
     const call = client
-      .callTool({ name: "delegate", arguments: { prompt: "@@SLEEP", cwd: s.work } }, undefined, {
-        signal: abort.signal,
-      })
+      .callTool(
+        { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: s.work } },
+        {
+          signal: abort.signal,
+        },
+      )
       .catch((e: Error) => e);
     expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
     abort.abort();

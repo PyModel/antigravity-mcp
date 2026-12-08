@@ -168,12 +168,14 @@ What that means in practice, and what the bridge does about it:
 
 - **agy's plan mode is advisory.** Read-only tools pass `--mode plan`, but verified against agy 1.2.1
   and again against 1.2.2: a plan-mode run creates files, with the permission bypass on or off.
-- **So on macOS the bridge enforces read-only.** Plan-mode runs execute under `sandbox-exec` with every
-  write beneath the call's roots denied for agy and its child processes; the header says
-  `read-only: enforced`. Where the sandbox cannot run (Linux, or a sandboxed bridge) the header says
-  `read-only: watched, not enforced`, and `AGY_READ_ONLY_ENFORCEMENT=require` refuses the run instead.
-  The block covers only the roots: agy can still write elsewhere, and a process it launches through
-  an app or launchd escapes it.
+- **So on macOS the bridge enforces read-only with deny-by-default file-write confinement.** Plan-mode
+  runs execute under `sandbox-exec` with `(deny file-write*)` globally, allowing writes only to standard
+  null/tty devices, `~/.gemini`, and temp directories while explicitly denying writes beneath workspace
+  roots and ancestor renames/unlinks, and automatically pass `--sandbox` (`AGY_READ_ONLY_SANDBOX=true`).
+  The header says `read-only: enforced, writes blocked outside agy state/temp`. Where the sandbox cannot
+  run (Linux, or a sandboxed bridge) the header says `read-only: watched, not enforced`, and
+  `AGY_READ_ONLY_ENFORCEMENT=require` refuses the run instead. A process agy launches outside its own
+  process tree (through an app or launchd) still escapes it.
 - **The bridge watches in both modes.** It fingerprints the working tree around every plan-mode run
   and warns `READ-ONLY VIOLATION` or, under enforcement, `WORKING TREE CHANGED` when the tree moved.
   Absence of a warning is only a bounded snapshot observation; it does not prove the run had no
@@ -190,16 +192,17 @@ What that means in practice, and what the bridge does about it:
   `--mode` or `--sandbox`, a run that needs either is refused rather than run with more authority than
   you asked for.
 - **`AGY_ALLOWED_ROOTS` validates inputs; it does not sandbox agy.** It checks every call's `cwd`,
-  `dirs` and `files`, including the workspace roots the bridge derives from them, so a caller cannot
-  point a delegation outside the roots you nominate. It does **not** confine the run: agy has a shell
-  under the bypass and can reach anything the user running it can. It is also a server-level
+  `dirs`, `files`, schema file paths, and derived workspace roots (resolving relative `dirs` against `cwd`),
+  so a caller cannot point a delegation outside the roots you nominate. It does **not** confine the run:
+  agy has a shell under the bypass and can reach anything the user running it can. It is also a server-level
   environment variable in the MCP registration, not a per-call argument.
 
-**The only containment is the read-only block on a macOS plan-mode run's own roots.** A `write: true`
-dispatch is not sandboxed at all. Treat a dispatch as running with your own shell access. If a task genuinely must not touch the rest of the disk, say so and have the human
+**On macOS, read-only (`plan`) runs block direct file writes outside agy state/temp dirs; `write: true`
+dispatches are not sandboxed at all.** Treat a write dispatch as running with your own shell access. If a task genuinely must not touch the rest of the disk, say so and have the human
 arrange isolation outside the bridge - a container, a throwaway checkout, or a restricted account.
 
-**The raw relay has its own contract.** It provides no read-only enforcement on any platform.
+**The raw relay has its own contract.** It passes `--disable-slash-commands` by default (`--slash-commands`
+to opt in), caps raw stdout at 64 MiB, and provides no read-only enforcement on any platform.
 `--read-only` requests advisory plan mode and compares bounded content snapshots of the supplied
 roots. A violation exits nonzero; unreadable or incomplete snapshot coverage is reported as
 `incomplete`, not clean. Read the relay's structured result and coverage fields. A raw relay test

@@ -274,6 +274,83 @@ describe("Delegator guards", () => {
     expect(agy.runs).toHaveLength(1);
   });
 
+  it("resolves relative dirs against req.cwd before containment and --add-dir", async () => {
+    const agy = agyWhere();
+    const delegator = delegatorFor(agy, { allowedRoots: ["/repo"] });
+    await expect(
+      delegator.run({
+        ...request("delegate", { prompt: "x" }),
+        dirs: ["../outside"],
+      }),
+    ).rejects.toThrow(PathNotAllowedError);
+    expect(agy.runs).toHaveLength(0);
+
+    await delegator.run({
+      ...request("delegate", { prompt: "x" }),
+      dirs: ["packages/a"],
+    });
+    expect(agy.runs).toHaveLength(1);
+    expect(agy.runs[0]).toContain("/repo/packages/a");
+  });
+
+  it("gates schema file paths against allowedRoots and rejects flag-like paths", async () => {
+    const agy = agyWhere();
+    const delegator = delegatorFor(agy, { allowedRoots: ["/repo"] });
+    await expect(
+      delegator.run({
+        ...request("delegate", { prompt: "x" }),
+        jsonSchema: "/etc/hosts",
+      }),
+    ).rejects.toThrow(PathNotAllowedError);
+    await expect(
+      delegator.run({
+        ...request("delegate", { prompt: "x" }),
+        jsonSchema: "../outside.json",
+      }),
+    ).rejects.toThrow(PathNotAllowedError);
+    await expect(
+      delegator.run({
+        ...request("delegate", { prompt: "x" }),
+        dirs: ["--model"],
+      }),
+    ).rejects.toThrow(/starts with '-'/);
+    await expect(
+      delegator.run({
+        ...request("follow_up", { session_id: "s1", question: "q" }),
+        conversationId: "s1",
+        project: "proj-1",
+      }),
+    ).rejects.toThrow(/Cannot combine `project` with `session_id`/);
+    expect(agy.runs).toHaveLength(0);
+  });
+
+  it("reports remote-agent runs honestly outside local macOS confinement", async () => {
+    const agy = agyWhere();
+    const delegator = delegatorFor(
+      agy,
+      {},
+      {
+        confinement: {
+          available: true,
+          wrap: () => {
+            throw new Error("must not wrap remote-agent in local sandbox-exec");
+          },
+        },
+      },
+    );
+    const res = await delegator.run({
+      ...request("delegate", { prompt: "x" }),
+      remoteAgent: true,
+      project: "cloud-proj",
+    });
+    expect(res.readOnly).toMatchObject({
+      enforced: false,
+      reason: expect.stringMatching(/cloud sandbox/),
+    });
+    expect(agy.runs[0]).toContain("--remote-agent");
+    expect(valueOf(agy.runs[0]!, "--project")).toBe("cloud-proj");
+  });
+
   it("scrubs credential-shaped strings out of what it hands back", async () => {
     const agy = fakeAgy({
       envelope: { response: "found AKIAIOSFODNN7EXAMPLE in config, and API_TOKEN=hunter2hunter2" },
@@ -426,6 +503,57 @@ describe("Delegator warm sessions", () => {
     expect((err as Error).message).not.toContain("Not retried");
     expect((err as { conversationId?: string }).conversationId).toBeUndefined();
     expect(delegator.status().spent).toBe(3);
+    delegator.shutdown();
+  });
+
+  it("records a model cooldown when a warm follow-up hits a quota error", async () => {
+    const cold = fakeAgy({ envelope: { response: "first", conversationId: "conv-q" } });
+    let emit: (chunk: string) => void = () => {};
+    const delegator = delegatorFor(
+      cold,
+      { warmSessions: true },
+      {
+        spawnSession: () => ({
+          write: () =>
+            queueMicrotask(() =>
+              emit(
+                `${JSON.stringify({
+                  event: "result",
+                  result: {
+                    conversation_id: "conv-q",
+                    status: "ERROR",
+                    response: "",
+                    error: "5-hour usage limit reached. Resets in 20m",
+                    finished_reason: "error",
+                    num_turns: 1,
+                    usage: {
+                      input_tokens: 1,
+                      output_tokens: 0,
+                      thinking_tokens: 0,
+                      cache_read_tokens: 0,
+                      total_tokens: 1,
+                    },
+                  },
+                })}\n`,
+              ),
+            ),
+          onData: (cb) => (emit = cb),
+          onExit: () => {},
+          kill: () => {},
+        }),
+      },
+    );
+    const first = await delegator.run(request("delegate", { prompt: "start" }));
+    expect(first.sessionId).toBe("conv-q");
+    expect(first.model).toBe("gemini-3.8-flash-high");
+
+    await expect(
+      delegator.run({
+        ...request("follow_up", { session_id: "conv-q", question: "more?" }),
+        conversationId: "conv-q",
+      }),
+    ).rejects.toThrow(/Not failed over/);
+    expect(delegator.status().cooldowns.map((c) => c.model)).toContain("gemini-3.8-flash-high");
     delegator.shutdown();
   });
 

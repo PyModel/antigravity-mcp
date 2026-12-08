@@ -123,6 +123,13 @@ describe("agy 1.5.x failures with their own kinds", () => {
     expect(f.message).toContain("no other model was tried");
     expect(policyFor("billing").failover).toBe(false);
     expect(classifyMessage("Organization prepaid wallet is empty")).toBe("billing");
+    expect(classifyMessage("Organization prepaid AI credits are empty")).toBe("billing");
+  });
+
+  it("classifies agy 1.5.25 5-hour and weekly usage limits as quota", () => {
+    expect(classifyMessage("5-hour usage limit reached. Resets in 2h15m.")).toBe("quota");
+    expect(classifyMessage("You hit your five-hour usage limit")).toBe("quota");
+    expect(classifyMessage("Weekly usage limit reached for Gemini Models")).toBe("quota");
   });
 
   it("leaves an ordinary exhausted model as quota", () => {

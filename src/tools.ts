@@ -1,6 +1,8 @@
 import path from "node:path";
+import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { EFFORTS } from "./models.js";
+import { ADVERSARIAL_CHAIN, COUNCIL_CHAIN, FAST_CHAIN, SEARCH_CHAIN } from "./routing.js";
 import type { RunMode } from "./runner.js";
 
 const OUTPUT_RULES =
@@ -27,12 +29,17 @@ const text = () => z.string().regex(/\S/, "must not be empty or whitespace");
  */
 const flagValue = () => z.string().trim().min(1).max(512).regex(/^[^-]/, "must not start with '-'");
 
-const paths = () => z.array(z.string().min(1)).max(256);
-
-const commonShape = {
-  cwd: z
+const safePath = () =>
+  z
     .string()
     .min(1)
+    .refine((p) => !p.includes("\0"), "must not contain NUL bytes")
+    .refine((p) => !/^\s*-/.test(p), "must not start with '-'");
+
+const paths = () => z.array(safePath()).max(256);
+
+const commonShape = {
+  cwd: safePath()
     .optional()
     .describe(
       "Absolute path to the working directory / project root. Defaults to the server's cwd.",
@@ -64,11 +71,29 @@ const commonShape = {
       "Let agy expand your slash commands and skills into the prompt. Off by default: a " +
         "hostile file in the workspace can otherwise steer the delegated model.",
     ),
+  agent: flagValue()
+    .optional()
+    .describe(
+      "Antigravity agent name from `agy agents` (or `agy_status`) to run for this session.",
+    ),
+  project: flagValue()
+    .optional()
+    .describe(
+      "Antigravity project ID or name (`--project`) for a new session. Cannot be combined with `session_id`.",
+    ),
+  remote_agent: z
+    .boolean()
+    .optional()
+    .describe(
+      "Run this session using Antigravity cloud remote agents (`--remote-agent`, optionally paired with `project`).",
+    ),
 };
 
 const structuredShape = {
   schema: z
     .string()
+    .refine((s) => !s.includes("\0"), "must not contain NUL bytes")
+    .refine((s) => !/^\s*-/.test(s), "must not start with '-'")
     .optional()
     .describe(
       "JSON Schema (as a string) constraining the answer. Returns structuredContent as well " +
@@ -114,6 +139,7 @@ export type ToolKind = "delegate" | "fanout" | "status" | "configure";
 export interface ToolDef {
   name: string;
   description: string;
+  annotations: ToolAnnotations;
   /** Full input schema. The MCP SDK validates every call against it before the handler runs. */
   schema: ToolSchema;
   /** Model preference order. Omitted when the tool has no say — `follow_up` reuses its session's model. */
@@ -136,6 +162,7 @@ export function modeFor(tool: ToolDef, write: boolean | undefined): RunMode {
 function defineTool<S extends ToolSchema>(def: {
   name: string;
   description: string;
+  annotations: ToolAnnotations;
   schema: S;
   chain?: string[];
   privilege: Privilege;
@@ -162,13 +189,20 @@ export const TOOLS: ToolDef[] = [
       "USE THIS whenever a file is large (>200 lines) or the task spans more than 3 files: " +
       "logs, database dumps, generated code, cross-file reviews, comparisons. " +
       "The files never enter your context — only the answer does.",
+    annotations: {
+      title: "Analyze Files",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     schema: z.object({
       files: paths().min(1).describe("File paths to analyze (relative to cwd or absolute)."),
       question: text().describe("What you want to know about these files."),
       ...commonShape,
       ...structuredShape,
     }),
-    chain: ["gemini-flash@latest-high", "gemini-pro@latest-low"],
+    chain: FAST_CHAIN,
     privilege: "read-only",
     paths: (args, cwd) => resolveFiles(args.files, cwd),
     prompt(args, cwd) {
@@ -185,6 +219,13 @@ export const TOOLS: ToolDef[] = [
       "Delegate codebase archaeology to the Antigravity CLI: git log/diff/blame spelunking, " +
       "wide greps across a repo, 'when/why did X change', 'where is Y used'. " +
       "USE THIS instead of running many search commands yourself — it saves your context.",
+    annotations: {
+      title: "Deep Search",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     schema: z.object({
       query: text().describe(
         "What to find, e.g. 'when was the auth middleware refactored and why'.",
@@ -192,7 +233,7 @@ export const TOOLS: ToolDef[] = [
       ...commonShape,
       ...structuredShape,
     }),
-    chain: ["gemini-flash@latest-high", "gemini-flash@latest-medium"],
+    chain: SEARCH_CHAIN,
     privilege: "read-only",
     prompt(args) {
       return (
@@ -208,12 +249,19 @@ export const TOOLS: ToolDef[] = [
       "Delegate a web/documentation lookup to the Antigravity CLI (Gemini with web access): " +
       "library docs, API references, error messages, current versions, external knowledge. " +
       "USE THIS when you need information you don't have or that may be newer than your training data.",
+    annotations: {
+      title: "Web Lookup",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     schema: z.object({
       query: text().describe("What to look up on the web."),
       ...commonShape,
       ...structuredShape,
     }),
-    chain: ["gemini-flash@latest-high", "gemini-flash@latest-medium"],
+    chain: SEARCH_CHAIN,
     privilege: "read-only",
     prompt(args) {
       return `Look up on the web: ${args.query}\n\nInclude source URLs for key claims. ${OUTPUT_RULES}`;
@@ -228,6 +276,13 @@ export const TOOLS: ToolDef[] = [
       "Pin a different model explicitly when independent model-family review is needed. " +
       "Pass either `content` or `files` — a call with neither is rejected. " +
       "Pass `schema` to get ranked findings back as data instead of prose.",
+    annotations: {
+      title: "Adversarial Review",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     schema: z
       .object({
         content: z
@@ -245,7 +300,7 @@ export const TOOLS: ToolDef[] = [
       .refine((a) => Boolean(a.content?.trim()) || Boolean(a.files?.length), {
         message: "adversarial_review requires either `content` or `files`.",
       }),
-    chain: ["gemini-flash@latest-high", "gemini-pro@latest-high", "claude-opus@latest"],
+    chain: ADVERSARIAL_CHAIN,
     privilege: "read-only",
     paths: (args, cwd) => resolveFiles(args.files ?? [], cwd),
     prompt(args, cwd) {
@@ -271,6 +326,13 @@ export const TOOLS: ToolDef[] = [
       "is already on agy's side, so you don't resend anything. Pass `model` to get a second " +
       "opinion on the same history from a different model without re-sending it. " +
       "Read-only by default; pass `write: true` to rework a delegation that edited files.",
+    annotations: {
+      title: "Follow Up",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     schema: z.object({
       session_id: flagValue().describe(
         "The session id returned by a previous Antigravity MCP call.",
@@ -297,6 +359,13 @@ export const TOOLS: ToolDef[] = [
       "Raw delegation to the Antigravity CLI for heavy tasks that don't fit the other tools. " +
       "Read-only by default; pass `write: true` to let agy edit files, `sandbox: true` to " +
       "confine it. Anything it was refused comes back as a denied-actions note.",
+    annotations: {
+      title: "Delegate Task",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     schema: z.object({
       prompt: text().describe("The complete task prompt for agy."),
       write: z
@@ -307,7 +376,7 @@ export const TOOLS: ToolDef[] = [
       ...commonShape,
       ...structuredShape,
     }),
-    chain: ["gemini-flash@latest-high", "gemini-pro@latest-low"],
+    chain: FAST_CHAIN,
     privilege: "caller-chooses",
     prompt(args) {
       return args.prompt;
@@ -319,6 +388,13 @@ export const TOOLS: ToolDef[] = [
       "Fan one question out to several models at once (a council, with a disagreement report), " +
       "or fan several sub-tasks out to one model. Runs behind the same concurrency cap as " +
       "everything else, so it queues rather than stampedes the shared quota.",
+    annotations: {
+      title: "Delegate Many",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     schema: z
       .object({
         prompt: text().optional().describe("One prompt to send to every model in `models`."),
@@ -336,7 +412,7 @@ export const TOOLS: ToolDef[] = [
           .optional()
           .describe(
             `Models to ask with \`prompt\` (at most ${MAX_FANOUT}). Defaults to a ` +
-              "Flash/Pro/Opus council.",
+              "multi-family Gemini/Claude council.",
           ),
         ...commonShape,
       })
@@ -350,7 +426,7 @@ export const TOOLS: ToolDef[] = [
       .refine((a) => !(a.model && a.models), {
         message: "delegate_many accepts either singular `model` or `models`, not both.",
       }),
-    chain: ["gemini-flash@latest-high", "gemini-pro@latest-high", "claude-opus@latest"],
+    chain: COUNCIL_CHAIN,
     privilege: "read-only",
     kind: "fanout",
     prompt(args) {
@@ -365,6 +441,13 @@ export const TOOLS: ToolDef[] = [
       "once: with no arguments to accept the default, or with what they chose. The choice is " +
       "saved and no tool asks again. An explicit `model` argument on a call still wins for that " +
       "call. Set AGY_ASK_MODEL=false to skip the gate and route on the built-in chains.",
+    annotations: {
+      title: "Set Default Model",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     schema: z.object({
       model: z
         .string()
@@ -373,7 +456,7 @@ export const TOOLS: ToolDef[] = [
         .describe(
           'The model the user chose: a display name ("Gemini 4 Neon (High)"), an id ' +
             '("gemini-4-neon-high"), or a family selector ("gemini-neon@latest-high"). ' +
-            "Omit to accept the default (AGY_DEFAULT_MODEL, Gemini Flash High out of the box).",
+            "Omit to accept the default (AGY_DEFAULT_MODEL, or the first listed Gemini 4 / legacy default).",
         ),
       effort: z
         .enum(EFFORTS)
@@ -394,6 +477,13 @@ export const TOOLS: ToolDef[] = [
       "flight, the resolved model chain per tool, the user's set_model choice, the models agy " +
       "offers, warm sessions, and the agy version and flags detected at startup. Check this " +
       "before a large fan-out, or to list models before set_model.",
+    annotations: {
+      title: "Antigravity Status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     schema: z.object({}),
     privilege: "read-only",
     kind: "status",

@@ -13,11 +13,16 @@ describe("loadConfig", () => {
       defaultTimeoutSec: 3600,
       perToolTimeouts: {},
       maxOutputChars: 50_000,
-      defaultModel: "gemini-flash@latest-high",
+      defaultModel: undefined,
       defaultEffort: undefined,
+      defaultAgent: undefined,
+      defaultProject: undefined,
+      remoteAgent: false,
+      settings: undefined,
       askModel: true,
       skipPermissions: true,
       sandbox: false,
+      readOnlySandbox: true,
       onFailure: "fallback",
       maxConcurrency: 2,
       budgetTokens: undefined,
@@ -134,13 +139,33 @@ describe("loadConfig", () => {
     }
     expect(loadConfig({ AGY_SANDBOX: "0" }).sandbox).toBe(false);
     expect(loadConfig({}).sandbox).toBe(false);
+    expect(loadConfig({}).readOnlySandbox).toBe(true);
+    expect(loadConfig({ AGY_READ_ONLY_SANDBOX: "false" }).readOnlySandbox).toBe(false);
   });
 
   it("refuses to start on an unparseable security setting rather than guessing", () => {
     expect(() => loadConfig({ AGY_SKIP_PERMISSIONS: "nope" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_SANDBOX: "maybe" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_READ_ONLY_SANDBOX: "maybe" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REDACT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_EFFORT: "extreme" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_AGENT: "--bad" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_PROJECT: "-flag" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_REMOTE_AGENT: "sometimes" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_SETTINGS: "--bad" })).toThrow(ConfigError);
+  });
+
+  it("reads AGY_AGENT, AGY_PROJECT, AGY_REMOTE_AGENT, and AGY_SETTINGS", () => {
+    const c = loadConfig({
+      AGY_AGENT: "egm-design",
+      AGY_PROJECT: "proj-1",
+      AGY_REMOTE_AGENT: "true",
+      AGY_SETTINGS: '{"colorScheme":"dark"}',
+    });
+    expect(c.defaultAgent).toBe("egm-design");
+    expect(c.defaultProject).toBe("proj-1");
+    expect(c.remoteAgent).toBe(true);
+    expect(c.settings).toBe('{"colorScheme":"dark"}');
   });
 });
 

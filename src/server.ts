@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { fileURLToPath } from "node:url";
+import {
+  McpServer,
+  type CallToolResult,
+  type ElicitRequestFormParams,
+  type ElicitResult,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
@@ -19,16 +26,11 @@ import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { removeLogDir, sweepStaleLogs, truncate } from "./runner.js";
 import { EFFORTS, ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ElicitRequestFormParams,
-  ElicitResult,
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
 
@@ -49,18 +51,59 @@ export const VERSION: string = (
   }
 ).version;
 
-interface ToolResponse {
-  [key: string]: unknown;
+interface ToolResponse extends CallToolResult {
   content: { type: "text"; text: string }[];
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
+interface LegacyHandlerExtra {
+  signal?: AbortSignal;
+  _meta?: { progressToken?: string | number };
+  sendNotification?: (notification: {
+    method: "notifications/progress";
+    params: { progressToken: string | number; progress: number; message?: string };
+  }) => Promise<void>;
+}
+
 /**
- * What the SDK hands a tool handler. Every field is optional here so the handler
- * can also be called directly from a test with just the parts it needs.
+ * What the SDK hands a tool handler (v2 `ServerContext`), plus a minimal shape
+ * so unit tests can invoke the handler directly with just the fields they need.
  */
-type HandlerExtra = Partial<RequestHandlerExtra<ServerRequest, ServerNotification>>;
+type HandlerExtra = Partial<ServerContext> | LegacyHandlerExtra;
+
+function signalOf(extra: HandlerExtra | undefined): AbortSignal | undefined {
+  if (!extra) return undefined;
+  if ("mcpReq" in extra && extra.mcpReq) return extra.mcpReq.signal;
+  return "signal" in extra ? extra.signal : undefined;
+}
+
+function progressTokenOf(extra: HandlerExtra | undefined): string | number | undefined {
+  if (!extra) return undefined;
+  if ("mcpReq" in extra && extra.mcpReq) return extra.mcpReq._meta?.progressToken;
+  return "_meta" in extra ? extra._meta?.progressToken : undefined;
+}
+
+function notifyProgressOf(
+  extra: HandlerExtra | undefined,
+):
+  | ((params: {
+      progressToken: string | number;
+      progress: number;
+      message?: string;
+    }) => Promise<void>)
+  | undefined {
+  if (!extra) return undefined;
+  if ("mcpReq" in extra && extra.mcpReq) {
+    const notify = extra.mcpReq.notify;
+    return (params) => notify({ method: "notifications/progress", params });
+  }
+  if ("sendNotification" in extra && extra.sendNotification) {
+    const send = extra.sendNotification;
+    return (params) => send({ method: "notifications/progress", params });
+  }
+  return undefined;
+}
 
 /** A per-call fence so a delegated payload cannot forge this server's own metadata. */
 export function makeNonce(): string {
@@ -93,7 +136,7 @@ export function renderDelegation(d: Delegation, timeoutSec: number, nonce: strin
   if (d.readOnly) {
     meta.push(
       d.readOnly.enforced
-        ? "read-only: enforced, writes into the workspace blocked"
+        ? "read-only: enforced, writes blocked outside agy state/temp"
         : `read-only: watched, not enforced (${d.readOnly.reason})`,
     );
   }
@@ -163,32 +206,85 @@ function structuredOf(d: Delegation): Record<string, unknown> | undefined {
   };
 }
 
-function progressReporter(extra: HandlerExtra | undefined, scrub: boolean) {
-  const token = extra?._meta?.progressToken;
-  if (token === undefined || !extra?.sendNotification) return undefined;
+const DEFAULT_HEARTBEAT_MS = 15_000;
+
+function progressReporter(
+  extra: HandlerExtra | undefined,
+  scrub: boolean,
+  heartbeatMs = DEFAULT_HEARTBEAT_MS,
+):
+  | {
+      onProgress: (p: { text: string; stepIndex: number; stepType: string }) => void;
+      stop: () => void;
+    }
+  | undefined {
+  const token = progressTokenOf(extra);
+  const send = notifyProgressOf(extra);
+  if (token === undefined || !send) return undefined;
   let last = 0;
+  let lastSentAt = Date.now();
   let sequence = 0;
-  return (p: { text: string; stepIndex: number; stepType: string }) => {
-    // One notification per second is enough to keep a client from idling out.
-    const now = Date.now();
-    if (now - last < 1000) return;
-    last = now;
-    const message = `agy ${p.stepType}: ${p.text}`;
+  const emit = (message: string) => {
+    lastSentAt = Date.now();
     // A client that has gone away rejects this; that must not take the server down.
-    extra
-      .sendNotification?.({
-        method: "notifications/progress",
-        params: {
-          progressToken: token,
-          // Provider step indices restart on another leg and warm updates use
-          // zero. MCP progress must increase for the whole request token.
-          progress: ++sequence,
-          // Redact before slicing: this is live model output, and it reached the
-          // client unscrubbed even with AGY_REDACT on.
-          message: (scrub ? redact(message).text : message).slice(-200),
-        },
-      })
-      .catch(() => {});
+    send({
+      progressToken: token,
+      // Provider step indices restart on another leg and warm updates use
+      // zero. MCP progress must increase for the whole request token.
+      progress: ++sequence,
+      // Redact a bounded tail before slicing: avoids O(N^2) scanning of huge streams
+      // while still preventing raw secrets from reaching progress notifications.
+      message: (scrub ? redact(message).text : message).slice(-200),
+    }).catch(() => {});
+  };
+  // Keep progress-resetting hosts (e.g. Pi's 60s default tool timeout) alive while
+  // agy is thinking, running a command, or waiting in the admission queue.
+  const heartbeat =
+    heartbeatMs > 0
+      ? setInterval(() => {
+          if (Date.now() - lastSentAt >= heartbeatMs) emit("agy running...");
+        }, heartbeatMs)
+      : undefined;
+  heartbeat?.unref?.();
+  return {
+    onProgress: (p) => {
+      // One notification per second is enough to keep a client from idling out.
+      const now = Date.now();
+      if (now - last < 1000) return;
+      last = now;
+      emit(`agy ${p.stepType}: ${p.text.slice(-1024)}`);
+    },
+    stop: () => {
+      if (heartbeat) clearInterval(heartbeat);
+    },
+  };
+}
+
+/**
+ * Resolves a default workspace `cwd` from the client's MCP `roots/list` when
+ * the client advertises `roots` capability, falling back cleanly to `process.cwd()`.
+ */
+function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
+  let cached: string | null | undefined;
+  try {
+    server.server.setNotificationHandler("notifications/roots/list_changed", () => {
+      cached = undefined;
+    });
+  } catch {
+    // Older/custom server shims may not wire notification handlers.
+  }
+  return async () => {
+    if (cached !== undefined) return cached ?? process.cwd();
+    const caps = server.server.getClientCapabilities();
+    if (!caps?.roots) return process.cwd();
+    try {
+      const result = await server.server.listRoots(undefined, { timeout: 2_000 });
+      const firstFile = result.roots.find((r) => r.uri.startsWith("file://"));
+      cached = firstFile ? fileURLToPath(firstFile.uri) : null;
+      return cached ?? process.cwd();
+    } catch {
+      return process.cwd();
+    }
   };
 }
 
@@ -198,9 +294,11 @@ function renderStatus(
   nonce: string,
   effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
   account?: AccountQuota,
+  agents: string[] = [],
 ): string {
   const lines: string[] = [
     `agy ${status.agyVersion}`,
+    `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
     status.preference
       ? `model choice (set_model): ${status.preference.model}` +
         (status.preference.effort ? ` at ${status.preference.effort} effort` : "") +
@@ -219,7 +317,7 @@ function renderStatus(
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
-        ? "enforced, writes into their roots blocked"
+        ? "enforced, writes blocked outside agy state/temp"
         : status.readOnly.policy === "require"
           ? `refused, they cannot be confined — ${status.readOnly.reason}`
           : `watched, not enforced — ${status.readOnly.reason}`
@@ -242,23 +340,24 @@ function renderStatus(
   }
   lines.push("", "effective single-call routes (listed IDs, subject to cooldown):");
   for (const row of effective) lines.push(`  ${row.tool}: ${row.error ?? row.models.join(" -> ")}`);
-  lines.push("default council policy (separate paid legs): " + COUNCIL.join(", "));
+  lines.push(
+    "default council policy (separate paid legs): " +
+      COUNCIL_SLOTS.map((slot) => `${slot.label} (${slot.selectors.join(" | ")})`).join(", "),
+  );
   lines.push("", available ? "models agy offers:" : "models agy offers: could not be listed");
   for (const m of available ?? []) lines.push(`  ${m.id} — ${m.name}`);
+  if (agents.length) {
+    lines.push("", `agents available (agy agents): ${agents.join(", ")}`);
+  }
   return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
 }
-
-/** Same members and order as `delegate_many`'s chain: one model per family, Flash first. */
-const COUNCIL = ["gemini-flash@latest-high", "gemini-pro@latest-high", "claude-opus@latest"];
 
 /** Failure payloads obey the same scrub-before-cap order as successful answers. */
 function failureText(text: string, cfg: Config): { text: string; from?: number } {
   return truncate(cfg.redact ? redact(text).text : text, cfg.maxOutputChars);
 }
 
-function fanoutLegs(
-  args: Record<string, unknown>,
-): { model?: string; prompt?: string; label: string; automatic?: boolean }[] {
+function fanoutLegs(args: Record<string, unknown>): FanoutLeg[] {
   const tasks = Array.isArray(args.tasks) ? (args.tasks as string[]) : [];
   const models = Array.isArray(args.models) ? (args.models as string[]) : [];
   if (tasks.length) {
@@ -266,7 +365,11 @@ function fanoutLegs(
   }
   if (models.length) return models.map((model) => ({ model, label: model }));
   if (typeof args.model === "string") return [{ model: args.model, label: args.model }];
-  return COUNCIL.map((model) => ({ model, label: model, automatic: true }));
+  return COUNCIL_SLOTS.map((slot) => ({
+    label: slot.label,
+    selectors: slot.selectors,
+    automatic: true,
+  }));
 }
 
 function renderFanout(
@@ -347,11 +450,17 @@ async function askUserForModel(delegator: Delegator, elicit: Elicit): Promise<st
   return null;
 }
 
+export interface ToolHandlerOptions {
+  defaultCwd?: () => Promise<string>;
+  heartbeatMs?: number;
+}
+
 export function createToolHandler(
   tool: ToolDef,
   cfg: Config,
   delegator: Delegator,
   elicitFor: (extra?: HandlerExtra) => Elicit | undefined = () => undefined,
+  opts: ToolHandlerOptions = {},
 ): (args: Record<string, unknown>, extra?: HandlerExtra) => Promise<ToolResponse> {
   const timeoutSec = timeoutFor(cfg, tool.name);
   /**
@@ -392,9 +501,10 @@ export function createToolHandler(
     };
     try {
       if (tool.kind === "status") {
-        const [available, account] = await Promise.all([
+        const [available, account, agents] = await Promise.all([
           delegator.availableModels(),
           delegator.accountQuota(),
+          delegator.availableAgents(),
         ]);
         return {
           content: [
@@ -406,6 +516,7 @@ export function createToolHandler(
                 nonce,
                 await delegator.effectiveRoutes(),
                 account,
+                agents,
               ),
             },
           ],
@@ -428,45 +539,54 @@ export function createToolHandler(
       }
 
       const routing = ROUTING_ARGS.parse(args);
-      const onProgress = progressReporter(extra, cfg.redact);
+      const progress = progressReporter(extra, cfg.redact, opts.heartbeatMs);
+      const signal = signalOf(extra);
+      const cwd = routing.cwd ?? (opts.defaultCwd ? await opts.defaultCwd() : process.cwd());
       const base = {
         tool,
         args,
-        cwd: routing.cwd ?? process.cwd(),
+        cwd,
         ...(routing.dirs?.length ? { dirs: routing.dirs } : {}),
         ...(routing.session_id ? { conversationId: routing.session_id } : {}),
         ...(routing.model ? { model: routing.model } : {}),
         ...(routing.effort ? { effort: routing.effort } : {}),
         ...(routing.schema ? { jsonSchema: routing.schema } : {}),
         ...(routing.slash_commands !== undefined ? { slashCommands: routing.slash_commands } : {}),
+        ...(routing.agent ? { agent: routing.agent } : {}),
+        ...(routing.project ? { project: routing.project } : {}),
+        ...(routing.remote_agent !== undefined ? { remoteAgent: routing.remote_agent } : {}),
         ...(routing.write !== undefined ? { write: routing.write } : {}),
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
         timeoutSec,
-        ...(extra?.signal ? { signal: extra.signal } : {}),
-        ...(onProgress ? { onProgress } : {}),
+        ...(signal ? { signal } : {}),
+        ...(progress ? { onProgress: progress.onProgress } : {}),
       };
 
-      if (tool.kind === "fanout") {
-        // Also validate direct handler calls before any leg is prepared.
-        tool.schema.parse(args);
-        const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
-        const results = await gated(() =>
-          delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
-        );
-        const text = renderFanout(results, timeoutSec, nonce, cfg);
-        // A leg that timed out answered with a fragment; if that is all there
-        // is, the fan-out failed, just as a single timed-out delegation does.
-        if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
-        return { content: [{ type: "text", text }] };
+      try {
+        if (tool.kind === "fanout") {
+          // Also validate direct handler calls before any leg is prepared.
+          tool.schema.parse(args);
+          const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
+          const results = await gated(() =>
+            delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
+          );
+          const text = renderFanout(results, timeoutSec, nonce, cfg);
+          // A leg that timed out answered with a fragment; if that is all there
+          // is, the fan-out failed, just as a single timed-out delegation does.
+          if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
+          return { content: [{ type: "text", text }] };
+        }
+
+        const delegation = await gated(() => delegator.run(base));
+        const structured = structuredOf(delegation);
+        return {
+          content: [{ type: "text", text: renderDelegation(delegation, timeoutSec, nonce) }],
+          ...(structured ? { structuredContent: structured } : {}),
+          isError: delegation.timedOut || undefined,
+        };
+      } finally {
+        progress?.stop();
       }
-
-      const delegation = await gated(() => delegator.run(base));
-      const structured = structuredOf(delegation);
-      return {
-        content: [{ type: "text", text: renderDelegation(delegation, timeoutSec, nonce) }],
-        ...(structured ? { structuredContent: structured } : {}),
-        isError: delegation.timedOut || undefined,
-      };
     } catch (err) {
       // Error text is a return path like any other: AgyFailure carries agy's
       // stderr and the envelope's error string through verbatim.
@@ -511,39 +631,105 @@ export function createToolHandler(
   };
 }
 
-export async function createServer(): Promise<McpServer> {
-  const cfg = loadConfig();
-  // Logs a crashed bridge left behind hold prompt text; clear them before adding more.
-  sweepStaleLogs();
-  const [caps, confinement] = await Promise.all([
+export interface ServerRuntime {
+  createMcpServer(): McpServer;
+  shutdown(): void;
+}
+
+/**
+ * Starts background environment probes immediately and returns a factory that
+ * builds McpServer instances without delaying the MCP `initialize` handshake.
+ */
+export function createServerRuntime(
+  env: Record<string, string | undefined> = process.env,
+): ServerRuntime {
+  const cfg = loadConfig(env);
+  // Sweep stale logs asynchronously so scanning os.tmpdir() never blocks handshake.
+  void Promise.resolve().then(() => sweepStaleLogs());
+
+  let activeDelegator: Delegator | undefined;
+  let stopped = false;
+
+  const ready: Promise<Delegator> = Promise.all([
     probeCapabilities(cfg.agyPath),
     cfg.readOnlyEnforcement === "off"
       ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
       : probeConfinement(),
-  ]);
-  if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
-    console.error(
-      `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
-        (cfg.readOnlyEnforcement === "require"
-          ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
-          : "they will be watched, not enforced."),
-    );
-  }
-  // A pre-flight failure here is the difference between "every call fails with a
-  // confusing argument error" and one clear line before the first call.
-  if (caps.version.startsWith("unknown")) {
-    console.error(
-      `${SERVER_NAME}: could not probe "${cfg.agyPath}" (${caps.version}). ` +
-        `Delegation will run in a degraded mode with no JSON envelope, no denied-action ` +
-        `reporting and no structured output. Check AGY_PATH, or install the Antigravity CLI.`,
-    );
-  } else if (caps.missing.length) {
-    console.error(
-      `${SERVER_NAME}: agy ${caps.version} does not support ${caps.missing.join(", ")}; ` +
-        `those features are disabled for this session.`,
-    );
-  }
-  return buildServer(cfg, caps, confinement);
+  ]).then(([caps, confinement]) => {
+    if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
+      console.error(
+        `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
+          (cfg.readOnlyEnforcement === "require"
+            ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
+            : "they will be watched, not enforced."),
+      );
+    }
+    if (caps.version.startsWith("unknown")) {
+      console.error(
+        `${SERVER_NAME}: could not probe "${cfg.agyPath}" (${caps.version}). ` +
+          `Delegation will run in a degraded mode with no JSON envelope, no denied-action ` +
+          `reporting and no structured output. Check AGY_PATH, or install the Antigravity CLI.`,
+      );
+    } else if (caps.missing.length) {
+      console.error(
+        `${SERVER_NAME}: agy ${caps.version} does not support ${caps.missing.join(", ")}; ` +
+          `those features are disabled for this session.`,
+      );
+    }
+    const delegator = new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
+      confinement,
+      cooldowns: new CooldownRegistry(new FileCooldownStore()),
+      preferences: new FilePreferenceStore(),
+    });
+    activeDelegator = delegator;
+    if (stopped) delegator.shutdown();
+    return delegator;
+  });
+
+  const shutdown = () => {
+    if (stopped) return;
+    stopped = true;
+    activeDelegator?.shutdown();
+    removeLogDir();
+  };
+  installShutdown(shutdown);
+
+  return {
+    shutdown,
+    createMcpServer: () => {
+      const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: VERSION });
+      const elicitFor = (extra?: HandlerExtra): Elicit | undefined => {
+        if (extra && "mcpReq" in extra && extra.mcpReq?.elicitInput) {
+          const caps = server.server.getClientCapabilities();
+          if (caps?.elicitation?.form) return (params) => extra.mcpReq!.elicitInput(params);
+        }
+        return server.server.getClientCapabilities()?.elicitation?.form
+          ? (params) => server.server.elicitInput(params)
+          : undefined;
+      };
+      const defaultCwd = makeDefaultCwdResolver(server);
+      for (const tool of TOOLS) {
+        server.registerTool(
+          tool.name,
+          {
+            description: tool.description,
+            inputSchema: tool.schema,
+            annotations: tool.annotations,
+          },
+          async (args, ctx) => {
+            const delegator = await ready;
+            const handler = createToolHandler(tool, cfg, delegator, elicitFor, { defaultCwd });
+            return handler(args as Record<string, unknown>, ctx);
+          },
+        );
+      }
+      return server;
+    },
+  };
+}
+
+export async function createServer(): Promise<McpServer> {
+  return createServerRuntime().createMcpServer();
 }
 
 /** The ways this process can end that the bridge needs to clean up for. */
@@ -605,15 +791,26 @@ export function buildServer(
   // Client capabilities are only known after the handshake, so look them up per
   // call. Only a client that can render a form is asked; the SDK throws for a
   // URL-only elicitation client, which would turn the gate into a crash.
-  const elicitFor = (): Elicit | undefined =>
-    server.server.getClientCapabilities()?.elicitation?.form
+  const elicitFor = (extra?: HandlerExtra): Elicit | undefined => {
+    if (extra && "mcpReq" in extra && extra.mcpReq?.elicitInput) {
+      const caps = server.server.getClientCapabilities();
+      if (caps?.elicitation?.form) return (params) => extra.mcpReq!.elicitInput(params);
+    }
+    return server.server.getClientCapabilities()?.elicitation?.form
       ? (params) => server.server.elicitInput(params)
       : undefined;
+  };
+  const defaultCwd = makeDefaultCwdResolver(server);
   for (const tool of TOOLS) {
+    const handler = createToolHandler(tool, cfg, delegator, elicitFor, { defaultCwd });
     server.registerTool(
       tool.name,
-      { description: tool.description, inputSchema: tool.schema },
-      createToolHandler(tool, cfg, delegator, elicitFor),
+      {
+        description: tool.description,
+        inputSchema: tool.schema,
+        annotations: tool.annotations,
+      },
+      (args, ctx) => handler(args as Record<string, unknown>, ctx),
     );
   }
   return server;

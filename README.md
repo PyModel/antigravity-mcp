@@ -2,14 +2,7 @@
 
 <img src="assets/banner.svg" alt="Antigravity MCP — Gemini 4 Neon delegation for Pi, OpenCode, Codex, and Claude Code" width="100%">
 
-<p>
-  <a href="https://modelcontextprotocol.io"><img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-85E0C3?style=flat&labelColor=101923"></a>
-  <a href="#models-and-plan-availability"><img alt="Gemini 4 Neon" src="https://img.shields.io/badge/Gemini_4-Neon-85E0C3?style=flat&labelColor=101923"></a>
-  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3"></a>
-  <a href="https://www.npmjs.com/package/@pymodel/antigravity-mcp"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=flat&labelColor=101923&color=85E0C3&label=downloads"></a>
-  <a href="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PyModel/antigravity-mcp/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-85E0C3?style=flat&labelColor=101923"></a>
-</p>
+[![MCP stdio](https://img.shields.io/badge/MCP-stdio-3B82F6?style=flat&labelColor=1E3A8A)](https://modelcontextprotocol.io) [![Gemini 4 Neon](https://img.shields.io/badge/Gemini%204-Neon-7C3AED?style=flat&labelColor=312E81)](https://github.com/PyModel/antigravity-mcp) [![npm version](https://img.shields.io/npm/v/@pymodel/antigravity-mcp?style=flat&logo=npm&logoColor=white&label=npm&labelColor=7F1D1D&color=EF4444)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Downloads](https://img.shields.io/npm/dm/@pymodel/antigravity-mcp?style=for-the-badge&label=%E2%86%93%20DOWNLOADS&labelColor=14532D&color=22C55E)](https://www.npmjs.com/package/@pymodel/antigravity-mcp) [![Stars](https://img.shields.io/github/stars/PyModel/antigravity-mcp?style=for-the-badge&label=%E2%98%85%20STARS&labelColor=713F12&color=FACC15)](https://github.com/PyModel/antigravity-mcp/stargazers) [![CI Status](https://img.shields.io/github/actions/workflow/status/PyModel/antigravity-mcp/ci.yml?style=flat&logo=github&logoColor=white&label=CI&labelColor=134E4A&color=10B981)](https://github.com/PyModel/antigravity-mcp/actions) [![License](https://img.shields.io/github/license/PyModel/antigravity-mcp?style=flat&label=LICENSE&labelColor=27272A&color=09090B)](https://github.com/PyModel/antigravity-mcp/blob/main/LICENSE)
 
 <p>
   <a href="#install"><b>Install</b></a> ·
@@ -72,7 +65,7 @@ Use these as evaluation candidates, based on [Google's model-selection guide](ht
 | Long-running verification and demanding reviews         | Carbon High on Ultra; Argon High as another available option | Compare accepted-task quality, elapsed time, and usage   |
 | Integrated planner/executor workflow                    | A listed Orchestrator                                        | Evaluate it separately from independent fan-out          |
 
-The built-in Flash chains remain unchanged until that evaluation is complete. Use `set_model` to opt into Gemini 4. Start with the lowest effort that meets the task's acceptance criteria; higher effort can increase output/thinking usage and latency. API token rates do not translate into a fixed AGY credit charge per task.
+Built-in tool chains now route **Gemini 4 first** with legacy Gemini 3 Flash/Pro fallbacks, and when `AGY_DEFAULT_MODEL` is unset the bridge automatically picks the best offered model from your live `agy models` listing. Use `set_model` to pin a specific variant. Start with the lowest effort that meets the task's acceptance criteria; higher effort can increase output/thinking usage and latency. API token rates do not translate into a fixed AGY credit charge per task.
 
 ## Pricing and cost
 
@@ -119,7 +112,7 @@ To use **Gemini 4 Neon Medium**, first check `agy_status`, then call `set_model`
 { "model": "gemini-4-neon-medium" }
 ```
 
-This saves the user's choice without making a delegated model call. Existing automatic routes still begin with a listed Flash variant; selecting Neon explicitly changes your preference. The banner illustrates a supported selection, not a benchmark result or an entitlement guarantee.
+This saves the user's choice without making a delegated model call. Without a saved pin, automatic routes pick from the Gemini 4-first chains (falling back to legacy Gemini 3 Flash/Pro where listed). The banner illustrates a supported selection, not a benchmark result or an entitlement guarantee.
 
 ## Clients
 
@@ -137,8 +130,8 @@ Other clients need local MCP stdio support. Hosts without it can use the bundled
 ## Requirements
 
 - macOS or Linux, with a coding-agent host that supports local MCP stdio.
-- Node.js 24 is recommended for development and deployments. Legacy Node.js 18 is smoke-tested for stdio with npm's default engine checks. The checked-in dependency graph includes an HTTP adapter requiring Node.js 20+, so Node.js 18 `engine-strict` installation of that graph is unsupported; fresh dependency resolution can differ.
-- [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) (`agy`) installed and authenticated for the operating-system user running the server. agy 1.5.22 or later is recommended: `agy_status` reads the account quota through `agy usage` (1.5.22+), and a `follow_up` to an unknown session fails at once instead of silently starting a new conversation (1.5.20+). Older builds still work with those features degraded; run `agy update` to upgrade.
+- **Node.js 20+** (Node.js 24 recommended, matching CI). The server builds on `@modelcontextprotocol/server` v2 with a 3-package production tree (`@modelcontextprotocol/server`, `@modelcontextprotocol/core`, `zod`) and no HTTP server bloat.
+- [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) (`agy`) installed and authenticated for the operating-system user running the server. agy 1.5.22 or later is recommended: `agy_status` and shared quota-group cooldowns read account quota through `agy usage` (1.5.22+), and a `follow_up` to an unknown session fails at once instead of silently starting a new conversation (1.5.20+). Older builds still work with those features degraded; run `agy update` to upgrade.
 
 Your host's subscription or API key does not authenticate AGY. Model access and billing follow AGY's own account and provider settings.
 
@@ -175,11 +168,14 @@ Configure the host's longer tool timeout before starting a long delegation. The 
 
 The package `@pymodel/antigravity-mcp` provides the `antigravity-mcp` executable.
 
-Use this command as the host's stdio process:
+Use this canonical command as the host's stdio process:
 
 ```bash
-npx -y --package @pymodel/antigravity-mcp antigravity-mcp
+npx -y @pymodel/antigravity-mcp
 ```
+
+> [!NOTE]
+> **Do not install this package locally inside an application repository** (for example `npm i @pymodel/antigravity-mcp` inside a pnpm or Yarn monorepo). It is a host-level CLI MCP server, not an app library; running local `npm i` inside a pnpm workspace can also trigger npm Arborist symlink errors (`Cannot read properties of null (reading 'matches')`). Register `npx -y @pymodel/antigravity-mcp` with your host or install globally (`npm install -g @pymodel/antigravity-mcp`).
 
 See the [per-client package registration commands](docs/multi-client-support.md#npm-installation). Starting the executable directly in a terminal launches a protocol server; it is not an interactive chat command.
 
@@ -270,19 +266,19 @@ Legacy preference and cache files are left intact. New writes and cooldown clean
 
 ## Tools
 
-| Tool                 | Use for                                                                                     | Model routing (first available)                                              |
-| -------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `analyze_files`      | Files >200 lines, >3 files at once, logs, dumps, generated code                             | `gemini-flash@latest-high` → `gemini-pro@latest-low`                         |
-| `deep_search`        | git log/diff/blame archaeology, repo-wide greps                                             | `gemini-flash@latest-high` → `gemini-flash@latest-medium`                    |
-| `web_lookup`         | Docs, API references, external/current knowledge                                            | `gemini-flash@latest-high` → `gemini-flash@latest-medium`                    |
-| `adversarial_review` | Plan critiques, design and code reviews                                                     | `gemini-flash@latest-high` → `gemini-pro@latest-high` → `claude-opus@latest` |
-| `follow_up`          | Continue a prior session by `session_id` — no context resend; `write: true` to rework files | inherits the session                                                         |
-| `delegate`           | Anything else heavy (read-only unless `write: true`)                                        | `gemini-flash@latest-high` → `gemini-pro@latest-low`                         |
-| `delegate_many`      | One question to a council of models, or N sub-tasks at once                                 | `gemini-flash@latest-high` → `gemini-pro@latest-high` → `claude-opus@latest` |
-| `set_model`          | Record the user's model + tier once; every tool routes to it first                          | metadata only; no agent turn                                                 |
-| `agy_status`         | Spend, cooldowns, account quota (`agy usage`), in-flight runs, resolved chains, agy version | metadata only; no agent turn                                                 |
+| Tool                 | Use for                                                                                     | Model routing (first available)                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `analyze_files`      | Files >200 lines, >3 files at once, logs, dumps, generated code                             | `gemini-hydrogen@latest-high` → `gemini-neon@latest-medium` → `gemini-flash@latest-high` → `gemini-neon@latest-high` → `gemini-pro@latest-low`                                                     |
+| `deep_search`        | git log/diff/blame archaeology, repo-wide greps                                             | `gemini-hydrogen@latest-high` → `gemini-neon@latest-medium` → `gemini-flash@latest-high` → `gemini-flash@latest-medium` → `gemini-neon@latest-high`                                                |
+| `web_lookup`         | Docs, API references, external/current knowledge                                            | `gemini-hydrogen@latest-high` → `gemini-neon@latest-medium` → `gemini-flash@latest-high` → `gemini-flash@latest-medium` → `gemini-neon@latest-high`                                                |
+| `adversarial_review` | Plan critiques, design and code reviews                                                     | `gemini-neon@latest-high` → `gemini-carbon@latest-high` → `gemini-hydrogen@latest-high` → `gemini-flash@latest-high` → `gemini-pro@latest-high` → `claude-opus@latest-high` → `claude-opus@latest` |
+| `follow_up`          | Continue a prior session by `session_id` — no context resend; `write: true` to rework files | inherits the session                                                                                                                                                                               |
+| `delegate`           | Anything else heavy (read-only unless `write: true`)                                        | `gemini-hydrogen@latest-high` → `gemini-neon@latest-medium` → `gemini-flash@latest-high` → `gemini-neon@latest-high` → `gemini-pro@latest-low`                                                     |
+| `delegate_many`      | One question to a council of models, or N sub-tasks at once                                 | Multi-family council: Gemini primary (`neon`/`flash`) + Gemini secondary (`carbon`/`hydrogen`/`pro`) + Claude (`opus`/`sonnet`)                                                                    |
+| `set_model`          | Record the user's model + tier once; every tool routes to it first                          | metadata only; no agent turn                                                                                                                                                                       |
+| `agy_status`         | Spend, cooldowns, account quota (`agy usage`), in-flight runs, resolved chains, agy version | metadata only; no agent turn                                                                                                                                                                       |
 
-Delegating tools accept optional `cwd` (project root), `dirs` (extra workspace roots, for cross-repo or worktree-vs-base work), `model`, `effort` (`low`/`medium`/`high`/`xhigh`/`max`, when listed — see [Effort and tiers](#effort-and-tiers)), and `slash_commands` (off by default, so a hostile file in the workspace cannot steer the delegated model through your own skills). The analytical tools also accept `schema` — a JSON Schema string that makes agy return machine-readable `structuredContent` alongside the text.
+Every tool advertises MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and omitting `cwd` automatically resolves the client's MCP `roots/list` workspace root when advertised (falling back to `process.cwd()`). During long silent runs, the bridge emits periodic progress heartbeats when the client provides a `progressToken`. Delegating tools accept optional `cwd` (project root), `dirs` (extra workspace roots, resolved relative to `cwd` for cross-repo or worktree-vs-base work), `model`, `effort` (`low`/`medium`/`high`/`xhigh`/`max`, when listed — see [Effort and tiers](#effort-and-tiers)), `agent` (named agent from `agy agents` / `agy_status`), `project` (project ID or name for new sessions), `remote_agent` (run via `agy --remote-agent` in a cloud sandbox), and `slash_commands` (off by default, so a hostile file in the workspace cannot steer the delegated model through your own skills). The analytical tools also accept `schema` — a JSON Schema string (or file path within `AGY_ALLOWED_ROOTS`) that makes agy return machine-readable `structuredContent` alongside the text.
 
 Every response is **fenced with a per-call nonce**, with the metadata in a header before the payload:
 
@@ -343,9 +339,9 @@ Modern AGY versions handle transient retries internally. The bridge lets those r
 
 Automatic routes may choose another available, non-cooling model on the next independent request. Switching Gemini families does not guarantee a different quota bucket.
 
-`agy_status` also shows the account quota `agy usage --json` reports (agy 1.5.22+): the same check as `agy -p "/usage"`, without starting a conversation or spending quota. agy groups models (for example all Gemini models, or Claude and GPT models), and every model in a group shares the group's weekly and five-hour limits. A group at 0% is exhausted for all its members until the reset shown, so failing over within that group cannot help. On an API-key session, which has no account quota, the status says why instead.
+`agy_status` and the automatic router also read the account quota `agy usage --json` reports (agy 1.5.22+): the same check as `agy -p "/usage"`, without starting a conversation or spending quota. agy groups models (for example all Gemini models, or Claude and GPT models), and every model in a group shares the group's weekly and five-hour limits. When a group is at 0% (or a 429 / 5-hour / weekly limit error hits a member of an exhausted group), the bridge cools down and skips sibling models in that shared group automatically so later independent calls do not burn more 429s. On an API-key session, which has no account quota, `agy_status` says why instead.
 
-An empty Gemini Enterprise prepaid wallet is reported by agy 1.5.17+ as `Your organization's prepaid balance is insufficient`. The bridge classifies that as a billing failure rather than quota: it does not fail over to another model or record a cooldown, because the same wallet pays for every model. `AGY_ON_FAILURE=strict` changes guidance to the calling agent; it does not enable or disable a hidden retry loop.
+An empty Gemini Enterprise prepaid wallet (`Your organization's prepaid balance is insufficient` / `Organization prepaid AI credits are empty`, agy 1.5.17+ / 1.5.25+) is classified as a billing failure rather than quota: it does not fail over to another model or record a cooldown, because the same wallet pays for every model. `AGY_ON_FAILURE=strict` changes guidance to the calling agent; it does not enable or disable a hidden retry loop.
 
 ### Timeouts and cancellation
 
@@ -365,30 +361,35 @@ The ceiling is a resource cap. Raw capture is also bounded: 64 MiB of stdout per
 
 All optional, via environment variables:
 
-| Variable                    | Default                    | Description                                                                                                                                                                            |
-| --------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGY_PATH`                  | `agy`                      | Path to the agy binary                                                                                                                                                                 |
-| `AGY_MAX_RUNTIME`           | `3600`                     | Seconds; absolute runtime ceiling, independent of cancellation and bounded-output failures                                                                                             |
-| `AGY_TIMEOUT`               | `AGY_MAX_RUNTIME`          | Seconds; overrides the ceiling for every tool, passed as `--print-timeout`, enforced with a 15s kill grace                                                                             |
-| `AGY_TIMEOUT_<TOOL>`        | `AGY_MAX_RUNTIME`          | Seconds; overrides the ceiling for a single tool, e.g. `AGY_TIMEOUT_DEEP_SEARCH=900`. Wins over `AGY_TIMEOUT`                                                                          |
-| `AGY_MAX_OUTPUT_CHARS`      | `50000`                    | Truncation cap for tool output                                                                                                                                                         |
-| `AGY_DEFAULT_MODEL`         | `gemini-flash@latest-high` | Proposed by set_model; last-resort candidate in unpinned tool chains; resolved against inventory                                                                                       |
-| `AGY_ASK_MODEL`             | `true`                     | Refuse to delegate until the user has chosen a model via `set_model` (asked once, saved per machine)                                                                                   |
-| `AGY_EFFORT`                | unset                      | `low` \| `medium` \| `high` \| `xhigh` \| `max`; applied only when a compatible listed variant can be selected                                                                         |
-| `AGY_SKIP_PERMISSIONS`      | `true`                     | Pass `--dangerously-skip-permissions` to agy                                                                                                                                           |
-| _(all boolean vars)_        | —                          | Accept `true/false`, `1/0`, `yes/no`, `on/off`, case-insensitive. An unrecognized value is a startup error, never a silent default                                                     |
-| _(all numeric vars)_        | —                          | Plain decimal digits only (`1e3`, `0x10` and padded values are startup errors). Enum vars (`AGY_EFFORT`, `AGY_ON_FAILURE`) are case-insensitive                                        |
-| `AGY_SANDBOX`               | `false`                    | Run agy with `--sandbox`                                                                                                                                                               |
-| `AGY_ON_FAILURE`            | `fallback`                 | `strict` appends an instruction to failed-tool errors telling the calling agent not to absorb the work itself                                                                          |
-| `AGY_MAX_CONCURRENCY`       | `2`                        | Most agy processes at once. Calls beyond it queue instead of stampeding the shared quota                                                                                               |
-| `AGY_BUDGET_TOKENS`         | unset                      | Refuse new dispatches once reported spend reaches this threshold; includes reported failed turns. An in-flight turn can exceed it; this is not a billing cap                           |
-| `AGY_ALLOWED_ROOTS`         | unset (unrestricted)       | Roots that `cwd`, `dirs`, `files` and derived workspace roots may not escape, symlinks followed; separated by `:` (`;` on Windows) or commas. Input validation, not a sandbox          |
-| `AGY_REDACT`                | `true`                     | Scrub credential-shaped strings from returned text, errors, metadata, and structured content                                                                                           |
-| `AGY_MAX_DELEGATION_DEPTH`  | `1`                        | Refuse to delegate once this deep, so host → agy → this server → agy cannot loop                                                                                                       |
-| `AGY_WARM_SESSIONS`         | `true`                     | Keep a resident agy process per conversation so `follow_up` skips the cold start                                                                                                       |
-| `AGY_WARM_MAX`              | `2`                        | Most resident sessions to keep; the least recently used is evicted                                                                                                                     |
-| `AGY_WARM_IDLE_SEC`         | `300`                      | Kill a resident session after this long idle                                                                                                                                           |
-| `AGY_READ_ONLY_ENFORCEMENT` | `auto`                     | `auto` blocks read-only runs from writing into their roots where the platform can (macOS) and watches elsewhere; `require` refuses a read-only run it cannot block; `off` only watches |
+| Variable                    | Default              | Description                                                                                                                                                                                                                              |
+| --------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGY_PATH`                  | `agy`                | Path to the agy binary                                                                                                                                                                                                                   |
+| `AGY_MAX_RUNTIME`           | `3600`               | Seconds; absolute runtime ceiling, independent of cancellation and bounded-output failures                                                                                                                                               |
+| `AGY_TIMEOUT`               | `AGY_MAX_RUNTIME`    | Seconds; overrides the ceiling for every tool, passed as `--print-timeout`, enforced with a 15s kill grace                                                                                                                               |
+| `AGY_TIMEOUT_<TOOL>`        | `AGY_MAX_RUNTIME`    | Seconds; overrides the ceiling for a single tool, e.g. `AGY_TIMEOUT_DEEP_SEARCH=900`. Wins over `AGY_TIMEOUT`                                                                                                                            |
+| `AGY_MAX_OUTPUT_CHARS`      | `50000`              | Truncation cap for tool output                                                                                                                                                                                                           |
+| `AGY_DEFAULT_MODEL`         | unset (auto)         | Proposed by `set_model` and appended to unpinned chains. When unset, auto-selects the first listed model from `gemini-neon@latest-medium` → `gemini-hydrogen@latest-high` → legacy `gemini-flash@latest-high` → first listed model       |
+| `AGY_ASK_MODEL`             | `true`               | Refuse to delegate until the user has chosen a model via `set_model` (asked once, saved per machine)                                                                                                                                     |
+| `AGY_EFFORT`                | unset                | `low` \| `medium` \| `high` \| `xhigh` \| `max`; applied only when a compatible listed variant can be selected                                                                                                                           |
+| `AGY_AGENT`                 | unset                | Default named agent (`--agent`, see `agy agents`) when a tool call omits `agent`                                                                                                                                                         |
+| `AGY_PROJECT`               | unset                | Default project ID or name (`--project`) for new sessions when a tool call omits `project`                                                                                                                                               |
+| `AGY_REMOTE_AGENT`          | `false`              | Run sessions via `agy --remote-agent` by default (opt in per call with `remote_agent: true`)                                                                                                                                             |
+| `AGY_SETTINGS`              | unset                | Operator-only session settings passed as `agy --settings` (inline JSON object or file path; never saved or controllable by tool callers)                                                                                                 |
+| `AGY_SKIP_PERMISSIONS`      | `true`               | Pass `--dangerously-skip-permissions` to agy                                                                                                                                                                                             |
+| _(all boolean vars)_        | —                    | Accept `true/false`, `1/0`, `yes/no`, `on/off`, case-insensitive. An unrecognized value is a startup error, never a silent default                                                                                                       |
+| _(all numeric vars)_        | —                    | Plain decimal digits only (`1e3`, `0x10` and padded values are startup errors). Enum vars (`AGY_EFFORT`, `AGY_ON_FAILURE`) are case-insensitive                                                                                          |
+| `AGY_SANDBOX`               | `false`              | Require agy's `--sandbox` on every run (fails closed if unsupported)                                                                                                                                                                     |
+| `AGY_READ_ONLY_SANDBOX`     | `true`               | Automatically pass `--sandbox` on read-only (`plan`) runs when supported by `agy` (opt out with `false` or per-call `sandbox: false`)                                                                                                    |
+| `AGY_ON_FAILURE`            | `fallback`           | `strict` appends an instruction to failed-tool errors telling the calling agent not to absorb the work itself                                                                                                                            |
+| `AGY_MAX_CONCURRENCY`       | `2`                  | Most agy processes at once. Calls beyond it queue instead of stampeding the shared quota                                                                                                                                                 |
+| `AGY_BUDGET_TOKENS`         | unset                | Refuse new dispatches once reported spend reaches this threshold; includes reported failed turns. An in-flight turn can exceed it; this is not a billing cap                                                                             |
+| `AGY_ALLOWED_ROOTS`         | unset (unrestricted) | Roots that `cwd`, `dirs`, `files`, schema file paths, and derived workspace roots may not escape, symlinks followed; separated by `:` (`;` on Windows) or commas. Input validation, not a sandbox                                        |
+| `AGY_REDACT`                | `true`               | Scrub credential-shaped strings from returned text, errors, metadata, and structured content                                                                                                                                             |
+| `AGY_MAX_DELEGATION_DEPTH`  | `1`                  | Refuse to delegate once this deep, so host → agy → this server → agy cannot loop                                                                                                                                                         |
+| `AGY_WARM_SESSIONS`         | `true`               | Keep a resident agy process per conversation so `follow_up` skips the cold start                                                                                                                                                         |
+| `AGY_WARM_MAX`              | `2`                  | Most resident sessions to keep; the least recently used is evicted                                                                                                                                                                       |
+| `AGY_WARM_IDLE_SEC`         | `300`                | Kill a resident session after this long idle                                                                                                                                                                                             |
+| `AGY_READ_ONLY_ENFORCEMENT` | `auto`               | `auto` runs read-only calls under macOS deny-by-default write confinement (allowing only `~/.gemini` and temp dirs while denying workspace roots) and watches elsewhere; `require` refuses unconfined read-only runs; `off` only watches |
 
 > [!WARNING]
 > **`AGY_SKIP_PERMISSIONS` is a real grant, and agy does not enforce read-only on top of it.** It
@@ -398,18 +399,21 @@ All optional, via environment variables:
 > rather than assuming every tool always needs this bypass. Those historical checks also
 > found `--mode plan` advisory: it did not prevent file writes by itself.
 >
-> **So on macOS the bridge enforces it.** Every plan-mode run, cold or resident, runs agy under the
-> kernel sandbox (`sandbox-exec`) with every write beneath `cwd` and each `dirs` root denied, for agy
-> and for every process it starts. Verified against agy 1.2.2: its file-writing tool and its shell
-> both fail with "Operation not permitted", while reads, git inspection and agy's own state under
-> the home directory keep working. The response header says `read-only: enforced`. The sandbox is
-> probed at startup; where it cannot run — Linux, or a bridge that is itself sandboxed — read-only
-> runs are watched instead, the header says `read-only: watched, not enforced` with the reason, and
-> `AGY_READ_ONLY_ENFORCEMENT=require` refuses them outright. `agy_status` reports which applies.
+> **So on macOS the bridge enforces it with deny-by-default file-write confinement.** Every
+> plan-mode run, cold or resident, runs agy under the kernel sandbox (`sandbox-exec`) with
+> `(deny file-write*)` globally, allowing writes only to standard null/tty devices, `~/.gemini`
+> (`agy` state), and temp directories — and explicitly denying writes beneath `cwd`, every `dirs`
+> root, and ancestor directory renames/unlinks, for agy and every child process it starts. In
+> addition, `AGY_READ_ONLY_SANDBOX=true` (default) passes `agy`'s own `--sandbox` flag when
+> supported. The response header says `read-only: enforced, writes blocked outside agy state/temp`.
+> The sandbox is probed asynchronously at startup; where it cannot run — Linux, or a bridge that is
+> itself sandboxed — read-only runs are watched instead, the header says
+> `read-only: watched, not enforced` with the reason, and `AGY_READ_ONLY_ENFORCEMENT=require`
+> refuses them outright. `agy_status` reports which applies.
 >
-> The boundary is exactly the workspace roots. agy can still write anywhere else your user can, and
-> a process it gets launched outside its own process tree — through `open`, an app, or a launchd
-> job — is not sandboxed. That is why the watch stays on in both modes: the bridge fingerprints the
+> Even under deny-by-default write confinement, a process agy launches outside its own process tree
+> — through `open`, an app, or a launchd job — is not sandboxed, and temp dirs remain writable. That
+> is why the watch stays on in both modes: the bridge fingerprints the
 > working tree around every plan-mode run. A tree that moved despite enforcement is reported as
 > `WORKING TREE CHANGED` (another writer, or an escape through such a process); a tree that moved
 > without enforcement is reported as `READ-ONLY VIOLATION`. No warning means it looked and found
@@ -504,25 +508,43 @@ Releases are automated and need no stored registry tokens:
 
 Both publish steps skip a version that is already published, so a failed run can be repeated. To publish an existing tag again, run `gh workflow run release.yml -f tag=vX.Y.Z`. npm trusts only the workflow file `release.yml` in this repository; renaming it breaks publishing until the trusted publisher on npm is updated.
 
+### Upstream Antigravity CLI changelog sync
+
+Every official release of [`google-antigravity/antigravity-cli`](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) is tracked automatically by [.github/workflows/sync-agy-upstream.yml](.github/workflows/sync-agy-upstream.yml) and mirrored into [docs/upstream/AGY_CLI_CHANGELOG.md](docs/upstream/AGY_CLI_CHANGELOG.md), [docs/upstream/agy-cli-state.json](docs/upstream/agy-cli-state.json), and `src/upstream-agy.ts` (surfaced in `agy_status`). Our own package release history lives in [CHANGELOG.md](CHANGELOG.md). Run `npm run sync:agy-changelog` locally to refresh or `npm run sync:agy-changelog -- --check` to verify parity.
+
 ## Development
 
 ```bash
 npm ci
-npm test           # unit + fake-CLI process tests; no paid model calls
+npm run check:lines   # single-file length cap (<= 1000 lines)
+npm run format:check  # Prettier formatting
 npm run typecheck
-npm run build      # esbuild → dist/index.js
-npm run check:release # package, executable, lockfile and registry metadata agree
+npm test              # unit + fake-CLI process + recorded agy contract tests; no paid model calls
+npm run build         # esbuild → dist/index.js
+npm run check:release # package, executable, lockfile, docs, templates, and registry metadata agree
 npm run test:package  # empty production install, tarball, stdio and bundled skills
+npm run test:agy-contract # optional read-only live agy CLI contract check (0 model turns)
+npm run sync:agy-changelog # sync official google-antigravity/antigravity-cli release & changelog
 ```
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) — conventional commits, prettier, and a test per behaviour change. Vulnerabilities go through [SECURITY.md](SECURITY.md), never a public issue.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) — engineering guardrails, Linear issue/PR sync workflow, conventional commits, prettier, and regression tests. Vulnerabilities go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Contributors
 
 <a href="https://github.com/PyModel/antigravity-mcp/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=PyModel/antigravity-mcp" alt="Contributors" />
+</a>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=pymodel%2Fantigravity-mcp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=pymodel/antigravity-mcp&type=date&legend=top-left" />
+ </picture>
 </a>
 
 ## License

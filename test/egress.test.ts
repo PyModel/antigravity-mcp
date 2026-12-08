@@ -36,6 +36,15 @@ describe("assertWithinRoots", () => {
     expect(() => assertWithinRoots(["/repo-secrets/x"], ["/repo"])).toThrow(PathNotAllowedError);
   });
 
+  it("resolves relative paths against baseDir rather than process.cwd()", () => {
+    expect(() => assertWithinRoots(["../outside"], ["/workspace/repo"], "/workspace/repo")).toThrow(
+      PathNotAllowedError,
+    );
+    expect(() =>
+      assertWithinRoots(["src/app.ts"], ["/workspace/repo"], "/workspace/repo"),
+    ).not.toThrow();
+  });
+
   it("follows a symlink inside the root to where it really points", () => {
     const base = mkdtempSync(path.join(tmpdir(), "egress-"));
     try {
