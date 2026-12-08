@@ -1,29 +1,66 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 /**
- * Blocks agy, and every process it starts, from writing outside its own state
- * and temp directories (and always denies writes beneath the workspace roots).
+ * macOS Seatbelt write confinement for both read-only and write-scoped runs.
  *
- * agy's plan mode is advisory, so a read-only run cannot be trusted to stay
- * read-only on agy's word. On macOS the kernel sandbox denies file writes by
- * default, allows only `/dev/{null,tty,dtracehelper,zero}`, agy's state dir
- * (`~/.gemini`), and system temp dirs, and then explicitly denies writes
- * beneath every workspace root (even if a workspace root lives inside tmpdir).
+ * Read-only runs (`wrap`):
+ * - `workspace` mode (default): allows writes outside the workspace (caches,
+ *   sockets, MCP helpers) while strictly denying writes under `ROOT_*` and
+ *   ancestor directory renames/unlinks, with carve-outs (`CARVE_*`) for state
+ *   dirs nested inside a root and caller-approved writable scratch folders.
+ * - `strict` mode (opt-in): denies all file writes by default, allows standard
+ *   character & PTY devices (`/dev/null`, `/dev/tty`, `/dev/ptmx`, `/dev/ttys*`,
+ *   `/dev/dtracehelper`, `/dev/zero`), agy's state dir (`~/.gemini`), system temp
+ *   dirs, then denies every workspace root (`ROOT_*`) and ancestor rename/unlink,
+ *   and applies the same carve-outs (`CARVE_*`).
  *
- * The boundary covers direct writes by agy and its descendants. A process agy
- * asks launchd or another app to start runs outside the sandbox, which is why
- * the working-tree fingerprint stays on as a backstop.
+ * Write-scoped runs (`wrapWrite`):
+ * - Denies all file writes by default except standard/PTY devices, agy's state dir,
+ *   temp dirs, explicit scratch dirs, and either the workspace roots (`scope: "workspace"`)
+ *   or exact named files/directories (`scope: "paths"`).
  */
+export type ConfinementMode = "workspace" | "strict";
+
+export interface ReadOnlyWrapOptions {
+  /** Caller-approved writable scratch folders carved out of read-only confinement. */
+  writableDirs?: string[];
+  /** Override confinement mode for this call. */
+  mode?: ConfinementMode;
+}
+
+export interface WriteConfinementSpec {
+  scope: "workspace" | "paths";
+  /** Workspace roots denied before narrow `allowedDirs`/`allowedFiles` carve-outs (essential when a workspace lives under tmpdir). */
+  denyRoots?: string[];
+  /** Directories allowed for recursive writes (`subpath`). */
+  allowedDirs: string[];
+  /** Individual files allowed for writes (`literal`). */
+  allowedFiles: string[];
+}
+
 export interface Confinement {
   /** True when runs can actually be confined on this machine. */
   readonly available: boolean;
+  /** Scope of macOS read-only confinement when available (`workspace` default, `strict` deny-all). */
+  readonly mode?: ConfinementMode;
   /** Why confinement is unavailable, for the response header and agy_status. */
   readonly reason?: string;
-  /** The command that runs `file args` with writes under `roots` denied. */
-  wrap(file: string, args: string[], roots: string[]): { file: string; args: string[] };
+  /** Runs `file args` with writes under `roots` denied (read-only confinement). */
+  wrap(
+    file: string,
+    args: string[],
+    roots: string[],
+    opts?: ReadOnlyWrapOptions,
+  ): { file: string; args: string[] };
+  /** Runs `file args` with writes restricted strictly to `spec` (write confinement). */
+  wrapWrite?(
+    file: string,
+    args: string[],
+    spec: WriteConfinementSpec,
+  ): { file: string; args: string[] };
 }
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -31,32 +68,47 @@ export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 /** Where agy keeps its own state. A root that contains it must not break agy. */
 export const AGY_STATE_DIR = join(homedir(), ".gemini");
 
+/**
+ * Character & PTY devices required by agy and its shell subcommands on macOS.
+ * Without `/dev/ptmx` and `/dev/ttys[0-9]+`, `openpty()` fails under `(deny file-write*)`
+ * with "failed to create PTY" / "out of pty devices".
+ */
+export const DEVICE_WRITE_RULE =
+  '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") ' +
+  '(literal "/dev/dtracehelper") (literal "/dev/zero") (regex #"^/dev/ttys[0-9]+$"))';
+
 export interface ProfileShape {
   roots: number;
   ancestors: number;
   carveOuts: number;
   writableDirs?: number;
+  strict?: boolean;
 }
 
 /**
- * The profile names every path only by parameter. Paths go through `-D`, so a
- * root containing a quote or a parenthesis can never change the profile's text.
+ * Generates a read-only Seatbelt profile. Every path is passed via `-D`, never
+ * interpolated into the profile text, preventing Seatbelt syntax injection.
  *
- * Writes are denied by default (`(deny file-write*)`). Only standard null/tty
- * devices and explicit writable dirs (agy's state and temp directories) are
- * allowed before denying `ROOT_*` and ancestor renames/unlinks. Carve-outs
- * come last because a later rule wins, keeping agy's own state writable when a
- * root strictly contains it (e.g. a root at `$HOME`).
+ * In `workspace` mode (default), `(allow default)` leaves caches, sockets, and
+ * MCP helpers outside the workspace working while denying writes under `ROOT_*`
+ * and ancestor renames/unlinks. In `strict` mode, `(deny file-write*)` denies
+ * all writes except standard/PTY devices and explicit `WRITABLE_*` dirs.
+ * Carve-outs come last so later rules win for agy state or explicit scratch dirs.
  */
 export function sandboxProfile(shape: ProfileShape): string {
-  const writableCount = shape.writableDirs ?? 0;
+  const strict = shape.strict ?? shape.writableDirs !== undefined;
+  const writableCount = strict ? (shape.writableDirs ?? 0) : 0;
   const rules = [
-    "(deny file-write*)",
-    '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/zero"))',
-    ...Array.from(
-      { length: writableCount },
-      (_, i) => `(allow file-write* (subpath (param "WRITABLE_${i}")))`,
-    ),
+    ...(strict
+      ? [
+          "(deny file-write*)",
+          DEVICE_WRITE_RULE,
+          ...Array.from(
+            { length: writableCount },
+            (_, i) => `(allow file-write* (subpath (param "WRITABLE_${i}")))`,
+          ),
+        ]
+      : []),
     ...Array.from(
       { length: shape.roots },
       (_, i) => `(deny file-write* (subpath (param "ROOT_${i}")))`,
@@ -68,6 +120,41 @@ export function sandboxProfile(shape: ProfileShape): string {
     ...Array.from(
       { length: shape.carveOuts },
       (_, i) => `(allow file-write* (subpath (param "CARVE_${i}")))`,
+    ),
+  ];
+  return ["(version 1)", "(allow default)", ...rules].join("\n");
+}
+
+/**
+ * Generates a write-scoped Seatbelt profile: denies all writes by default, then
+ * permits standard/PTY devices and base state/temp dirs, explicitly denies
+ * `denyRoots` (so a workspace under `/tmp` cannot bypass `write_paths`), and
+ * finally permits only explicit allowed directories (`subpath`) and files (`literal`).
+ */
+export function sandboxWriteProfile(shape: {
+  baseWritableDirs?: number;
+  denyRoots?: number;
+  allowedDirs: number;
+  allowedFiles: number;
+}): string {
+  const rules = [
+    "(deny file-write*)",
+    DEVICE_WRITE_RULE,
+    ...Array.from(
+      { length: shape.baseWritableDirs ?? 0 },
+      (_, i) => `(allow file-write* (subpath (param "BASE_WRITABLE_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.denyRoots ?? 0 },
+      (_, i) => `(deny file-write* (subpath (param "DENY_ROOT_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.allowedDirs },
+      (_, i) => `(allow file-write* (subpath (param "ALLOW_DIR_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.allowedFiles },
+      (_, i) => `(allow file-write* (literal (param "ALLOW_FILE_${i}")))`,
     ),
   ];
   return ["(version 1)", "(allow default)", ...rules].join("\n");
@@ -105,6 +192,14 @@ export function confinedRoots(roots: string[]): string[] {
   return [...out];
 }
 
+let cachedStateRoots: string[] | undefined;
+
+/** Cached spellings of `AGY_STATE_DIR` so tight file-walk loops avoid repeated `realpathSync`. */
+export function agyStateRoots(): readonly string[] {
+  cachedStateRoots ??= confinedRoots([AGY_STATE_DIR]);
+  return cachedStateRoots;
+}
+
 /** Every directory above any root, excluding the filesystem root itself. */
 export function rootAncestors(roots: string[]): string[] {
   const out = new Set<string>();
@@ -119,15 +214,26 @@ const strictlyInside = (child: string, parent: string) => {
   return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
 };
 
+const equalOrInside = (child: string, parent: string) =>
+  child === parent || strictlyInside(child, parent);
+
 /**
  * A root at or inside agy's state directory cannot be confined: agy must write
  * there to run at all, so blocking it breaks agy and exempting it blocks nothing.
  */
 export function rootInsideState(roots: string[], stateDirs: string[] = [AGY_STATE_DIR]): boolean {
   const state = confinedRoots(stateDirs);
-  return confinedRoots(roots).some((root) =>
-    state.some((dir) => root === dir || strictlyInside(root, dir)),
-  );
+  return confinedRoots(roots).some((root) => state.some((dir) => equalOrInside(root, dir)));
+}
+
+/**
+ * True when any scratch/writable directory equals or encloses a read-only root.
+ * Carving out a parent of a read-only root would silently unconfine the whole root.
+ */
+export function writableDirCoversRoot(writableDirs: string[], roots: string[]): boolean {
+  const writable = confinedRoots(writableDirs);
+  const confined = confinedRoots(roots);
+  return confined.some((root) => writable.some((dir) => equalOrInside(root, dir)));
 }
 
 /** State directories that sit strictly inside a root, in every spelling. */
@@ -139,18 +245,51 @@ export function carveOuts(roots: string[], stateDirs: string[]): string[] {
   return [...out];
 }
 
+/** Classifies caller `write_paths` into directories (`subpath`) vs files (`literal`). */
+export function classifyWriteTargets(paths: string[]): { dirs: string[]; files: string[] } {
+  const dirs: string[] = [];
+  const files: string[] = [];
+  for (const raw of paths) {
+    const trailingSlash = raw.endsWith("/") || raw.endsWith("\\");
+    const abs = resolve(raw);
+    if (trailingSlash) {
+      dirs.push(abs);
+      continue;
+    }
+    try {
+      if (statSync(abs).isDirectory()) dirs.push(abs);
+      else files.push(abs);
+    } catch {
+      files.push(abs);
+    }
+  }
+  return { dirs, files };
+}
+
 export function sandboxConfinement(
   stateDirs: string[] = [AGY_STATE_DIR],
-  writableDirs: string[] = [...stateDirs, tmpdir(), "/tmp"],
+  writableDirsOrOpts: string[] | { mode?: ConfinementMode; writableDirs?: string[] } = {},
 ): Confinement {
+  const defaultMode: ConfinementMode = Array.isArray(writableDirsOrOpts)
+    ? "strict"
+    : (writableDirsOrOpts.mode ?? "workspace");
+  const baseWritableDirs = Array.isArray(writableDirsOrOpts)
+    ? writableDirsOrOpts
+    : (writableDirsOrOpts.writableDirs ?? [...stateDirs, tmpdir(), "/tmp"]);
+
   return {
     available: true,
-    wrap(file, args, roots) {
+    mode: defaultMode,
+    wrap(file, args, roots, opts) {
+      const mode = opts?.mode ?? defaultMode;
+      const strict = mode === "strict";
       const resolved = confinedRoots(roots);
       if (!resolved.length) throw new Error("confinement needs at least one root");
-      const writable = confinedRoots(writableDirs);
+      const writable = strict ? confinedRoots(baseWritableDirs) : [];
       const ancestors = rootAncestors(resolved);
-      const carved = carveOuts(resolved, stateDirs);
+      const stateCarves = carveOuts(resolved, stateDirs);
+      const extraCarves = opts?.writableDirs?.length ? confinedRoots(opts.writableDirs) : [];
+      const carved = [...new Set([...stateCarves, ...extraCarves])];
       const defines = [
         ...writable.flatMap((p, i) => ["-D", `WRITABLE_${i}=${p}`]),
         ...resolved.flatMap((p, i) => ["-D", `ROOT_${i}=${p}`]),
@@ -158,10 +297,33 @@ export function sandboxConfinement(
         ...carved.flatMap((p, i) => ["-D", `CARVE_${i}=${p}`]),
       ];
       const profile = sandboxProfile({
-        writableDirs: writable.length,
+        strict,
+        ...(strict ? { writableDirs: writable.length } : {}),
         roots: resolved.length,
         ancestors: ancestors.length,
         carveOuts: carved.length,
+      });
+      return { file: SANDBOX_EXEC, args: [...defines, "-p", profile, file, ...args] };
+    },
+    wrapWrite(file, args, spec) {
+      const baseWritable = confinedRoots(baseWritableDirs);
+      const denyRoots = spec.denyRoots?.length ? confinedRoots(spec.denyRoots) : [];
+      const allowedDirs = confinedRoots(spec.allowedDirs);
+      const allowedFiles = confinedRoots(spec.allowedFiles);
+      if (!allowedDirs.length && !allowedFiles.length) {
+        throw new Error("write confinement needs at least one allowed target");
+      }
+      const defines = [
+        ...baseWritable.flatMap((p, i) => ["-D", `BASE_WRITABLE_${i}=${p}`]),
+        ...denyRoots.flatMap((p, i) => ["-D", `DENY_ROOT_${i}=${p}`]),
+        ...allowedDirs.flatMap((p, i) => ["-D", `ALLOW_DIR_${i}=${p}`]),
+        ...allowedFiles.flatMap((p, i) => ["-D", `ALLOW_FILE_${i}=${p}`]),
+      ];
+      const profile = sandboxWriteProfile({
+        baseWritableDirs: baseWritable.length,
+        denyRoots: denyRoots.length,
+        allowedDirs: allowedDirs.length,
+        allowedFiles: allowedFiles.length,
       });
       return { file: SANDBOX_EXEC, args: [...defines, "-p", profile, file, ...args] };
     },
@@ -174,6 +336,9 @@ export function unavailableConfinement(reason: string): Confinement {
     reason,
     wrap() {
       throw new Error(`read-only confinement is unavailable: ${reason}`);
+    },
+    wrapWrite() {
+      throw new Error(`write confinement is unavailable: ${reason}`);
     },
   };
 }
@@ -194,11 +359,12 @@ const realRun: ProbeRun = (file, args) =>
 export async function probeConfinement(
   platform: NodeJS.Platform = process.platform,
   run: ProbeRun = realRun,
+  mode: ConfinementMode = "workspace",
 ): Promise<Confinement> {
   if (platform !== "darwin") {
     return unavailableConfinement(`no write confinement is implemented for ${platform}`);
   }
-  const confinement = sandboxConfinement();
+  const confinement = sandboxConfinement([AGY_STATE_DIR], { mode });
   const root = mkdtempSync(join(tmpdir(), "agy-confine-probe-"));
   const target = join(root, "probe");
   try {

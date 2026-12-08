@@ -75,12 +75,81 @@ describe("Delegator", () => {
     expect(d.sessionId).toBeUndefined();
   });
 
-  it("records quota but does not replay a dispatched turn on another model", async () => {
+  it("fails over read-only runs automatically on quota while refusing replay on writable runs with executed turns", async () => {
     const agy = agyWhere(["gemini-3.8-flash-high"]);
-    await expect(delegatorFor(agy).run(request("web_lookup", { query: "docs" }))).rejects.toThrow(
-      /Not failed over/,
+    const d = await delegatorFor(agy).run(request("web_lookup", { query: "docs" }));
+    expect(d.model).toBe("gemini-3.8-flash-medium");
+    expect(d.output).toBe("the answer");
+    expect(d.attempts).toEqual([expect.stringMatching(/gemini-3\.8-flash-high: quota exhausted/)]);
+    expect(agy.runs.map(agy.modelOf)).toEqual(["gemini-3.8-flash-high", "gemini-3.8-flash-medium"]);
+
+    // A write run that already executed turns (numTurns >= 1) is never blindly replayed.
+    const agyWrite = agyWhere(["gemini-3.8-flash-high"]);
+    await expect(
+      delegatorFor(agyWrite).run({ ...request("delegate", { prompt: "edit" }), write: true }),
+    ).rejects.toThrow(/Not failed over/);
+    expect(agyWrite.runs.map(agyWrite.modelOf)).toEqual(["gemini-3.8-flash-high"]);
+
+    // A write run rejected before turn 1 (numTurns === 0, zero tokens) safely fails over.
+    const agyZeroTurnWrite = fakeAgy((args) =>
+      valueOf(args, "--model") === "gemini-3.8-flash-high"
+        ? {
+            log: `${LOG_429}\n`,
+            envelope: {
+              status: "ERROR",
+              error: "RESOURCE_EXHAUSTED: model quota exhausted",
+              numTurns: 0,
+              totalTokens: 0,
+            },
+            exitCode: 1,
+          }
+        : { answer: "edited cleanly" },
     );
-    expect(agy.runs.map(agy.modelOf)).toEqual(["gemini-3.8-flash-high"]);
+    const dw = await delegatorFor(agyZeroTurnWrite).run({
+      ...request("delegate", { prompt: "edit" }),
+      write: true,
+    });
+    expect(dw.model).toBe("gemini-3.1-pro-low");
+    expect(dw.output).toBe("edited cleanly");
+  });
+
+  it("retries transient network errors once on read-only runs and falls back on unavailable model", async () => {
+    let calls = 0;
+    const agyNet = fakeAgy(() =>
+      calls++ === 0
+        ? {
+            envelope: {
+              status: "ERROR",
+              error: "read tcp 10.0.0.1:443: EOF",
+              numTurns: 0,
+              totalTokens: 0,
+            },
+            exitCode: 1,
+          }
+        : { answer: "recovered" },
+    );
+    const dn = await delegatorFor(agyNet).run(request("web_lookup", { query: "docs" }));
+    expect(dn.output).toBe("recovered");
+    expect(dn.attempts).toEqual([expect.stringMatching(/transient network error; retried once/)]);
+    expect(agyNet.runs).toHaveLength(2);
+
+    const agyMissing = fakeAgy((args) =>
+      valueOf(args, "--model") === "gemini-3.8-flash-high"
+        ? {
+            envelope: {
+              status: "ERROR",
+              error: "invalid model selection: model not found",
+              numTurns: 0,
+              totalTokens: 0,
+            },
+            exitCode: 1,
+          }
+        : { answer: "fallback model worked" },
+    );
+    const dm = await delegatorFor(agyMissing).run(request("web_lookup", { query: "docs" }));
+    expect(dm.model).toBe("gemini-3.8-flash-medium");
+    expect(dm.output).toBe("fallback model worked");
+    expect(dm.attempts).toEqual([expect.stringMatching(/model unavailable; fell back/)]);
   });
 
   it("keeps the fallback's own tier when the pinned model carries a different effort", async () => {
@@ -89,10 +158,7 @@ describe("Delegator", () => {
     const agy = agyWhere(["gemini-3.8-flash-high"]);
     const delegator = delegatorFor(agy);
     await delegator.setPreference("gemini-flash@latest-high", "high");
-    await expect(delegator.run(request("web_lookup", { query: "docs" }))).rejects.toThrow(
-      /Not failed over/,
-    );
-    const d = await delegator.run(request("web_lookup", { query: "different independent task" }));
+    const d = await delegator.run(request("web_lookup", { query: "docs" }));
     expect(agy.runs.map(agy.modelOf)).toEqual(["gemini-3.8-flash-high", "gemini-3.8-flash-medium"]);
     expect(d.model).toBe("gemini-3.8-flash-medium");
   });
@@ -108,7 +174,7 @@ describe("Delegator", () => {
         effort: "medium",
       })
       .catch((e: Error) => e);
-    expect((err as Error).message).toMatch(/Not failed over/);
+    expect((err as Error).message).toMatch(/quota|RESOURCE_EXHAUSTED/i);
     expect(agy.runs.map(agy.modelOf)).toEqual(["gemini-3.8-flash-medium"]);
     expect(delegator.status().cooldowns.map((c) => c.model)).toEqual(["gemini-3.8-flash-medium"]);
   });
@@ -127,12 +193,11 @@ describe("Delegator", () => {
   it("skips a cooling model on the next call without spawning it", async () => {
     const agy = agyWhere(["gemini-3.8-flash-high"]);
     const delegator = delegatorFor(agy);
-    await expect(delegator.run(request("web_lookup", { query: "first" }))).rejects.toThrow(
-      /Not failed over/,
-    );
+    const first = await delegator.run(request("web_lookup", { query: "first" }));
+    expect(first.model).toBe("gemini-3.8-flash-medium");
     const second = await delegator.run(request("web_lookup", { query: "second" }));
-    expect(agy.runs).toHaveLength(2);
-    expect(agy.modelOf(agy.runs[1]!)).toBe("gemini-3.8-flash-medium");
+    expect(agy.runs).toHaveLength(3);
+    expect(agy.modelOf(agy.runs[2]!)).toBe("gemini-3.8-flash-medium");
     expect(second.attempts).toEqual([
       expect.stringMatching(/gemini-3\.8-flash-high: quota cooldown, .* left/),
     ]);
@@ -141,17 +206,11 @@ describe("Delegator", () => {
   it("throws with every reset time when the whole chain is exhausted", async () => {
     const agy = agyWhere(["gemini-3.8-flash-medium", "gemini-3.8-flash-high"]);
     const delegator = delegatorFor(agy);
-    await expect(delegator.run(request("web_lookup", { query: "first" }))).rejects.toThrow(
-      /Not failed over/,
-    );
-    await expect(delegator.run(request("web_lookup", { query: "second" }))).rejects.toThrow(
-      /Not failed over/,
-    );
     const err = await delegator
       .run(request("web_lookup", { query: "docs" }))
       .catch((e: Error) => e);
     expect((err as Error).message).toMatch(/quota-exhausted or cooling down/);
-    expect((err as Error).message).toContain("quota cooldown");
+    expect((err as Error).message).toContain("resets in");
   });
 
   it("reports a degraded resolution as a note", async () => {
@@ -715,9 +774,8 @@ describe("Delegator.status", () => {
   it("reports spend, cooldowns and the agy it probed", async () => {
     const agy = agyWhere(["gemini-3.8-flash-high"]);
     const delegator = delegatorFor(agy);
-    await expect(delegator.run(request("web_lookup", { query: "x" }))).rejects.toThrow(
-      /Not failed over/,
-    );
+    const d = await delegator.run(request("web_lookup", { query: "x" }));
+    expect(d.model).toBe("gemini-3.8-flash-medium");
     const s = delegator.status();
     expect(s.agyVersion).toBe("1.2.0");
     expect(s.spent).toBeGreaterThan(0);

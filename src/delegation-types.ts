@@ -1,4 +1,5 @@
 import type { AccountQuota } from "./account-quota.js";
+import type { Priority } from "./concurrency.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
@@ -6,9 +7,12 @@ import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import type { RunnerDeps } from "./runner.js";
+import type { RunStore, WriteSummary } from "./run-store.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
+
+export type WriteScope = "unrestricted" | "workspace" | "paths";
 
 export interface DelegationRequest {
   tool: ToolDef;
@@ -16,6 +20,8 @@ export interface DelegationRequest {
   args: unknown;
   cwd: string;
   dirs?: string[];
+  /** Caller-approved writable scratch folders (carved out even under read-only mode). */
+  writableDirs?: string[];
   /** Continue this agy conversation instead of routing to a model. */
   conversationId?: string;
   /** Caller-pinned model; skips the tool's chain. */
@@ -23,6 +29,10 @@ export interface DelegationRequest {
   effort?: Effort;
   /** Internal provenance: automatic council members do not bypass cooldowns. */
   modelOrigin?: "explicit" | "automatic";
+  /** Exclude model families (e.g. from `exclude_model_family` or `different_family_from_session`). */
+  excludeModelFamilies?: string[];
+  /** Session ID whose model family must be excluded for independent review. */
+  differentFamilyFromSession?: string;
   /** JSON Schema string; fills `structuredOutput`. */
   jsonSchema?: string;
   slashCommands?: boolean;
@@ -30,8 +40,26 @@ export interface DelegationRequest {
   project?: string;
   remoteAgent?: boolean;
   write?: boolean;
+  /** Confine write runs to workspace or exact `writePaths` on macOS + verify everywhere. */
+  writeScope?: WriteScope;
+  /** Explicit files or directories allowed to be modified when `write: true`. */
+  writePaths?: string[];
+  /** Snapshot pre-run copies of modified/deleted files to cache before a write run. */
+  backup?: boolean;
+  /** Prepend an explicit brief-precedence directive over AGENTS.md / global rules. */
+  briefPrecedence?: boolean;
   sandbox?: boolean;
   timeoutSec: number;
+  /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
+  maxTokens?: number;
+  /** Queue priority (`high` > `normal` > `low`). */
+  priority?: Priority;
+  /** Maximum seconds to wait in queue before failing fast without spawning agy. */
+  maxQueueWaitSec?: number;
+  /** Optional idempotency key for deduplicating retries/re-dispatches. */
+  idempotencyKey?: string;
+  /** Bypass automatic active-write duplicate guard. */
+  allowDuplicate?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: ProgressNotificationUpdate) => void;
   /** Internal fan-out parent tracking for per-leg live progress. */
@@ -40,12 +68,16 @@ export interface DelegationRequest {
 
 export interface ReadOnlyState {
   enforced: boolean;
+  /** Scope of macOS write confinement when enforced (`workspace` default, `strict` deny-all). */
+  mode?: "workspace" | "strict";
   /** Why the run was only watched, when it was not enforced. */
   reason?: string;
 }
 
 /** What one delegation produced. `attempts` carries the only pre-rendered strings. */
 export interface Delegation {
+  /** Unique persistent run identifier, usable with `get_run` and `cancel_run`. */
+  runId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
@@ -78,13 +110,27 @@ export interface Delegation {
   wroteInReadOnlyMode?: boolean;
   /**
    * How a plan-mode run was kept read-only; absent for a run allowed to write.
-   * `enforced` means agy and its children were denied writes outside allowed state/temp dirs.
+   * `enforced` means agy and its children were denied writes to the workspace
+   * (`mode: "workspace"`, default) or outside allowed state/temp dirs (`mode: "strict"`).
    */
   readOnly?: ReadOnlyState;
-  /** Whether a continuation actually continued. */
+  /** Caller-approved writable scratch dirs carved out for this run. */
+  writableDirs?: string[];
+  /** Changed files, before/after hashes, backup path, and scope verification for write runs. */
+  writeSummary?: WriteSummary;
+  /** Whether brief-precedence override was injected into the prompt. */
+  briefPrecedence?: boolean;
+  /**
+   * Whether a continuation actually continued.
+   *
+   * agy before 1.5.20 answered `--conversation <id>` for an id it could not find
+   * from a brand-new conversation, exited 0, and only warned on the side; 1.5.20
+   * and later fail with `session_not_found` instead. Present only when the call
+   * asked to continue a conversation *and* agy reported which one answered:
+   * `resumed: false` means the answer carries none of the history the caller
+   * believes it is continuing. Absent means there is nothing to claim.
+   */
   continuation?: { requested: string; resumed: boolean };
-  /** Server-local run identifier matching LiveRunTracker / recentRuns. */
-  runId?: string;
   /** Wall-clock delegation duration in milliseconds. */
   durationMs?: number;
 }
@@ -114,8 +160,10 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   /** Where the user's `set_model` choice lives; in memory unless given. */
   preferences?: PreferenceStore;
   cooldowns?: CooldownRegistry;
+  /** Persistent run store; in memory unless given. */
+  runStore?: RunStore;
   /** Fingerprints the working tree; injected so tests need no real filesystem. */
-  snapshot?: (cwd: string) => Promise<TreeSnapshot>;
+  snapshot?: (cwd: string, opts?: { excludeDirs?: string[] }) => Promise<TreeSnapshot>;
   /** Reads `agy usage`; injected so tests need no real agy. */
   accountQuota?: () => Promise<AccountQuota>;
   /** Reads `agy agents`; injected so tests need no real agy. */
@@ -171,4 +219,58 @@ export class DelegationDepthError extends Error {
     );
     this.name = "DelegationDepthError";
   }
+}
+
+/** True when agy failed before executing a turn, producing output, or spending tokens. */
+export function isZeroTurnFailure(err: unknown): boolean {
+  const meta = err as { numTurns?: number; partialOutput?: string; usage?: AgyUsage } | undefined;
+  return (
+    meta?.numTurns === 0 &&
+    !meta.partialOutput &&
+    (meta.usage === undefined || meta.usage.totalTokens === 0)
+  );
+}
+
+/**
+ * True when repeating or failing over a failed attempt cannot double-apply a
+ * write: either agy failed before running any turn, or the call ran in
+ * read-only plan mode with no partial output and no working-tree movement.
+ */
+export function canSafelyRepeat(
+  err: unknown,
+  readOnlyPlan: boolean,
+  treeMoved: boolean | undefined,
+): boolean {
+  if (treeMoved === true) return false;
+  if (isZeroTurnFailure(err)) return true;
+  if (!readOnlyPlan) return false;
+  const meta = err as { partialOutput?: string } | undefined;
+  return !meta?.partialOutput;
+}
+
+/** Abortable delay between automatic transient network retries. */
+export function waitRetryBackoff(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("agy run cancelled by client."));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Compares the conversation a call asked for with the one agy says answered. */
+export function continuationOf(
+  requested: string | undefined,
+  reported: string | undefined,
+): Pick<Delegation, "continuation"> {
+  if (requested === undefined || reported === undefined) return {};
+  return { continuation: { requested, resumed: requested === reported } };
 }

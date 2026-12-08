@@ -15,8 +15,7 @@
         },
         { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
         "README.md",
-        "docs/multi-client-support.md",
-        "assets/banner.svg"
+        "docs/multi-client-support.md"
       ]
     }
   }

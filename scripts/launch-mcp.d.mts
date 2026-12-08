@@ -4,7 +4,14 @@ export type LaunchPlan =
 export function readPluginPackageMeta(pluginRoot: string): {
   name: string;
   version: string | undefined;
+  error?: string;
 };
+
+export function probeGlobalBinaryVersion(
+  binName: string,
+  env?: NodeJS.ProcessEnv,
+  timeoutMs?: number,
+): string | undefined;
 
 export function resolveLaunchPlan(opts: {
   pluginRoot: string;

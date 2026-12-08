@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
-import type { Confinement } from "./confine.js";
+import type { Confinement, ReadOnlyWrapOptions } from "./confine.js";
 import type { Config } from "./config.js";
 import {
   appendTail,
@@ -175,9 +175,13 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
 };
 
 /** The driver could not answer this turn; the caller should run cold instead. */
-/** Order and spelling of the roots do not change what a sandbox confines. */
-function confinementKey(roots: string[] | undefined): string {
-  return JSON.stringify([...new Set((roots ?? []).map((r) => resolvePath(r)))].sort());
+/** Order and spelling of roots/writable dirs do not change what a sandbox confines. */
+function confinementKey(roots: string[] | undefined, opts?: ReadOnlyWrapOptions): string {
+  return JSON.stringify({
+    roots: [...new Set((roots ?? []).map((r) => resolvePath(r)))].sort(),
+    writableDirs: [...new Set((opts?.writableDirs ?? []).map((r) => resolvePath(r)))].sort(),
+    mode: opts?.mode ?? null,
+  });
 }
 
 export class WarmUnavailable extends Error {
@@ -283,12 +287,14 @@ export interface TurnOptions {
   onProgress?: (text: string, meta?: WarmProgressMeta) => void;
   /** Roots the resident process must be denied writes beneath, fixed for its whole life. */
   confineTo?: string[];
+  confineOpts?: ReadOnlyWrapOptions;
   dirs?: string[];
   sandbox?: boolean;
   slashCommands?: boolean;
   agent?: string;
   remoteAgent?: boolean;
   mode?: RunMode;
+  maxTokens?: number;
 }
 
 function usageDelta(now: AgyUsage, before: AgyUsage): AgyUsage {
@@ -403,7 +409,7 @@ export class WarmSessions {
     // confinement must not borrow one started under another. Either mismatch
     // sends this turn cold, which leaves the resident's history behind, so an
     // idle resident is dropped rather than reused by a later turn.
-    const confinedTo = confinementKey(opts.confineTo);
+    const confinedTo = confinementKey(opts.confineTo, opts.confineOpts);
     const policyKey = this.policyKey(opts);
     const mismatch = !existing
       ? undefined
@@ -555,7 +561,13 @@ export class WarmSessions {
     const spawnFn = this.deps.spawnSession ?? spawnSessionProcess;
     let proc: SessionProcess;
     try {
-      const command = commandFor(opts.confineTo, this.cfg.agyPath, args, this.deps.confinement);
+      const command = commandFor(
+        opts.confineTo,
+        this.cfg.agyPath,
+        args,
+        this.deps.confinement,
+        opts.confineOpts ? { readOnlyOpts: opts.confineOpts } : undefined,
+      );
       proc = spawnFn(command.file, command.args, {
         cwd,
         ...(this.deps.env ? { env: this.deps.env } : {}),
@@ -568,7 +580,7 @@ export class WarmSessions {
     const session: Session = {
       key: conversationId,
       cwd,
-      confinedTo: confinementKey(opts.confineTo),
+      confinedTo: confinementKey(opts.confineTo, opts.confineOpts),
       policyKey: this.policyKey(opts),
       proc,
       ...(logPath ? { logPath, logTail: new LogTail(logPath) } : {}),

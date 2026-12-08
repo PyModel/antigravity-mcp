@@ -289,19 +289,25 @@ describe("current model selection and stored choices", () => {
     });
     live.push(delegator);
 
-    await expect(
-      delegator.run(
-        request({ tool: toolNamed("adversarial_review"), args: { content: "review" } }),
-      ),
-    ).rejects.toThrow(/Not failed over/);
+    // Read-only adversarial_review fails over in-call past all exhausted Gemini siblings to Claude.
+    const first = await delegator.run(
+      request({ tool: toolNamed("adversarial_review"), args: { content: "review" } }),
+    );
+    expect(first.model).toBe("claude-opus-5-5-high");
+    expect(first.attempts.some((a) => a.includes("gemini-4-neon-high"))).toBe(true);
+    expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
+      "gemini-4-neon-high",
+      "claude-opus-5-5-high",
+    ]);
 
-    // Next independent adversarial_review skips all exhausted Gemini siblings and routes to Claude.
+    // Next independent adversarial_review skips all cooled Gemini siblings immediately.
     const next = await delegator.run(
       request({ tool: toolNamed("adversarial_review"), args: { content: "independent review" } }),
     );
     expect(next.model).toBe("claude-opus-5-5-high");
     expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
       "gemini-4-neon-high",
+      "claude-opus-5-5-high",
       "claude-opus-5-5-high",
     ]);
   });

@@ -15,6 +15,9 @@ export function fetchPrCommits(opts: {
   token?: string;
   apiBase?: string;
   fetchFn?: typeof fetch;
+  expectedCount?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
 }): Promise<PrCommit[]>;
 
 export function readLocalGitCommits(fromRef: string, toRef: string, cwd?: string): PrCommit[];

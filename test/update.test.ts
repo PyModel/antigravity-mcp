@@ -23,6 +23,7 @@ import {
   EXPECTED_PROVENANCE_BUILDER,
   EXPECTED_PROVENANCE_REPO,
   EXPECTED_PROVENANCE_WORKFLOW,
+  deriveGlobalPrefix,
   extractStagedPackageIntegrity,
   parseUpdateArgs,
   runUpdateCli,
@@ -361,6 +362,29 @@ describe("checkForUpdate and UpdateMonitor", () => {
     expect(urls[0]).toMatch(/\/latest$/);
   });
 
+  it("clears a cached latestEtag when a fresh 200 /latest response omits ETag", async () => {
+    const cache = new FileUpdateCache(tempDir());
+    const t0 = Date.parse("2026-12-08T12:00:00Z");
+    cache.save({
+      checkedAt: t0 - 48 * 3_600_000,
+      registry: DEFAULT_REGISTRY,
+      latestVersion: "1.1.0",
+      latestEtag: '"etag-110"',
+    });
+    const res = await checkForUpdate({
+      currentVersion: "1.1.0",
+      cooldownHours: 0,
+      now: t0,
+      env: {},
+      cache,
+      installKind: "global",
+      fetchFn: async () => jsonResponse({ version: "1.2.0" }, 200),
+    });
+    expect(res.state).toBe("available");
+    expect(cache.load()?.latestVersion).toBe("1.2.0");
+    expect(cache.load()?.latestEtag).toBeUndefined();
+  });
+
   it("rejects oversized registry responses before buffering them", async () => {
     const cache = new FileUpdateCache(tempDir());
     const fetchFn: typeof fetch = async () =>
@@ -514,7 +538,7 @@ describe("signature, lockfile integrity, SLSA attestation, and update lock", () 
     });
     expect(extractStagedPackageIntegrity(foreignTransitive, "1.2.0").ok).toBe(false);
 
-    // Scoped registry and config-file env overrides are stripped on the verified path.
+    // All npm_config_* overrides except explicit proxy settings are stripped on the verified path.
     const cleanEnv = sanitizeVerifiedNpmEnv({
       PATH: "/usr/bin",
       npm_config_userconfig: "/tmp/evil.npmrc",
@@ -524,8 +548,16 @@ describe("signature, lockfile integrity, SLSA attestation, and update lock", () 
       npm_config_registry: "https://evil-mirror.example.com",
       npm_config_offline: "true",
       npm_config_cache: "/tmp/poison-cache",
+      npm_config_location: "global",
+      NPM_CONFIG_STRICT_SSL: "false",
+      npm_config_package_lock: "false",
+      npm_config_dry_run: "true",
+      npm_config_https_proxy: "http://proxy.internal:8080",
     });
-    expect(cleanEnv).toEqual({ PATH: "/usr/bin" });
+    expect(cleanEnv).toEqual({
+      PATH: "/usr/bin",
+      npm_config_https_proxy: "http://proxy.internal:8080",
+    });
   });
 
   it("serializes stale-lock recovery so racing processes never delete a replacement lock", async () => {
@@ -790,6 +822,8 @@ describe("runUpdateCli", () => {
     const userRc = stageCmd.args[stageCmd.args.indexOf("--userconfig") + 1];
     const globalRc = stageCmd.args[stageCmd.args.indexOf("--globalconfig") + 1];
     expect(stageCmd.args).toContain("--ignore-scripts");
+    expect(stageCmd.args).toContain("--location=project");
+    expect(stageCmd.args).toContain("--package-lock");
     expect(stageCachePath).toBeTruthy();
     expect(userRc).toBeTruthy();
     expect(globalRc).toBeTruthy();
@@ -1102,7 +1136,7 @@ describe("runUpdateCli", () => {
     const fakeNvmPrefix = path.join(tempDir(), "nvm-v22");
     const invokedPkgRoot = path.join(
       fakeNvmPrefix,
-      "lib",
+      ...(process.platform === "win32" ? [] : ["lib"]),
       "node_modules",
       "@pymodel",
       "antigravity-mcp",
@@ -1169,5 +1203,114 @@ describe("runUpdateCli", () => {
     const noVerifyInstall = noVerifyCmds.find((a) => a[0] === "install" && a.includes("-g"));
     expect(noVerifyInstall).toBeTruthy();
     expect(noVerifyInstall![noVerifyInstall!.indexOf("--prefix") + 1]).toBe(fakeNvmPrefix);
+  });
+
+  it("preserves Windows UNC prefixes and rejects malformed UNC paths in deriveGlobalPrefix", () => {
+    expect(
+      deriveGlobalPrefix(
+        "\\\\fileserver\\tools\\npm\\node_modules\\@pymodel\\antigravity-mcp",
+        "win32",
+      ),
+    ).toBe("\\\\fileserver\\tools\\npm");
+    const shareRoot = deriveGlobalPrefix(
+      "\\\\fileserver\\share\\node_modules\\@pymodel\\antigravity-mcp",
+      "win32",
+    );
+    expect(shareRoot).toBe("\\\\fileserver\\share\\");
+    expect(path.win32.join(shareRoot!, "node_modules")).toBe("\\\\fileserver\\share\\node_modules");
+    // Missing share component is malformed and must fall back to npm prefix -g.
+    expect(
+      deriveGlobalPrefix("\\\\fileserver\\node_modules\\@pymodel\\antigravity-mcp", "win32"),
+    ).toBeUndefined();
+    expect(
+      deriveGlobalPrefix(
+        "C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\@pymodel\\antigravity-mcp",
+        "win32",
+      ),
+    ).toBe("C:\\Users\\alice\\AppData\\Roaming\\npm");
+    // Drive-root prefixes must remain absolute (C:\), never drive-relative (C:.).
+    expect(deriveGlobalPrefix("C:\\node_modules\\@pymodel\\antigravity-mcp", "win32")).toBe("C:\\");
+    expect(deriveGlobalPrefix("d:/node_modules/@pymodel/antigravity-mcp", "win32")).toBe("d:\\");
+    expect(
+      deriveGlobalPrefix("relative\\node_modules\\@pymodel\\antigravity-mcp", "win32"),
+    ).toBeUndefined();
+    expect(
+      deriveGlobalPrefix("relative/lib/node_modules/@pymodel/antigravity-mcp", "linux"),
+    ).toBeUndefined();
+  });
+
+  it("preserves literal backslashes in POSIX prefixes across both verified and --no-verify update paths", async () => {
+    expect(
+      deriveGlobalPrefix("/tmp/Node\\Tools/lib/node_modules/@pymodel/antigravity-mcp", "linux"),
+    ).toBe("/tmp/Node\\Tools");
+    expect(
+      deriveGlobalPrefix("/tmp/Node\\Tools/node_modules/@pymodel/antigravity-mcp", "darwin"),
+    ).toBe("/tmp/Node\\Tools");
+
+    if (process.platform === "win32") return;
+    const cacheRoot = tempDir();
+    const backslashPrefix = path.join(tempDir(), "Node\\Tools");
+    const invokedPkgRoot = path.join(
+      backslashPrefix,
+      "lib",
+      "node_modules",
+      "@pymodel",
+      "antigravity-mcp",
+    );
+    mkdirSync(invokedPkgRoot, { recursive: true });
+    const now = Date.parse("2026-12-08T12:00:00Z");
+    const fetchFn: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/latest")) return jsonResponse({ version: "1.2.0" });
+      if (url.includes("/-/npm/v1/attestations/")) {
+        return new Response(makeAttestationsJson(), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return jsonResponse({ time: { "1.2.0": new Date(now - 48 * 3_600_000).toISOString() } });
+    };
+
+    const verifiedCmds: string[][] = [];
+    const verifiedCode = await runUpdateCli([], {
+      currentVersion: "1.1.0",
+      packageRoot: invokedPkgRoot,
+      env: { XDG_CACHE_HOME: cacheRoot },
+      installKind: "global",
+      fetchFn,
+      runCmd: async (_cmd, args, opts) => {
+        verifiedCmds.push([...args]);
+        if (args[0] === "install" && !args.includes("-g") && opts.cwd) {
+          writeFileSync(path.join(opts.cwd, "package-lock.json"), makeStagedLockfile("1.2.0"));
+        }
+        if (args[0] === "audit") return { stdout: '{"invalid":[],"missing":[]}', stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+      stdout: () => {},
+      stderr: () => {},
+      now,
+    });
+    expect(verifiedCode).toBe(0);
+    const verifiedGlobal = verifiedCmds.find((a) => a[0] === "install" && a.includes("-g"));
+    expect(verifiedGlobal![verifiedGlobal!.indexOf("--prefix") + 1]).toBe(backslashPrefix);
+
+    const noVerifyCmds: string[][] = [];
+    const noVerifyCode = await runUpdateCli(["--no-verify"], {
+      currentVersion: "1.1.0",
+      packageRoot: invokedPkgRoot,
+      env: { XDG_CACHE_HOME: cacheRoot },
+      installKind: "global",
+      fetchFn,
+      runCmd: async (_cmd, args) => {
+        noVerifyCmds.push([...args]);
+        return { stdout: "", stderr: "" };
+      },
+      stdout: () => {},
+      stderr: () => {},
+      now,
+    });
+    expect(noVerifyCode).toBe(0);
+    const noVerifyGlobal = noVerifyCmds.find((a) => a[0] === "install" && a.includes("-g"));
+    expect(noVerifyGlobal![noVerifyGlobal!.indexOf("--prefix") + 1]).toBe(backslashPrefix);
   });
 });

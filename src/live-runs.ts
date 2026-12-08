@@ -116,6 +116,8 @@ export function scrubPreview(
 }
 
 export interface StartRunInput {
+  /** Optional externally assigned runId (e.g. from persistent RunManager). */
+  runId?: string;
   tool: string;
   model?: string;
   effort?: string;
@@ -150,7 +152,7 @@ export class LiveRunTracker {
 
   start(input: StartRunInput): string {
     const ts = this.now();
-    const runId = `run_${ts.toString(36)}_${randomBytes(4).toString("hex")}`;
+    const runId = input.runId ?? `run_${ts.toString(36)}_${randomBytes(4).toString("hex")}`;
     const snapshot: LiveRunSnapshot = {
       runId,
       tool: input.tool,
@@ -324,6 +326,7 @@ const USAGE_SCHEMA = z.object({
 
 const READ_ONLY_SCHEMA = z.object({
   enforced: z.boolean(),
+  mode: z.enum(["workspace", "strict"]).optional(),
   reason: z.string().optional(),
 });
 
@@ -476,8 +479,9 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     keys: z.array(z.string()),
   }),
   readOnly: z.object({
-    policy: z.enum(["auto", "require", "off"]),
+    policy: z.enum(["auto", "workspace", "require", "strict", "off"]),
     enforced: z.boolean(),
+    mode: z.enum(["workspace", "strict"]).optional(),
     reason: z.string().optional(),
   }),
   cooldowns: z.array(
@@ -517,6 +521,9 @@ export const SET_MODEL_OUTPUT_SCHEMA = z.object({
   schemaVersion: z.literal(1),
   model: z.string(),
   effort: z.string().optional(),
+  reviewerModel: z.string().optional(),
+  reviewerEffort: z.string().optional(),
+  toolEfforts: z.record(z.string(), z.string()).optional(),
   setAt: z.string().optional(),
 });
 

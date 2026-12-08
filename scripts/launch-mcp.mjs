@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DEFAULT_PACKAGE = "@pymodel/antigravity-mcp";
 const DEFAULT_BIN = "antigravity-mcp";
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 export function readPluginPackageMeta(pluginRoot) {
   const pkgPath = path.join(pluginRoot, "package.json");
@@ -23,11 +24,21 @@ export function readPluginPackageMeta(pluginRoot) {
     const raw = JSON.parse(readFileSync(pkgPath, "utf8"));
     const name =
       typeof raw?.name === "string" && raw.name.trim() ? raw.name.trim() : DEFAULT_PACKAGE;
-    const version =
-      typeof raw?.version === "string" && raw.version.trim() ? raw.version.trim() : undefined;
-    return { name, version };
-  } catch {
-    return { name: DEFAULT_PACKAGE, version: undefined };
+    const rawVersion = typeof raw?.version === "string" ? raw.version.trim() : "";
+    if (!rawVersion || !SEMVER_RE.test(rawVersion)) {
+      return {
+        name,
+        version: undefined,
+        error: `missing or invalid version in ${pkgPath}`,
+      };
+    }
+    return { name, version: rawVersion };
+  } catch (err) {
+    return {
+      name: DEFAULT_PACKAGE,
+      version: undefined,
+      error: `could not read ${pkgPath}: ${err.message}`,
+    };
   }
 }
 
@@ -43,12 +54,13 @@ function hasLocalRuntime(pluginRoot) {
   }
 }
 
-function probeGlobalBinaryVersion(binName, env) {
+export function probeGlobalBinaryVersion(binName, env = process.env, timeoutMs = 5_000) {
   try {
     return execFileSync(binName, ["--version"], {
       env,
       encoding: "utf8",
-      timeout: 5_000,
+      timeout: timeoutMs,
+      ...(process.platform !== "win32" ? { killSignal: "SIGKILL" } : {}),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
@@ -68,34 +80,49 @@ export function resolveLaunchPlan({
   hasLocal = hasLocalRuntime,
   probeGlobal = probeGlobalBinaryVersion,
 }) {
-  const meta = readPluginPackageMeta(pluginRoot);
   if (hasLocal(pluginRoot)) {
     return { kind: "local", entry: path.join(pluginRoot, "dist", "index.js") };
   }
+  const meta = readPluginPackageMeta(pluginRoot);
+  if (meta.error || !meta.version) {
+    throw new Error(
+      `antigravity-mcp plugin launcher: invalid package.json (${meta.error ?? "missing version"}); cannot select a version-matched fallback runtime.`,
+    );
+  }
   const globalBin = platform === "win32" ? `${DEFAULT_BIN}.cmd` : DEFAULT_BIN;
   const globalVersion = probeGlobal(globalBin, env);
-  if (globalVersion && (!meta.version || globalVersion === meta.version)) {
+  if (globalVersion && globalVersion === meta.version) {
     return { kind: "spawn", command: globalBin, args: [...argv] };
   }
   const npxBin = platform === "win32" ? "npx.cmd" : "npx";
-  const spec = meta.version ? `${meta.name}@${meta.version}` : meta.name;
+  const spec = `${meta.name}@${meta.version}`;
   return { kind: "spawn", command: npxBin, args: ["-y", spec, ...argv] };
 }
 
 function runSpawned(command, args) {
   const child = spawn(command, args, { stdio: "inherit" });
+  const signals =
+    process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
   const forward = (signal) => {
-    if (!child.killed) child.kill(signal);
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill(signal);
+      } catch {
+        // Child exited between status check and signal delivery.
+      }
+    }
   };
-  process.on("SIGINT", forward);
-  process.on("SIGTERM", forward);
+  const detachSignals = () => {
+    for (const sig of signals) process.off(sig, forward);
+  };
+  for (const sig of signals) process.on(sig, forward);
   child.on("error", (err) => {
+    detachSignals();
     console.error(`antigravity-mcp plugin launcher failed (${command}): ${err.message}`);
     process.exit(1);
   });
   child.on("exit", (code, signal) => {
-    process.off("SIGINT", forward);
-    process.off("SIGTERM", forward);
+    detachSignals();
     if (signal) {
       process.kill(process.pid, signal);
       return;
@@ -117,7 +144,13 @@ const isMain = Boolean(process.argv[1] && isSameEntry(process.argv[1], import.me
 
 if (isMain) {
   const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const plan = resolveLaunchPlan({ pluginRoot });
+  let plan;
+  try {
+    plan = resolveLaunchPlan({ pluginRoot });
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
   if (plan.kind === "local") {
     await import(pathToFileURL(plan.entry).href);
   } else {

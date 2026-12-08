@@ -71,7 +71,7 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--conversation")).toBe("abc-123");
   });
 
-  it("passes mode and effort as separate flags from the model and enables read-only sandbox by default", () => {
+  it("passes mode and effort as separate flags and keeps read-only --sandbox opt-in", () => {
     const out = args({
       prompt: "q",
       cwd: "/repo",
@@ -83,20 +83,17 @@ describe("buildArgs", () => {
     expect(valueOf(out, "--mode")).toBe("plan");
     expect(valueOf(out, "--effort")).toBe("low");
     expect(valueOf(out, "--model")).toBe("Gemini 3.8 Flash (High)");
-    expect(out).toContain("--sandbox");
+    expect(out).not.toContain("--sandbox");
 
-    const optOut = args(
+    const optIn = args(
       { prompt: "q", cwd: "/repo", mode: "plan", timeoutSec: 600 },
-      { ...cfg, readOnlySandbox: false },
+      { ...cfg, readOnlySandbox: true },
     );
-    expect(optOut).not.toContain("--sandbox");
-    const explicitOff = args({
-      prompt: "q",
-      cwd: "/repo",
-      mode: "plan",
-      sandbox: false,
-      timeoutSec: 600,
-    });
+    expect(optIn).toContain("--sandbox");
+    const explicitOff = args(
+      { prompt: "q", cwd: "/repo", mode: "plan", sandbox: false, timeoutSec: 600 },
+      { ...cfg, readOnlySandbox: true },
+    );
     expect(explicitOff).not.toContain("--sandbox");
   });
 

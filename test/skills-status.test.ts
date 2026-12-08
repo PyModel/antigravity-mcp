@@ -111,4 +111,36 @@ describe("skill version stamping and drift inspection", () => {
     ]);
     expect(formatSkillsStatusLine(stale, "9.9.9")).toContain("Claude Code/antigravity-mcp");
   });
+
+  it("reports a canonical-directory symlink to a checkout as symlink rather than untracked", () => {
+    const root = tempDir();
+    const canonical = path.join(root, ".agents", "skills");
+    const claudeSkills = path.join(root, ".claude", "skills");
+    const checkout = path.join(root, "my-checkout", "antigravity-mcp");
+    mkdirSync(canonical, { recursive: true });
+    mkdirSync(claudeSkills, { recursive: true });
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(path.join(checkout, "SKILL.md"), "---\nname: antigravity-mcp\n---\n");
+
+    const canonicalLink = path.join(canonical, "antigravity-mcp");
+    symlinkSync(checkout, canonicalLink, "dir");
+    symlinkSync(
+      path.relative(claudeSkills, canonicalLink),
+      path.join(claudeSkills, "antigravity-mcp"),
+      "dir",
+    );
+
+    const reports = inspectInstalledSkills(
+      VERSION,
+      [
+        { name: "Codex / shared agents", dir: canonical },
+        { name: "Claude Code", dir: claudeSkills },
+      ],
+      canonical,
+    );
+    expect(reports).toEqual([
+      { target: "Codex / shared agents", skill: "antigravity-mcp", state: "symlink" },
+      { target: "Claude Code", skill: "antigravity-mcp", state: "symlink" },
+    ]);
+  });
 });

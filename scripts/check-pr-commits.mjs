@@ -12,15 +12,43 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 
+const GITHUB_PR_COMMITS_CAP = 250;
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+async function fetchWithRetry(fetchFn, url, headers, maxRetries, retryDelayMs) {
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
+      if (res.ok || !TRANSIENT_STATUSES.has(res.status) || attempt === maxRetries) {
+        return res;
+      }
+      await res.body?.cancel().catch(() => {});
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxRetries) throw err;
+    }
+    if (retryDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 export async function fetchPrCommits({
   repo,
   prNumber,
   token,
   apiBase = "https://api.github.com",
   fetchFn = fetch,
+  expectedCount,
+  maxRetries = 2,
+  retryDelayMs = 1_000,
 }) {
   const commits = [];
   let page = 1;
+  let reachedLoopCap = false;
   while (page <= 10) {
     const url = `${apiBase.replace(/\/+$/, "")}/repos/${repo}/pulls/${prNumber}/commits?per_page=100&page=${page}`;
     const headers = {
@@ -29,7 +57,7 @@ export async function fetchPrCommits({
       "X-GitHub-Api-Version": "2022-11-28",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
-    const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
+    const res = await fetchWithRetry(fetchFn, url, headers, maxRetries, retryDelayMs);
     if (!res.ok) {
       throw new Error(`GitHub PR commits API returned HTTP ${res.status} for ${repo}#${prNumber}`);
     }
@@ -43,12 +71,38 @@ export async function fetchPrCommits({
       }
     }
     if (batch.length < 100) break;
+    if (page === 10) {
+      reachedLoopCap = true;
+      break;
+    }
     page++;
+  }
+  const truncatedByCount = expectedCount !== undefined && commits.length < expectedCount;
+  const hitApiCapWithoutExactCount =
+    expectedCount === undefined && commits.length >= GITHUB_PR_COMMITS_CAP;
+  if (reachedLoopCap || truncatedByCount || hitApiCapWithoutExactCount) {
+    const detail =
+      expectedCount !== undefined
+        ? `retrieved ${commits.length} of ${expectedCount}`
+        : `retrieved ${commits.length} commits`;
+    throw new Error(
+      `GitHub PR commits API hit its ${GITHUB_PR_COMMITS_CAP}-commit limit for ${repo}#${prNumber} (${detail}); ` +
+        "cannot verify full PR commit range via REST API. Check out full history and run --from <base> --to <head>.",
+    );
   }
   return commits;
 }
 
+function assertValidGitRef(ref, label) {
+  const trimmed = typeof ref === "string" ? ref.trim() : "";
+  if (!trimmed || trimmed.startsWith("-")) {
+    throw new Error(`invalid git ref for ${label}: "${String(ref ?? "")}"`);
+  }
+}
+
 export function readLocalGitCommits(fromRef, toRef, cwd = REPO_ROOT) {
+  assertValidGitRef(fromRef, "--from");
+  assertValidGitRef(toRef, "--to");
   const raw = execFileSync("git", ["log", "--format=%h%x1f%B%x1e", `${fromRef}..${toRef}`], {
     cwd,
     encoding: "utf8",
@@ -108,12 +162,26 @@ async function main() {
   let fromRef;
   let toRef;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--from") fromRef = args[++i];
-    else if (args[i] === "--to") toRef = args[++i];
-    else {
+    if (args[i] === "--from") {
+      fromRef = args[++i];
+      if (!fromRef || fromRef.startsWith("-")) {
+        console.error("check-pr-commits: --from requires a git ref");
+        process.exit(2);
+      }
+    } else if (args[i] === "--to") {
+      toRef = args[++i];
+      if (!toRef || toRef.startsWith("-")) {
+        console.error("check-pr-commits: --to requires a git ref");
+        process.exit(2);
+      }
+    } else {
       console.error(`check-pr-commits: unknown argument "${args[i]}"`);
       process.exit(2);
     }
+  }
+  if ((fromRef && !toRef) || (!fromRef && toRef)) {
+    console.error("check-pr-commits: --from and --to must be provided together");
+    process.exit(2);
   }
 
   let commits;
@@ -137,6 +205,9 @@ async function main() {
       prNumber,
       token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
       apiBase: process.env.GITHUB_API_URL || "https://api.github.com",
+      ...(typeof event?.pull_request?.commits === "number"
+        ? { expectedCount: event.pull_request.commits }
+        : {}),
     });
   }
 

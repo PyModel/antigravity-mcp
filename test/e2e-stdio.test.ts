@@ -55,8 +55,24 @@ function sandbox() {
     XDG_CACHE_HOME: path.join(dir, "cache"),
     FAKE_AGY_PIDS: pids,
   };
-  const agyPids = () => readdirSync(pids).map(Number);
-  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  const agyPids = () =>
+    readdirSync(pids)
+      .map(Number)
+      .filter((pid) => Number.isFinite(pid));
+  const cleanup = () => {
+    try {
+      for (const pid of agyPids()) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    } catch {
+      // Directory may already be gone.
+    }
+    rmSync(dir, { recursive: true, force: true });
+  };
   return { dir, work, env, agyPids, cleanup };
 }
 
@@ -284,63 +300,70 @@ describe.concurrent("the built server over stdio", () => {
     /** Handshake by hand, so the test controls exactly how the pipe closes. */
     async function startRaw(env: Record<string, string>, work: string) {
       const child = spawn(process.execPath, [SERVER], { env, stdio: ["pipe", "pipe", "ignore"] });
-      let out = "";
-      child.stdout.on("data", (d: Buffer) => (out += d.toString()));
-      const send = (msg: object) => child.stdin.write(`${JSON.stringify(msg)}\n`);
-      send({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "raw", version: "0" },
-        },
-      });
-      expect(await until(() => out.includes('"id":1'), 10_000)).toBe(true);
-      send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      send({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work } },
-      });
-      // Every line on stdout must be JSON-RPC: anything else corrupts the stream.
-      for (const line of out.split("\n").filter(Boolean))
-        expect(() => JSON.parse(line)).not.toThrow();
-      return child;
+      try {
+        let out = "";
+        child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+        const send = (msg: object) => child.stdin.write(`${JSON.stringify(msg)}\n`);
+        send({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "raw", version: "0" },
+          },
+        });
+        expect(await until(() => out.includes('"id":1'), 10_000)).toBe(true);
+        send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        send({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work } },
+        });
+        // Every line on stdout must be JSON-RPC: anything else corrupts the stream.
+        for (const line of out.split("\n").filter(Boolean))
+          expect(() => JSON.parse(line)).not.toThrow();
+        return child;
+      } catch (err) {
+        if (child.pid && alive(child.pid)) child.kill("SIGKILL");
+        throw err;
+      }
     }
 
     it("exits and reaps agy when stdin closes", async () => {
       const s = sandbox();
-      const child = await startRaw(s.env, s.work);
+      let child: Awaited<ReturnType<typeof startRaw>> | undefined;
       try {
+        child = await startRaw(s.env, s.work);
         expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
         child.stdin.end();
         expect(
-          await until(() => child.exitCode !== null || child.signalCode !== null, 15_000),
+          await until(() => child!.exitCode !== null || child!.signalCode !== null, 15_000),
         ).toBe(true);
         const [pid] = s.agyPids();
         expect(await until(() => !alive(pid!), 5_000)).toBe(true);
       } finally {
-        if (child.pid && alive(child.pid)) child.kill("SIGKILL");
+        if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
         s.cleanup();
       }
     }, 40_000);
 
     it("reaps agy when the server is sent SIGTERM", async () => {
       const s = sandbox();
-      const child = await startRaw(s.env, s.work);
+      let child: Awaited<ReturnType<typeof startRaw>> | undefined;
       try {
+        child = await startRaw(s.env, s.work);
         expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
         child.kill("SIGTERM");
         expect(
-          await until(() => child.exitCode !== null || child.signalCode !== null, 10_000),
+          await until(() => child!.exitCode !== null || child!.signalCode !== null, 10_000),
         ).toBe(true);
         const [pid] = s.agyPids();
         expect(await until(() => !alive(pid!), 5_000)).toBe(true);
       } finally {
-        if (child.pid && alive(child.pid)) child.kill("SIGKILL");
+        if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
         s.cleanup();
       }
     }, 30_000);

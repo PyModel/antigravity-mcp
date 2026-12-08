@@ -135,22 +135,19 @@ export interface VerifiedAttestationRecord {
   }>;
 }
 
-/** Strips npm env overrides that could redirect scoped registries or config files. */
+const VERIFIED_NPM_PROXY_ENV_KEYS = new Set([
+  "npm_config_proxy",
+  "npm_config_https_proxy",
+  "npm_config_noproxy",
+]);
+
+/** Strips all npm_config_* env overrides except network proxies on the verified path. */
 export function sanitizeVerifiedNpmEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
     const lower = k.toLowerCase();
-    if (
-      lower === "npm_config_userconfig" ||
-      lower === "npm_config_globalconfig" ||
-      lower === "npm_config_registry" ||
-      lower === "npm_config_global" ||
-      lower === "npm_config_offline" ||
-      lower === "npm_config_prefer_online" ||
-      lower === "npm_config_cache" ||
-      (lower.startsWith("npm_config_") && lower.endsWith(":registry"))
-    ) {
+    if (lower.startsWith("npm_config_") && !VERIFIED_NPM_PROXY_ENV_KEYS.has(lower)) {
       continue;
     }
     clean[k] = v;
@@ -467,15 +464,24 @@ export function deriveGlobalPrefix(
   packageRoot: string,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const normalized = packageRoot.split(/[\\/]+/).join("/");
-  const markers =
-    platform === "win32" ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
+  const isWin = platform === "win32";
+  const isUnc = isWin && /^[\\/]{2}[^\\/]/.test(packageRoot);
+  const normalized = isWin
+    ? (isUnc ? "//" : "") +
+      (isUnc ? packageRoot.replace(/^[\\/]+/, "") : packageRoot)
+        .replace(/\\/g, "/")
+        .replace(/\/+/g, "/")
+    : packageRoot.replace(/\/+/g, "/");
+  const markers = isWin ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
   for (const marker of markers) {
     const idx = normalized.lastIndexOf(marker);
     if (idx !== -1) {
       const prefix = normalized.slice(0, idx);
-      if (!prefix) return platform === "win32" ? undefined : "/";
-      return platform === "win32" ? path.win32.normalize(prefix) : prefix;
+      if (!prefix) return isWin ? undefined : "/";
+      if (isUnc && !/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(prefix)) return undefined;
+      if (!isWin) return prefix.startsWith("/") ? prefix : undefined;
+      const winPrefix = /^[A-Za-z]:$/.test(prefix) ? `${prefix}\\` : path.win32.normalize(prefix);
+      return path.win32.isAbsolute(winPrefix) ? winPrefix : undefined;
     }
   }
   return undefined;
@@ -516,6 +522,8 @@ async function installVerified(
       npmBin,
       [
         "install",
+        "--location=project",
+        "--package-lock",
         "--omit=dev",
         ...NPM_SAFE_FLAGS,
         ...rcFlags,

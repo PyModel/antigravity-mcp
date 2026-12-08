@@ -20,6 +20,7 @@ import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { removeLogDir, sweepStaleLogs } from "./runner.js";
 import { EFFORTS, ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
+import { FileRunStore, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
@@ -31,32 +32,65 @@ import {
 import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
 import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
+  failureText,
+  renderCancelResult,
+  renderDelegation,
+  renderDetachedRun,
+  renderFanout,
+  renderRunList,
+  renderRunRecord,
+  renderStatus,
+  renderWriteSummaryLines,
+  structuredOf,
+} from "./render.js";
+import {
   buildDelegationPluginMeta,
   buildSetModelStructured,
   buildStatusStructured,
-  failureText,
   fanoutLegs,
   makeNonce,
-  renderDelegation,
-  renderFanout,
   renderLiveStatus,
-  renderStatus,
-  structuredOf,
 } from "./status-view.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
-export { makeNonce, renderDelegation } from "./status-view.js";
+export { renderDelegation } from "./render.js";
+export { makeNonce } from "./status-view.js";
 export type { HandlerContext } from "./progress.js";
 
 const SET_MODEL_ARGS = z.object({
   model: z.string().min(1).optional(),
   effort: z.enum(EFFORTS).optional(),
+  reviewer_model: z.string().min(1).optional(),
+  reviewer_effort: z.enum(EFFORTS).optional(),
+  tool_efforts: z.record(z.string(), z.enum(EFFORTS)).optional(),
 });
 
 const STATUS_ARGS = z.object({
   detail: z.enum(["live", "full"]).optional(),
   force_refresh: z.boolean().optional(),
 });
+
+const GET_RUN_ARGS = z.object({
+  run_id: z.string().trim().min(1),
+  wait_sec: z.number().int().min(0).max(3600).optional(),
+  include_output: z.boolean().optional(),
+});
+
+const LIST_RUNS_ARGS = z.object({
+  state: z.string().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  cwd: z.string().min(1).optional(),
+});
+
+const CANCEL_RUN_ARGS = z
+  .object({
+    run_id: z.string().trim().min(1).optional(),
+    all_queued: z.boolean().optional(),
+    all: z.boolean().optional(),
+  })
+  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
+    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
+  });
 
 /**
  * Read from package.json rather than restated here, so the handshake cannot
@@ -70,14 +104,8 @@ export const VERSION: string = (
   }
 ).version;
 
-/** Protocol revisions served over stdio via `serveStdio`. */
 export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
 
-/**
- * Static cache hints emitted on MCP 2026-07-28 responses (the SDK strips them
- * automatically on 2025-era connections). Tool definitions are immutable for
- * the lifetime of a server process.
- */
 export const SERVER_CACHE_HINTS = {
   "tools/list": { ttlMs: 300_000, cacheScope: "public" as const },
   "server/discover": { ttlMs: 300_000, cacheScope: "public" as const },
@@ -183,7 +211,6 @@ async function applyModelElicitationResponse(
 }
 
 export interface ToolHandlerOptions {
-  /** Whether the calling client declared form-elicitation support for this request. */
   canElicit?: (ctx?: HandlerContext) => boolean;
   updateMonitor?: UpdateMonitor;
   inspectSkills?: () => string | undefined;
@@ -197,9 +224,7 @@ export function createToolHandler(
   delegator: Delegator,
   options: ToolHandlerOptions = {},
 ): (args: Record<string, unknown>, ctx?: HandlerContext) => Promise<ToolResponse> {
-  const timeoutSec = timeoutFor(cfg, tool.name);
   const canElicit = options.canElicit ?? (() => false);
-
   const failed = (text: string, delegationFailed = true): CallToolResult => ({
     content: [
       {
@@ -295,18 +320,17 @@ export function createToolHandler(
           content: [
             {
               type: "text",
-              text: renderStatus({
-                version: VERSION,
-                protocolLabel: SUPPORTED_PROTOCOL_LABEL,
+              text: renderStatus(
                 status,
                 available,
                 nonce,
+                VERSION,
+                SUPPORTED_PROTOCOL_LABEL,
                 effective,
                 account,
                 agents,
                 extraLines,
-                activeRuns,
-              }),
+              ),
             },
           ],
           structuredContent: structured,
@@ -314,7 +338,26 @@ export function createToolHandler(
       }
       if (tool.kind === "configure") {
         const choice = SET_MODEL_ARGS.parse(args);
-        const pref = await delegator.setPreference(choice.model, choice.effort);
+        const pref = await delegator.setPreference(choice.model, choice.effort, {
+          ...(choice.reviewer_model !== undefined ? { reviewerModel: choice.reviewer_model } : {}),
+          ...(choice.reviewer_effort !== undefined
+            ? { reviewerEffort: choice.reviewer_effort }
+            : {}),
+          ...(choice.tool_efforts !== undefined ? { toolEfforts: choice.tool_efforts } : {}),
+        });
+        const extras: string[] = [];
+        if (pref.reviewerModel) {
+          extras.push(
+            `reviewer model: ${pref.reviewerModel}${pref.reviewerEffort ? ` (${pref.reviewerEffort})` : ""}`,
+          );
+        }
+        if (pref.toolEfforts && Object.keys(pref.toolEfforts).length) {
+          extras.push(
+            `tool efforts: ${Object.entries(pref.toolEfforts)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(", ")}`,
+          );
+        }
         return {
           content: [
             {
@@ -322,35 +365,101 @@ export function createToolHandler(
               text:
                 `[${SERVER_NAME} ${nonce}] model set to ${pref.model}` +
                 (pref.effort ? ` at ${pref.effort} effort` : "") +
+                (extras.length ? ` | ${extras.join(" | ")}` : "") +
                 ". Saved for this machine; every tool routes to it first from now on.",
             },
           ],
           structuredContent: buildSetModelStructured(pref),
         };
       }
+      if (tool.kind === "get_run") {
+        const parsed = GET_RUN_ARGS.parse(args);
+        const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+        try {
+          const { record, queuePosition } = await delegator.getRun(parsed.run_id, {
+            waitSec: parsed.wait_sec ?? 0,
+            signal: signalOf(ctx),
+          });
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderRunRecord(record, nonce, {
+                  includeOutput: parsed.include_output,
+                  queuePosition,
+                }),
+              },
+            ],
+            isError: record.state === "failed" || record.state === "timed_out" || undefined,
+          };
+        } finally {
+          progress?.stop();
+        }
+      }
+      if (tool.kind === "list_runs") {
+        const parsed = LIST_RUNS_ARGS.parse(args);
+        const records = delegator.listRuns(parsed);
+        return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
+      }
+      if (tool.kind === "cancel_run") {
+        const parsed = CANCEL_RUN_ARGS.parse(args);
+        const result = await delegator.cancelRun({
+          runId: parsed.run_id,
+          allQueued: parsed.all_queued,
+          all: parsed.all,
+        });
+        return { content: [{ type: "text", text: renderCancelResult(result, nonce) }] };
+      }
 
       const routing = ROUTING_ARGS.parse(args);
+      const timeoutSec = timeoutFor(cfg, tool.name, routing.timeout_sec);
       const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs, {
         tool: tool.name,
         ...(routing.model ? { model: routing.model } : {}),
       });
       const signal = signalOf(ctx);
       const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
+      const writableDirs = [
+        ...(routing.scratch_dir ? [routing.scratch_dir] : []),
+        ...(routing.writable_dirs ?? []),
+      ];
       const base = {
         tool,
         args,
         cwd,
         ...(routing.dirs?.length ? { dirs: routing.dirs } : {}),
+        ...(writableDirs.length ? { writableDirs } : {}),
         ...(routing.session_id ? { conversationId: routing.session_id } : {}),
         ...(routing.model ? { model: routing.model } : {}),
         ...(routing.effort ? { effort: routing.effort } : {}),
+        ...(routing.exclude_model_family
+          ? { excludeModelFamilies: [routing.exclude_model_family] }
+          : {}),
+        ...(routing.different_family_from_session
+          ? { differentFamilyFromSession: routing.different_family_from_session }
+          : {}),
         ...(routing.schema ? { jsonSchema: routing.schema } : {}),
         ...(routing.slash_commands !== undefined ? { slashCommands: routing.slash_commands } : {}),
         ...(routing.agent ? { agent: routing.agent } : {}),
         ...(routing.project ? { project: routing.project } : {}),
         ...(routing.remote_agent !== undefined ? { remoteAgent: routing.remote_agent } : {}),
         ...(routing.write !== undefined ? { write: routing.write } : {}),
+        ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
+        ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
+        ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
+        ...(routing.brief_precedence !== undefined
+          ? { briefPrecedence: routing.brief_precedence }
+          : {}),
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
+        ...(routing.priority ? { priority: routing.priority } : {}),
+        ...(routing.max_tokens !== undefined ? { maxTokens: routing.max_tokens } : {}),
+        ...(routing.max_queue_wait_sec !== undefined
+          ? { maxQueueWaitSec: routing.max_queue_wait_sec }
+          : {}),
+        ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
+        ...(routing.allow_duplicate !== undefined
+          ? { allowDuplicate: routing.allow_duplicate }
+          : {}),
         timeoutSec,
         ...(signal ? { signal } : {}),
         ...(progress ? { onProgress: progress.onProgress } : {}),
@@ -379,11 +488,46 @@ export function createToolHandler(
           };
         }
 
-        const outcome = await gated(() => delegator.run(base));
+        const outcome = await gated(() =>
+          delegator.dispatch(base, {
+            background: routing.background,
+            waitSec: routing.wait_sec,
+          }),
+        );
         if (outcome.kind === "input") return outcome.result;
-        const delegation = outcome.value;
-        const structured = structuredOf(delegation);
+        const dispatch = outcome.value;
         const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+        if (dispatch.kind === "detached") {
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderDetachedRun(dispatch.record, nonce, {
+                  queuePosition: dispatch.queuePosition,
+                  deduplicated: dispatch.deduplicated,
+                  updateNotice,
+                }),
+              },
+            ],
+          };
+        }
+        if (dispatch.kind === "saved") {
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderRunRecord(dispatch.record, nonce, { deduplicated: true }),
+              },
+            ],
+            isError:
+              dispatch.record.state === "failed" ||
+              dispatch.record.state === "timed_out" ||
+              undefined,
+          };
+        }
+
+        const delegation = dispatch.delegation;
+        const structured = structuredOf(delegation);
         const record = delegation.runId
           ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId)
           : undefined;
@@ -400,18 +544,26 @@ export function createToolHandler(
         progress?.stop();
       }
     } catch (err) {
-      const msg = failureText((err as Error).message, cfg).text;
+      const rawErr = err as Error & { runId?: string; writeSummary?: WriteSummary };
+      const msg = failureText(rawErr.message, cfg).text;
       const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
       const cause = err instanceof NotRepeatedError ? err.cause : err;
+      const runTag = rawErr.runId ? ` | run: ${rawErr.runId}` : "";
+      const writeLines = rawErr.writeSummary
+        ? renderWriteSummaryLines(rawErr.writeSummary)
+            .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
+            .join("\n")
+        : "";
       if (
         (cause instanceof AgyFailure || cause instanceof QuotaError) &&
-        (cause.partialOutput || cause.conversationId)
+        (cause.partialOutput || cause.conversationId || rawErr.writeSummary)
       ) {
         const partial = failureText(cause.partialOutput ?? "", cfg);
         return {
           ...failed(
-            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
+            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
               `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
+              `${writeLines ? `${writeLines}\n` : ""}` +
               `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output begins ---\n${partial.text}\n` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output ends ---`,
@@ -419,6 +571,7 @@ export function createToolHandler(
           ),
           structuredContent: {
             complete: false,
+            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
             ...(partial.from !== undefined ? { partial_truncated_from: partial.from } : {}),
@@ -426,13 +579,15 @@ export function createToolHandler(
               ? { partial_result: cause.structuredOutput }
               : {}),
             ...(cause.usage ? { reported_usage: cause.usage } : {}),
+            ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
             usage_known: cause.usageKnown !== false,
           },
         };
       }
-      return failed(msg, !invalid);
+      return failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
     }
   };
+
   return async (args, ctx) => {
     const response = await handle(args, ctx);
     if ("resultType" in response && response.resultType === "input_required") return response;
@@ -462,17 +617,18 @@ export function createServerRuntime(
     env,
   });
 
+  const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
   const ready: Promise<Delegator> = Promise.all([
     probeCapabilities(cfg.agyPath),
     cfg.readOnlyEnforcement === "off"
       ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
-      : probeConfinement(),
+      : probeConfinement(process.platform, undefined, confineMode),
   ]).then(([caps, confinement]) => {
     if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
       console.error(
         `${SERVER_NAME}: read-only runs cannot be confined here (${confinement.reason}); ` +
-          (cfg.readOnlyEnforcement === "require"
-            ? "AGY_READ_ONLY_ENFORCEMENT=require, so read-only tools will refuse to run."
+          (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict"
+            ? `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement}, so read-only tools will refuse to run.`
             : "they will be watched, not enforced."),
       );
     }
@@ -575,6 +731,7 @@ function makeDelegatorInstance(
     confinement,
     cooldowns: new CooldownRegistry(new FileCooldownStore()),
     preferences: new FilePreferenceStore(),
+    runStore: new FileRunStore(cfg.runStoreDir, { retentionHours: cfg.runRetentionHours }),
   });
 }
 

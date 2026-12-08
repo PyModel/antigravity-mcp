@@ -61,9 +61,12 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
 > [!NOTE]
 > If you install a native plugin, do **not** also register a standalone `antigravity`
 > MCP server or manually copy duplicate skills into the same host (for example, remove a
-> prior manual Claude Code entry with `claude mcp remove antigravity`). The bundled
-> `antigravity-mcp-install-skills` command detects active Claude Code and Codex plugins
-> automatically and skips duplicate skill links unless `--force` is passed.
+> prior manual Claude Code entry with `claude mcp remove antigravity`). In auto-detected
+> global mode, `antigravity-mcp-install-skills` detects active user-wide Claude Code
+> and Codex plugins automatically and skips duplicate skill links unless `--force` is
+> passed. Explicit `--agent` selection (for example `--agent claude-code`), `--project`
+> mode, and `--dir` bypass automatic plugin skipping and can still create duplicate
+> skill installations; check for existing plugin-provided skills before using those modes.
 
 ## Start with the local build
 
@@ -288,9 +291,11 @@ select AGY's provider or grant access to the same models.
 
 ## First model choice
 
-With the default `AGY_ASK_MODEL=true`, the bridge asks for the user's model choice
-before its first delegation. An elicitation-capable host can display the model
-form. Other hosts receive an actionable request to call `set_model`.
+By default (`AGY_ASK_MODEL=false`), delegations route immediately using the
+built-in Gemini 4-first chains (or an existing saved `set_model` preference).
+Set `AGY_ASK_MODEL=true` to require an explicit model choice before the first
+delegation: an elicitation-capable host displays the model form, and other
+hosts receive an actionable request to call `set_model`.
 
 Have the host call `agy_status` to inspect the available inventory, ask the user
 whether to accept the proposed default or choose a listed variant, then call
