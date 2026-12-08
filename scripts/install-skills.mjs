@@ -789,5 +789,9 @@ function isSameEntry(argvPath, moduleUrl) {
 }
 
 if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+  process.stdout.on("error", (err) => {
+    if (err.code === "EPIPE") process.exit(0);
+    throw err;
+  });
   await main();
 }
