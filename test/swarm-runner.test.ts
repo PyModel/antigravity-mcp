@@ -996,3 +996,42 @@ describe("C18: bounded win32 rename retry on transient AV/indexer lock errors", 
     expect(new FileCooldownStore(cdDirPath).load()).toEqual({ Flash: 9_999_999 });
   });
 });
+
+describe("C18: FileRunStore retries transient win32 rename locks", () => {
+  it("retries EBUSY on win32 and persists the record", async () => {
+    const { FileRunStore } = await import("../src/run-store.js");
+    const { mkdtempSync, renameSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const pathMod = await import("node:path");
+    const dir = mkdtempSync(pathMod.join(tmpdir(), "c18-runstore-"));
+    let attempts = 0;
+    try {
+      const store = new FileRunStore(dir, {
+        renameOpts: {
+          platform: "win32",
+          sleepMs: () => {},
+          rename: (from, to) => {
+            attempts++;
+            if (attempts < 3) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+            renameSync(from, to);
+          },
+        },
+      });
+      store.save({
+        runId: "run_mxfc18aa_0123abcd",
+        pid: process.pid,
+        state: "completed",
+        tool: "delegate",
+        lane: "read",
+        priority: "normal",
+        cwd: dir,
+        timeoutSec: 60,
+        enqueuedAt: 1,
+      });
+      expect(attempts).toBe(3);
+      expect(store.get("run_mxfc18aa_0123abcd")?.state).toBe("completed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

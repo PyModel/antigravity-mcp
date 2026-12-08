@@ -4,13 +4,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { cacheDir } from "./cooldown-store.js";
+import { cacheDir, renameAtomicSync, type RenameAtomicOptions } from "./cooldown-store.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
 import type { Lane, Priority } from "./concurrency.js";
 import type { ReadOnlyState } from "./delegation-types.js";
@@ -174,13 +173,20 @@ export class FileRunStore implements RunStore {
   private readonly retentionMs: number;
   private readonly maxRecords: number;
   private readonly bootId: string;
+  private readonly renameOpts: RenameAtomicOptions | undefined;
   private writesSincePrune = 0;
 
   constructor(
     dir: string = runsDir(),
-    opts: { retentionHours?: number; maxRecords?: number; bootId?: string } = {},
+    opts: {
+      retentionHours?: number;
+      maxRecords?: number;
+      bootId?: string;
+      renameOpts?: RenameAtomicOptions;
+    } = {},
   ) {
     this.dir = dir;
+    this.renameOpts = opts.renameOpts;
     this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 3_600_000;
     this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
     this.bootId = opts.bootId ?? PROCESS_BOOT_ID;
@@ -204,7 +210,7 @@ export class FileRunStore implements RunStore {
       const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
       try {
         writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });
-        renameSync(tmp, file);
+        renameAtomicSync(tmp, file, this.renameOpts);
       } catch (err) {
         rmSync(tmp, { force: true });
         throw err;
