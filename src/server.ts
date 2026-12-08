@@ -577,7 +577,13 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
     const handler = () => {
       run();
       proc.removeListener(sig, handler);
-      proc.kill(proc.pid, sig);
+      try {
+        proc.kill(proc.pid, sig);
+      } catch {
+        // Windows libuv cannot re-raise every signal (e.g. SIGHUP throws
+        // ENOSYS); exit cleanly rather than turning shutdown into an uncaught error.
+        proc.exit(1);
+      }
     };
     proc.once(sig, handler);
   }

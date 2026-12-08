@@ -160,9 +160,15 @@ export function appendTail(
  * agy takes the prompt as a single argv entry. Linux caps one argument at
  * 128 KiB (MAX_ARG_STRLEN) and macOS caps the whole argv near 1 MiB, and past
  * either spawn fails with a bare E2BIG. The byte limit is the Linux one, so a
- * call behaves the same on every platform.
+ * POSIX call behaves the same on every platform.
  */
 export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
+/**
+ * Windows `CreateProcessW` caps the entire command line at 32,767 UTF-16 code
+ * units (executable path, flags, `--add-dir` roots, and quoting included).
+ * Leaving headroom avoids a bare spawn error on Windows.
+ */
+export const MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
 
 const spawnDetached: SpawnAgy = (file, args, opts) => {
   const child = spawn(file, args, {
@@ -214,9 +220,11 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
     let closeFallback: NodeJS.Timeout | undefined;
     child.on("exit", (code) => {
       exitCode = code;
-      // The group can still contain helpers after its leader exits. Reaping
-      // only the leader (or resolving after a pipe-drain timeout) must not
-      // cancel the only escalation capable of stopping those descendants.
+      // On POSIX, the process group can still contain helpers after its leader
+      // exits; reaping only the leader (or resolving after a pipe-drain timeout)
+      // must not cancel the only escalation capable of stopping them. On
+      // Windows, signalAgyProcess is a no-op once exitCode is set to avoid
+      // hitting a recycled PID.
       signalAgyProcess(child, "SIGKILL");
       closeFallback = setTimeout(() => {
         flush();
@@ -267,7 +275,10 @@ export function removeLogDir(): void {
  * Removes run logs left behind by bridges that died without cleaning up. Only
  * entries this user owns whose recorded pid is no longer running are touched.
  */
-export function sweepStaleLogs(dir: string = tmpdir()): void {
+export function sweepStaleLogs(
+  dir: string = tmpdir(),
+  getUid: (() => number) | undefined = process.getuid,
+): void {
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -279,7 +290,9 @@ export function sweepStaleLogs(dir: string = tmpdir()): void {
     if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
     const full = path.join(dir, name);
     try {
-      if (statSync(full).uid !== process.getuid?.()) continue;
+      // Windows has no POSIX uid (`process.getuid` is undefined) and `%TEMP%`
+      // is already per-user.
+      if (getUid && statSync(full).uid !== getUid()) continue;
       rmSync(full, { recursive: true, force: true });
     } catch {
       // Gone already, or not ours to remove.
@@ -315,7 +328,10 @@ export function assertPromptIsNotFlagLike(prompt: string): void {
  * process exists. The messages never quote the prompt: Node's own errors for a
  * NUL byte echoed the whole argument back to the caller.
  */
-export function assertPromptIsSendable(prompt: string): void {
+export function assertPromptIsSendable(
+  prompt: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   assertPromptIsNotFlagLike(prompt);
   if (prompt.includes("\0")) {
     throw new InvalidRequestError(
@@ -327,6 +343,13 @@ export function assertPromptIsSendable(prompt: string): void {
     throw new InvalidRequestError(
       `Prompt is ${bytes} bytes; agy takes it as one command-line argument, limited to ` +
         `${MAX_PROMPT_BYTES} bytes. Pass file paths instead of inlining the content.`,
+    );
+  }
+  if (platform === "win32" && prompt.length > MAX_WINDOWS_PROMPT_CHARS) {
+    throw new InvalidRequestError(
+      `Prompt is ${prompt.length} characters; Windows limits command lines to 32,767 ` +
+        `characters (prompt capped at ${MAX_WINDOWS_PROMPT_CHARS}). Pass file paths instead ` +
+        `of inlining the content.`,
     );
   }
 }

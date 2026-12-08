@@ -112,7 +112,7 @@ const realExec =
       const child = execFile(
         agyPath,
         args,
-        { timeout: 15_000, maxBuffer: 1024 * 1024 },
+        { timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true },
         (err, stdout, stderr) => {
           const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
           resolve({

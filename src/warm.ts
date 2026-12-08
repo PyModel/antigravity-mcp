@@ -63,8 +63,9 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const done = new Promise<void>((resolve) => {
     let fallback: NodeJS.Timeout | undefined;
     child.once("exit", () => {
-      // A helper can outlive the resident and hold its pipes open. Keep group
-      // teardown separate from merely noticing the leader's exit.
+      // On POSIX, a helper can outlive the resident and hold its pipes open;
+      // keep group teardown separate from noticing the leader's exit. On
+      // Windows, signalAgyProcess is a no-op once exitCode is set.
       signalAgyProcess(child, "SIGKILL");
       fallback = setTimeout(resolve, 2000);
       fallback.unref();

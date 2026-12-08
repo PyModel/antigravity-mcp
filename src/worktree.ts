@@ -78,6 +78,7 @@ function hashGit(cwd: string, args: string[], hash: Hash): Promise<boolean> {
     const child = spawn("git", ["--no-optional-locks", ...args], {
       cwd,
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
     child.stdout.on("data", (d: Buffer) => hash.update(d));
@@ -174,6 +175,18 @@ async function walk(
  * moves when a direct child comes or goes, and a rewrite deeper inside it is
  * the accepted blind spot.
  */
+/**
+ * True when `rel` names a top-level dependency/build tree directly beneath
+ * `root`. Normalizing `root` matters on Windows where `git rev-parse
+ * --show-toplevel` returns forward slashes while `path.dirname` returns
+ * backslashes.
+ */
+export function isTopLevelSkip(root: string, rel: string, pathApi: typeof path = path): boolean {
+  const normalizedRoot = pathApi.resolve(root);
+  const full = pathApi.join(normalizedRoot, rel);
+  return TOP_SKIP.has(pathApi.basename(full)) && pathApi.dirname(full) === normalizedRoot;
+}
+
 async function hashListed(
   hash: Hash,
   root: string,
@@ -184,10 +197,10 @@ async function hashListed(
     const over = overBudget(budget);
     if (over) return over;
     const full = path.join(root, rel);
-    if (insideState(full.replace(/\/$/, ""))) continue;
+    if (insideState(full.replace(/[\\/]+$/, ""))) continue;
     if (!(await hashMeta(hash, full))) return "unreadable";
     if (!rel.endsWith("/")) continue;
-    if (TOP_SKIP.has(path.basename(full)) && path.dirname(full) === root) continue;
+    if (isTopLevelSkip(root, rel)) continue;
     const inner: Budget = { seen: 0, max: IGNORED_DIR_ENTRIES, deadline: budget.deadline };
     const stop = await walk(hash, full, inner, false);
     budget.seen += inner.seen;
@@ -202,7 +215,7 @@ function stateExclusion(root: string): string[] {
   for (const dir of confinedRoots([AGY_STATE_DIR])) {
     const rel = path.relative(root, dir);
     if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-      return ["--", ".", `:(exclude,top,literal)${rel}`];
+      return ["--", ".", `:(exclude,top,literal)${rel.replaceAll("\\", "/")}`];
     }
   }
   return [];
@@ -213,7 +226,7 @@ async function listOthers(root: string, selectors: string[]): Promise<string[]> 
   const { stdout } = await exec(
     "git",
     ["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z", ...selectors],
-    { cwd: root, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
+    { cwd: root, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
   );
   return stdout.split("\0").filter(Boolean);
 }
@@ -224,6 +237,7 @@ function hashContents(root: string, files: string[], hash: Hash): Promise<boolea
     const child = spawn("git", ["--no-optional-locks", "hash-object", "--stdin-paths"], {
       cwd: root,
       stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
     child.stdin.on("error", () => {});
@@ -248,11 +262,16 @@ async function gitSnapshot(cwd: string): Promise<TreeSnapshot | undefined> {
     const { stdout: top } = await exec("git", ["rev-parse", "--show-toplevel"], {
       cwd,
       timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
     });
-    const root = top.trim();
+    const root = path.resolve(top.trim());
     const hash = createHash("sha256");
     // No commits yet is a valid repository; it simply has no HEAD to hash.
-    const head = await exec("git", ["rev-parse", "HEAD"], { cwd: root, timeout: GIT_TIMEOUT_MS })
+    const head = await exec("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
+    })
       .then((r) => r.stdout)
       .catch(() => "");
     hash.update(head).update("\0");

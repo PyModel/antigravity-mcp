@@ -166,7 +166,7 @@ export type ProbeRun = (file: string, args: string[]) => Promise<void>;
 
 const realRun: ProbeRun = (file, args) =>
   new Promise((ok, fail) => {
-    execFile(file, args, { timeout: 10_000 }, (err) => (err ? fail(err) : ok()));
+    execFile(file, args, { timeout: 10_000, windowsHide: true }, (err) => (err ? fail(err) : ok()));
   });
 
 /**

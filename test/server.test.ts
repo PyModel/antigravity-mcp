@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { EventEmitter } from "node:events";
+import { describe, it, expect, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import {
   createToolHandler,
+  installShutdown,
   makeNonce,
   renderDelegation,
   VERSION,
@@ -517,4 +519,40 @@ it("keeps the bundled entry one directory below the package root", async () => {
   for (const target of Object.values(pkg.bin)) {
     expect(target.split("/")).toHaveLength(2);
   }
+});
+
+describe("installShutdown", () => {
+  it("runs stop once and re-raises the signal on POSIX", () => {
+    const emitter = new EventEmitter();
+    const kill = vi.fn();
+    const exit = vi.fn();
+    const proc = Object.assign(emitter, { pid: 1234, kill, exit }) as unknown as NodeJS.Process;
+    const stop = vi.fn();
+
+    installShutdown(stop, proc);
+    emitter.emit("SIGTERM");
+    emitter.emit("exit");
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(1234, "SIGTERM");
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("exits cleanly instead of throwing when re-raising a signal fails (Windows SIGHUP)", () => {
+    const emitter = new EventEmitter();
+    const enosys = Object.assign(new Error("kill ENOSYS"), { code: "ENOSYS" });
+    const kill = vi.fn(() => {
+      throw enosys;
+    });
+    const exit = vi.fn();
+    const proc = Object.assign(emitter, { pid: 1234, kill, exit }) as unknown as NodeJS.Process;
+    const stop = vi.fn();
+
+    installShutdown(stop, proc);
+    expect(() => emitter.emit("SIGHUP")).not.toThrow();
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(1234, "SIGHUP");
+    expect(exit).toHaveBeenCalledWith(1);
+  });
 });

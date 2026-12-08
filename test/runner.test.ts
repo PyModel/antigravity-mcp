@@ -5,6 +5,9 @@ import {
   runAgy,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
+  assertPromptIsSendable,
+  MAX_PROMPT_BYTES,
+  MAX_WINDOWS_PROMPT_CHARS,
 } from "../src/runner.js";
 import { QuotaError } from "../src/quota.js";
 import { AgyFailure, InvalidRequestError } from "../src/failure.js";
@@ -149,6 +152,20 @@ describe("assertPromptIsNotFlagLike", () => {
 
   it("allows an ordinary prompt", () => {
     expect(() => assertPromptIsNotFlagLike("explain the -p flag")).not.toThrow();
+  });
+});
+
+describe("assertPromptIsSendable", () => {
+  it("enforces the tighter Windows command-line prompt cap without lowering POSIX", () => {
+    const mid = "a".repeat(MAX_WINDOWS_PROMPT_CHARS + 1);
+    expect(() => assertPromptIsSendable(mid, "linux")).not.toThrow();
+    expect(() => assertPromptIsSendable(mid, "win32")).toThrow(InvalidRequestError);
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_WINDOWS_PROMPT_CHARS), "win32"),
+    ).not.toThrow();
+    expect(() => assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), "linux")).toThrow(
+      InvalidRequestError,
+    );
   });
 });
 

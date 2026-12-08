@@ -19,6 +19,7 @@ export function listModels(agyPath: string): Promise<string> {
     cwd: process.cwd(),
     timeout: 30_000,
     maxBuffer: 1024 * 1024,
+    windowsHide: true,
   });
   promise.child.stdin?.end();
   return promise.then(({ stdout }) => stdout);

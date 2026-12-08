@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { snapshotTree, treeChanged } from "../src/worktree.js";
+import { isTopLevelSkip, snapshotTree, treeChanged } from "../src/worktree.js";
 
 let dir: string;
 
@@ -53,5 +53,13 @@ describe("snapshotTree / treeChanged", () => {
     const before = await snapshotTree(dir);
     await writeFile(path.join(dir, "node_modules", "junk"), "x");
     expect(treeChanged(before, await snapshotTree(dir))).toBe(false);
+  });
+
+  it("matches top-level skip directories on Windows even when git prints forward-slash roots", () => {
+    expect(isTopLevelSkip("C:/work/repo", "node_modules/", path.win32)).toBe(true);
+    expect(isTopLevelSkip("C:\\work\\repo", "dist/", path.win32)).toBe(true);
+    expect(isTopLevelSkip("C:/work/repo", "packages/app/node_modules/", path.win32)).toBe(false);
+    expect(isTopLevelSkip("/repo", "node_modules/", path.posix)).toBe(true);
+    expect(isTopLevelSkip("/repo", "packages/app/dist/", path.posix)).toBe(false);
   });
 });
