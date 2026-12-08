@@ -47,11 +47,14 @@ export function turnMessage(prompt: string): string {
 
 export interface SessionExitInfo {
   spawnError?: NodeJS.ErrnoException;
+  writeError?: Error;
   exitCode?: number | null;
 }
 
 export interface SessionProcess {
-  write(line: string): void;
+  write(line: string, onSettled?: (err?: Error | null) => void): void;
+  /** True when `write()` delivers asynchronously and reports completion via `onSettled`. */
+  readonly asyncWrite?: boolean;
   onData(cb: (chunk: string) => void): void;
   /** Fires once the process is gone and its stdout is fully delivered. */
   onExit(cb: (info?: SessionExitInfo) => void): void;
@@ -81,7 +84,7 @@ export type SpawnSession = (
   opts: SessionSpawnOptions,
 ) => SessionProcess;
 
-const spawnSessionProcess: SpawnSession = (file, args, opts) => {
+export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
     ...agyProcessOptions,
@@ -91,38 +94,49 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const errDecoder = new StringDecoder("utf8");
   let errBuf = "";
   let exitInfo: SessionExitInfo = {};
+  let onStdout: ((chunk: string) => void) | undefined;
+  let writeErr: Error | undefined;
+  let activeWriteSettler: ((err?: Error | null) => void) | undefined;
+  const flushStdout = () => {
+    const tail = decoder.end();
+    if (tail) onStdout?.(tail);
+  };
   const done = new Promise<void>((resolve) => {
     let fallback: NodeJS.Timeout | undefined;
+    const finish = () => {
+      flushStdout();
+      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
+      if (writeErr) exitInfo = { ...exitInfo, writeError: writeErr };
+      resolve();
+    };
     child.once("exit", (code) => {
       exitInfo = { ...exitInfo, exitCode: code };
       // On POSIX, a helper can outlive the resident and hold its pipes open;
       // keep group teardown separate from merely noticing the leader's exit. On
       // Windows, signalAgyProcess is a no-op once exitCode is set.
       signalAgyProcess(child, "SIGKILL");
-      fallback = setTimeout(() => {
-        errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
-        resolve();
-      }, 2000);
+      fallback = setTimeout(finish, 2000);
       fallback.unref();
     });
     child.once("close", (code) => {
       if (fallback) clearTimeout(fallback);
       exitInfo = { ...exitInfo, exitCode: code ?? exitInfo.exitCode ?? null };
-      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
-      resolve();
+      finish();
     });
     child.once("error", (err) => {
       if (fallback) clearTimeout(fallback);
       exitInfo = { ...exitInfo, spawnError: err as NodeJS.ErrnoException };
-      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
-      resolve();
+      finish();
     });
   });
   // A dead resident process is an expected condition, not a crash. Without a
   // listener, EPIPE on this stream is an unhandled 'error' event and Node exits
   // the whole bridge; the write path below reports it as a normal turn failure
   // so the caller falls back to a cold run.
-  child.stdin?.on("error", () => {});
+  child.stdin?.on("error", (err) => {
+    writeErr = err;
+    activeWriteSettler?.(err);
+  });
   child.stdout?.on("error", () => {});
   child.stderr?.on("error", () => {});
   // Drain stderr into a bounded tail so an unread pipe never stalls agy while
@@ -131,19 +145,33 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     errBuf = appendTail(errBuf, errDecoder.write(d), MAX_WARM_STDERR_CHARS).text;
   });
   return {
-    write: (line) => {
+    asyncWrite: true,
+    write: (line, onSettled) => {
       const stdin = child.stdin;
       if (!stdin || stdin.destroyed || stdin.writableEnded) {
         throw new WarmUnavailable("resident session stdin is closed");
       }
-      stdin.write(line, (err) => {
-        // Asynchronous failures cannot reach the caller's try/catch; killing the
-        // child turns the next turn into a clean cold run instead of a hang.
-        if (err) signalAgyProcess(child, "SIGTERM");
-      });
+      let settled = false;
+      const settle = (err?: Error | null) => {
+        if (settled) return;
+        settled = true;
+        if (activeWriteSettler === settle) activeWriteSettler = undefined;
+        if (err) {
+          writeErr = err;
+          onSettled?.(err);
+          signalAgyProcess(child, "SIGTERM");
+        } else {
+          onSettled?.(null);
+        }
+      };
+      writeErr = undefined;
+      activeWriteSettler = settle;
+      stdin.write(line, settle);
     },
     onData: (cb) => {
+      onStdout = cb;
       child.stdout?.on("data", (d: Buffer) => cb(decoder.write(d)));
+      child.stdout?.once("end", flushStdout);
     },
     onExit: (cb) => {
       // "close", not "exit": the result line can still be in the pipe when the
@@ -247,6 +275,7 @@ interface Session {
     reject(err: Error): void;
     onProgress?: (text: string, meta?: WarmProgressMeta) => void;
     text: string;
+    usage?: AgyUsage;
   };
 }
 
@@ -387,6 +416,11 @@ export class WarmSessions {
       throw new InvalidRequestError(
         "The resident session is already running a turn. Wait for it to finish before continuing.",
       );
+    // Native adapters supply `wait()`; keep synchronous fake adapters compatible
+    // with `invalidate()` and late-exit tests.
+    if ([...this.terminating].some((s) => s.key === conversationId && Boolean(s.proc.wait))) {
+      throw new WarmUnavailable("previous resident session is still exiting");
+    }
     // SEC-M6. A resident process keeps the cwd and --add-dir it was started with.
     // Reusing it for a turn whose cwd is different runs that turn somewhere the
     // caller did not ask for and did not have containment-checked for this call.
@@ -421,15 +455,25 @@ export class WarmSessions {
     this.arm(session);
 
     let deadline: NodeJS.Timeout | undefined;
+    const clearWait = () => {
+      if (deadline) {
+        clearTimeout(deadline);
+        deadline = undefined;
+      }
+      opts.signal?.removeEventListener("abort", onAbort);
+      delete session.pending;
+    };
     const onAbort = () => {
-      session.pending?.reject(
-        session.pending.sent
+      const pending = session.pending;
+      pending?.reject(
+        pending.sent
           ? Object.assign(new AgyFailure("agy_error", "agy run cancelled by client."), {
+              ...(pending.usage ? { usage: pending.usage } : {}),
               usageKnown: false,
               conversationId: session.key,
               finishedReason: "interrupted",
-              ...(session.pending.text
-                ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) }
+              ...(pending.text
+                ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) }
                 : {}),
             })
           : new Error("agy run cancelled by client."),
@@ -437,16 +481,25 @@ export class WarmSessions {
       this.drop(session, "cancelled");
     };
     try {
-      const envelope = await new Promise<AgyEnvelope>((resolve, reject) => {
-        session.pending = {
+      const envelope = await new Promise<AgyEnvelope>((rawResolve, rawReject) => {
+        const resolve = (env: AgyEnvelope) => {
+          clearWait();
+          rawResolve(env);
+        };
+        const reject = (err: Error) => {
+          clearWait();
+          rawReject(err);
+        };
+        const pending: NonNullable<Session["pending"]> = {
           resolve,
           reject,
           text: "",
           ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         };
+        session.pending = pending;
         deadline = setTimeout(() => {
           reject(
-            Object.assign(new WarmTimeout(session.pending?.text ?? ""), {
+            Object.assign(new WarmTimeout(pending.text, pending.usage), {
               conversationId: session.key,
             }),
           );
@@ -455,21 +508,33 @@ export class WarmSessions {
         deadline.unref?.();
         opts.signal?.addEventListener("abort", onAbort, { once: true });
         try {
-          session.proc.write(turnMessage(prompt));
-          if (session.pending) session.pending.sent = true;
+          session.proc.write(turnMessage(prompt), (err) => {
+            if (session.pending !== pending) return;
+            if (err) {
+              pending.sent = false;
+              reject(new WarmUnavailable(`could not write to resident session: ${err.message}`));
+              this.drop(session, "stdin write failed");
+            } else {
+              pending.sent = true;
+            }
+          });
+          if (!session.proc.asyncWrite && session.pending === pending) pending.sent = true;
         } catch (err) {
           // Nothing was accepted by the pipe, so a cold retry is safe.
           reject(new WarmUnavailable(`could not write to resident session: ${String(err)}`));
+          this.drop(session, "write failed");
         }
       });
       const turnStderr = session.proc.stderr?.() ?? "";
       let turnLog = "";
       if (session.logTail) {
-        turnLog = appendTail(
-          "",
-          await session.logTail.read().catch(() => ""),
-          MAX_WARM_LOG_CHARS,
-        ).text;
+        try {
+          turnLog = appendTail("", await session.logTail.read(), MAX_WARM_LOG_CHARS).text;
+        } catch (err) {
+          if (err instanceof OutputLimitError) {
+            this.drop(session, "run log limit exceeded");
+          }
+        }
       }
       if (envelope.usageKnown) {
         const usage = usageDelta(envelope.usage, session.usageSoFar);
@@ -499,10 +564,8 @@ export class WarmSessions {
         ...(turnLog ? { quotaLog: turnLog } : {}),
       };
     } finally {
-      if (deadline) clearTimeout(deadline);
-      opts.signal?.removeEventListener("abort", onAbort);
+      clearWait();
       session.busy = false;
-      delete session.pending;
       session.lastUsed = this.now();
       if (session.alive) this.arm(session);
     }
@@ -600,6 +663,10 @@ export class WarmSessions {
         session.pending?.reject(
           new WarmUnavailable(`resident agy failed to start: ${info.spawnError.message}`),
         );
+      } else if (info?.writeError) {
+        session.pending?.reject(
+          new WarmUnavailable(`could not write to resident session: ${info.writeError.message}`),
+        );
       } else {
         // Sent means agy may have run it: that is uncertain, never "run it cold".
         session.pending?.reject(
@@ -623,6 +690,7 @@ export class WarmSessions {
     if (bytes > MAX_RAW_OUTPUT_BYTES - session.outputBytes) {
       session.pending?.reject(
         Object.assign(new OutputLimitError("resident stdout", MAX_RAW_OUTPUT_BYTES), {
+          ...(session.pending.usage ? { usage: session.pending.usage } : {}),
           conversationId: session.key,
           ...(session.pending.text
             ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) }
@@ -640,6 +708,7 @@ export class WarmSessions {
     for (const ev of events) {
       if (ev.kind === "step" && session.pending) {
         session.pending.text += ev.textDelta;
+        if (ev.usage) session.pending.usage = ev.usage;
         try {
           session.pending.onProgress?.(session.pending.text, {
             stepIndex: ev.stepIndex,
@@ -690,6 +759,7 @@ export class WarmSessions {
     const excerpt = stderr ? stderr.split("\n").slice(-5).join("\n").slice(-500) : "";
     const reason = excerpt ? `${why}; stderr: ${excerpt}` : why;
     return Object.assign(new WarmTurnUncertain(reason), {
+      ...(session.pending?.usage ? { usage: session.pending.usage } : {}),
       usageKnown: false,
       conversationId: session.key,
       finishedReason: "interrupted",

@@ -54,18 +54,28 @@ function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 }
 
+const USAGE_KEYS = [
+  "input_tokens",
+  "output_tokens",
+  "thinking_tokens",
+  "cache_read_tokens",
+  "total_tokens",
+] as const;
+
+function isUsageNumber(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
 function hasUsage(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const u = raw as Record<string, unknown>;
-  return [
-    "input_tokens",
-    "output_tokens",
-    "thinking_tokens",
-    "cache_read_tokens",
-    "total_tokens",
-  ].every(
-    (key) => typeof u[key] === "number" && Number.isFinite(u[key]) && (u[key] as number) >= 0,
-  );
+  return USAGE_KEYS.every((key) => isUsageNumber(u[key]));
+}
+
+function hasAnyUsage(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const u = raw as Record<string, unknown>;
+  return USAGE_KEYS.some((key) => isUsageNumber(u[key]));
 }
 
 function str(v: unknown): string {
@@ -141,7 +151,8 @@ export function parseEnvelope(stdout: string): AgyEnvelope | null {
     end = nl;
     const o = decodeObject(line);
     if (!o) continue;
-    const env = str(o.event) === "result" ? resultEnvelope(o) : shape(o);
+    const event = str(o.event);
+    const env = event ? (event === "result" ? resultEnvelope(o) : null) : shape(o);
     if (env) return env;
   }
   return null;
@@ -196,7 +207,7 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
       state: str(s.state),
       stepType: str(s.step_type),
       textDelta: str(s.text_delta),
-      ...(s.usage ? { usage: usageOf(s.usage) } : {}),
+      ...(hasAnyUsage(s.usage) ? { usage: usageOf(s.usage) } : {}),
     };
   }
   if (event === "result") {

@@ -5,14 +5,13 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cacheDir } from "./cooldown-store.js";
+import { cacheDir, renameAtomicSync, type RenameAtomicOptions } from "./cooldown-store.js";
 import { SERVER_NAME } from "./identity.js";
 
 export const PACKAGE_NAME = "@pymodel/antigravity-mcp";
@@ -223,7 +222,10 @@ export class FileUpdateCache {
   readonly file: string;
   private memo?: { stat: StatFingerprint; entry: UpdateCacheEntry | null };
 
-  constructor(dir: string = cacheDir()) {
+  constructor(
+    dir: string = cacheDir(),
+    private readonly renameOpts?: RenameAtomicOptions,
+  ) {
     this.file = path.join(dir, "update-check.json");
   }
 
@@ -264,7 +266,7 @@ export class FileUpdateCache {
       const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
       try {
         writeFileSync(tmp, JSON.stringify(entry, null, 2), "utf8");
-        renameSync(tmp, this.file);
+        renameAtomicSync(tmp, this.file, this.renameOpts);
         this.memo = { stat: pickStat(statSync(this.file)), entry: { ...entry } };
       } catch {
         this.memo = undefined;
@@ -332,22 +334,51 @@ export function createCombinedSignal(
   };
 }
 
+const MAX_REGISTRY_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 /** Performs a timeout-capped, redirect-HTTPS-verified registry fetch. */
 export async function fetchRegistryResponse(
   fetchFn: typeof fetch,
   url: string,
   opts: { timeoutMs: number; userAgent: string; etag?: string; signal?: AbortSignal },
 ): Promise<Response> {
+  assertSecureRegistryUrl(url);
   const headers: Record<string, string> = {
     Accept: "application/json",
     "User-Agent": opts.userAgent,
     ...(opts.etag ? { "If-None-Match": opts.etag } : {}),
   };
   const combined = createCombinedSignal(opts.timeoutMs, opts.signal);
+  let currentUrl = url;
   try {
-    const res = await fetchFn(url, { headers, signal: combined.signal });
-    if (res.url) assertSecureRegistryUrl(res.url);
-    return res;
+    for (let hops = 0; ; hops++) {
+      const res = await fetchFn(currentUrl, {
+        headers,
+        redirect: "manual",
+        signal: combined.signal,
+      });
+      if (res.url) {
+        try {
+          assertSecureRegistryUrl(res.url);
+        } catch (err) {
+          await res.body?.cancel().catch(() => {});
+          throw err;
+        }
+      }
+      if (!REDIRECT_STATUSES.has(res.status)) return res;
+      const location = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new Error(`Registry redirect (HTTP ${res.status}) missing Location header`);
+      }
+      if (hops >= MAX_REGISTRY_REDIRECTS) {
+        throw new Error(`Registry redirect limit exceeded (${MAX_REGISTRY_REDIRECTS} hops)`);
+      }
+      const nextUrl = new URL(location, currentUrl).href;
+      assertSecureRegistryUrl(nextUrl);
+      currentUrl = nextUrl;
+    }
   } finally {
     combined.cleanup();
   }
@@ -473,12 +504,14 @@ export async function checkForUpdate(opts: CheckUpdateOptions): Promise<UpdateSt
       signal: opts.signal,
     });
     if (res.status !== 304 || !latest) {
-      if (!res.ok)
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         return {
           state: "error",
           current: opts.currentVersion,
           reason: `registry returned HTTP ${res.status}`,
         };
+      }
       const body = JSON.parse(await readBoundedText(res, MAX_LATEST_BYTES)) as {
         version?: unknown;
       };
@@ -493,6 +526,8 @@ export async function checkForUpdate(opts: CheckUpdateOptions): Promise<UpdateSt
         publishedAt = undefined;
       }
       latestEtag = res.headers.get("etag") ?? undefined;
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
 
     const next = parseSemver(latest);
@@ -509,6 +544,7 @@ export async function checkForUpdate(opts: CheckUpdateOptions): Promise<UpdateSt
         signal: opts.signal,
       });
       if (!packRes.ok) {
+        await packRes.body?.cancel().catch(() => {});
         return {
           state: "error",
           current: opts.currentVersion,
@@ -654,6 +690,7 @@ export class UpdateMonitor {
       signal: this.controller.signal,
     })
       .then((next) => {
+        if (this.controller.signal.aborted) return;
         this.currentStatus = next;
         if (next.state === "available") {
           log(
