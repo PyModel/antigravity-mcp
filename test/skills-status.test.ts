@@ -60,4 +60,87 @@ describe("skill version stamping and drift inspection", () => {
     ]);
     expect(formatSkillsStatusLine(reports, VERSION)).toContain("without version stamp");
   });
+
+  it("inspects canonical-store symlinks for version drift while leaving external checkout symlinks as symlink", async () => {
+    const root = tempDir();
+    const canonical = path.join(root, ".agents", "skills");
+    const claudeSkills = path.join(root, ".claude", "skills");
+    const external = path.join(root, "external-checkout", "antigravity-mcp-routing");
+    mkdirSync(claudeSkills, { recursive: true });
+    mkdirSync(external, { recursive: true });
+    writeFileSync(path.join(external, "SKILL.md"), "---\nname: antigravity-mcp-routing\n---\n");
+
+    await run(process.execPath, [INSTALLER, "--dir", canonical]);
+    // Managed symlink pointing to canonical ~/.agents/skills/antigravity-mcp
+    symlinkSync(
+      path.relative(claudeSkills, path.join(canonical, "antigravity-mcp")),
+      path.join(claudeSkills, "antigravity-mcp"),
+      "dir",
+    );
+    // Foreign symlink pointing to a user-maintained checkout
+    symlinkSync(external, path.join(claudeSkills, "antigravity-mcp-routing"), "dir");
+
+    const current = inspectInstalledSkills(
+      VERSION,
+      [{ name: "Claude Code", dir: claudeSkills }],
+      canonical,
+    );
+    expect(current).toEqual([
+      {
+        target: "Claude Code",
+        skill: "antigravity-mcp",
+        state: "current",
+        installedVersion: VERSION,
+      },
+      { target: "Claude Code", skill: "antigravity-mcp-routing", state: "symlink" },
+    ]);
+
+    const stale = inspectInstalledSkills(
+      "9.9.9",
+      [{ name: "Claude Code", dir: claudeSkills }],
+      canonical,
+    );
+    expect(stale).toEqual([
+      {
+        target: "Claude Code",
+        skill: "antigravity-mcp",
+        state: "stale",
+        installedVersion: VERSION,
+      },
+      { target: "Claude Code", skill: "antigravity-mcp-routing", state: "symlink" },
+    ]);
+    expect(formatSkillsStatusLine(stale, "9.9.9")).toContain("Claude Code/antigravity-mcp");
+  });
+
+  it("reports a canonical-directory symlink to a checkout as symlink rather than untracked", () => {
+    const root = tempDir();
+    const canonical = path.join(root, ".agents", "skills");
+    const claudeSkills = path.join(root, ".claude", "skills");
+    const checkout = path.join(root, "my-checkout", "antigravity-mcp");
+    mkdirSync(canonical, { recursive: true });
+    mkdirSync(claudeSkills, { recursive: true });
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(path.join(checkout, "SKILL.md"), "---\nname: antigravity-mcp\n---\n");
+
+    const canonicalLink = path.join(canonical, "antigravity-mcp");
+    symlinkSync(checkout, canonicalLink, "dir");
+    symlinkSync(
+      path.relative(claudeSkills, canonicalLink),
+      path.join(claudeSkills, "antigravity-mcp"),
+      "dir",
+    );
+
+    const reports = inspectInstalledSkills(
+      VERSION,
+      [
+        { name: "Codex / shared agents", dir: canonical },
+        { name: "Claude Code", dir: claudeSkills },
+      ],
+      canonical,
+    );
+    expect(reports).toEqual([
+      { target: "Codex / shared agents", skill: "antigravity-mcp", state: "symlink" },
+      { target: "Claude Code", skill: "antigravity-mcp", state: "symlink" },
+    ]);
+  });
 });

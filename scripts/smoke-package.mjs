@@ -62,7 +62,14 @@ try {
     "docs/multi-client-support.md",
     "assets/banner.svg",
     "assets/benchmarks.svg",
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".codex-plugin/plugin.json",
+    ".codex-plugin/mcp.json",
+    ".agents/plugins/marketplace.json",
+    ".mcp.json",
     "scripts/install-skills.mjs",
+    "scripts/launch-mcp.mjs",
     "skills/antigravity-mcp/SKILL.md",
     "skills/antigravity-mcp/scripts/relay.mjs",
     "skills/antigravity-mcp-routing/SKILL.md",
@@ -140,6 +147,12 @@ try {
     project,
   ).trim();
   assert.equal(cliVersion, pkg.version);
+  const launcherVersion = run(
+    process.execPath,
+    [path.join(installed, "scripts", "launch-mcp.mjs"), "--version"],
+    project,
+  ).trim();
+  assert.equal(launcherVersion, pkg.version);
 
   // Verify MCP 2026-07-28 modern era via auto negotiation (server/discover).
   client = new Client(

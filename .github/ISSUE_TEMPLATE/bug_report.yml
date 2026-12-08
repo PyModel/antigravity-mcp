@@ -76,9 +76,9 @@ body:
     id: versions
     attributes:
       label: Environment & Versions
-      description: Bridge version (`npm ls -g @pymodel/antigravity-mcp` or MCP config), `agy --version`, `node -v`, host CLI version, and OS/arch.
+      description: Bridge version (`antigravity-mcp --version`, `npm ls -g @pymodel/antigravity-mcp`, or MCP config), `agy --version`, `node -v`, host CLI version, and OS/arch.
       placeholder: |
-        - @pymodel/antigravity-mcp: 1.1.0
+        - antigravity-mcp --version: 2.x
         - agy --version: 1.5.26
         - node -v: v24.x
         - host: claude / codex / opencode / pi version

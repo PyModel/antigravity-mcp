@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { sameStat, type StatFingerprint } from "./update.js";
@@ -24,16 +24,29 @@ export function defaultSkillTargets(
   env: Record<string, string | undefined> = process.env,
   home: string = homedir(),
 ): SkillTarget[] {
+  const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, ".config");
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
   return [
-    { name: "Claude Code", dir: path.join(home, ".claude", "skills") },
+    { name: "Claude Code", dir: path.join(claudeRoot, "skills") },
     { name: "Codex / shared agents", dir: path.join(home, ".agents", "skills") },
-    {
-      name: "OpenCode",
-      dir: path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode", "skills"),
-    },
+    { name: "Cursor", dir: path.join(home, ".cursor", "skills") },
+    { name: "OpenCode", dir: path.join(xdgConfig, "opencode", "skills") },
     { name: "Pi", dir: path.join(home, ".pi", "agent", "skills") },
+    { name: "Windsurf", dir: path.join(home, ".codeium", "windsurf", "skills") },
+    { name: "GitHub Copilot", dir: path.join(home, ".copilot", "skills") },
+    { name: "Cline", dir: path.join(home, ".cline", "skills") },
+    { name: "Roo Code", dir: path.join(home, ".roo", "skills") },
+    { name: "Goose", dir: path.join(xdgConfig, "goose", "skills") },
     { name: "zcode", dir: path.join(home, ".zcode", "skills") },
   ];
+}
+
+function safeRealpath(p: string): string | null {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
 }
 
 function readStampVersion(stampPath: string): string | null {
@@ -56,13 +69,23 @@ function readStampVersion(stampPath: string): string | null {
   }
 }
 
-/** Read-only scan of agent skill locations to detect stale copies after an upgrade. */
+/**
+ * Read-only scan of agent skill locations to detect stale copies after an upgrade.
+ *
+ * Symlinks pointing into the canonical skills store (`~/.agents/skills/<name>` by
+ * default) are managed links created by `antigravity-mcp-install-skills`, so their
+ * canonical `.antigravity-mcp-version` stamp is inspected for drift. Symlinks
+ * pointing elsewhere (e.g. a user-maintained git checkout) stay `"symlink"`.
+ */
 export function inspectInstalledSkills(
   serverVersion: string,
   targets: readonly SkillTarget[] = defaultSkillTargets(),
+  canonicalSkillsDir: string = path.join(homedir(), ".agents", "skills"),
 ): InstalledSkillReport[] {
+  const canonicalRealRoot = safeRealpath(canonicalSkillsDir);
   const reports: InstalledSkillReport[] = [];
   for (const target of targets) {
+    const targetRealDir = safeRealpath(target.dir);
     for (const skill of BUNDLED_SKILL_NAMES) {
       const dest = path.join(target.dir, skill);
       let st;
@@ -71,12 +94,30 @@ export function inspectInstalledSkills(
       } catch {
         continue;
       }
+      let inspectDir = dest;
       if (st.isSymbolicLink()) {
-        reports.push({ target: target.name, skill, state: "symlink" });
+        const canonicalSkillPath = canonicalRealRoot ? path.join(canonicalRealRoot, skill) : null;
+        let canonicalIsRealDir = false;
+        if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
+          try {
+            const canonicalStat = lstatSync(canonicalSkillPath);
+            canonicalIsRealDir = !canonicalStat.isSymbolicLink() && canonicalStat.isDirectory();
+          } catch {
+            canonicalIsRealDir = false;
+          }
+        }
+        const realDest = canonicalIsRealDir ? safeRealpath(dest) : null;
+        const expectedCanonical =
+          canonicalIsRealDir && canonicalSkillPath ? safeRealpath(canonicalSkillPath) : null;
+        if (!realDest || !expectedCanonical || realDest !== expectedCanonical) {
+          reports.push({ target: target.name, skill, state: "symlink" });
+          continue;
+        }
+        inspectDir = realDest;
+      } else if (!st.isDirectory()) {
         continue;
       }
-      if (!st.isDirectory()) continue;
-      const installedVersion = readStampVersion(path.join(dest, SKILL_VERSION_FILE));
+      const installedVersion = readStampVersion(path.join(inspectDir, SKILL_VERSION_FILE));
       reports.push(
         installedVersion
           ? {

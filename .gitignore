@@ -3,7 +3,10 @@ dist/
 *.log
 *.tgz
 package/
-.agents/
+.agents/*
+!.agents/plugins/
+.agents/plugins/*
+!.agents/plugins/marketplace.json
 docs/*
 !docs/multi-client-support.md
 !docs/research/

@@ -145,16 +145,27 @@ export function assertSecureRegistryUrl(raw: string): string {
   return safe;
 }
 
+function findEnvCaseInsensitive(
+  env: Record<string, string | undefined>,
+  targetLower: string,
+): string | undefined {
+  const exact = env[targetLower];
+  if (exact?.trim()) return exact;
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === targetLower && v?.trim()) return v;
+  }
+  return undefined;
+}
+
 export function resolveRegistryUrl(
   pkgName: string = PACKAGE_NAME,
   env: Record<string, string | undefined> = process.env,
 ): string {
   const scope = pkgName.startsWith("@") ? pkgName.slice(0, pkgName.indexOf("/")) : undefined;
-  const scopedKey = scope ? `npm_config_${scope}:registry` : undefined;
+  const scopedKey = scope ? `npm_config_${scope.toLowerCase()}:registry` : undefined;
   const raw =
-    (scopedKey ? env[scopedKey] || env[scopedKey.toLowerCase()] : undefined) ||
-    env.npm_config_registry ||
-    env.NPM_CONFIG_REGISTRY;
+    (scopedKey ? findEnvCaseInsensitive(env, scopedKey) : undefined) ||
+    findEnvCaseInsensitive(env, "npm_config_registry");
   return raw ? assertSecureRegistryUrl(raw) : DEFAULT_REGISTRY;
 }
 
@@ -552,7 +563,8 @@ export function formatUpdateStatusLine(status: UpdateStatus, now: number = Date.
         status.cooldownEndsAt !== undefined
           ? ` — eligible in ~${Math.max(1, Math.ceil((status.cooldownEndsAt - now) / 3_600_000))}h`
           : " — publish timestamp unavailable";
-      return `updates: ${status.latest} published recently, deferred by supply-chain cooldown${rem} (override: ${SERVER_NAME} update --now)`;
+      const overrideFlags = status.major ? "--now --major" : "--now";
+      return `updates: ${status.latest}${status.major ? " (major release)" : ""} published recently, deferred by supply-chain cooldown${rem} (override: ${SERVER_NAME} update ${overrideFlags})`;
     }
     case "available":
       return `updates: ${status.current} -> ${status.latest}${status.major ? " (major release)" : ""} available — run: ${status.upgradeCommand}`;

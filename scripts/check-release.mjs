@@ -5,6 +5,10 @@ const read = (name) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta
 const pkg = read("package.json");
 const lock = read("package-lock.json");
 const manifest = read("server.json");
+const claudePlugin = read(".claude-plugin/plugin.json");
+const claudeMarketplace = read(".claude-plugin/marketplace.json");
+const codexPlugin = read(".codex-plugin/plugin.json");
+const codexMarketplace = read(".agents/plugins/marketplace.json");
 assert.equal(lock.name, pkg.name, "lockfile name must match package.json");
 assert.equal(lock.packages?.[""]?.name, pkg.name, "lock root package name must match package.json");
 assert.equal(manifest.name, pkg.mcpName, "MCP registry name must match package.json mcpName");
@@ -14,11 +18,26 @@ assert.equal(
   "dist/index.js",
   "primary executable must match the package name",
 );
+assert.equal(claudePlugin.name, primaryBin, "Claude plugin name must match primary package bin");
+assert.equal(
+  claudeMarketplace.plugins?.[0]?.name,
+  claudePlugin.name,
+  "Claude marketplace entry name must match .claude-plugin/plugin.json",
+);
+assert.equal(codexPlugin.name, primaryBin, "Codex plugin name must match primary package bin");
+assert.equal(
+  codexMarketplace.plugins?.[0]?.name,
+  codexPlugin.name,
+  "Codex marketplace entry name must match .codex-plugin/plugin.json",
+);
 for (const [name, version] of Object.entries({
   "lock root": lock.version,
   "lock package": lock.packages?.[""]?.version,
   "MCP registry": manifest.version,
   "MCP npm package": manifest.packages?.find((item) => item.identifier === pkg.name)?.version,
+  "Claude plugin": claudePlugin.version,
+  "Claude marketplace entry": claudeMarketplace.plugins?.[0]?.version,
+  "Codex plugin": codexPlugin.version,
 })) {
   assert.equal(version, pkg.version, `${name} version must match package.json`);
 }
@@ -44,6 +63,7 @@ for (const file of [
 for (const file of ["CONTRIBUTING.md", ".github/PULL_REQUEST_TEMPLATE.md"]) {
   const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   assert.ok(text.includes("check:lines"), `${file} must document the single-file line-length gate`);
+  assert.ok(text.includes("check:guards"), `${file} must document the repository cleanup guards`);
 }
 const upstreamState = read("docs/upstream/agy-cli-state.json");
 const upstreamTs = readFileSync(new URL("../src/upstream-agy.ts", import.meta.url), "utf8");

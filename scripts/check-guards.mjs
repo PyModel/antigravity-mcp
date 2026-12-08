@@ -1,0 +1,550 @@
+#!/usr/bin/env node
+/**
+ * Repository cleanup & drift guards (`npm run check:guards`).
+ *
+ * Prevents regressions that previously broke `main` or drifted docs/CI:
+ *   1. Broken relative markdown links or `#heading` anchors across tracked docs.
+ *   2. Undocumented `AGY_*` config env vars (`src/config.ts` vs `README.md`).
+ *   3. Stale package version pins in docs or issue templates.
+ *   4. Blocking `readFileSync(0` calls in `src/`, `scripts/`, `skills/` (macOS EAGAIN).
+ *   5. GitHub Actions workflow invariants (40-char SHA pins, job-scoped write
+ *      permissions, job timeouts, `--ignore-scripts` in privileged jobs, no
+ *      `fetch-depth: 0` in `ci.yml`, and no large inline `node -e` scripts).
+ *   6. Native Claude Code & Codex plugin/marketplace manifest integrity.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
+
+function stripFencedCode(markdown) {
+  const out = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trimStart();
+    if (!inFence) {
+      const open = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+      if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+        inFence = true;
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        out.push("");
+        continue;
+      }
+    } else {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(trimmed);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = "";
+        fenceLen = 0;
+        out.push("");
+        continue;
+      }
+    }
+    out.push(inFence ? "" : line);
+  }
+  return out.join("\n");
+}
+
+function githubSlug(rawHeading) {
+  const plain = rawHeading
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/[*_~]/g, "")
+    .trim()
+    .toLowerCase();
+  return plain.replace(/[^\p{L}\p{N} -]/gu, "").replace(/ /g, "-");
+}
+
+export function extractMarkdownAnchors(markdown) {
+  const anchors = new Set();
+  const counts = new Map();
+  const cleaned = stripFencedCode(markdown);
+  for (const line of cleaned.split("\n")) {
+    const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (heading) {
+      const base = githubSlug(heading[1]);
+      if (base) {
+        const seen = counts.get(base) ?? 0;
+        counts.set(base, seen + 1);
+        anchors.add(seen === 0 ? base : `${base}-${seen}`);
+      }
+    }
+    for (const match of line.matchAll(/<a\b[^>]*(?:id|name)=["']([^"']+)["']/gi)) {
+      anchors.add(match[1].toLowerCase());
+    }
+  }
+  return anchors;
+}
+
+function walkFiles(dir, predicate, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, predicate, out);
+    } else if (predicate(full, entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function listMarkdownFiles(root) {
+  try {
+    const raw = execFileSync("git", ["ls-files", "--", "*.md"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const tracked = raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((rel) => path.join(root, rel))
+      .filter((full) => existsSync(full));
+    if (tracked.length > 0) return tracked;
+  } catch {
+    // Non-git fixture directory fallback.
+  }
+  return walkFiles(root, (_full, name) => name.endsWith(".md"));
+}
+
+function safeDecodeURIComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** 1. Verify every relative markdown link and `#anchor` resolves on disk. */
+export function checkMarkdownLinks(root) {
+  const errors = [];
+  const files = listMarkdownFiles(root);
+  const anchorCache = new Map();
+  const anchorsFor = (filePath) => {
+    const resolved = path.resolve(filePath);
+    if (!anchorCache.has(resolved)) {
+      anchorCache.set(resolved, extractMarkdownAnchors(readFileSync(resolved, "utf8")));
+    }
+    return anchorCache.get(resolved);
+  };
+
+  for (const file of files) {
+    const relFile = path.relative(root, file);
+    const cleaned = stripFencedCode(readFileSync(file, "utf8"));
+    const lines = cleaned.split("\n");
+    for (let idx = 0; idx < lines.length; idx++) {
+      // Strip inline code spans so `[foo](bar)` in backticks is not treated as a link.
+      const line = lines[idx].replace(/`[^`]*`/g, "");
+      const targets = [];
+      for (const m of line.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+        targets.push(m[1]);
+      }
+      for (const m of line.matchAll(/<a\b[^>]*href=["']([^"']+)["']/gi)) {
+        targets.push(m[1]);
+      }
+      for (const rawTarget of targets) {
+        const target = rawTarget.replace(/^<|>$/g, "");
+        if (
+          !target ||
+          /^(?:https?:|mailto:|tel:|data:|javascript:)/i.test(target) ||
+          target.startsWith("{{")
+        ) {
+          continue;
+        }
+        const [rawPathWithQuery, rawHash] = target.split("#");
+        const rawPath = rawPathWithQuery.split("?")[0];
+        const decodedPath = rawPath ? safeDecodeURIComponent(rawPath) : "";
+        const dest = decodedPath
+          ? decodedPath.startsWith("/")
+            ? path.resolve(root, decodedPath.replace(/^\/+/, ""))
+            : path.resolve(path.dirname(file), decodedPath)
+          : file;
+        if (!existsSync(dest)) {
+          errors.push(`${relFile}:${idx + 1}: broken relative link "${target}"`);
+          continue;
+        }
+        if (rawHash && statSync(dest).isFile() && dest.endsWith(".md")) {
+          const hash = safeDecodeURIComponent(rawHash).toLowerCase();
+          if (!anchorsFor(dest).has(hash)) {
+            errors.push(`${relFile}:${idx + 1}: broken anchor "#${rawHash}" in "${target}"`);
+          }
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+/** 2. Verify every `AGY_*` config env var in `src/config.ts` is documented in `README.md`. */
+export function checkConfigEnvParity(root) {
+  const errors = [];
+  const configPath = path.join(root, "src", "config.ts");
+  const readmePath = path.join(root, "README.md");
+  if (!existsSync(configPath) || !existsSync(readmePath)) return errors;
+  const configText = readFileSync(configPath, "utf8");
+  const readmeText = readFileSync(readmePath, "utf8");
+
+  const envVars = new Set();
+  for (const m of configText.matchAll(/\benv\.(AGY_[A-Z0-9_]+)\b/g)) {
+    envVars.add(m[1]);
+  }
+  for (const envVar of [...envVars].sort()) {
+    if (envVar === "AGY_DELEGATION_DEPTH") continue; // internal recursion propagation var
+    if (!readmeText.includes(`\`${envVar}\``)) {
+      errors.push(`README.md is missing documentation for config env var \`${envVar}\``);
+    }
+  }
+  return errors;
+}
+
+/** 3. Verify docs and templates carry no stale package version pins. */
+export function checkVersionPins(root) {
+  const errors = [];
+  const pkgPath = path.join(root, "package.json");
+  if (!existsSync(pkgPath)) return errors;
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  const expected = pkg.version;
+  const escapedPkg = pkg.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pinRe = new RegExp(`${escapedPkg}@(\\d+\\.\\d+\\.\\d+)`, "g");
+
+  for (const rel of ["README.md", "docs/multi-client-support.md"]) {
+    const full = path.join(root, rel);
+    if (!existsSync(full)) continue;
+    const lines = readFileSync(full, "utf8").split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      for (const m of line.matchAll(pinRe)) {
+        if (m[1] !== expected) {
+          errors.push(
+            `${rel}:${idx + 1}: stale package pin "${pkg.name}@${m[1]}" (expected ${expected})`,
+          );
+        }
+      }
+    });
+  }
+
+  const bugTemplate = path.join(root, ".github", "ISSUE_TEMPLATE", "bug_report.yml");
+  if (existsSync(bugTemplate)) {
+    const lines = readFileSync(bugTemplate, "utf8").split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      if (/@pymodel\/antigravity-mcp:\s*\d+\.\d+\.\d+/.test(line)) {
+        errors.push(
+          `.github/ISSUE_TEMPLATE/bug_report.yml:${idx + 1}: avoid hardcoding a concrete bridge version in the bug report placeholder`,
+        );
+      }
+    });
+  }
+  return errors;
+}
+
+/** 4. Ban blocking `readFileSync(0` in runtime code (causes macOS EAGAIN on non-blocking pipes). */
+export function checkNoBlockingStdinRead(root) {
+  const errors = [];
+  const codeExts = new Set([".ts", ".js", ".mjs", ".cjs"]);
+  const guardFile = path.resolve(root, "scripts", "check-guards.mjs");
+  for (const dir of ["src", "scripts", "skills"]) {
+    for (const file of walkFiles(path.join(root, dir), (_f, name) =>
+      codeExts.has(path.extname(name)),
+    )) {
+      if (path.resolve(file) === guardFile) continue;
+      const lines = readFileSync(file, "utf8").split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
+        if (/\breadFileSync\s*\(\s*0\b/.test(line)) {
+          errors.push(
+            `${path.relative(root, file)}:${idx + 1}: avoid readFileSync(0) which fails with EAGAIN on macOS non-blocking pipes; read process.stdin asynchronously instead`,
+          );
+        }
+      });
+    }
+  }
+  return errors;
+}
+
+/** 5. Enforce GitHub Actions security and CI-hygiene invariants. */
+export function checkWorkflows(root) {
+  const errors = [];
+  const wfDir = path.join(root, ".github", "workflows");
+  if (!existsSync(wfDir)) return errors;
+  const files = readdirSync(wfDir)
+    .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
+    .sort();
+
+  for (const file of files) {
+    const rel = path.join(".github", "workflows", file);
+    const text = readFileSync(path.join(wfDir, file), "utf8");
+    const lines = text.split(/\r?\n/);
+
+    // 5a. Every external action must be pinned to a 40-char commit SHA.
+    lines.forEach((line, idx) => {
+      const m = /^\s*(?:-\s*)?uses:\s*["']?([^"'\s#]+)["']?/.exec(line);
+      if (!m) return;
+      const ref = m[1];
+      if (ref.startsWith("./") || ref.startsWith("docker://")) return;
+      if (!/@[0-9a-f]{40}$/.test(ref)) {
+        errors.push(`${rel}:${idx + 1}: action "${ref}" must be pinned to a 40-char commit SHA`);
+      }
+    });
+
+    // 5b. Top-level permissions must be explicit and contain no write scopes.
+    let inTopPerms = false;
+    let sawTopPerms = false;
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (/^permissions:\s*\{[^}]*\}\s*(?:#.*)?$/.test(line)) {
+        sawTopPerms = true;
+        if (/:\s*write\b/.test(line)) {
+          errors.push(
+            `${rel}:${idx + 1}: move write permission from workflow-level to the specific job`,
+          );
+        }
+        inTopPerms = false;
+        continue;
+      }
+      if (/^permissions:\s*(read-all)?\s*(?:#.*)?$/.test(line)) {
+        sawTopPerms = true;
+        inTopPerms = !/\bread-all\b/.test(line);
+        continue;
+      }
+      if (/^permissions:\s*write-all\b/.test(line)) {
+        sawTopPerms = true;
+        errors.push(`${rel}:${idx + 1}: workflow-level write-all permissions are forbidden`);
+        inTopPerms = false;
+        continue;
+      }
+      if (inTopPerms) {
+        if (/^\S/.test(line) && !line.startsWith("#")) {
+          inTopPerms = false;
+        } else if (/:\s*write\b/.test(line)) {
+          errors.push(
+            `${rel}:${idx + 1}: move write permission from workflow-level to the specific job`,
+          );
+        }
+      }
+    }
+    if (!sawTopPerms) {
+      errors.push(`${rel}: missing explicit top-level permissions block`);
+    }
+
+    // 5c. Every job under `jobs:` must declare `timeout-minutes:`.
+    let inJobs = false;
+    let currentJob = null;
+    let currentJobLine = 0;
+    let hasTimeout = false;
+    const flushJob = () => {
+      if (currentJob && !hasTimeout) {
+        errors.push(`${rel}:${currentJobLine}: job "${currentJob}" is missing timeout-minutes`);
+      }
+    };
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (/^jobs:\s*$/.test(line)) {
+        inJobs = true;
+        continue;
+      }
+      if (inJobs && /^\S/.test(line) && !line.startsWith("#")) {
+        flushJob();
+        inJobs = false;
+        currentJob = null;
+        continue;
+      }
+      if (!inJobs) continue;
+      const jobHeader = /^ {2}([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(line);
+      if (jobHeader) {
+        flushJob();
+        currentJob = jobHeader[1];
+        currentJobLine = idx + 1;
+        hasTimeout = false;
+        continue;
+      }
+      if (currentJob && /^ {4}timeout-minutes:\s*\d+/.test(line)) {
+        hasTimeout = true;
+      }
+    }
+    flushJob();
+
+    // 5d. Privileged workflows (any `: write` scope) must use `npm ci --ignore-scripts`.
+    const isPrivileged = /:\s*write\b/.test(text);
+    if (isPrivileged) {
+      lines.forEach((line, idx) => {
+        if (/\bnpm\s+ci\b/.test(line) && !/--ignore-scripts\b/.test(line)) {
+          errors.push(
+            `${rel}:${idx + 1}: privileged workflow must pass --ignore-scripts to npm ci`,
+          );
+        }
+      });
+    }
+
+    // 5e. No `fetch-depth: 0` in ci.yml (keeps shallow checkouts fast).
+    if (file === "ci.yml") {
+      lines.forEach((line, idx) => {
+        const withoutComment = line.replace(/#.*$/, "");
+        if (/\bfetch-depth:\s*0\b/.test(withoutComment)) {
+          errors.push(`${rel}:${idx + 1}: avoid fetch-depth: 0 in ci.yml (use shallow checkout)`);
+        }
+      });
+    }
+
+    // 5f. No large inline `node -e` scripts in workflows (extract to scripts/*.mjs).
+    for (let idx = 0; idx < lines.length; idx++) {
+      if (/\bnode\s+-e\b/.test(lines[idx])) {
+        const indent = lines[idx].search(/\S/);
+        let span = 1;
+        for (let j = idx + 1; j < lines.length; j++) {
+          if (lines[j].trim() === "") continue;
+          if (lines[j].search(/\S/) <= indent) break;
+          span++;
+        }
+        if (span > 5) {
+          errors.push(
+            `${rel}:${idx + 1}: inline multi-line \`node -e\` script (${span} lines) must be extracted into scripts/`,
+          );
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+/** 6. Verify native Claude Code & Codex plugin and marketplace manifests. */
+export function checkPluginManifests(root) {
+  const errors = [];
+  const pkgPath = path.join(root, "package.json");
+  if (!existsSync(pkgPath)) return errors;
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  const expectedName = pkg.name.split("/").at(-1);
+
+  const readJson = (rel) => {
+    const full = path.join(root, rel);
+    if (!existsSync(full)) {
+      errors.push(`missing required plugin file: ${rel}`);
+      return null;
+    }
+    try {
+      return JSON.parse(readFileSync(full, "utf8"));
+    } catch (err) {
+      errors.push(`${rel}: invalid JSON (${err.message})`);
+      return null;
+    }
+  };
+
+  const claudePlugin = readJson(".claude-plugin/plugin.json");
+  const claudeMarket = readJson(".claude-plugin/marketplace.json");
+  const claudeMcp = readJson(".mcp.json");
+  const codexPlugin = readJson(".codex-plugin/plugin.json");
+  const codexMcp = readJson(".codex-plugin/mcp.json");
+  const codexMarket = readJson(".agents/plugins/marketplace.json");
+
+  if (claudePlugin) {
+    if (claudePlugin.name !== expectedName)
+      errors.push(`.claude-plugin/plugin.json: name must be "${expectedName}"`);
+    if (claudePlugin.version !== pkg.version)
+      errors.push(`.claude-plugin/plugin.json: version must match ${pkg.version}`);
+  }
+  if (claudeMarket) {
+    const entry = claudeMarket.plugins?.[0];
+    if (!entry) {
+      errors.push(".claude-plugin/marketplace.json: missing plugins[0]");
+    } else {
+      if (entry.name !== expectedName)
+        errors.push(`.claude-plugin/marketplace.json: plugins[0].name must be "${expectedName}"`);
+      if (entry.version !== pkg.version)
+        errors.push(
+          `.claude-plugin/marketplace.json: plugins[0].version must match ${pkg.version}`,
+        );
+      if (typeof entry.source !== "string" || !existsSync(path.resolve(root, entry.source)))
+        errors.push(`.claude-plugin/marketplace.json: invalid plugins[0].source "${entry.source}"`);
+    }
+  }
+  if (claudeMcp) {
+    const srv = claudeMcp.mcpServers?.antigravity;
+    if (!srv || srv.command !== "node" || !Array.isArray(srv.args)) {
+      errors.push(".mcp.json: mcpServers.antigravity must launch via node");
+    } else {
+      const scriptArg = srv.args.find((a) => typeof a === "string" && a.includes("launch-mcp.mjs"));
+      if (!scriptArg) {
+        errors.push(".mcp.json: mcpServers.antigravity must reference scripts/launch-mcp.mjs");
+      } else {
+        const resolved = path.resolve(
+          root,
+          scriptArg.replace("${CLAUDE_PLUGIN_ROOT}/", "").replace("${CLAUDE_PLUGIN_ROOT}", "."),
+        );
+        if (!existsSync(resolved)) {
+          errors.push(`.mcp.json: launcher script missing at ${path.relative(root, resolved)}`);
+        }
+      }
+    }
+  }
+  if (codexPlugin) {
+    if (codexPlugin.name !== expectedName)
+      errors.push(`.codex-plugin/plugin.json: name must be "${expectedName}"`);
+    if (codexPlugin.version !== pkg.version)
+      errors.push(`.codex-plugin/plugin.json: version must match ${pkg.version}`);
+    for (const field of ["skills", "mcpServers"]) {
+      const target = codexPlugin[field];
+      if (typeof target !== "string" || !existsSync(path.resolve(root, target))) {
+        errors.push(`.codex-plugin/plugin.json: ${field} path "${target}" does not exist`);
+      }
+    }
+  }
+  if (codexMcp) {
+    const srv = codexMcp.mcpServers?.antigravity;
+    if (!srv?.command || !Array.isArray(srv.args)) {
+      errors.push(".codex-plugin/mcp.json: missing mcpServers.antigravity command/args");
+    }
+  }
+  if (codexMarket) {
+    const entry = codexMarket.plugins?.[0];
+    if (!entry || entry.name !== expectedName) {
+      errors.push(`.agents/plugins/marketplace.json: plugins[0].name must be "${expectedName}"`);
+    } else if (
+      typeof entry.source?.path !== "string" ||
+      !existsSync(path.resolve(root, entry.source.path))
+    ) {
+      errors.push(".agents/plugins/marketplace.json: plugins[0].source.path does not exist");
+    }
+  }
+
+  return errors;
+}
+
+export function runAllGuards(root = REPO_ROOT) {
+  return [
+    ...checkMarkdownLinks(root),
+    ...checkConfigEnvParity(root),
+    ...checkVersionPins(root),
+    ...checkNoBlockingStdinRead(root),
+    ...checkWorkflows(root),
+    ...checkPluginManifests(root),
+  ];
+}
+
+function isSameEntry(argvPath, moduleUrl) {
+  const modulePath = fileURLToPath(moduleUrl);
+  try {
+    return realpathSync(argvPath) === realpathSync(modulePath);
+  } catch {
+    return path.resolve(argvPath) === path.resolve(modulePath);
+  }
+}
+
+if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+  const errors = runAllGuards(REPO_ROOT);
+  if (errors.length > 0) {
+    for (const err of errors) console.error(`guard failed: ${err}`);
+    process.exit(1);
+  }
+  console.log(
+    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins).",
+  );
+}
