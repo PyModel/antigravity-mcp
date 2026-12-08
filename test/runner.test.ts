@@ -352,7 +352,7 @@ describe("runAgy", () => {
     const agy = fakeAgy({ answer: "", exitCode: 0, log: `${LOG_429}\n` });
     await expect(
       run({ prompt: "q", cwd: "/repo", model: "M", timeoutSec: 600 }, agy),
-    ).rejects.toMatchObject({ kind: "empty" });
+    ).rejects.toMatchObject({ kind: "empty_response" });
   });
 
   it("names the empty-response case without blaming the print-timeout", async () => {
@@ -360,7 +360,7 @@ describe("runAgy", () => {
     const err = (await run({ prompt: "q", cwd: "/repo", timeoutSec: 600 }, agy).catch(
       (e) => e,
     )) as AgyFailure;
-    expect(err.kind).toBe("empty");
+    expect(err.kind).toBe("empty_response");
     expect(err.message).toMatch(/SUCCESS with an empty response/);
   });
 

@@ -530,7 +530,7 @@ All optional, via environment variables:
 
 ### Failure behavior
 
-The bridge interprets the JSON envelope, process exit, current `finished_reason`, and structured `AGY_ERROR` diagnostics together. A print timeout returns an explicitly incomplete result when partial data is available; interrupted/error results never become clean success. Denied actions remain visible even with a success envelope. Diagnostic `retryable` describes the provider error and is not permission to replay an agent turn.
+The bridge interprets the JSON envelope, process exit, current `finished_reason`, and structured `AGY_ERROR` diagnostics together. A print timeout returns an explicitly incomplete result when partial data is available; interrupted/error results never become clean success. Denied actions remain visible even with a success envelope. A SUCCESS envelope with an empty response is an incomplete result with `reason: "empty_response"`, any agy stderr, and the path of agy's session store (`~/.gemini/antigravity-cli/conversations/<session>.db`, table `steps`, column `error_details`), where agy records a tool it auto-denied mid-run. Diagnostic `retryable` describes the provider error and is not permission to replay an agent turn.
 
 Tokens reported by failed cold or resident turns count toward the process budget. Missing usage is marked unknown rather than presented as a measured zero. With a configured token budget, unknown prior usage blocks further dispatch until the operator establishes a new budget period. The budget is checked before each actual dispatch, including queued fan-out legs. It cannot predict final usage, stop an already running request at an exact dollar amount, or cover other MCP processes. `agy_status` reports local usage, not an invoice.
 

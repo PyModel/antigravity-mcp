@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry, parseListing } from "../src/models.js";
 import { MemoryPreferenceStore } from "../src/preferences.js";
@@ -534,6 +535,7 @@ describe("egress, failure accounting and replay safety", () => {
     const sc = result.structuredContent as Record<string, unknown> | undefined;
     expect(sc?.session_id).toBe("quota-session");
     expect(sc?.complete).toBe(false);
+    expect(sc?.reason).toBe("quota");
     expect(JSON.stringify(result)).not.toContain(marker);
     expect(delegator.status().spent).toBe(23);
     expect(agy.runs).toHaveLength(1);
@@ -561,6 +563,32 @@ describe("egress, failure accounting and replay safety", () => {
     const sc = result.structuredContent as Record<string, unknown> | undefined;
     expect(sc?.session_id).toBe("recoverable-session");
     expect(sc?.partial_truncated_from).toBeGreaterThan(3000);
+  });
+
+  it("names an empty SUCCESS run's reason, stderr and session store (#71)", async () => {
+    const agy = fakeAgy({
+      envelope: { response: "", conversationId: "denied-session" },
+      stderr: "agy: tool call blocked\n",
+    });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    const result = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
+    );
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).not.toMatch(/print-timeout/);
+    expect(text).toContain("agy stderr:\nagy: tool call blocked");
+    expect(text).toContain(
+      path.join(".gemini", "antigravity-cli", "conversations", "denied-session.db"),
+    );
+    const sc = result.structuredContent as Record<string, unknown> | undefined;
+    expect(sc).toMatchObject({
+      complete: false,
+      reason: "empty_response",
+      session_id: "denied-session",
+    });
+    expect(agy.runs).toHaveLength(1);
   });
 
   it("redacts provider step-type metadata in progress notifications", async () => {

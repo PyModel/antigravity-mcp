@@ -571,6 +571,8 @@ export function createToolHandler(
           ),
           structuredContent: {
             complete: false,
+            // Why the run is incomplete; finished_reason keeps agy's own value.
+            reason: cause instanceof QuotaError ? "quota" : cause.kind,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
