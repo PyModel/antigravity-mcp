@@ -8,11 +8,12 @@ import {
   readlinkSync,
   realpathSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const MAX_ENTRIES = 20_000;
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_MS = 10_000;
+const MAX_SYMLINK_HOPS = 40;
 
 function inside(parent, child) {
   const rel = relative(parent, child);
@@ -24,9 +25,47 @@ function git(cwd, args, timeout = 2000) {
     cwd,
     timeout,
     killSignal: "SIGKILL",
+    windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 16 * 1024 * 1024,
   });
+}
+
+/**
+ * Resolves a symlink target even when dangling (ENOENT) by following existing
+ * symlink hops and resolving the deepest existing ancestor via realpathSync,
+ * then re-appending missing path segments so root-escape checks stay accurate.
+ */
+function resolveSymlinkTarget(targetPath) {
+  let current = resolve(targetPath);
+  const tail = [];
+  let hops = 0;
+  while (true) {
+    try {
+      const real = realpathSync.native(current);
+      return tail.length ? join(real, ...tail.reverse()) : real;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      try {
+        const st = lstatSync(current);
+        if (st.isSymbolicLink()) {
+          if (++hops > MAX_SYMLINK_HOPS) {
+            throw Object.assign(new Error(`too many symlink levels: ${targetPath}`), {
+              code: "ELOOP",
+            });
+          }
+          current = resolve(dirname(current), readlinkSync(current));
+          continue;
+        }
+      } catch (statErr) {
+        if (statErr?.code !== "ENOENT") throw statErr;
+      }
+      const parent = dirname(current);
+      if (parent === current) return tail.length ? join(current, ...tail.reverse()) : current;
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
 }
 
 /** Watch the entire repository when cwd is nested, plus every explicit extra root. */
@@ -57,6 +96,13 @@ export function workspaceSnapshot(roots, excludedPaths = []) {
   const started = Date.now();
   const hash = createHash("sha256");
   const exclusions = excludedPaths.map((file) => resolve(file));
+  const canonicalRoots = roots.map((root) => {
+    try {
+      return realpathSync.native(root);
+    } catch {
+      return resolve(root);
+    }
+  });
   let entries = 0;
   let bytes = 0;
   const checkBudget = () => {
@@ -80,8 +126,8 @@ export function workspaceSnapshot(roots, excludedPaths = []) {
       add("symlink");
       const target = readlinkSync(file);
       add(target);
-      const resolved = realpathSync.native(resolve(dirname(file), target));
-      if (!roots.some((root) => inside(root, resolved))) {
+      const resolved = resolveSymlinkTarget(resolve(dirname(file), target));
+      if (!canonicalRoots.some((root) => inside(root, resolved))) {
         throw new Error(`symlink target is outside the watched roots: ${file}`);
       }
       return;
@@ -145,15 +191,35 @@ export function workspaceSnapshot(roots, excludedPaths = []) {
   }
 }
 
+export function parsePorcelainZ(raw) {
+  const tokens = raw.split("\0");
+  const files = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (!entry) continue;
+    const x = entry[0];
+    const y = entry[1];
+    if ((x === "R" || x === "C" || y === "R" || y === "C") && i + 1 < tokens.length) {
+      const orig = tokens[++i];
+      files.push(`${entry.slice(0, 3)}${orig} -> ${entry.slice(3)}`);
+    } else {
+      files.push(entry);
+    }
+  }
+  return files;
+}
+
 export function touchedFilesByRoot(roots) {
   return roots.map((root) => {
     try {
-      const files = git(root, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored"])
-        .toString()
-        .split("\n")
-        .map((line) => line.trimEnd())
-        .filter(Boolean);
-      return { root, files };
+      const raw = git(root, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+      ]).toString("utf8");
+      return { root, files: parsePorcelainZ(raw) };
     } catch {
       return { root, files: null };
     }

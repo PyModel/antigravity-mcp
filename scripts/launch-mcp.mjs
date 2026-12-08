@@ -7,7 +7,7 @@
  *   2. Global `antigravity-mcp` on PATH when its version matches package.json.
  *   3. `npx -y @pymodel/antigravity-mcp@<version>` pinned to this plugin's version.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -167,6 +167,43 @@ export function resolveLaunchPlan({
   return { kind: "spawn", command: npxBin, args: ["-y", spec, ...argv] };
 }
 
+const terminatedTrees = new WeakSet();
+
+const defaultRunTaskkill = (file, args) =>
+  spawnSync(file, args, { stdio: "ignore", windowsHide: true, timeout: 5000 }).status;
+
+/**
+ * Forwards a termination signal to the spawned child process. On Windows,
+ * `.cmd` shims and `npx-cli.js` run a child `node.exe` server underneath, so
+ * terminate the full process tree via `System32\taskkill.exe /PID /T /F`
+ * (deduplicated once exit 0 succeeds) and fall back to `child.kill(signal)`.
+ */
+export function forwardSignalToChild(child, signal, deps = {}) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const platform = deps.platform ?? process.platform;
+  if (platform === "win32" && child.pid !== undefined && child.pid !== null) {
+    if (terminatedTrees.has(child)) return;
+    const env = deps.env ?? process.env;
+    const systemRoot = resolveWindowsSystemRoot(env);
+    const runTaskkill = deps.runTaskkill ?? defaultRunTaskkill;
+    const status = runTaskkill(path.win32.join(systemRoot, "System32", "taskkill.exe"), [
+      "/PID",
+      String(child.pid),
+      "/T",
+      "/F",
+    ]);
+    if (status === 0) {
+      terminatedTrees.add(child);
+      return;
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Child exited between status check and signal delivery.
+  }
+}
+
 function runSpawned(command, args) {
   let resolved;
   try {
@@ -184,15 +221,7 @@ function runSpawned(command, args) {
   });
   const signals =
     process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-  const forward = (signal) => {
-    if (child.exitCode === null && child.signalCode === null) {
-      try {
-        child.kill(signal);
-      } catch {
-        // Child exited between status check and signal delivery.
-      }
-    }
-  };
+  const forward = (signal) => forwardSignalToChild(child, signal);
   const detachSignals = () => {
     for (const sig of signals) process.off(sig, forward);
   };
