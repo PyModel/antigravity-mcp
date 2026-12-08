@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.0.0](https://github.com/PyModel/antigravity-mcp/compare/v1.1.0...v2.0.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* adopt MCP 2026-07-28 (SDK v2) and verified npm auto-update ([#73](https://github.com/PyModel/antigravity-mcp/issues/73))
+
+### Features
+
+* adopt MCP 2026-07-28 (SDK v2) and verified npm auto-update ([#73](https://github.com/PyModel/antigravity-mcp/issues/73)) ([9f265ea](https://github.com/PyModel/antigravity-mcp/commit/9f265ea68193d353af4bf93c775dc8cd0feae22e))
+* upgrade to MCP SDK v2, agy 1.5.26 alignment, and governance ([#74](https://github.com/PyModel/antigravity-mcp/issues/74)) ([80044e7](https://github.com/PyModel/antigravity-mcp/commit/80044e7b0723b11cac602f077386a0e82beea66f))
+
+
+### Bug Fixes
+
+* **ci:** eliminate macOS relay stdin EAGAIN and heartbeat test flakes ([#77](https://github.com/PyModel/antigravity-mcp/issues/77)) ([660c167](https://github.com/PyModel/antigravity-mcp/commit/660c167fff64cd1e9391c45f5f6b532aa0c55273))
+* **ci:** wait for npm to serve a release before registering it ([#66](https://github.com/PyModel/antigravity-mcp/issues/66)) ([b04b4be](https://github.com/PyModel/antigravity-mcp/commit/b04b4be24e4bdad09dbb66f60f2145b7b39e153c))
+
 ## [1.1.0](https://github.com/PyModel/antigravity-mcp/compare/v1.0.0...v1.1.0) (2026-12-02)
 
 
