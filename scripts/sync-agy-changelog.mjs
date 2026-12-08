@@ -6,10 +6,10 @@
  *
  * Usage:
  *   node scripts/sync-agy-changelog.mjs          # fetch and update tracked files
- *   node scripts/sync-agy-changelog.mjs --check  # exit 1 if upstream has a newer release
+ *   node scripts/sync-agy-changelog.mjs --check  # exit 1 if upstream has a newer release or drift
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,24 +29,53 @@ const MAX_RELEASES_IN_MIRROR = 10;
 const MCP_RELEVANT_RE =
   /`--[a-z0-9-]+`|--(?:output-format|input-format|json-schema|mode|effort|disable-slash-commands|add-dir|agent|conversation|project|remote-agent|settings|print|print-timeout|log-file|sandbox|dangerously-skip-permissions)\b|\b(?:agy usage|agy models|agy agents|agy conversations|agy acp|stream-json|print mode|5-hour|five-hour|prepaid|billing|quota|AGY_ERROR|429|403|MCP|AGENTS\.md)\b/i;
 
-function headers(accept = "application/vnd.github+json") {
-  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+/** Scopes GitHub bearer credentials strictly to `api.github.com`, never `raw.githubusercontent.com`. */
+export function headersForUrl(url, accept = "application/vnd.github+json", env = process.env) {
+  const token = env.GITHUB_TOKEN || env.GH_TOKEN;
+  let isGitHubApi = false;
+  try {
+    isGitHubApi = new URL(url).hostname === "api.github.com";
+  } catch {
+    isGitHubApi = false;
+  }
   return {
     "User-Agent": "pymodel-antigravity-mcp-upstream-sync",
     Accept: accept,
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(isGitHubApi && token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
 
+/** Excludes GitHub draft and prerelease entries from upstream promotion. */
+export function filterStableReleases(releases) {
+  if (!Array.isArray(releases)) return [];
+  return releases.filter((r) => r && !r.draft && !r.prerelease);
+}
+
+/** Strict CLI flag parser; rejects unknown arguments instead of silently running sync. */
+export function parseSyncArgs(argv) {
+  let checkOnly = false;
+  for (const arg of argv) {
+    if (arg === "--check") {
+      checkOnly = true;
+    } else {
+      throw new Error(`unknown argument "${arg}" (expected: [--check])`);
+    }
+  }
+  return { checkOnly };
+}
+
 async function fetchJson(url) {
-  const res = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(20_000) });
+  const res = await fetch(url, {
+    headers: headersForUrl(url),
+    signal: AbortSignal.timeout(20_000),
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
   return res.json();
 }
 
 async function fetchText(url) {
   const res = await fetch(url, {
-    headers: headers("text/plain"),
+    headers: headersForUrl(url, "text/plain"),
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
@@ -121,21 +150,97 @@ function renderMirrorMarkdown(state, sectionsByVersion) {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+function normalizeTs(text) {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/=\s*\n\s*/g, "= ")
+    .trim();
+}
+
+function normalizeMarkdown(text) {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+        const cells = trimmed
+          .slice(1, -1)
+          .split("|")
+          .map((cell) => {
+            const c = cell.trim();
+            if (/^-{3,}$/.test(c)) return "---";
+            if (/^-{3,}:$/.test(c)) return "---:";
+            if (/^:-{3,}$/.test(c)) return ":---";
+            if (/^:-{3,}:$/.test(c)) return ":---:";
+            return c;
+          });
+        return `| ${cells.join(" | ")} |`;
+      }
+      return line.trimEnd();
+    })
+    .join("\n")
+    .trim();
+}
+
+/** Verifies tracked JSON, Markdown mirror, and TypeScript constants all match upstream state. */
+export function checkUpstreamDrift({
+  statePath,
+  mirrorPath,
+  upstreamTsPath,
+  expectedState,
+  expectedMirror,
+  expectedTs,
+}) {
+  const drifts = [];
+  if (!existsSync(statePath)) {
+    drifts.push(`Missing ${statePath}; run \`npm run sync:agy-changelog\`.`);
+  } else {
+    const prev = JSON.parse(readFileSync(statePath, "utf8"));
+    if (JSON.stringify(prev) !== JSON.stringify(expectedState)) {
+      drifts.push(
+        `Upstream agy state drift in ${statePath}: tracked=${prev.latestVersion} (${String(prev.changelogSha256).slice(0, 12)}), ` +
+          `upstream=${expectedState.latestVersion} (${String(expectedState.changelogSha256).slice(0, 12)}).`,
+      );
+    }
+  }
+  if (!existsSync(mirrorPath)) {
+    drifts.push(`Missing ${mirrorPath}; run \`npm run sync:agy-changelog\`.`);
+  } else if (
+    normalizeMarkdown(readFileSync(mirrorPath, "utf8")) !== normalizeMarkdown(expectedMirror)
+  ) {
+    drifts.push(`Upstream agy changelog mirror drift in ${mirrorPath}.`);
+  }
+  if (!existsSync(upstreamTsPath)) {
+    drifts.push(`Missing ${upstreamTsPath}; run \`npm run sync:agy-changelog\`.`);
+  } else if (normalizeTs(readFileSync(upstreamTsPath, "utf8")) !== normalizeTs(expectedTs)) {
+    drifts.push(`Upstream agy TypeScript constants drift in ${upstreamTsPath}.`);
+  }
+  return drifts;
+}
+
 async function main() {
-  const checkOnly = process.argv.includes("--check");
+  let checkOnly;
+  try {
+    ({ checkOnly } = parseSyncArgs(process.argv.slice(2)));
+  } catch (err) {
+    console.error(`sync-agy-changelog: ${err.message}`);
+    process.exit(2);
+  }
   const [releases, rawChangelog] = await Promise.all([
     fetchJson(RELEASES_API_URL),
     fetchText(RAW_CHANGELOG_URL),
   ]);
-  if (!Array.isArray(releases) || releases.length === 0) {
-    throw new Error("Upstream GitHub releases API returned no releases.");
+  const stableReleases = filterStableReleases(releases);
+  if (stableReleases.length === 0) {
+    throw new Error("Upstream GitHub releases API returned no stable releases.");
   }
 
   const sections = parseUpstreamChangelog(rawChangelog);
   const sectionsByVersion = new Map(sections.map((s) => [s.version, s]));
   const changelogSha256 = createHash("sha256").update(rawChangelog, "utf8").digest("hex");
 
-  const trackedReleases = releases.slice(0, MAX_RELEASES_IN_MIRROR).map((r) => {
+  const trackedReleases = stableReleases.slice(0, MAX_RELEASES_IN_MIRROR).map((r) => {
     const version = String(r.tag_name || r.name || "").replace(/^v/, "");
     const sec = sectionsByVersion.get(version);
     const mcpHighlightCount = (sec?.bullets ?? []).filter((b) => MCP_RELEVANT_RE.test(b)).length;
@@ -160,21 +265,20 @@ async function main() {
     changelogSha256,
     trackedReleases,
   };
+  const expectedMirror = renderMirrorMarkdown(state, sectionsByVersion);
+  const expectedTs = renderUpstreamTs(state);
 
   if (checkOnly) {
-    if (!existsSync(STATE_PATH)) {
-      console.error(`Missing ${STATE_PATH}; run \`npm run sync:agy-changelog\`.`);
-      process.exit(1);
-    }
-    const prev = JSON.parse(readFileSync(STATE_PATH, "utf8"));
-    if (
-      prev.latestVersion !== state.latestVersion ||
-      prev.changelogSha256 !== state.changelogSha256
-    ) {
-      console.error(
-        `Upstream agy changelog drift: tracked=${prev.latestVersion} (${String(prev.changelogSha256).slice(0, 12)}), ` +
-          `upstream=${state.latestVersion} (${state.changelogSha256.slice(0, 12)}).`,
-      );
+    const drifts = checkUpstreamDrift({
+      statePath: STATE_PATH,
+      mirrorPath: CHANGELOG_MIRROR_PATH,
+      upstreamTsPath: UPSTREAM_TS_PATH,
+      expectedState: state,
+      expectedMirror,
+      expectedTs,
+    });
+    if (drifts.length > 0) {
+      for (const drift of drifts) console.error(drift);
       process.exit(1);
     }
     console.log(`Upstream agy changelog is up to date (${state.latestVersion}).`);
@@ -183,14 +287,25 @@ async function main() {
 
   mkdirSync(path.dirname(STATE_PATH), { recursive: true });
   writeFileSync(STATE_PATH, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-  writeFileSync(CHANGELOG_MIRROR_PATH, renderMirrorMarkdown(state, sectionsByVersion), "utf8");
-  writeFileSync(UPSTREAM_TS_PATH, renderUpstreamTs(state), "utf8");
+  writeFileSync(CHANGELOG_MIRROR_PATH, expectedMirror, "utf8");
+  writeFileSync(UPSTREAM_TS_PATH, expectedTs, "utf8");
   console.log(
     `Synced ${UPSTREAM_OWNER}/${UPSTREAM_REPO} @ ${state.latestVersion} (${trackedReleases.length} releases, sha256=${changelogSha256.slice(0, 12)})`,
   );
 }
 
-main().catch((err) => {
-  console.error(`sync-agy-changelog failed: ${err.message}`);
-  process.exit(1);
-});
+function isSameEntry(argvPath, moduleUrl) {
+  const modulePath = fileURLToPath(moduleUrl);
+  try {
+    return realpathSync(argvPath) === realpathSync(modulePath);
+  } catch {
+    return path.resolve(argvPath) === path.resolve(modulePath);
+  }
+}
+
+if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+  main().catch((err) => {
+    console.error(`sync-agy-changelog failed: ${err.message}`);
+    process.exit(1);
+  });
+}

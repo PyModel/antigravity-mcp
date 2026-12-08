@@ -15,10 +15,40 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
+const NODE_BARE_BUILTINS = new Set(
+  builtinModules.flatMap((m) => (m.startsWith("node:") ? [m, m.slice(5)] : [m, `node:${m}`])),
+);
+
+function isNodeBuiltinSpecifier(spec) {
+  if (typeof spec !== "string" || !spec) return false;
+  return spec.startsWith("node:") || NODE_BARE_BUILTINS.has(spec);
+}
+
+function stripYamlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
 
 function stripFencedCode(markdown) {
   const out = [];
@@ -204,6 +234,100 @@ export function checkConfigEnvParity(root) {
       errors.push(`README.md is missing documentation for config env var \`${envVar}\``);
     }
   }
+  const perToolPrefixes = new Set();
+  for (const m of configText.matchAll(
+    /\bloadPerTool\s*\(\s*env\s*,\s*["'](AGY_[A-Z0-9_]+_)["']/g,
+  )) {
+    perToolPrefixes.add(m[1]);
+  }
+  for (const prefix of [...perToolPrefixes].sort()) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`\`${escaped}<[A-Z0-9_]+>\``).test(readmeText)) {
+      errors.push(
+        `README.md is missing documentation for per-tool config prefix \`${prefix}<TOOL>\``,
+      );
+    }
+  }
+  return errors;
+}
+
+function parseConfigDefaults(configText) {
+  const helperDefaults = new Map();
+  for (const fnMatch of configText.matchAll(
+    /function\s+([A-Za-z0-9_]+)\s*\([^)]*\)[^{]*\{[\s\S]*?if\s*\(\s*unset\([^)]*\)\s*\)\s*return\s+("[^"]*"|true|false|\d[\d_]*|undefined)\s*;/g,
+  )) {
+    const raw = fnMatch[2];
+    const val = raw.startsWith('"') ? raw.slice(1, -1) : raw.replace(/_/g, "");
+    helperDefaults.set(fnMatch[1], val);
+  }
+  const defaults = new Map();
+  for (const m of configText.matchAll(
+    /\b(?:bool|positiveInt|nonNegativeInt|durationSec)\s*\(\s*["'](AGY_[A-Z0-9_]+)["']\s*,\s*env\.[A-Z0-9_]+\s*,\s*(true|false|\d[\d_]*)/g,
+  )) {
+    defaults.set(m[1], m[2].replace(/_/g, ""));
+  }
+  for (const m of configText.matchAll(/\benv\.(AGY_[A-Z0-9_]+)\s*\|\|\s*["']([^"']+)["']/g)) {
+    defaults.set(m[1], m[2]);
+  }
+  for (const m of configText.matchAll(/\b([A-Za-z0-9_]+)\s*\(\s*env\.(AGY_[A-Z0-9_]+)\s*\)/g)) {
+    if (helperDefaults.has(m[1])) {
+      defaults.set(m[2], helperDefaults.get(m[1]));
+    }
+  }
+  return defaults;
+}
+
+function extractServerJsonDefault(description) {
+  if (typeof description !== "string") return null;
+  const patterns = [
+    /\bdefaults?\s+to\s+`([^`]+)`/i,
+    /\bdefault\s*[:=]?\s*`([^`]+)`/i,
+    /\bdefault\s+(\d+|true|false)\b/i,
+    /`([^`]+)`\s*\(\s*default\b/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(description);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** 2b. Verify `server.json` environment variable names and documented defaults match `src/config.ts`. */
+export function checkServerJsonConfigParity(root) {
+  const errors = [];
+  const serverPath = path.join(root, "server.json");
+  const configPath = path.join(root, "src", "config.ts");
+  if (!existsSync(serverPath) || !existsSync(configPath)) return errors;
+  let serverJson;
+  try {
+    serverJson = JSON.parse(readFileSync(serverPath, "utf8"));
+  } catch (err) {
+    return [`server.json: invalid JSON (${err.message})`];
+  }
+  const configText = readFileSync(configPath, "utf8");
+  const knownVars = new Set(
+    [...configText.matchAll(/\benv\.(AGY_[A-Z0-9_]+)\b/g)].map((m) => m[1]),
+  );
+  const configDefaults = parseConfigDefaults(configText);
+  for (const pkg of serverJson.packages ?? []) {
+    for (const envEntry of pkg.environmentVariables ?? []) {
+      const name = envEntry?.name;
+      if (typeof name !== "string") continue;
+      if (!knownVars.has(name)) {
+        errors.push(`server.json documents unknown config env var "${name}" not in src/config.ts`);
+        continue;
+      }
+      const documentedDefault = extractServerJsonDefault(envEntry.description);
+      if (documentedDefault !== null && configDefaults.has(name)) {
+        const actualDefault = configDefaults.get(name);
+        if (String(documentedDefault) !== String(actualDefault)) {
+          errors.push(
+            `server.json default mismatch for ${name}: server.json says "${documentedDefault}" but src/config.ts defaults to "${actualDefault}"`,
+          );
+        }
+      }
+    }
+  }
   return errors;
 }
 
@@ -301,9 +425,10 @@ export function checkWorkflows(root) {
     let sawTopPerms = false;
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
+      const uncommented = stripYamlComment(line);
       if (/^permissions:\s*\{[^}]*\}\s*(?:#.*)?$/.test(line)) {
         sawTopPerms = true;
-        if (/:\s*write\b/.test(line)) {
+        if (/:\s*write\b/.test(uncommented)) {
           errors.push(
             `${rel}:${idx + 1}: move write permission from workflow-level to the specific job`,
           );
@@ -313,10 +438,10 @@ export function checkWorkflows(root) {
       }
       if (/^permissions:\s*(read-all)?\s*(?:#.*)?$/.test(line)) {
         sawTopPerms = true;
-        inTopPerms = !/\bread-all\b/.test(line);
+        inTopPerms = !/\bread-all\b/.test(uncommented);
         continue;
       }
-      if (/^permissions:\s*write-all\b/.test(line)) {
+      if (/^permissions:\s*write-all\b/.test(uncommented)) {
         sawTopPerms = true;
         errors.push(`${rel}:${idx + 1}: workflow-level write-all permissions are forbidden`);
         inTopPerms = false;
@@ -325,7 +450,7 @@ export function checkWorkflows(root) {
       if (inTopPerms) {
         if (/^\S/.test(line) && !line.startsWith("#")) {
           inTopPerms = false;
-        } else if (/:\s*write\b/.test(line)) {
+        } else if (/:\s*write\b/.test(uncommented)) {
           errors.push(
             `${rel}:${idx + 1}: move write permission from workflow-level to the specific job`,
           );
@@ -348,7 +473,7 @@ export function checkWorkflows(root) {
     };
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
-      if (/^jobs:\s*$/.test(line)) {
+      if (/^jobs:\s*(?:#.*)?$/.test(line)) {
         inJobs = true;
         continue;
       }
@@ -374,10 +499,13 @@ export function checkWorkflows(root) {
     flushJob();
 
     // 5d. Privileged workflows (any `: write` scope) must use `npm ci --ignore-scripts`.
-    const isPrivileged = /:\s*write\b/.test(text);
+    const isPrivileged = lines.some((line) =>
+      /(?::\s*write\b|\bpermissions:\s*write-all\b)/.test(stripYamlComment(line)),
+    );
     if (isPrivileged) {
       lines.forEach((line, idx) => {
-        if (/\bnpm\s+ci\b/.test(line) && !/--ignore-scripts\b/.test(line)) {
+        const uncommented = stripYamlComment(line);
+        if (/\bnpm\s+ci\b/.test(uncommented) && !/--ignore-scripts\b/.test(uncommented)) {
           errors.push(
             `${rel}:${idx + 1}: privileged workflow must pass --ignore-scripts to npm ci`,
           );
@@ -503,15 +631,13 @@ export function checkPluginManifests(root) {
     const modFiles = walkFiles(path.join(root, "hooks"), (_f, name) =>
       /\.(?:js|mjs|cjs|ts|tsx)$/.test(name),
     );
+    const modImportPatterns = [
+      /\bfrom\s+["'`]([^"'`]+)["'`]/g,
+      /^\s*import\s+["'`]([^"'`]+)["'`]/g,
+      /\bimport\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
+      /\brequire\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g,
+    ];
     const bannedPatterns = [
-      {
-        re: /\bfrom\s+["']node:/,
-        msg: "must not import node:* built-ins in Claude Code mod sandbox",
-      },
-      {
-        re: /\brequire\s*\(\s*["']node:/,
-        msg: "must not require node:* built-ins in Claude Code mod sandbox",
-      },
       {
         re: /\b(?:setTimeout|setInterval)\s*\(/,
         msg: "use $.clock.after / $.clock.every instead of setTimeout/setInterval",
@@ -531,6 +657,15 @@ export function checkPluginManifests(root) {
       lines.forEach((line, idx) => {
         const trimmed = line.trim();
         if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
+        for (const pat of modImportPatterns) {
+          for (const m of line.matchAll(pat)) {
+            if (isNodeBuiltinSpecifier(m[1])) {
+              errors.push(
+                `${rel}:${idx + 1}: must not import or require Node or node:* built-ins in Claude Code mod sandbox ("${m[1]}")`,
+              );
+            }
+          }
+        }
         for (const rule of bannedPatterns) {
           if (rule.re.test(line)) {
             errors.push(`${rel}:${idx + 1}: ${rule.msg}`);
@@ -623,6 +758,7 @@ export function runAllGuards(root = REPO_ROOT) {
   return [
     ...checkMarkdownLinks(root),
     ...checkConfigEnvParity(root),
+    ...checkServerJsonConfigParity(root),
     ...checkVersionPins(root),
     ...checkNoBlockingStdinRead(root),
     ...checkWorkflows(root),

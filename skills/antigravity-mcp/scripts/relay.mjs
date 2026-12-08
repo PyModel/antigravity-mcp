@@ -85,7 +85,7 @@
  * file must therefore also treat a non-zero exit with no file as a usage error.
  */
 
-import { spawn, execFileSync, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   createWriteStream,
@@ -102,7 +102,21 @@ import { join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
+import { execFileAsync, killChild } from "./kill-tree.mjs";
 import { EFFORTS, selectModel } from "./model-selection.mjs";
+import {
+  MAX_STDERR_BYTES,
+  MAX_STDERR_TAIL_CHARS,
+  STDERR_FLUSH_TIMEOUT_MS,
+  applyLaneDials,
+  createStderrCapture,
+  maxBriefBytesFor,
+  parseChangelogVersion,
+  parseIdsFromLogText,
+  parseTerminalEnvelope,
+  parseVersionLine,
+  readBriefBounded,
+} from "./relay-helpers.mjs";
 import { workspaceRoots, workspaceSnapshot, touchedFilesByRoot } from "./workspace.mjs";
 
 const DEFAULT_PRINT_TIMEOUT = "30m";
@@ -110,7 +124,6 @@ const MAX_TIMER_MS = 2_147_483_647;
 const MAX_TIMER_DURATION = "596h31m23s";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const MAX_RAW_OUTPUT_BYTES = 64 * 1024 * 1024;
-const MAX_STDERR_TAIL_CHARS = 256 * 1024;
 
 const IMPLEMENTER_KEY = "agy";
 
@@ -126,7 +139,7 @@ function applyFleetLane(opts, flagged) {
   const r = spawnSync(
     process.execPath,
     [script, "resolve", "--cwd", opts.cd, "--lane", opts.lane, "--implementer", IMPLEMENTER_KEY],
-    { encoding: "utf8", env: process.env },
+    { encoding: "utf8", env: process.env, windowsHide: true },
   );
   if (r.error) fail(`lane resolve failed: ${r.error.message}`);
   if (r.status !== 0) {
@@ -140,22 +153,7 @@ function applyFleetLane(opts, flagged) {
     fail("lane resolve returned invalid JSON");
   }
   opts.laneSource = resolved.source;
-  for (const [field, value] of Object.entries(resolved.dials || {})) {
-    if (flagged.has(field)) continue;
-    if (
-      field === "autonomy" &&
-      (flagged.has("autonomy") || flagged.has("sandbox") || flagged.has("readOnly"))
-    )
-      continue;
-    if (field === "agent" && (flagged.has("agent") || flagged.has("readOnly"))) continue;
-    if (field === "sandbox" && (flagged.has("sandbox") || flagged.has("readOnly"))) continue;
-    if (field === "permissionMode" && (flagged.has("permissionMode") || flagged.has("readOnly")))
-      continue;
-    if (field === "planOnly" && (flagged.has("planOnly") || flagged.has("readOnly"))) continue;
-    if (field === "readOnly" && flagged.has("readOnly")) continue;
-    if (field === "force" && flagged.has("force")) continue;
-    opts[field] = value;
-  }
+  applyLaneDials(opts, resolved.dials, flagged);
 }
 
 function fail(message, code = 2) {
@@ -220,21 +218,27 @@ function parseArgs(argv) {
         break;
       case "--project":
         opts.project = next();
+        flagged.add("project");
         break;
       case "--new-project":
         opts.newProject = true;
+        flagged.add("newProject");
         break;
       case "--agent":
         opts.agent = next();
+        flagged.add("agent");
         break;
       case "--remote-agent":
         opts.remoteAgent = true;
+        flagged.add("remoteAgent");
         break;
       case "--resume-last":
         opts.resumeLast = true;
+        flagged.add("resumeLast");
         break;
       case "--conversation":
         opts.conversation = next();
+        flagged.add("conversation");
         break;
       case "--sandbox":
         opts.sandbox = true;
@@ -242,6 +246,7 @@ function parseArgs(argv) {
         break;
       case "--slash-commands":
         opts.slashCommands = true;
+        flagged.add("slashCommands");
         break;
       case "--read-only":
         opts.readOnly = true;
@@ -257,6 +262,7 @@ function parseArgs(argv) {
         break;
       case "--print-timeout":
         opts.printTimeout = next();
+        flagged.add("printTimeout");
         break;
       case "--timeout":
         opts.timeout = next();
@@ -323,82 +329,32 @@ function headerComment() {
   return `${match[1].replace(/^\s*\* ?/gm, "").trim()}\n`;
 }
 
-async function readBrief(opts) {
-  if (opts.brief) {
-    if (!existsSync(opts.brief)) fail(`brief file not found: ${opts.brief}`);
-    return readFileSync(opts.brief, "utf8");
-  }
-  if (process.stdin.isTTY) {
-    fail("no --brief given and stdin is a TTY; pass --brief <file> or pipe the brief on stdin");
-  }
-  // Read stdin asynchronously so non-blocking pipes on macOS/Linux never hit
-  // EAGAIN before the parent flushes the brief into the pipe.
-  const chunks = [];
-  try {
-    for await (const chunk of process.stdin) {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
-    }
-  } catch {
-    return "";
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-function killChild(child, signal = "SIGTERM") {
-  if (!child || !child.pid) return;
-  if (process.platform === "win32") {
-    if (signal !== "SIGTERM") return;
-    try {
-      execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
-        stdio: ["ignore", "ignore", "inherit"],
-      });
-    } catch {
-      // The process tree already exited.
-    }
-    return;
-  }
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // The process group already exited.
-    }
-  }
-}
-
-function agyVersion(timeoutMs) {
+async function agyVersion(timeoutMs, signal) {
   const probeTimeout = Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS);
   try {
-    const out = execFileSync("agy", ["--version"], {
-      encoding: "utf8",
+    const { stdout } = await execFileAsync("agy", ["--version"], {
       timeout: probeTimeout,
-      killSignal: "SIGKILL",
       maxBuffer: 1024 * 1024,
-    }).trim();
-    const firstLine = out.split("\n").find(Boolean)?.trim() || "";
-    const match = firstLine.match(/^(?:agy\s+)?v?(\d+\.\d+(?:\.\d+)*(?:-[^\s]+)?)$/i);
-    if (match) return match[1];
+      signal,
+    });
+    const parsed = parseVersionLine(stdout);
+    if (parsed) return parsed;
   } catch (err) {
     if (err && err.code === "ENOENT") return null;
-    if (err && err.code === "ETIMEDOUT") throw err;
+    if (err && (err.code === "ETIMEDOUT" || err.code === "ABORT_ERR")) throw err;
   }
   try {
-    const out = execFileSync("agy", ["changelog"], {
-      encoding: "utf8",
+    const { stdout } = await execFileAsync("agy", ["changelog"], {
       timeout: probeTimeout,
-      killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024,
-    }).trim();
-    const firstLine = out.split("\n").find(Boolean) || "";
-    const match = firstLine.match(/^([^:\s]+):/);
-    return match ? match[1] : firstLine || null;
+      signal,
+    });
+    return parseChangelogVersion(stdout);
   } catch (err) {
     // Only a missing binary means "unavailable"; any other probe failure
     // (permissions, a broken subcommand) must not masquerade as exit 127.
     if (err && err.code === "ENOENT") return null;
-    if (err && err.code === "ETIMEDOUT") throw err;
+    if (err && (err.code === "ETIMEDOUT" || err.code === "ABORT_ERR")) throw err;
     return "unknown";
   }
 }
@@ -452,14 +408,15 @@ function prepareRunDir(opts, brief) {
     stderrPath: join(outDir, "stderr.txt"),
     resultPath: join(outDir, "result.json"),
   };
-  // Replace prior completion before any metadata probe or model dispatch. A
-  // watcher can associate every capture with this runId instead of stale output.
-  makeResultWriter(opts, null, run)({ status: "running", exitCode: null, finalMessage: "" });
+  // Clear old artifacts and stage the new brief/stderr BEFORE publishing
+  // `result.json` as "running", so a watcher never sees stale captures under
+  // the new runId and a cleanup failure leaves the previous result untouched.
   for (const file of [run.briefPath, run.finalPath, run.stdoutPath, run.logPath, run.stderrPath]) {
     rmSync(file, { force: true });
   }
   writeFileSync(run.briefPath, brief, "utf8");
   writeFileSync(run.stderrPath, "", "utf8");
+  makeResultWriter(opts, null, run)({ status: "running", exitCode: null, finalMessage: "" });
   return run;
 }
 
@@ -500,27 +457,7 @@ function buildArgv(opts, brief, run) {
 
 function parseIdsFromLog(logPath) {
   if (!existsSync(logPath)) return { projectId: null, conversationId: null };
-  const text = readFileSync(logPath, "utf8");
-  const projectMatches = [
-    /project: created project "[^"]*" \(id=([0-9a-f-]+)\)/i,
-    /Conversation using project ID: ([0-9a-f-]+)/i,
-    /Backend project ID updated dynamically to: ([0-9a-f-]+)/i,
-  ];
-  const conversationMatches = [
-    /Print mode: conversation=([0-9a-f-]+)/i,
-    /Created conversation ([0-9a-f-]+)/i,
-  ];
-  const firstMatch = (patterns) => {
-    for (const pattern of patterns) {
-      const match = text.match(pattern);
-      if (match) return match[1];
-    }
-    return null;
-  };
-  return {
-    projectId: firstMatch(projectMatches),
-    conversationId: firstMatch(conversationMatches),
-  };
+  return parseIdsFromLogText(readFileSync(logPath, "utf8"));
 }
 
 function makeResultWriter(opts, version, run) {
@@ -596,10 +533,10 @@ function reportUnavailable(writeResult, resultPath) {
   process.exit(127);
 }
 
-function reportVersionTimeout(writeResult, run, timeoutMs, error) {
+function reportPreflightTimeout(writeResult, run, phase, timeoutMs, error) {
   const stderr = String(error?.stderr || "").trim();
   if (stderr) writeFileSync(run.stderrPath, `${stderr}\n`, "utf8");
-  const message = `agy version preflight timed out after ${Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS)}ms; agy was not dispatched`;
+  const message = `${phase} preflight timed out after ${Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS)}ms; agy was not dispatched`;
   const result = writeResult({
     status: "timeout",
     exitCode: 124,
@@ -612,30 +549,6 @@ function reportVersionTimeout(writeResult, run, timeoutMs, error) {
   printSummary(result, run.resultPath);
   process.stderr.write(`relay: ${message}\n`);
   process.exit(result.exitCode);
-}
-
-function parseTerminalEnvelope(stdout) {
-  const shape = (value) => {
-    if (!value || typeof value !== "object") return null;
-    const result = value.event === "result" ? value.result : value;
-    return result && typeof result.status === "string" ? result : null;
-  };
-  // Accept a pretty-printed object as well as the final compact JSON/NDJSON line.
-  try {
-    const value = shape(JSON.parse(stdout));
-    if (value) return value;
-  } catch {
-    /* A CLI startup diagnostic may precede the envelope. */
-  }
-  for (const line of stdout.split("\n").reverse()) {
-    try {
-      const value = shape(JSON.parse(line));
-      if (value) return value;
-    } catch {
-      /* Skip non-JSON diagnostic lines. */
-    }
-  }
-  return null;
 }
 
 function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
@@ -658,18 +571,22 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     env: { ...process.env, PWD: opts.cd },
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
+    windowsHide: true,
   });
   let stdout = "";
   let stdoutBytes = 0;
   let outputLimitExceeded = false;
-  let stderrTailBuf = "";
   let settled = false;
   let termination = null;
   let sigkillTimer = null;
   const stdoutDecoder = new StringDecoder("utf8");
-  const stderrDecoder = new StringDecoder("utf8");
   const stderrStream = createWriteStream(run.stderrPath, { flags: "a" });
-  stderrStream.on("error", () => {});
+  const stderrCapture = createStderrCapture(stderrStream, {
+    maxBytes: MAX_STDERR_BYTES,
+    maxTailChars: MAX_STDERR_TAIL_CHARS,
+    childStderr: child.stderr,
+    mirrorStream: process.stderr,
+  });
   const watchdogTimer = setTimeout(() => stop("timeout", "SIGTERM"), watchdogMs);
 
   function stop(kind, signal) {
@@ -693,9 +610,15 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     }, 2000);
   }
 
+  const signalHandlers = [];
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
-    process.on(signal, () => stop("aborted", signal));
+    const handler = () => stop("aborted", signal);
+    signalHandlers.push([signal, handler]);
+    process.on(signal, handler);
   }
+  const detachSignals = () => {
+    for (const [signal, handler] of signalHandlers) process.off(signal, handler);
+  };
   child.stdout.on("data", (chunk) => {
     if (outputLimitExceeded) return;
     const room = MAX_RAW_OUTPUT_BYTES - stdoutBytes;
@@ -707,24 +630,20 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
     }
   });
   child.stderr.on("data", (chunk) => {
-    process.stderr.write(chunk);
-    stderrStream.write(chunk);
-    stderrTailBuf += stderrDecoder.write(chunk);
-    if (stderrTailBuf.length > MAX_STDERR_TAIL_CHARS * 1.25) {
-      stderrTailBuf = stderrTailBuf.slice(-MAX_STDERR_TAIL_CHARS);
-    }
+    stderrCapture.write(chunk);
   });
 
   function finish(code, signal, spawnError = null) {
     if (settled) return;
     settled = true;
+    detachSignals();
     clearTimeout(watchdogTimer);
     if (sigkillTimer) clearTimeout(sigkillTimer);
     // Always sweep the group after an abort or timeout, even if the leader exited
     // promptly. Its descendants may have ignored TERM and detached their pipes.
     if (termination) killChild(child, "SIGKILL");
     stdout += stdoutDecoder.end();
-    stderrTailBuf += stderrDecoder.end();
+    const stderr = stderrCapture.tail();
     stderrStream.end();
     writeFileSync(run.stdoutPath, stdout, "utf8");
     const envelope = parseTerminalEnvelope(stdout);
@@ -759,7 +678,6 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
         : typeof envelope?.model === "string"
           ? envelope.model
           : null;
-    const stderr = stderrTailBuf;
     const permissionDenied =
       deniedActions.length > 0 ||
       /no output produced\s+[—-]\s+a tool required.+permission.+auto-denied/is.test(stderr);
@@ -849,15 +767,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
       ...(error ? { error, stderrTail: stderr.trim().split("\n").filter(Boolean).slice(-20) } : {}),
     });
     printSummary(result, run.resultPath);
-    const exitNow = () => process.exit(result.exitCode);
-    if (stderrStream.writableFinished || stderrStream.destroyed) {
-      exitNow();
-    } else {
-      const flushTimer = setTimeout(exitNow, 250);
-      flushTimer.unref();
-      stderrStream.once("finish", exitNow);
-      stderrStream.once("error", exitNow);
-    }
+    stderrCapture.endAndFlush(STDERR_FLUSH_TIMEOUT_MS).then(() => process.exit(result.exitCode));
   }
   child.once("error", (error) => finish(null, null, error));
   child.once("close", (code, signal) => finish(code, signal));
@@ -865,43 +775,82 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const brief = await readBrief(opts);
+  const maxBriefBytes = maxBriefBytesFor(process.platform);
+  const brief = await readBriefBounded(opts, {
+    maxBytes: maxBriefBytes,
+    platform: process.platform,
+    fail,
+  });
   if (!brief.trim()) fail("empty brief (pass --brief <file> or pipe the brief on stdin)");
-
-  // agy --print takes the prompt as a CLI argument, so the brief rides argv. The OS caps a
-  // single argument (~128KB on Linux via MAX_ARG_STRLEN), so a huge brief would fail to spawn
-  // with an opaque E2BIG. Reject it early with a clear message instead of a generic failure.
-  const briefBytes = Buffer.byteLength(brief, "utf8");
-  const MAX_BRIEF_BYTES = 120 * 1024;
-  if (briefBytes > MAX_BRIEF_BYTES) {
-    fail(
-      `brief is ${Math.round(briefBytes / 1024)}KB; agy passes the prompt as a CLI argument, which the OS caps (~128KB on Linux). Trim it, or have agy read large context from the workspace instead of inlining it.`,
-    );
-  }
 
   const printTimeoutMs = parseDuration(opts.printTimeout);
   // An explicit --timeout wins over the default print-timeout-plus-grace: agy can hang well
   // past its own print timeout, which is exactly the case the grace window cannot cover.
   const watchdogMs = opts.timeout !== null ? parseDuration(opts.timeout) : printTimeoutMs + 60_000;
   const run = prepareRunDir(opts, brief);
+  let activeVersion = null;
+  let preflightAborted = false;
+  const preflightAbort = new AbortController();
+  const preflightHandlers = [];
+  const detachPreflightSignals = () => {
+    for (const [sig, handler] of preflightHandlers) process.off(sig, handler);
+  };
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    const handler = () => {
+      if (preflightAborted) return;
+      preflightAborted = true;
+      detachPreflightSignals();
+      preflightAbort.abort(sig);
+      const exitCode = 128 + (constants.signals[sig] || 15);
+      const result = makeResultWriter(
+        opts,
+        activeVersion,
+        run,
+      )({
+        status: "aborted",
+        exitCode,
+        signal: sig,
+        finalMessage: "",
+        error: `the relay was stopped by ${sig} during preflight; no task was dispatched`,
+      });
+      printSummary(result, run.resultPath);
+      rmSync(run.lockPath, { recursive: true, force: true });
+      process.exit(exitCode);
+    };
+    preflightHandlers.push([sig, handler]);
+    process.on(sig, handler);
+  }
+
   let version;
   try {
-    version = agyVersion(watchdogMs);
+    version = await agyVersion(watchdogMs, preflightAbort.signal);
   } catch (error) {
+    if (preflightAborted) return;
+    detachPreflightSignals();
     const writeResult = makeResultWriter(opts, "unknown", run);
-    reportVersionTimeout(writeResult, run, watchdogMs, error);
+    reportPreflightTimeout(writeResult, run, "agy version", watchdogMs, error);
     return;
   }
+  if (preflightAborted) return;
+  activeVersion = version;
   const writeResult = makeResultWriter(opts, version, run);
 
   if (!version) {
+    detachPreflightSignals();
     reportUnavailable(writeResult, run.resultPath);
     return;
   }
   try {
-    opts.selection = selectModel(opts, watchdogMs);
+    opts.selection = await selectModel(opts, watchdogMs, preflightAbort.signal);
+    if (preflightAborted) return;
     opts.roots = workspaceRoots([opts.cd, ...opts.addDirs]);
   } catch (error) {
+    if (preflightAborted) return;
+    detachPreflightSignals();
+    if (error && error.code === "ETIMEDOUT") {
+      reportPreflightTimeout(writeResult, run, "agy models", watchdogMs, error);
+      return;
+    }
     const result = writeResult({
       status: "failed",
       exitCode: 1,
@@ -912,6 +861,8 @@ async function main() {
     printSummary(result, run.resultPath);
     process.exit(1);
   }
+  if (preflightAborted) return;
+  detachPreflightSignals();
   dispatchToAgy(opts, brief, run, writeResult, watchdogMs);
 }
 

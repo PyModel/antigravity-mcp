@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it, vi } from "vitest";
 import {
   probeGlobalBinaryVersion,
   readPluginPackageMeta,
@@ -315,5 +316,73 @@ describe("native plugin launcher", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("E8: forwards signals with Windows tree-kill via SystemRoot taskkill.exe, dedupe, and fallback", async () => {
+    const launcherUrl = pathToFileURL(path.join(REPO_ROOT, "scripts", "launch-mcp.mjs")).href;
+    const mod = (await import(launcherUrl)) as {
+      forwardSignalToChild?: (
+        child: {
+          pid?: number;
+          exitCode: number | null;
+          signalCode: NodeJS.Signals | null;
+          kill: (sig?: NodeJS.Signals) => boolean;
+        },
+        signal: NodeJS.Signals,
+        deps?: {
+          platform?: NodeJS.Platform;
+          env?: Record<string, string | undefined>;
+          runTaskkill?: (file: string, args: string[]) => number | null;
+        },
+      ) => void;
+    };
+    expect(typeof mod.forwardSignalToChild).toBe("function");
+    const forwardSignalToChild = mod.forwardSignalToChild!;
+
+    // Windows: taskkill.exe from SystemRoot, deduplicated after exit 0
+    const kill1 = vi.fn(() => true);
+    const child1 = { pid: 5501, exitCode: null, signalCode: null, kill: kill1 };
+    const runOk = vi.fn(() => 0);
+    forwardSignalToChild(child1, "SIGINT", {
+      platform: "win32",
+      env: { SystemRoot: "D:\\Windows" },
+      runTaskkill: runOk,
+    });
+    forwardSignalToChild(child1, "SIGTERM", {
+      platform: "win32",
+      env: { SystemRoot: "D:\\Windows" },
+      runTaskkill: runOk,
+    });
+    expect(runOk).toHaveBeenCalledTimes(1);
+    expect(runOk).toHaveBeenCalledWith("D:\\Windows\\System32\\taskkill.exe", [
+      "/PID",
+      "5501",
+      "/T",
+      "/F",
+    ]);
+    expect(kill1).not.toHaveBeenCalled();
+
+    // Windows fallback to child.kill on taskkill failure
+    const kill2 = vi.fn(() => true);
+    const child2 = { pid: 5502, exitCode: null, signalCode: null, kill: kill2 };
+    const runFail = vi.fn(() => 128);
+    forwardSignalToChild(child2, "SIGTERM", {
+      platform: "win32",
+      env: { SystemRoot: "relative\\bad", WINDIR: "E:\\Win" },
+      runTaskkill: runFail,
+    });
+    expect(runFail).toHaveBeenCalledWith("E:\\Win\\System32\\taskkill.exe", [
+      "/PID",
+      "5502",
+      "/T",
+      "/F",
+    ]);
+    expect(kill2).toHaveBeenCalledWith("SIGTERM");
+
+    // POSIX preserves direct child.kill(signal)
+    const kill3 = vi.fn(() => true);
+    const child3 = { pid: 5503, exitCode: null, signalCode: null, kill: kill3 };
+    forwardSignalToChild(child3, "SIGINT", { platform: "linux", runTaskkill: runOk });
+    expect(kill3).toHaveBeenCalledWith("SIGINT");
   });
 });

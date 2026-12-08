@@ -37,7 +37,7 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "node -e \"if(process.env.NODE_ENV!=='production'&&process.env.HUSKY!=='0')import('husky').then(m=>m.default())\"",
+    "prepare": "node -e \"if(process.env.NODE_ENV!=='production'&&process.env.HUSKY!=='0')import('husky').catch(e=>{if(e?.code!=='ERR_MODULE_NOT_FOUND')throw e}).then(m=>m?.default())\"",
     "check:lines": "node scripts/check-file-length.mjs",
     "check:guards": "node scripts/check-guards.mjs",
     "check:release": "node scripts/check-release.mjs",

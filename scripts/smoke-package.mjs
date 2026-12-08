@@ -20,12 +20,19 @@ const root = path.dirname(fileURLToPath(new URL("../package.json", import.meta.u
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const temp = mkdtempSync(path.join(tmpdir(), "agy-package-smoke-"));
 let client;
+const baseEnv = () => {
+  const copy = { ...process.env };
+  delete copy.HUSKY;
+  delete copy.NODE_ENV;
+  return copy;
+};
 const run = (command, args, cwd, extraEnv = {}) =>
   execFileSync(command, args, {
     cwd,
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, HUSKY: "0", NODE_ENV: "production", ...extraEnv },
+    windowsHide: true,
+    env: { ...baseEnv(), ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -73,15 +80,22 @@ try {
     "hooks/hooks.json",
     "hooks/register.js",
     "hooks/state.js",
+    "hooks/store.js",
     "hooks/parser.js",
     "hooks/poller.js",
     "hooks/ui/spinner.js",
     "hooks/ui/tool-rows.js",
     "hooks/ui/above-prompt.js",
+    "hooks/ui/look.js",
     "hooks/ui/pane.js",
+    "hooks/ui/pane-tabs.js",
     "types/index.d.ts",
     "skills/antigravity-mcp/SKILL.md",
     "skills/antigravity-mcp/scripts/relay.mjs",
+    "skills/antigravity-mcp/scripts/workspace.mjs",
+    "skills/antigravity-mcp/scripts/model-selection.mjs",
+    "skills/antigravity-mcp/scripts/kill-tree.mjs",
+    "skills/antigravity-mcp/scripts/relay-helpers.mjs",
     "skills/antigravity-mcp-routing/SKILL.md",
   ]) {
     assert(
@@ -169,18 +183,22 @@ try {
   ).trim();
   assert.equal(launcherVersion, pkg.version);
 
+  const connectTransport = async (mcpClient, command) => {
+    const transport = new StdioClientTransport({
+      command,
+      env,
+      stderr: "pipe",
+    });
+    transport.stderr?.resume();
+    await mcpClient.connect(transport);
+  };
+
   // Verify MCP 2026-07-28 modern era via auto negotiation (server/discover).
   client = new Client(
     { name: "package-smoke-modern", version: "1.0.0" },
     { versionNegotiation: { mode: "auto" } },
   );
-  await client.connect(
-    new StdioClientTransport({
-      command: path.join(project, "node_modules", ".bin", primaryBin),
-      env,
-      stderr: "pipe",
-    }),
-  );
+  await connectTransport(client, path.join(project, "node_modules", ".bin", primaryBin));
   assert.equal(client.getProtocolEra(), "modern");
   assert.equal(client.getServerVersion()?.version, pkg.version);
   assert.equal(client.getServerVersion()?.name, primaryBin);
@@ -221,13 +239,7 @@ try {
     { name: "legacy-executable-smoke", version: "1.0.0" },
     { versionNegotiation: { mode: "legacy" } },
   );
-  await client.connect(
-    new StdioClientTransport({
-      command: path.join(project, "node_modules", ".bin", "claude-agy-mcp"),
-      env,
-      stderr: "pipe",
-    }),
-  );
+  await connectTransport(client, path.join(project, "node_modules", ".bin", "claude-agy-mcp"));
   assert.equal(client.getProtocolEra(), "legacy");
   assert.equal(client.getServerVersion()?.name, primaryBin);
   assert.equal(client.getServerVersion()?.version, pkg.version);
@@ -245,7 +257,15 @@ try {
     project,
   );
   assert(existsSync(path.join(skillsDir, "antigravity-mcp", "SKILL.md")));
-  assert(existsSync(path.join(skillsDir, "antigravity-mcp", "scripts", "relay.mjs")));
+  for (const script of [
+    "relay.mjs",
+    "workspace.mjs",
+    "model-selection.mjs",
+    "kill-tree.mjs",
+    "relay-helpers.mjs",
+  ]) {
+    assert(existsSync(path.join(skillsDir, "antigravity-mcp", "scripts", script)));
+  }
   assert(existsSync(path.join(skillsDir, "antigravity-mcp-routing", "SKILL.md")));
   const stamped = JSON.parse(
     readFileSync(path.join(skillsDir, "antigravity-mcp", ".antigravity-mcp-version"), "utf8"),

@@ -52,7 +52,7 @@
           "name": "AGY_DEFAULT_MODEL"
         },
         {
-          "description": "Automatically pass --sandbox on read-only (plan) runs when supported by agy (default `true`)",
+          "description": "Automatically pass --sandbox on read-only (plan) runs when supported by agy (default `false`)",
           "isRequired": false,
           "format": "boolean",
           "isSecret": false,

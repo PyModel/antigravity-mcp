@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileAsync } from "./kill-tree.mjs";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
@@ -6,7 +6,7 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export function parseModels(output) {
   const seen = new Set();
   const models = [];
-  for (const line of output.split("\n")) {
+  for (const line of output.split(/\r?\n/)) {
     const [id, name] = line
       .split("\t")
       .map((column) => column.trim().replace(/\s*\(current\)$/, ""));
@@ -77,16 +77,15 @@ export function resolveModel(requestedModel, requestedEffort, models) {
   return { model: selected.id, effort: selected.effort };
 }
 
-export function selectModel(opts, timeoutMs) {
+export async function selectModel(opts, timeoutMs, signal) {
   if (!opts.model && !opts.effort) return { model: null, effort: null };
-  const listing = execFileSync("agy", ["models"], {
+  const { stdout } = await execFileAsync("agy", ["models"], {
     cwd: opts.cd,
     timeout: Math.min(timeoutMs, 10_000),
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 1024 * 1024,
+    signal,
   });
-  const models = parseModels(listing.toString());
+  const models = parseModels(stdout);
   if (!models.length)
     throw new Error("agy models returned no readable inventory; no task was dispatched");
   return resolveModel(opts.model, opts.effort, models);
