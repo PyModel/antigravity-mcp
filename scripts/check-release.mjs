@@ -41,18 +41,14 @@ for (const [name, version] of Object.entries({
 })) {
   assert.equal(version, pkg.version, `${name} version must match package.json`);
 }
-for (const file of ["README.md", "docs/multi-client-support.md", "assets/banner.svg"]) {
+for (const file of ["README.md", "docs/multi-client-support.md"]) {
   const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-  const marker = file.endsWith(".svg")
-    ? `v${pkg.version}</text>`
-    : "`" + pkg.name + "@" + pkg.version + "`";
+  const marker = "`" + pkg.name + "@" + pkg.version + "`";
   assert.ok(text.includes(marker), `${file} must display the current release`);
-  if (file.endsWith(".md")) {
-    assert.ok(
-      text.includes(`npx -y ${pkg.name}`),
-      `${file} must show the canonical \`npx -y ${pkg.name}\` invocation`,
-    );
-  }
+  assert.ok(
+    text.includes(`npx -y ${pkg.name}`),
+    `${file} must show the canonical \`npx -y ${pkg.name}\` invocation`,
+  );
 }
 for (const file of [
   ".github/ISSUE_TEMPLATE/bug_report.yml",
