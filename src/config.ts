@@ -18,6 +18,14 @@ export interface Config {
   defaultModel: string | undefined;
   /** Reasoning tier applied when a tool does not ask for one. */
   defaultEffort: Effort | undefined;
+  /** Optional default `agy --agent` name when a call does not specify one. */
+  defaultAgent: string | undefined;
+  /** Optional default `agy --project` ID or name for new sessions. */
+  defaultProject: string | undefined;
+  /** Default to `agy --remote-agent` cloud execution when a call does not override it. */
+  remoteAgent: boolean;
+  /** Optional operator-supplied `agy --settings` JSON object or file path (never caller-controlled). */
+  settings: string | undefined;
   /**
    * Refuse to delegate until the user has chosen a model and tier through
    * `set_model`. The choice is stored per machine, so this asks once.
@@ -135,6 +143,20 @@ function effort(raw: string | undefined): Effort | undefined {
   return oneOf("AGY_EFFORT", raw as string, EFFORTS);
 }
 
+function optionalFlagValue(name: string, raw: string | undefined): string | undefined {
+  if (unset(raw)) return undefined;
+  const v = (raw as string).trim();
+  if (!v) return undefined;
+  if (v.includes("\0") || v.startsWith("-")) {
+    throw new ConfigError(
+      name,
+      raw as string,
+      "a non-empty value that does not start with '-' or contain NUL",
+    );
+  }
+  return v;
+}
+
 /**
  * Roots are separated by the platform path delimiter (":" on POSIX, ";" on
  * Windows, where ":" is part of every absolute path), or by commas.
@@ -213,6 +235,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     maxOutputChars: positiveInt("AGY_MAX_OUTPUT_CHARS", env.AGY_MAX_OUTPUT_CHARS, 50_000),
     defaultModel: env.AGY_DEFAULT_MODEL || undefined,
     defaultEffort: effort(env.AGY_EFFORT),
+    defaultAgent: optionalFlagValue("AGY_AGENT", env.AGY_AGENT),
+    defaultProject: optionalFlagValue("AGY_PROJECT", env.AGY_PROJECT),
+    remoteAgent: bool("AGY_REMOTE_AGENT", env.AGY_REMOTE_AGENT, false),
+    settings: optionalFlagValue("AGY_SETTINGS", env.AGY_SETTINGS),
     askModel: bool("AGY_ASK_MODEL", env.AGY_ASK_MODEL, true),
     skipPermissions: bool("AGY_SKIP_PERMISSIONS", env.AGY_SKIP_PERMISSIONS, true),
     sandbox: bool("AGY_SANDBOX", env.AGY_SANDBOX, false),

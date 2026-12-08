@@ -83,6 +83,7 @@ describe("the server over MCP", () => {
     const { tools } = await client.listTools();
     const schema = tools.find((t) => t.name === "adversarial_review")!.inputSchema;
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
+      "agent",
       "content",
       "cwd",
       "dirs",
@@ -90,6 +91,8 @@ describe("the server over MCP", () => {
       "files",
       "focus",
       "model",
+      "project",
+      "remote_agent",
       "schema",
       "slash_commands",
     ]);

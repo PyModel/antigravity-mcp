@@ -20,7 +20,8 @@ if (argv[0] === "--help") {
   console.log(
     [
       "--output-format --json-schema --mode --effort --disable-slash-commands --add-dir",
-      "--conversation --print --print-timeout --log-file --sandbox --dangerously-skip-permissions",
+      "--agent --conversation --project --remote-agent --settings",
+      "--print --print-timeout --log-file --sandbox --dangerously-skip-permissions",
       "--model -p",
     ].join("\n"),
   );
@@ -28,6 +29,10 @@ if (argv[0] === "--help") {
 }
 if (argv[0] === "models") {
   console.log("gemini-3.8-flash-high\tGemini 3.8 Flash (High)");
+  process.exit(0);
+}
+if (argv[0] === "agents") {
+  console.log("Available agents:\nresearch-agent\nreview-agent");
   process.exit(0);
 }
 

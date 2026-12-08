@@ -314,7 +314,41 @@ describe("Delegator guards", () => {
         dirs: ["--model"],
       }),
     ).rejects.toThrow(/starts with '-'/);
+    await expect(
+      delegator.run({
+        ...request("follow_up", { session_id: "s1", question: "q" }),
+        conversationId: "s1",
+        project: "proj-1",
+      }),
+    ).rejects.toThrow(/Cannot combine `project` with `session_id`/);
     expect(agy.runs).toHaveLength(0);
+  });
+
+  it("reports remote-agent runs honestly outside local macOS confinement", async () => {
+    const agy = agyWhere();
+    const delegator = delegatorFor(
+      agy,
+      {},
+      {
+        confinement: {
+          available: true,
+          wrap: () => {
+            throw new Error("must not wrap remote-agent in local sandbox-exec");
+          },
+        },
+      },
+    );
+    const res = await delegator.run({
+      ...request("delegate", { prompt: "x" }),
+      remoteAgent: true,
+      project: "cloud-proj",
+    });
+    expect(res.readOnly).toMatchObject({
+      enforced: false,
+      reason: expect.stringMatching(/cloud sandbox/),
+    });
+    expect(agy.runs[0]).toContain("--remote-agent");
+    expect(valueOf(agy.runs[0]!, "--project")).toBe("cloud-proj");
   });
 
   it("scrubs credential-shaped strings out of what it hands back", async () => {

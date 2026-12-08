@@ -45,6 +45,12 @@ export interface RunRequest {
   sandbox?: boolean;
   /** Let agy expand the user's slash commands and skills. Off unless asked for. */
   slashCommands?: boolean;
+  /** Antigravity agent name (`--agent`). */
+  agent?: string;
+  /** Antigravity project ID or name (`--project`), for new sessions only. */
+  project?: string;
+  /** Run using Antigravity remote cloud agents (`--remote-agent`). */
+  remoteAgent?: boolean;
   /** JSON schema string constraining the answer; fills `structuredOutput`. */
   jsonSchema?: string;
   conversationId?: string;
@@ -447,7 +453,7 @@ export interface BuildArgsOptions {
 
 /** Shared by cold and resident processes: requested restrictions fail closed. */
 export function permissionArgs(
-  req: Pick<RunRequest, "mode" | "sandbox" | "slashCommands">,
+  req: Pick<RunRequest, "mode" | "sandbox" | "slashCommands" | "agent" | "remoteAgent">,
   cfg: Config,
   caps: Capabilities,
 ): string[] {
@@ -465,7 +471,7 @@ export function permissionArgs(
       throw new AgyFailure(
         "agy_error",
         `agy ${caps.version} does not support ${flag}, which this call needs in order to ` +
-          `restrict the run. Refusing rather than running with more authority than requested. ` +
+          `restrict or configure the run. Refusing rather than running differently than requested. ` +
           `Upgrade the Antigravity CLI, or set AGY_PATH to a build that supports it.`,
       );
     }
@@ -488,6 +494,10 @@ export function permissionArgs(
   // Best-effort: a build with no such flag most plausibly has no slash-command
   // expansion to disable, so refusing the run would buy nothing.
   if (!req.slashCommands) push("--disable-slash-commands");
+  const agent = req.agent ?? cfg.defaultAgent;
+  if (agent) require("--agent", agent);
+  if (req.remoteAgent ?? cfg.remoteAgent) require("--remote-agent");
+  if (cfg.settings) require("--settings", cfg.settings);
   return args;
 }
 
@@ -502,7 +512,20 @@ export function buildArgs(req: RunRequest, cfg: Config, opts: BuildArgsOptions):
   for (const dir of req.dirs ?? []) if (dir !== req.cwd) args.push("--add-dir", dir);
 
   args.push("--log-file", logPath);
-  if (req.conversationId) args.push("--conversation", req.conversationId);
+  if (req.conversationId) {
+    args.push("--conversation", req.conversationId);
+  } else {
+    const project = req.project ?? cfg.defaultProject;
+    if (project) {
+      if (!caps.has("--project")) {
+        throw new AgyFailure(
+          "agy_error",
+          `agy ${caps.version} does not support --project. Upgrade the Antigravity CLI, or omit \`project\`.`,
+        );
+      }
+      args.push("--project", project);
+    }
+  }
   if (req.model) args.push("--model", req.model);
   if (req.effort) push("--effort", req.effort);
   if (req.jsonSchema) push("--json-schema", req.jsonSchema);

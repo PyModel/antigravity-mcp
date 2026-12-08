@@ -25,6 +25,9 @@ export interface DelegationRequest {
   /** JSON Schema string; fills `structuredOutput`. */
   jsonSchema?: string;
   slashCommands?: boolean;
+  agent?: string;
+  project?: string;
+  remoteAgent?: boolean;
   write?: boolean;
   sandbox?: boolean;
   timeoutSec: number;
@@ -117,6 +120,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   snapshot?: (cwd: string) => Promise<TreeSnapshot>;
   /** Reads `agy usage`; injected so tests need no real agy. */
   accountQuota?: () => Promise<AccountQuota>;
+  /** Reads `agy agents`; injected so tests need no real agy. */
+  listAgents?: () => Promise<string[]>;
 }
 
 /**

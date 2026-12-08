@@ -71,6 +71,22 @@ const commonShape = {
       "Let agy expand your slash commands and skills into the prompt. Off by default: a " +
         "hostile file in the workspace can otherwise steer the delegated model.",
     ),
+  agent: flagValue()
+    .optional()
+    .describe(
+      "Antigravity agent name from `agy agents` (or `agy_status`) to run for this session.",
+    ),
+  project: flagValue()
+    .optional()
+    .describe(
+      "Antigravity project ID or name (`--project`) for a new session. Cannot be combined with `session_id`.",
+    ),
+  remote_agent: z
+    .boolean()
+    .optional()
+    .describe(
+      "Run this session using Antigravity cloud remote agents (`--remote-agent`, optionally paired with `project`).",
+    ),
 };
 
 const structuredShape = {

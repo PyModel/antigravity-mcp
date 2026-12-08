@@ -524,4 +524,21 @@ describe("standalone relay capability selection", () => {
       f2.cleanup();
     }
   });
+
+  it("forwards --agent and --remote-agent flags to agy and records them in result.json", async () => {
+    const f = fixture({ managed: false });
+    try {
+      const { code, result } = await f.launch(["--agent", "reviewer", "--remote-agent"]).done;
+      expect(code).toBe(0);
+      expect(result).toMatchObject({ agent: "reviewer", remoteAgent: true });
+      const args = JSON.parse(readFileSync(f.argsPath, "utf8")) as string[];
+      expect(args.slice(args.indexOf("--agent"), args.indexOf("--agent") + 2)).toEqual([
+        "--agent",
+        "reviewer",
+      ]);
+      expect(args).toContain("--remote-agent");
+    } finally {
+      f.cleanup();
+    }
+  });
 });

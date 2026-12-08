@@ -31,13 +31,44 @@ export const WANTED_FLAGS = [
   "--effort",
   "--disable-slash-commands",
   "--add-dir",
+  "--agent",
   "--conversation",
+  "--project",
+  "--remote-agent",
+  "--settings",
   "--print",
   "--print-timeout",
   "--log-file",
   "--sandbox",
   "--dangerously-skip-permissions",
 ] as const;
+
+/** Parses `agy agents` output, stripping the "Available agents:" header line. */
+export function parseAgents(output: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    if (!line || /^available agents:?$/i.test(line) || /^no agents/i.test(line)) continue;
+    const name = line.split(/\s+/)[0]!;
+    if (!name || name.startsWith("-") || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Lists configured `agy agents` without throwing on older builds lacking the subcommand. */
+export async function listAgents(
+  agyPath: string,
+  exec: ProbeExec = realExec(agyPath),
+): Promise<string[]> {
+  try {
+    return parseAgents(await exec(["agents"]));
+  } catch {
+    return [];
+  }
+}
 
 export function parseFlags(help: string): Set<string> {
   const flags = new Set<string>();

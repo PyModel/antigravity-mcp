@@ -1,3 +1,7 @@
+---
+description: Shared delegation guidance for coding agents using @pymodel/antigravity-mcp (tool selection, model routing, read-only confinement, session continuity, and verification).
+---
+
 # Antigravity MCP agent guidance
 
 Antigravity MCP connects a coding-agent host to the local Antigravity CLI (`agy`).

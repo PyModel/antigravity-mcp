@@ -64,6 +64,34 @@
           "format": "string",
           "isSecret": false,
           "name": "AGY_ON_FAILURE"
+        },
+        {
+          "description": "Default named agent passed as --agent to agy when a call does not specify one (see `agy agents`)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_AGENT"
+        },
+        {
+          "description": "Default project ID or name passed as --project to agy when a call does not specify one",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_PROJECT"
+        },
+        {
+          "description": "Run conversations using remote agents via --remote-agent by default (default `false`)",
+          "isRequired": false,
+          "format": "boolean",
+          "isSecret": false,
+          "name": "AGY_REMOTE_AGENT"
+        },
+        {
+          "description": "Operator-only session settings passed as --settings (inline JSON object or file path; never saved or caller-controllable)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_SETTINGS"
         }
       ]
     }

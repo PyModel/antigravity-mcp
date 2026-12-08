@@ -280,6 +280,8 @@ export interface TurnOptions {
   dirs?: string[];
   sandbox?: boolean;
   slashCommands?: boolean;
+  agent?: string;
+  remoteAgent?: boolean;
   mode?: RunMode;
 }
 
@@ -358,6 +360,9 @@ export class WarmSessions {
       dirs: [...new Set((opts.dirs ?? []).map((d) => resolvePath(d)))].sort(),
       sandbox,
       slashCommands: opts.slashCommands === true,
+      agent: opts.agent ?? this.cfg.defaultAgent ?? null,
+      remoteAgent: opts.remoteAgent ?? this.cfg.remoteAgent,
+      settings: this.cfg.settings ?? null,
       mode,
     });
   }
@@ -533,6 +538,8 @@ export class WarmSessions {
           mode: opts.mode ?? "plan",
           sandbox: opts.sandbox,
           slashCommands: opts.slashCommands,
+          agent: opts.agent,
+          remoteAgent: opts.remoteAgent,
         },
         this.cfg,
         this.caps,

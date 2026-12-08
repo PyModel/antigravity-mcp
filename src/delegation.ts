@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Capabilities } from "./capabilities.js";
+import { listAgents, type Capabilities } from "./capabilities.js";
 import { Admission } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots, redact, redactDeep } from "./egress.js";
@@ -212,6 +212,13 @@ export class Delegator {
     return this.models.available();
   }
 
+  /** Configured `agy agents` names, or empty when unavailable/older CLI. */
+  availableAgents(): Promise<string[]> {
+    if (this.deps.listAgents) return this.deps.listAgents();
+    if (this.caps.notInstalled || !this.caps.has("--agent")) return Promise.resolve([]);
+    return listAgents(this.cfg.agyPath);
+  }
+
   /**
    * What `set_model` accepts when the user just says "proceed": the configured
    * default model (or first listed Gemini 4 / legacy default) resolved against
@@ -314,6 +321,13 @@ export class Delegator {
   private normalizeRequest(req: DelegationRequest): DelegationRequest {
     this.assertSafePathArg("cwd", req.cwd);
     for (const dir of req.dirs ?? []) this.assertSafePathArg("dirs entry", dir);
+    if (req.agent) this.assertSafePathArg("agent", req.agent);
+    if (req.project) this.assertSafePathArg("project", req.project);
+    if (req.project && req.conversationId) {
+      throw new InvalidRequestError(
+        "Cannot combine `project` with `session_id`; a continued conversation already belongs to its project.",
+      );
+    }
     const cwd = path.resolve(req.cwd);
     const dirs = req.dirs?.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d)));
     return { ...req, cwd, ...(dirs ? { dirs } : {}) };
@@ -349,6 +363,12 @@ export class Delegator {
    */
   private readOnlyFor(req: DelegationRequest): ReadOnlyState | undefined {
     if (modeFor(req.tool, req.write) !== "plan") return undefined;
+    if (req.remoteAgent ?? this.cfg.remoteAgent) {
+      return {
+        enforced: false,
+        reason: "remote-agent runs in a cloud sandbox outside local macOS confinement",
+      };
+    }
     if (this.cfg.readOnlyEnforcement === "off") {
       return { enforced: false, reason: "AGY_READ_ONLY_ENFORCEMENT is off" };
     }
@@ -605,6 +625,8 @@ export class Delegator {
           timeoutMs: req.timeoutSec * 1000,
           dirs: this.dirsFor(req),
           slashCommands: req.slashCommands,
+          ...(req.agent ? { agent: req.agent } : {}),
+          ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
           sandbox: req.sandbox,
           ...(confineTo ? { confineTo } : {}),
           ...(req.signal ? { signal: req.signal } : {}),
@@ -774,6 +796,9 @@ export class Delegator {
         mode: modeFor(req.tool, req.write),
         ...(req.sandbox !== undefined ? { sandbox: req.sandbox } : {}),
         ...(req.slashCommands !== undefined ? { slashCommands: req.slashCommands } : {}),
+        ...(req.agent ? { agent: req.agent } : {}),
+        ...(req.project ? { project: req.project } : {}),
+        ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
         ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
         ...(req.conversationId ? { conversationId: req.conversationId } : {}),
         timeoutSec: req.timeoutSec,

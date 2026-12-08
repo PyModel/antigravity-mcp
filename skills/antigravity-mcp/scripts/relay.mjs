@@ -42,6 +42,8 @@
  *                           such as gemini-neon@latest may select a listed effort sibling.
  *   --project <id>          Use an existing Antigravity project.
  *   --new-project           Force a fresh Antigravity project (default for fresh runs).
+ *   --agent <name>          Run a specific Antigravity agent from `agy agents`.
+ *   --remote-agent          Run this session using Antigravity cloud remote agents.
  *   --resume-last           Continue the most recent Antigravity conversation; send only the delta brief.
  *   --conversation <id>     Continue a specific Antigravity conversation; send only the delta brief.
  *   --sandbox               Enable Antigravity's terminal sandbox for this run.
@@ -172,6 +174,8 @@ function parseArgs(argv) {
     effort: null,
     project: null,
     newProject: false,
+    agent: null,
+    remoteAgent: false,
     resumeLast: false,
     conversation: null,
     sandbox: false,
@@ -219,6 +223,12 @@ function parseArgs(argv) {
         break;
       case "--new-project":
         opts.newProject = true;
+        break;
+      case "--agent":
+        opts.agent = next();
+        break;
+      case "--remote-agent":
+        opts.remoteAgent = true;
         break;
       case "--resume-last":
         opts.resumeLast = true;
@@ -466,6 +476,8 @@ function buildArgv(opts, brief, run) {
   argv.push("--add-dir", opts.cd);
   for (const dir of opts.addDirs) argv.push("--add-dir", dir);
   if (opts.selection?.model) argv.push("--model", opts.selection.model);
+  if (opts.agent) argv.push("--agent", opts.agent);
+  if (opts.remoteAgent) argv.push("--remote-agent");
   // Listed effort variants are complete CLI IDs; never invent an ID or combine
   // a fixed variant with an independent --effort that can contradict it.
   argv.push("--output-format", "json");
@@ -527,6 +539,8 @@ function makeResultWriter(opts, version, run) {
       model: opts.selection?.model ?? null,
       effort: opts.selection?.effort ?? null,
       project: opts.project,
+      agent: opts.agent,
+      remoteAgent: opts.remoteAgent,
       sandbox: opts.sandbox,
       slashCommands: opts.slashCommands,
       readOnly: opts.readOnly,

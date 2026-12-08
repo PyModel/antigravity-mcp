@@ -167,6 +167,10 @@ export const testConfig: Config = {
   maxOutputChars: 50_000,
   defaultModel: undefined,
   defaultEffort: undefined,
+  defaultAgent: undefined,
+  defaultProject: undefined,
+  remoteAgent: false,
+  settings: undefined,
   askModel: false,
   skipPermissions: true,
   sandbox: false,
@@ -228,6 +232,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
+      listAgents: async () => [],
       timing: FAST_TIMING,
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has

@@ -30,6 +30,7 @@ import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
 
@@ -293,9 +294,11 @@ function renderStatus(
   nonce: string,
   effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
   account?: AccountQuota,
+  agents: string[] = [],
 ): string {
   const lines: string[] = [
     `agy ${status.agyVersion}`,
+    `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
     status.preference
       ? `model choice (set_model): ${status.preference.model}` +
         (status.preference.effort ? ` at ${status.preference.effort} effort` : "") +
@@ -343,6 +346,9 @@ function renderStatus(
   );
   lines.push("", available ? "models agy offers:" : "models agy offers: could not be listed");
   for (const m of available ?? []) lines.push(`  ${m.id} — ${m.name}`);
+  if (agents.length) {
+    lines.push("", `agents available (agy agents): ${agents.join(", ")}`);
+  }
   return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
 }
 
@@ -495,9 +501,10 @@ export function createToolHandler(
     };
     try {
       if (tool.kind === "status") {
-        const [available, account] = await Promise.all([
+        const [available, account, agents] = await Promise.all([
           delegator.availableModels(),
           delegator.accountQuota(),
+          delegator.availableAgents(),
         ]);
         return {
           content: [
@@ -509,6 +516,7 @@ export function createToolHandler(
                 nonce,
                 await delegator.effectiveRoutes(),
                 account,
+                agents,
               ),
             },
           ],
@@ -544,6 +552,9 @@ export function createToolHandler(
         ...(routing.effort ? { effort: routing.effort } : {}),
         ...(routing.schema ? { jsonSchema: routing.schema } : {}),
         ...(routing.slash_commands !== undefined ? { slashCommands: routing.slash_commands } : {}),
+        ...(routing.agent ? { agent: routing.agent } : {}),
+        ...(routing.project ? { project: routing.project } : {}),
+        ...(routing.remote_agent !== undefined ? { remoteAgent: routing.remote_agent } : {}),
         ...(routing.write !== undefined ? { write: routing.write } : {}),
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
         timeoutSec,

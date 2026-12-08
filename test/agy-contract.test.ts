@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   exhaustedGroupFor,
@@ -6,7 +7,13 @@ import {
   USAGE_MIN_VERSION,
   versionAtLeast,
 } from "../src/account-quota.js";
-import { parseFlags, parseVersion, probeCapabilities, WANTED_FLAGS } from "../src/capabilities.js";
+import {
+  parseAgents,
+  parseFlags,
+  parseVersion,
+  probeCapabilities,
+  WANTED_FLAGS,
+} from "../src/capabilities.js";
 import { loadConfig } from "../src/config.js";
 import { parseEnvelope, parseStreamEvents } from "../src/envelope.js";
 import { classifyRun } from "../src/failure.js";
@@ -20,6 +27,7 @@ import {
 } from "../src/routing.js";
 import { buildArgs } from "../src/runner.js";
 import { TOOLS } from "../src/tools.js";
+import { UPSTREAM_AGY_URL, UPSTREAM_AGY_VERSION } from "../src/upstream-agy.js";
 
 /**
  * Recorded verbatim outputs from live `agy 1.5.26` captured on 2026-12-08.
@@ -52,8 +60,11 @@ const AGY_1_5_26_HELP = `Usage of agy:
   --prompt                        Alias for --print
   --prompt-interactive            Run an initial prompt interactively and continue the session
   -r                              Short alias for --conversation
+  --remote-agent                  Run this session's conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine's default remote project
+  --remote-control                Create a remote connection for the CLI session on start up
   --resume                        Alias for --conversation
   --sandbox                       Run in a sandbox with terminal restrictions enabled
+  --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path
 `;
 
 const AGY_1_5_26_MODELS = [
@@ -267,5 +278,18 @@ describe("recorded agy 1.5.26 CLI contract", () => {
     expect(argv).toContain("--sandbox");
     expect(argv).toContain("--disable-slash-commands");
     expect(argv.at(-1)).toBe("--print=--help");
+  });
+
+  it("keeps tracked upstream changelog metadata in sync and parses agy agents output", () => {
+    const state = JSON.parse(
+      readFileSync(new URL("../docs/upstream/agy-cli-state.json", import.meta.url), "utf8"),
+    ) as { latestVersion: string; upstreamRepo: string };
+    expect(state.upstreamRepo).toBe("google-antigravity/antigravity-cli");
+    expect(UPSTREAM_AGY_URL).toBe("https://github.com/google-antigravity/antigravity-cli");
+    expect(UPSTREAM_AGY_VERSION).toBe(state.latestVersion);
+    expect(parseAgents("Available agents:\n  explore\n  code-reviewer\n")).toEqual([
+      "explore",
+      "code-reviewer",
+    ]);
   });
 });

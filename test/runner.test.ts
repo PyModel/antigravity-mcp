@@ -161,6 +161,37 @@ describe("buildArgs", () => {
       }),
     ).toThrow(/does not support --sandbox/);
   });
+
+  it("passes --agent, --project, --remote-agent, and operator --settings and fails closed when unsupported", () => {
+    const out = args(
+      {
+        prompt: "q",
+        cwd: "/repo",
+        agent: "egm-design",
+        project: "proj-1",
+        remoteAgent: true,
+        timeoutSec: 600,
+      },
+      { ...cfg, settings: '{"colorScheme":"dark"}' },
+    );
+    expect(valueOf(out, "--agent")).toBe("egm-design");
+    expect(valueOf(out, "--project")).toBe("proj-1");
+    expect(out).toContain("--remote-agent");
+    expect(valueOf(out, "--settings")).toBe('{"colorScheme":"dark"}');
+
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", agent: "egm-design", timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --agent/);
+    expect(() =>
+      buildArgs({ prompt: "q", cwd: "/repo", remoteAgent: true, timeoutSec: 600 }, cfg, {
+        logPath: "/tmp/run.log",
+        caps: oldCaps,
+      }),
+    ).toThrow(/does not support --remote-agent/);
+  });
 });
 
 describe("assertPromptIsNotFlagLike", () => {
