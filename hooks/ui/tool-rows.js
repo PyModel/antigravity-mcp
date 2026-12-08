@@ -1,15 +1,16 @@
 /**
- * `ToolUse`, `ToolResult`, and `ToolGroup` render-site hooks (Terminal, Desktop,
- * VS Code).
+ * `ToolUse` and `ToolGroup` hooks: one quiet line under each AGY task call.
  *
- * - Always passes `next(e)` unchanged when `e.props.isExpanded === true` so
- *   `ctrl+o` / `--verbose` inspection shows raw full output unmodified.
- * - Uses plain `Box` + dim `Text` wrappers (no `borderStyle`/`backgroundColor`)
- *   so mobile and desktop render a clean quiet line under the tool row.
- * - Never parses untrusted Gemini output below the verified per-call nonce fence.
+ * - Expanded rows (`ctrl+o`, `--verbose`) pass through untouched.
+ * - A running call shows the run's state, step and elapsed time.
+ * - A call that returned a run id says so: the run goes on after the call.
+ * - An answered call shows model, tokens (or `tokens ?`), time and warnings.
+ * - Status, history and cancel tools keep their native rows.
+ * Telemetry comes from the mod's state and nonce-verified header lines only.
  */
 import {
   AGY_TOOL_RE,
+  TASK_TOOLS,
   extractTextFromResult,
   formatElapsed,
   formatTokens,
@@ -17,82 +18,31 @@ import {
   parseNonceHeader,
   sanitizeText,
 } from "../parser.js";
-import { readActiveCalls, readCompletedCall, readCompletedCalls, readSnapshot } from "../state.js";
+import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
+import { buildTasks, lookOf } from "../store.js";
+import { progressLine, shortRunId } from "./look.js";
 
-function findMatchingLiveRun(snapshot, callEntry, shortTool) {
-  const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-  if (runs.length === 0) return null;
-  if (callEntry?.requestedModel) {
-    const exact = runs.find(
-      (r) => r.tool === shortTool && r.model && r.model.includes(callEntry.requestedModel),
-    );
-    if (exact) return exact;
-  }
-  return runs.find((r) => r.tool === shortTool) ?? runs[0];
-}
-
-function readOnlyLabel(readOnly, writeFlag) {
-  if (readOnly) {
-    return readOnly.enforced ? "RO:enforced" : "RO:watched";
-  }
-  return writeFlag ? "WRITE" : "RO";
-}
-
-function formatRunningLine(shortTool, callEntry, liveRun, now) {
-  const parts = ["agy"];
-  const model = liveRun?.model ?? callEntry?.requestedModel ?? shortTool;
-  parts.push(sanitizeText(model, 40));
-  if (liveRun?.warm) parts.push("warm");
-  parts.push(readOnlyLabel(liveRun?.readOnly, callEntry?.write));
-  if (liveRun?.fanout) {
-    parts.push(`${liveRun.fanout.completed}/${liveRun.fanout.total} legs`);
-  } else if (liveRun && liveRun.stepIndex > 0) {
-    parts.push(`step ${liveRun.stepIndex} (${sanitizeText(liveRun.stepType, 24)})`);
-  } else if (liveRun?.state) {
-    parts.push(liveRun.state);
-  } else {
-    parts.push("running");
-  }
-  if (liveRun?.tokens > 0) parts.push(`${formatTokens(liveRun.tokens)} tok`);
-  const startedAt = liveRun?.startedAt ?? callEntry?.startedAt ?? now;
-  parts.push(formatElapsed(now - startedAt));
-  if (liveRun?.preview) parts.push(sanitizeText(liveRun.preview, 72));
-  return parts.join(" · ");
-}
+const SEP = " | ";
 
 export function formatCompletedTelemetry(record, fallbackHeader) {
   const parts = ["agy"];
   const model = record?.model ?? fallbackHeader?.model;
-  if (model) parts.push(sanitizeText(model, 42));
-  if (record?.effort) parts.push(record.effort);
+  if (model) parts.push(sanitizeText(model, 42) + (record?.effort ? ` (${record.effort})` : ""));
   if (record?.warm || fallbackHeader?.warm) parts.push("warm");
-
   const fanout = record?.fanout ?? fallbackHeader?.fanout;
   if (fanout) parts.push(`${fanout.answered}/${fanout.total} legs`);
-
   const readOnly = record?.readOnly ?? fallbackHeader?.readOnly;
-  if (readOnly) parts.push(readOnly.enforced ? "RO:enforced" : "RO:watched");
+  if (readOnly) parts.push(readOnly.enforced ? "read-only enforced" : "read-only watched");
 
   const tokens = record?.tokens ?? fallbackHeader?.tokens;
+  const incomplete = record?.usageIncomplete || fallbackHeader?.usageIncomplete;
   if (typeof tokens === "number" && tokens > 0) {
-    const breakdown = [];
-    if (record?.inputTokens > 0) breakdown.push(`in ${formatTokens(record.inputTokens)}`);
-    if (record?.outputTokens > 0) breakdown.push(`out ${formatTokens(record.outputTokens)}`);
-    if (record?.thinkingTokens > 0) breakdown.push(`think ${formatTokens(record.thinkingTokens)}`);
-    if (record?.cacheReadTokens > 0)
-      breakdown.push(`cache ${formatTokens(record.cacheReadTokens)}`);
-    parts.push(
-      breakdown.length > 0
-        ? `${formatTokens(tokens)} tok (${breakdown.join("/")})`
-        : `${formatTokens(tokens)} tok`,
-    );
+    parts.push(`${formatTokens(tokens)} tok${incomplete ? " (lower bound)" : ""}`);
+  } else {
+    parts.push("tokens ?");
   }
-  if (record?.usageIncomplete || fallbackHeader?.usageIncomplete) parts.push("usage incomplete");
   if (typeof record?.durationMs === "number" && record.durationMs > 0) {
     parts.push(formatElapsed(record.durationMs));
-  }
-  if (typeof record?.numTurns === "number" && record.numTurns > 1) {
-    parts.push(`${record.numTurns} turns`);
   }
   const sessionId = record?.sessionId ?? fallbackHeader?.sessionId;
   if (sessionId) parts.push(`session ${sanitizeText(sessionId, 24)}`);
@@ -100,7 +50,7 @@ export function formatCompletedTelemetry(record, fallbackHeader) {
   const warnings = [];
   if (record?.timedOut || fallbackHeader?.timedOut) warnings.push("TIMED OUT");
   if (record?.wroteInReadOnlyMode || fallbackHeader?.wroteInReadOnlyMode) {
-    warnings.push("TREE CHANGED IN RO");
+    warnings.push("TREE CHANGED IN READ-ONLY");
   }
   const denied = record?.deniedActions ?? fallbackHeader?.deniedActions ?? 0;
   if (denied > 0) warnings.push(`${denied} denied`);
@@ -109,65 +59,82 @@ export function formatCompletedTelemetry(record, fallbackHeader) {
   if (record?.truncatedFrom || fallbackHeader?.truncatedFrom) warnings.push("truncated");
   if (record?.failover || fallbackHeader?.failover) warnings.push("failover");
   if (warnings.length > 0) parts.push(`! ${warnings.join(", ")}`);
+  return parts.join(SEP);
+}
 
-  return parts.length > 1 ? parts.join(" · ") : null;
+/** Line for a call that returned a run id while its run goes on. */
+export function formatDispatchedLine(record, task, now) {
+  const id = shortRunId(record.runId);
+  if (task && task.runId === record.runId) {
+    const look = lookOf(task.state);
+    if (task.state === "running" || task.state === "queued") {
+      return `agy${SEP}run ${id} dispatched${SEP}${progressLine(task, now)}${SEP}/agy to watch`;
+    }
+    return `agy${SEP}run ${id} dispatched${SEP}now ${look.word}${SEP}/agy for output`;
+  }
+  return `agy${SEP}run ${id} dispatched${SEP}${record.runState ?? "state unknown"}${SEP}/agy to watch`;
+}
+
+async function loadTasks($) {
+  const [activeCalls, completedCalls, snapshot, fresh, now] = await Promise.all([
+    readActiveCalls($),
+    readCompletedCalls($),
+    readSnapshot($),
+    readFreshness($),
+    $.clock.now(),
+  ]);
+  return {
+    completedCalls,
+    now,
+    tasks: buildTasks({
+      snapshot,
+      snapshotAt: fresh.lastSuccessAt ?? undefined,
+      activeCalls,
+      completedCalls,
+    }),
+  };
+}
+
+function findTaskForCall(tasks, toolUseId) {
+  for (const t of tasks.byId.values()) if (t.toolUseId === toolUseId) return t;
+  return null;
 }
 
 export async function renderToolUse($, e, next, opts) {
   if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
   const parsedTool = parseAgyToolName(e.props.tool);
-  if (!parsedTool) return next(e);
+  if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { Box, Text } = $.ui.resolve(e);
-
+  const { tasks, completedCalls, now } = await loadTasks($);
+  let line = null;
   if (e.props.isRunning) {
-    const [activeCalls, snapshot, now] = await Promise.all([
-      readActiveCalls($),
-      readSnapshot($),
-      $.clock.now(),
-    ]);
-    const callEntry = activeCalls[e.props.tool_use_id] ?? null;
-    const liveRun = findMatchingLiveRun(snapshot, callEntry, parsedTool.tool);
-    const line = formatRunningLine(parsedTool.tool, callEntry, liveRun, now);
-    return Box({
-      flexDirection: "column",
-      children: [theirs, Text({ dimColor: true, children: [line] })],
-    });
+    const task = findTaskForCall(tasks, e.props.tool_use_id);
+    line = task ? `agy${SEP}${progressLine(task, now)}` : `agy${SEP}starting`;
+  } else {
+    const record = completedCalls[e.props.tool_use_id] ?? null;
+    if (record?.outcome === "dispatched" && record.runId) {
+      line = formatDispatchedLine(record, tasks.byId.get(record.runId) ?? null, now);
+    } else {
+      const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
+      if (record || fallback) line = formatCompletedTelemetry(record, fallback);
+    }
   }
-
-  const record = await readCompletedCall($, e.props.tool_use_id);
-  const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
-  const summary = formatCompletedTelemetry(record, fallback);
-  if (!summary) return theirs;
-  return Box({
-    flexDirection: "column",
-    children: [theirs, Text({ dimColor: true, children: [summary] })],
-  });
-}
-
-export async function renderToolResult($, e, next, opts) {
-  if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
-  const parsedTool = parseAgyToolName(e.props.tool);
-  if (!parsedTool || parsedTool.tool === "agy_status") return next(e);
-
-  const theirs = await next(e);
-  const record = await readCompletedCall($, e.props.tool_use_id);
-  const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
-  const summary = formatCompletedTelemetry(record, fallback);
-  if (!summary) return theirs;
-
+  if (!line) return theirs;
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, Text({ dimColor: true, children: [summary] })],
+    children: [theirs, Text({ dimColor: true, wrap: "truncate-end", children: [line] })],
   });
 }
 
 export async function renderToolGroup($, e, next, opts) {
   if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
   const agyCalls = Array.isArray(e.props.calls)
-    ? e.props.calls.filter((c) => AGY_TOOL_RE.test(c.tool))
+    ? e.props.calls.filter((c) => {
+        const m = AGY_TOOL_RE.exec(c.tool);
+        return m && TASK_TOOLS.has(m[1]);
+      })
     : [];
   if (agyCalls.length === 0) return next(e);
 
@@ -175,11 +142,13 @@ export async function renderToolGroup($, e, next, opts) {
   const completed = await readCompletedCalls($);
   let running = 0;
   let errored = 0;
+  let dispatched = 0;
   let totalTokens = 0;
   for (const c of agyCalls) {
     if (c.isRunning) running++;
     if (c.isErrored) errored++;
     const rec = c.tool_use_id ? completed[c.tool_use_id] : null;
+    if (rec?.outcome === "dispatched") dispatched++;
     if (rec?.tokens) {
       totalTokens += rec.tokens;
     } else if (c.output) {
@@ -187,14 +156,15 @@ export async function renderToolGroup($, e, next, opts) {
       if (hdr?.tokens) totalTokens += hdr.tokens;
     }
   }
-  const parts = [`agy: ${agyCalls.length} delegation${agyCalls.length === 1 ? "" : "s"}`];
+  const parts = [`agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`];
   if (running > 0) parts.push(`${running} running`);
-  if (errored > 0) parts.push(`${errored} errored`);
+  if (dispatched > 0) parts.push(`${dispatched} in background`);
+  if (errored > 0) parts.push(`${errored} failed`);
   if (totalTokens > 0) parts.push(`${formatTokens(totalTokens)} tok`);
 
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, Text({ dimColor: true, children: [parts.join(" · ")] })],
+    children: [theirs, Text({ dimColor: true, children: [parts.join(SEP)] })],
   });
 }

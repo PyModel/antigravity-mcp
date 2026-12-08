@@ -1,390 +1,439 @@
 /**
- * `Pane` render-site hook (Terminal, Desktop, VS Code) plus plain-text
- * fallback renderer for headless / `claude -p` / `no-surface` runs.
+ * The AGY monitor: a `Pane` drawn beside or above the conversation.
  *
- * Interactive 3-tab inspector (`Live`, `History`, `Quota & Models`) with
- * unique string `key`s on every control so buttons work via click on VS Code
- * & Desktop as well as keyboard/hotkeys in Terminal.
+ * Layout, top to bottom (two cells of side padding where width allows):
+ *   AGY antigravity-mcp 2.2.0 | agy 1.4          identity
+ *   connected | live | updated 2s ago            transport and freshness
+ *   1 Live  2 History  3 Files  4 Models        tabs (digits select)
+ *   ...tab body...                               sized to bodyColumns/bodyRows
+ *   i Inspect  o Output  r Refresh  c Close      actions (Back is b)
+ *
+ * Esc hands the keyboard back to the prompt and leaves the monitor up;
+ * Close (c) is the one control that takes it down.
+ *
+ * Render reads state only; every press writes state or starts I/O outside
+ * the drawing. Opening or refreshing never submits work, and closing the
+ * pane cancels nothing. A drawing failure falls back to a one-line notice.
  */
-import { PANE_ID, formatElapsed, formatTokens, sanitizeText, truncateCols } from "../parser.js";
-import { fetchStatusSnapshot, switchDefaultModel } from "../poller.js";
+import { PANE_ID, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
+import {
+  clearStopPause,
+  fetchRunDetail,
+  fetchStatusSnapshot,
+  startPoller,
+  STALE_AFTER_MS,
+  switchDefaultModel,
+} from "../poller.js";
 import {
   readActiveCalls,
   readCompletedCalls,
   readConnection,
-  readLastError,
+  readEvents,
+  readFreshness,
+  readHistoryFilter,
+  readHistoryPage,
   readPaneTab,
-  readPinnedBar,
+  readPaneView,
+  readRunDetail,
+  readSelectedTask,
   readSnapshot,
+  writeHistoryFilter,
+  writeHistoryPage,
   writePaneTab,
-  writePinnedBar,
+  writePaneOpen,
+  writeSeenAt,
+  writePaneView,
+  writeSelectedTask,
 } from "../state.js";
+import { buildTasks, freshnessOf, resolveSelection, summarize, summaryText } from "../store.js";
+import { connectionWords, identityLine, taskTitle } from "./look.js";
+import { filesBody, historyBody, liveBody, modelsBody, outputBody } from "./pane-tabs.js";
 
-const MAX_MODEL_BUTTONS = 8;
+export const PANE_TITLE = "AGY monitor";
+/** Columns the monitor asks for when docked; the surface may grant fewer. */
+export const PANE_COLUMNS = 64;
+/** Body rows it asks for when seated inline above the prompt. */
+export const PANE_ROWS = 8;
 
-function headerSummaryLines(snapshot, connection, cols) {
-  const lines = [];
-  if (connection?.status === "unavailable") {
-    lines.push(
-      truncateCols(
-        `Server unavailable (${connection.reason ?? "disconnected"}): ${connection.message ?? "run /mcp to inspect"}`,
-        cols,
-      ),
-    );
-    return lines;
-  }
-  if (!snapshot) {
-    lines.push("No snapshot yet. Press Refresh to query agy_status.");
-    return lines;
-  }
-  const srv = snapshot.server ?? {};
-  const pref = snapshot.preference;
-  const spend = snapshot.spend ?? {};
-  const conc = snapshot.concurrency ?? {};
-  const ro = snapshot.readOnly ?? {};
-  lines.push(
-    truncateCols(
-      `${srv.name ?? "antigravity-mcp"} ${srv.version ?? ""} · agy ${srv.agyVersion ?? "?"} · default: ${pref ? `${pref.model}${pref.effort ? ` (${pref.effort})` : ""}` : snapshot.askModel ? "unset (ask)" : "auto chains"}`,
-      cols,
-    ),
-  );
-  lines.push(
-    truncateCols(
-      `Runs: ${conc.inFlight ?? 0} active, ${conc.queued ?? 0} queued · Spend: ${formatTokens(spend.totalTokens ?? 0)}${spend.budgetTokens ? `/${formatTokens(spend.budgetTokens)}` : ""} tok · Warm: ${snapshot.warm?.resident ?? 0} · RO: ${ro.enforced ? "enforced" : (ro.policy ?? "watched")}`,
-      cols,
-    ),
-  );
-  if (snapshot.updateLine) lines.push(truncateCols(snapshot.updateLine, cols));
-  return lines;
+const TABS = [
+  { id: "live", label: "Live", short: "Live", hotkey: "1" },
+  { id: "history", label: "History", short: "Hist", hotkey: "2" },
+  { id: "files", label: "Files", short: "File", hotkey: "3" },
+  { id: "models", label: "Models", short: "Mdl", hotkey: "4" },
+];
+
+function swallow(p) {
+  if (p && typeof p.catch === "function") p.catch(() => {});
 }
 
-function buildLiveTabElements(Text, Box, snapshot, activeCalls, now, cols) {
-  const rows = [];
-  const serverRuns = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-  if (serverRuns.length > 0) {
-    rows.push(Text({ bold: true, children: [`Active delegations (${serverRuns.length})`] }));
-    for (const run of serverRuns) {
-      const line = truncateCols(
-        `• ${run.tool} [${run.model ?? "routing"}] · ${run.state} · step ${run.stepIndex} (${run.stepType}) · ${formatTokens(run.tokens)} tok · ${formatElapsed(now - run.startedAt)}`,
-        cols,
-      );
-      rows.push(Text({ children: [line] }));
-      if (run.preview) {
-        rows.push(Text({ dimColor: true, children: [truncateCols(`  ${run.preview}`, cols)] }));
-      }
-      if (run.fanout?.legs?.length) {
-        for (const leg of run.fanout.legs) {
-          rows.push(
-            Text({
-              dimColor: true,
-              children: [
-                truncateCols(
-                  `  - ${leg.label}${leg.model ? ` (${leg.model})` : ""}: ${leg.state}${leg.tokens ? ` · ${formatTokens(leg.tokens)} tok` : ""}${leg.error ? ` · ${leg.error}` : ""}`,
-                  cols,
-                ),
-              ],
-            }),
-          );
-        }
-      }
-    }
-    return rows;
+/** Opens (or refocuses) the monitor and starts a refresh; never submits work. */
+export async function openMonitor($, opts = {}) {
+  clearStopPause();
+  const placed = await $.ui
+    .open({
+      id: PANE_ID,
+      title: PANE_TITLE,
+      focus: true,
+      columns: PANE_COLUMNS,
+      rows: PANE_ROWS,
+    })
+    .catch(() => ({ isPlaced: false, reason: "no-surface" }));
+  if (placed?.isPlaced) {
+    await writePaneOpen($, true);
+    await writeSeenAt($, await $.clock.now());
   }
-
-  const locals = Object.values(activeCalls ?? {});
-  if (locals.length > 0) {
-    rows.push(Text({ bold: true, children: [`In-flight calls (${locals.length})`] }));
-    for (const call of locals) {
-      rows.push(
-        Text({
-          children: [
-            truncateCols(
-              `• ${call.tool} (${call.requestedModel ?? "auto"}) · ${formatElapsed(now - call.startedAt)}`,
-              cols,
-            ),
-          ],
-        }),
-      );
-    }
-    return rows;
-  }
-
-  rows.push(Text({ dimColor: true, children: ["No active Antigravity delegations."] }));
-  const recent = Array.isArray(snapshot?.recentRuns) ? snapshot.recentRuns.slice(0, 3) : [];
-  if (recent.length > 0) {
-    rows.push(Text({ children: [" "] }));
-    rows.push(Text({ bold: true, children: ["Latest completed"] }));
-    for (const r of recent) {
-      rows.push(
-        Text({
-          dimColor: true,
-          children: [
-            truncateCols(
-              `• ${r.tool} [${r.model ?? "default"}] ${r.status} · ${formatTokens(r.usage?.totalTokens ?? 0)} tok · ${formatElapsed(r.durationMs)}${r.sessionId ? ` · ${r.sessionId}` : ""}`,
-              cols,
-            ),
-          ],
-        }),
-      );
-    }
-  }
-  return rows;
+  swallow(
+    fetchStatusSnapshot($, {
+      detail: opts.full ? "full" : "live",
+      userAsked: true,
+      ...(opts.forceRefresh ? { forceRefresh: true } : {}),
+    }),
+  );
+  startPoller($);
+  return placed;
 }
 
-function buildHistoryTabElements(Text, snapshot, completedCalls, cols) {
-  const rows = [];
-  const serverRecent = Array.isArray(snapshot?.recentRuns) ? snapshot.recentRuns : [];
-  const items =
-    serverRecent.length > 0
-      ? serverRecent.slice(0, 12)
-      : Object.values(completedCalls ?? {})
-          .slice(-12)
-          .reverse();
+function actionsFor($, ctx) {
+  const runId = ctx.selected?.runId;
+  return {
+    select: async (id) => {
+      await writeSelectedTask($, id);
+    },
+    tab: async (id) => {
+      await writePaneTab($, id);
+      if (id === "files" && runId) swallow(fetchRunDetail($, runId, "record"));
+      if (id === "models" && (!ctx.snapshot?.models || !ctx.snapshot?.quota)) {
+        swallow(fetchStatusSnapshot($, { detail: "full", userAsked: true }));
+      }
+    },
+    inspect: async () => {
+      if (!runId) return;
+      await writeSelectedTask($, ctx.selected.id);
+      await writePaneTab($, "files");
+      swallow(fetchRunDetail($, runId, "record"));
+    },
+    output: async () => {
+      if (!runId) return;
+      await writeSelectedTask($, ctx.selected.id);
+      await writePaneView($, "output");
+      swallow(fetchRunDetail($, runId, "output"));
+    },
+    back: async () => {
+      await writePaneView($, "list");
+    },
+    refresh: async () => {
+      clearStopPause();
+      if (ctx.view === "output" && runId) {
+        swallow(fetchRunDetail($, runId, "output"));
+        return;
+      }
+      if (ctx.tab === "files" && runId) swallow(fetchRunDetail($, runId, "record"));
+      swallow(
+        fetchStatusSnapshot($, {
+          detail: ctx.tab === "models" ? "full" : "live",
+          forceRefresh: ctx.tab === "models",
+          userAsked: true,
+        }),
+      );
+      startPoller($);
+    },
+    setModel: async (id) => {
+      swallow(switchDefaultModel($, id));
+    },
+    toggleFilter: async () => {
+      await writeHistoryFilter($, ctx.historyFilter === "failed" ? "all" : "failed");
+    },
+    page: async (n) => {
+      await writeHistoryPage($, n);
+    },
+    // Closes the view only: every run goes on, and /agy brings it back.
+    close: async () => {
+      await $.ui.close({ id: PANE_ID });
+      await writePaneOpen($, false);
+      await writeSeenAt($, await $.clock.now());
+    },
+  };
+}
 
-  if (items.length === 0) {
-    return [Text({ dimColor: true, children: ["No completed Antigravity runs recorded yet."] })];
-  }
-  rows.push(Text({ bold: true, children: [`Recent runs (${items.length})`] }));
-  for (const r of items) {
-    const total = r.usage?.totalTokens ?? r.tokens ?? 0;
-    const inTok = r.usage?.inputTokens ?? r.inputTokens ?? 0;
-    const outTok = r.usage?.outputTokens ?? r.outputTokens ?? 0;
-    const thinkTok = r.usage?.thinkingTokens ?? r.thinkingTokens ?? 0;
-    const cacheTok = r.usage?.cacheReadTokens ?? r.cacheReadTokens ?? 0;
-    const status = r.status ?? (r.isError ? "error" : "ok");
-    rows.push(
-      Text({
+function tabsRow(ctx) {
+  const short = ctx.cols < 48;
+  return ctx.Box({
+    flexDirection: "row",
+    columnGap: short ? 1 : 2,
+    children: TABS.map((t) => {
+      const on = ctx.tab === t.id && ctx.view === "list";
+      return ctx.Button({
+        key: `agy-tab-${t.id}`,
+        hotkey: t.hotkey,
+        plain: true,
+        onPress: () => ctx.act.tab(t.id),
         children: [
-          truncateCols(
-            `• ${r.tool} [${r.model ?? "default"}] ${status} · ${formatTokens(total)} tok · ${formatElapsed(r.durationMs ?? 0)}${r.warm ? " · warm" : ""}`,
-            cols,
-          ),
+          ctx.Text({ dimColor: !on, children: [t.hotkey + " "] }),
+          ctx.Text({
+            bold: on,
+            underline: on,
+            dimColor: !on,
+            children: [short ? t.short : t.label],
+          }),
         ],
-      }),
-    );
-    const details = [];
-    if (inTok || outTok || thinkTok || cacheTok) {
-      details.push(
-        `in ${formatTokens(inTok)} / out ${formatTokens(outTok)} / think ${formatTokens(thinkTok)} / cache ${formatTokens(cacheTok)}`,
-      );
-    }
-    if (r.sessionId) details.push(`session ${sanitizeText(r.sessionId, 28)}`);
-    if (r.deniedActions > 0) details.push(`${r.deniedActions} denied`);
-    if (r.redactions > 0) details.push(`${r.redactions} redacted`);
-    if (r.fanout) details.push(`${r.fanout.answered}/${r.fanout.total} legs`);
-    if (r.error) details.push(`err: ${sanitizeText(r.error, 60)}`);
-    if (details.length > 0) {
-      rows.push(
-        Text({ dimColor: true, children: [truncateCols(`  ${details.join(" · ")}`, cols)] }),
-      );
-    }
-  }
-  return rows;
-}
-
-function buildQuotaTabElements($, Box, Text, Button, snapshot, cols) {
-  const rows = [];
-  const quota = snapshot?.quota;
-  rows.push(Text({ bold: true, children: ["Account quota & cooldowns"] }));
-  if (!quota) {
-    rows.push(
-      Text({ dimColor: true, children: ["Press Refresh to query account quota (agy usage)."] }),
-    );
-  } else if (!quota.available) {
-    rows.push(
-      Text({ dimColor: true, children: [truncateCols(`Unavailable: ${quota.reason}`, cols)] }),
-    );
-  } else if (quota.groups.length === 0) {
-    rows.push(Text({ dimColor: true, children: ["No quota groups reported."] }));
-  } else {
-    for (const g of quota.groups) {
-      const buckets = (g.buckets ?? []).map((b) => {
-        if (b.disabled) return `${b.window ?? b.name}: off`;
-        if (typeof b.remainingFraction !== "number") return `${b.window ?? b.name}: ?`;
-        return `${b.window ?? b.name}: ${Math.round(b.remainingFraction * 100)}%`;
       });
-      rows.push(Text({ children: [truncateCols(`• ${g.name}: ${buckets.join(" · ")}`, cols)] }));
-    }
-  }
-
-  const cooldowns = Array.isArray(snapshot?.cooldowns) ? snapshot.cooldowns : [];
-  if (cooldowns.length > 0) {
-    rows.push(
-      Text({
-        dimColor: true,
-        children: [
-          truncateCols(
-            `Cooldowns: ${cooldowns.map((c) => `${c.model} (${c.secondsLeft}s)`).join(", ")}`,
-            cols,
-          ),
-        ],
-      }),
-    );
-  }
-
-  const byModel = Array.isArray(snapshot?.spend?.byModel) ? snapshot.spend.byModel : [];
-  if (byModel.length > 0) {
-    rows.push(Text({ children: [" "] }));
-    rows.push(Text({ bold: true, children: ["Session spend by model"] }));
-    for (const row of byModel.slice(0, 6)) {
-      rows.push(
-        Text({
-          dimColor: true,
-          children: [
-            truncateCols(
-              `• ${row.model}: ${row.runs} run(s), ${formatTokens(row.totalTokens)} tok`,
-              cols,
-            ),
-          ],
-        }),
-      );
-    }
-  }
-
-  const models = Array.isArray(snapshot?.models) ? snapshot.models.slice(0, MAX_MODEL_BUTTONS) : [];
-  if (models.length > 0) {
-    rows.push(Text({ children: [" "] }));
-    rows.push(Text({ bold: true, children: ["Switch default model (set_model)"] }));
-    const current = snapshot?.preference?.model;
-    models.forEach((m, index) => {
-      const isCurrent = current === m.id;
-      rows.push(
-        Box({
-          flexDirection: "row",
-          columnGap: 2,
-          children: [
-            Button({
-              key: `agy-model-${index}`,
-              label: isCurrent ? "Active" : "Use",
-              plain: true,
-              dimColor: isCurrent,
-              onPress: async () => {
-                await switchDefaultModel($, m.id);
-              },
-            }),
-            Text({ children: [truncateCols(`${m.id} — ${m.name}`, Math.max(20, cols - 12))] }),
-          ],
-        }),
-      );
-    });
-  }
-  return rows;
+    }),
+  });
 }
 
-export async function renderPane($, e, next) {
-  if (e.requestId !== PANE_ID) return next(e);
-  const { Box, Text, Button } = $.ui.resolve(e);
-  const cols = typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 72;
-
-  const [tab, pinned, snapshot, activeCalls, completedCalls, connection, lastError, now] =
-    await Promise.all([
-      readPaneTab($),
-      readPinnedBar($),
-      readSnapshot($),
-      readActiveCalls($),
-      readCompletedCalls($),
-      readConnection($),
-      readLastError($),
-      $.clock.now(),
-    ]);
-
-  const tabButton = (id, label, hotkey) =>
-    Button({
-      key: `agy-tab-${id}`,
-      label,
-      hotkey,
-      plain: true,
-      dimColor: tab !== id,
-      onPress: async () => {
-        await writePaneTab($, id);
-      },
-    });
-
-  const body =
-    tab === "history"
-      ? buildHistoryTabElements(Text, snapshot, completedCalls, cols)
-      : tab === "quota"
-        ? buildQuotaTabElements($, Box, Text, Button, snapshot, cols)
-        : buildLiveTabElements(Text, Box, snapshot, activeCalls, now, cols);
-
-  const headerLines = headerSummaryLines(snapshot, connection, cols).map((line) =>
-    Text({ dimColor: true, children: [line] }),
-  );
-  if (lastError) {
-    headerLines.push(
-      Text({ dimColor: true, children: [truncateCols(`Note: ${lastError}`, cols)] }),
-    );
-  }
-
-  return Box({
-    flexDirection: "column",
+function identityRow(ctx) {
+  return ctx.Box({
+    flexDirection: "row",
     children: [
-      Box({
-        flexDirection: "row",
-        columnGap: 2,
-        children: [
-          tabButton("live", "Live", "1"),
-          tabButton("history", "History", "2"),
-          tabButton("quota", "Quota & Models", "3"),
-          Button({
-            key: "agy-refresh",
-            label: "Refresh",
-            hotkey: "r",
-            plain: true,
-            onPress: async () => {
-              await fetchStatusSnapshot($, { detail: "full", forceRefresh: true });
-            },
-          }),
-          Button({
-            key: "agy-pin-bar",
-            label: pinned ? "Unpin bar" : "Pin bar",
-            hotkey: "p",
-            plain: true,
-            onPress: async () => {
-              await writePinnedBar($, !pinned);
-            },
-          }),
-        ],
+      ctx.Text({ bold: true, children: ["AGY "] }),
+      ctx.Text({
+        dimColor: true,
+        wrap: "truncate-end",
+        children: [truncateCols(identityLine(ctx.snapshot), Math.max(4, ctx.cols - 4))],
       }),
-      Text({ children: [" "] }),
-      ...headerLines,
-      Text({ children: [" "] }),
-      ...body,
     ],
   });
 }
 
-/** Plain-text fallback returned by `/antigravity` when no UI surface is attached (`claude -p`). */
-export function renderPlainStatusText(snapshot, activeCalls, connection, now) {
-  const lines = ["Antigravity MCP Status"];
-  lines.push(...headerSummaryLines(snapshot, connection, 120));
-  const active = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-  if (active.length > 0) {
-    lines.push("", `Active runs (${active.length}):`);
-    for (const run of active) {
-      lines.push(
-        `- ${run.tool} [${run.model ?? "routing"}] ${run.state} step ${run.stepIndex} · ${formatTokens(run.tokens)} tok · ${formatElapsed(now - run.startedAt)}`,
-      );
-    }
+function statusRow(ctx) {
+  const conn = connectionWords(ctx.connection);
+  const fresh = freshnessOf(ctx.fresh, ctx.now, STALE_AFTER_MS);
+  const parts = [ctx.Text({ color: conn.color, children: [conn.word] })];
+  let used = conn.word.length;
+  const add = (text, props = {}) => {
+    const room = ctx.cols - used - 3;
+    if (room < 4) return;
+    const t = truncateCols(text, room);
+    parts.push(
+      ctx.Text({ dimColor: true, children: [" | "] }),
+      ctx.Text({ ...props, children: [t] }),
+    );
+    used += t.length + 3;
+  };
+  if (ctx.connection?.status === "unavailable") {
+    add(conn.hint, { dimColor: true });
   } else {
-    const locals = Object.values(activeCalls ?? {});
-    if (locals.length > 0) {
-      lines.push("", `In-flight calls (${locals.length}):`);
-      for (const c of locals) {
-        lines.push(
-          `- ${c.tool} (${c.requestedModel ?? "auto"}) · ${formatElapsed(now - c.startedAt)}`,
-        );
-      }
+    add(fresh.word, { color: fresh.color });
+    if (fresh.age !== undefined) {
+      add(
+        fresh.word === "live" || fresh.word === "refreshing"
+          ? `updated ${formatElapsed(fresh.age)} ago`
+          : `last update ${formatElapsed(fresh.age)} ago`,
+        { dimColor: true },
+      );
     }
   }
-  const recent = Array.isArray(snapshot?.recentRuns) ? snapshot.recentRuns.slice(0, 5) : [];
-  if (recent.length > 0) {
-    lines.push("", `Recent runs (${recent.length}):`);
-    for (const r of recent) {
-      lines.push(
-        `- ${r.tool} [${r.model ?? "default"}] ${r.status} · ${formatTokens(r.usage?.totalTokens ?? 0)} tok · ${formatElapsed(r.durationMs)}`,
-      );
-    }
+  return ctx.Box({ flexDirection: "row", children: parts });
+}
+
+function actionsRow(ctx) {
+  const buttons = [];
+  const hasRun = Boolean(ctx.selected?.runId);
+  if (ctx.view === "output") {
+    buttons.push(
+      ctx.Button({
+        key: "agy-back",
+        label: "Back",
+        hotkey: "b",
+        plain: true,
+        onPress: ctx.act.back,
+      }),
+    );
+  } else if (hasRun) {
+    buttons.push(
+      ctx.Button({
+        key: "agy-inspect",
+        label: "Inspect",
+        hotkey: "i",
+        plain: true,
+        onPress: ctx.act.inspect,
+      }),
+      ctx.Button({
+        key: "agy-output",
+        label: "Output",
+        hotkey: "o",
+        plain: true,
+        onPress: ctx.act.output,
+      }),
+    );
+  }
+  buttons.push(
+    ctx.Button({
+      key: "agy-refresh",
+      label: "Refresh",
+      hotkey: "r",
+      plain: true,
+      onPress: ctx.act.refresh,
+    }),
+    ctx.Button({
+      key: "agy-close",
+      label: "Close",
+      hotkey: "c",
+      plain: true,
+      dimColor: true,
+      onPress: ctx.act.close,
+    }),
+  );
+  return ctx.Box({ flexDirection: "row", columnGap: ctx.cols < 48 ? 1 : 2, children: buttons });
+}
+
+/** The desktop app's minimized seat: a glance, no controls. */
+function widget(ctx) {
+  const summary = summarize(ctx.tasks);
+  const text = summaryText(summary);
+  const lines = [
+    ctx.Text({ bold: true, children: [truncateCols(text ? `AGY ${text}` : "AGY idle", ctx.cols)] }),
+  ];
+  if (summary.newest) {
+    lines.push(
+      ctx.Text({ dimColor: true, children: [truncateCols(taskTitle(summary.newest), ctx.cols)] }),
+    );
+  }
+  return ctx.Box({ flexDirection: "column", children: lines });
+}
+
+async function drawPane($, e) {
+  const { Box, Text, Button } = $.ui.resolve(e);
+  const bodyCols = Math.max(
+    16,
+    typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : PANE_COLUMNS,
+  );
+  const pad = bodyCols >= 60 ? 2 : bodyCols >= 44 ? 1 : 0;
+  const cols = bodyCols - pad * 2;
+  const rows = Math.max(
+    4,
+    typeof e.props.scroll?.bodyRows === "number" ? e.props.scroll.bodyRows : 20,
+  );
+
+  const [
+    tab,
+    view,
+    selectedId,
+    snapshot,
+    activeCalls,
+    completedCalls,
+    connection,
+    fresh,
+    events,
+    detail,
+    historyFilter,
+    historyPage,
+    now,
+  ] = await Promise.all([
+    readPaneTab($),
+    readPaneView($),
+    readSelectedTask($),
+    readSnapshot($),
+    readActiveCalls($),
+    readCompletedCalls($),
+    readConnection($),
+    readFreshness($),
+    readEvents($),
+    readRunDetail($),
+    readHistoryFilter($),
+    readHistoryPage($),
+    $.clock.now(),
+  ]);
+  const tasks = buildTasks({
+    snapshot,
+    snapshotAt: fresh.lastSuccessAt ?? undefined,
+    activeCalls,
+    completedCalls,
+  });
+  const selected = resolveSelection(tasks, selectedId);
+  // Blank rows between header, body and actions only when the pane is tall.
+  const gap = rows >= 14 ? 1 : 0;
+  const ctx = {
+    Box,
+    Text,
+    Button,
+    cols,
+    rows,
+    now,
+    tab,
+    view,
+    tasks,
+    selected,
+    snapshot,
+    connection,
+    fresh,
+    events,
+    detail,
+    historyFilter,
+    historyPage,
+    budget: Math.max(1, rows - 4 - gap * 2),
+  };
+  ctx.act = actionsFor($, ctx);
+
+  if (e.props.placement === "widget") return widget(ctx);
+
+  const body =
+    view === "output"
+      ? outputBody(ctx)
+      : tab === "history"
+        ? historyBody(ctx)
+        : tab === "files"
+          ? filesBody(ctx)
+          : tab === "models"
+            ? modelsBody(ctx)
+            : liveBody(ctx);
+
+  const spacer = () => (gap ? [Text({ children: [" "] })] : []);
+  return Box({
+    flexDirection: "column",
+    paddingX: pad,
+    children: [
+      identityRow(ctx),
+      statusRow(ctx),
+      tabsRow(ctx),
+      ...spacer(),
+      ...body,
+      ...spacer(),
+      actionsRow(ctx),
+    ],
+  });
+}
+
+export async function renderPane($, e, next) {
+  if (e.requestId !== PANE_ID) return next(e);
+  try {
+    return await drawPane($, e);
+  } catch (err) {
+    const { Text } = $.ui.resolve(e);
+    return Text({
+      dimColor: true,
+      children: [
+        truncateCols(
+          `AGY monitor could not draw (${sanitizeText(err?.message ?? String(err), 80)}). Your conversation is unaffected; /agy reopens it.`,
+          typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 60,
+        ),
+      ],
+    });
+  }
+}
+
+/** Plain-text status for `/agy` where no surface draws panes (`claude -p`). */
+export function renderPlainStatusText({
+  snapshot,
+  activeCalls,
+  completedCalls,
+  connection,
+  fresh,
+  now,
+}) {
+  const tasks = buildTasks({
+    snapshot,
+    snapshotAt: fresh?.lastSuccessAt ?? undefined,
+    activeCalls,
+    completedCalls,
+  });
+  const conn = connectionWords(connection);
+  const f = freshnessOf(fresh, now, STALE_AFTER_MS);
+  const lines = [`AGY monitor | ${conn.word} | ${f.word}`];
+  const summary = summaryText(summarize(tasks));
+  lines.push(summary ? `active: ${summary}` : "active: none");
+  for (const t of [...tasks.active, ...tasks.finished].slice(0, 10)) {
+    lines.push(`- ${t.runId ?? "(no run id)"} ${t.tool} ${t.state}: ${taskTitle(t)}`);
   }
   return lines.join("\n");
 }

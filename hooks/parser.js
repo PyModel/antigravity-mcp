@@ -1,16 +1,21 @@
 /**
  * Pure parsing and formatting helpers for Antigravity MCP tool outputs.
  *
- * Security boundary: only parses metadata lines carrying the verified opening
- * per-call nonce (`[antigravity-mcp <12-hex>]`) strictly *before* the
- * `--- agy output begins` fence. Untrusted model output below the fence is
- * never scanned or interpreted as telemetry.
+ * Security boundary: telemetry comes only from lines carrying the verified
+ * per-call nonce (`[antigravity-mcp <12-hex>]`) before the `--- agy ...
+ * begins` fence. Model output below the fence is never parsed for telemetry;
+ * it is shown only through `neutralizeOutput`, bounded and with control
+ * sequences and credential-shaped strings removed.
+ *
+ * No `claude-code` import: Vitest loads this file directly for the
+ * server/mod contract tests.
  */
 
 export const PLUGIN_NAME = "antigravity-mcp";
 export const PANE_ID = "antigravity-mcp";
 
-export const AGY_TOOL_NAMES = [
+/** Tools that start agy work: each call is a task the monitor tracks. */
+export const TASK_TOOLS = new Set([
   "delegate",
   "delegate_many",
   "analyze_files",
@@ -18,21 +23,62 @@ export const AGY_TOOL_NAMES = [
   "web_lookup",
   "adversarial_review",
   "follow_up",
+]);
+
+export const AGY_TOOL_NAMES = [
+  ...TASK_TOOLS,
   "set_model",
   "agy_status",
+  "get_run",
+  "list_runs",
+  "cancel_run",
 ];
 
 /**
- * Matches both plugin-bundled (`mcp__plugin_antigravity-mcp_antigravity__*`)
- * and standalone (`mcp__antigravity__*`) tool names for the 9 Antigravity tools.
- * Never matches built-in tools or unrelated MCP servers.
+ * Matches plugin-bundled (`mcp__plugin_antigravity-mcp_antigravity__*`) and
+ * standalone (`mcp__antigravity__*`) names of the 12 Antigravity tools only.
  */
 export const AGY_TOOL_RE =
-  /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status)$/;
+  /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/;
 
-const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
-const CONTROL_CHARS_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
+// CSI, OSC (BEL or ST terminated), DCS/SOS/PM/APC strings, and lone ESC pairs.
+const ESCAPE_SEQ_RE =
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
+const C1_RE = /[\u0080-\u009f]/g;
+// Bidi overrides/isolates and zero-width joiners that can reorder or hide text.
+const BIDI_RE = /[​-‏‪-‮⁦-⁩﻿]/g;
+const LINE_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
+const ALL_CONTROL_RE = /[\x00-\x1f\x7f]/g;
 const OPENING_NONCE_RE = /^\[antigravity-mcp ([0-9a-f]{12})\] (.*)$/;
+const CHANGED_FILE_RE = /^\s+([AMDT]) (.+?)( \[gitignored\])? \([^()]*\)$/;
+const CHANGED_HEAD_RE = /^changed files \((\d+)(, list truncated)?\):$/;
+
+/** Credential shapes redacted from any text the monitor shows. */
+const SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\b(?:sk|rk|pk)-(?:ant-|proj-|live_|test_)?[A-Za-z0-9_-]{16,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{30,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi,
+  /\b(password|passwd|secret|token|api[_-]?key)(\s*[=:]\s*)("[^"]{4,}"|'[^']{4,}'|[^\s"',;]{4,})/gi,
+];
+
+export function redactSecrets(text) {
+  if (typeof text !== "string" || !text) return "";
+  let out = text;
+  for (const re of SECRET_PATTERNS) {
+    out = out.replace(re, (match, p1, p2) => {
+      if (typeof p1 === "string" && typeof p2 === "string") return `${p1}${p2}[redacted]`;
+      if (typeof p1 === "string" && /^(bearer|basic)$/i.test(p1)) return `${p1} [redacted]`;
+      return "[redacted]";
+    });
+  }
+  return out;
+}
 
 export function parseAgyToolName(fullName) {
   if (typeof fullName !== "string") return null;
@@ -46,23 +92,116 @@ export function parseAgyToolName(fullName) {
   };
 }
 
+/** One display line: escapes and controls removed, whitespace folded, ASCII cut mark. */
 export function sanitizeText(value, maxLen = 200) {
   if (typeof value !== "string") return "";
-  const clean = value
-    .replace(ANSI_ESCAPE_RE, "")
-    .replace(CONTROL_CHARS_RE, " ")
+  const clean = redactSecrets(
+    value
+      .replace(ESCAPE_SEQ_RE, "")
+      .replace(C1_RE, "")
+      .replace(BIDI_RE, "")
+      .replace(ALL_CONTROL_RE, " "),
+  )
     .replace(/\s+/g, " ")
     .trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`;
+  return cut(clean, maxLen);
+}
+
+// Terminal cells per code point: combining marks and joiners take none; East
+// Asian wide/fullwidth characters and emoji take two.
+const ZERO_WIDTH_RE = /^[\p{Mn}\p{Me}‍︀-️]$/u;
+const WIDE_RE =
+  /^[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]$/u;
+
+function cellWidth(ch) {
+  if (ZERO_WIDTH_RE.test(ch)) return 0;
+  return WIDE_RE.test(ch) ? 2 : 1;
+}
+
+/** Display width of a string in terminal cells. */
+export function displayWidth(text) {
+  let w = 0;
+  for (const ch of String(text ?? "")) w += cellWidth(ch);
+  return w;
+}
+
+function takeCells(text, cells) {
+  let out = "";
+  let w = 0;
+  for (const ch of text) {
+    const cw = cellWidth(ch);
+    if (w + cw > cells) break;
+    out += ch;
+    w += cw;
+  }
+  return out;
+}
+
+function cut(text, maxLen) {
+  const n = typeof maxLen === "number" && maxLen > 0 ? Math.floor(maxLen) : 80;
+  if (displayWidth(text) <= n) return text;
+  if (n <= 3) return takeCells(text, n);
+  return `${takeCells(text, n - 3)}...`;
 }
 
 export function truncateCols(text, maxCols) {
-  const clean = sanitizeText(text, 2000);
-  const cols = typeof maxCols === "number" && maxCols > 0 ? Math.floor(maxCols) : 80;
-  if (clean.length <= cols) return clean;
-  if (cols <= 1) return clean.slice(0, cols);
-  return `${clean.slice(0, cols - 1)}…`;
+  return sanitizeText(typeof text === "string" ? text : String(text ?? ""), maxCols);
+}
+
+/** Cuts already-clean text to `maxCols` cells without folding its spacing. */
+export function clipCols(text, maxCols) {
+  return cut(typeof text === "string" ? text : String(text ?? ""), maxCols);
+}
+
+/** Keeps the end of a long path: `.../pkg/src/file.ts` within `maxCols` cells. */
+export function clipStart(text, maxCols) {
+  const s = sanitizeText(typeof text === "string" ? text : String(text ?? ""), 2000);
+  if (displayWidth(s) <= maxCols) return s;
+  if (maxCols <= 3) return takeCells(s, maxCols);
+  const chars = [...s];
+  let w = 0;
+  let i = chars.length;
+  while (i > 0 && w + cellWidth(chars[i - 1]) <= maxCols - 3) {
+    i -= 1;
+    w += cellWidth(chars[i]);
+  }
+  return `...${chars.slice(i).join("")}`;
+}
+
+/** Pads or cuts to exactly `width` cells. */
+export function fitCols(text, width) {
+  const s = truncateCols(text, width);
+  const w = displayWidth(s);
+  return w >= width ? s : s + " ".repeat(width - w);
+}
+
+/**
+ * Model output for the output view: escape sequences, C1 and bidi controls
+ * removed, credential shapes redacted, tabs expanded, and only the last
+ * `maxLines` lines (each cut to `maxLineCols`) kept from at most `maxChars`.
+ */
+export function neutralizeOutput(raw, opts = {}) {
+  const maxChars = opts.maxChars ?? 16_000;
+  const maxLines = opts.maxLines ?? 200;
+  const maxLineCols = opts.maxLineCols ?? 400;
+  if (typeof raw !== "string" || !raw) return { lines: [], cutLines: 0, cutChars: 0 };
+  const tail = raw.length > maxChars ? raw.slice(raw.length - maxChars) : raw;
+  const clean = redactSecrets(
+    tail
+      .replace(/\r\n?/g, "\n")
+      .replace(ESCAPE_SEQ_RE, "")
+      .replace(C1_RE, "")
+      .replace(BIDI_RE, "")
+      .replace(/\t/g, "  ")
+      .replace(LINE_CONTROL_RE, " "),
+  );
+  const all = clean.split("\n");
+  const kept = all.slice(-maxLines).map((l) => cut(l.trimEnd(), maxLineCols));
+  return {
+    lines: kept,
+    cutLines: all.length - kept.length,
+    cutChars: raw.length - tail.length,
+  };
 }
 
 export function formatTokens(count) {
@@ -72,17 +211,33 @@ export function formatTokens(count) {
   return String(Math.round(n));
 }
 
+/** Token count, or `tokens ?` when the count is unknown (never a false 0). */
+export function formatTokensOrUnknown(count, known = true) {
+  if (!known || typeof count !== "number" || !Number.isFinite(count)) return "tokens ?";
+  return `${formatTokens(count)} tok`;
+}
+
 export function formatElapsed(ms) {
   const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
   if (sec < 60) return `${sec}s`;
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return s > 0 ? `${m}m${s}s` : `${m}m`;
+  if (m < 60) return s > 0 ? `${m}m${s}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  return mm > 0 ? `${h}h${mm}m` : `${h}h`;
+}
+
+/** `HH:MM:SS` in local time for event stamps. */
+export function formatClock(epochMs) {
+  const d = new Date(Number(epochMs) || 0);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 /**
- * Defensively extracts text from any Claude Code MCP result representation
- * (`string`, `{ text }`, `McpContentBlock[]`, or `{ content: McpContentBlock[] }`).
+ * Extracts text from any Claude Code MCP result representation (`string`,
+ * `{ text }`, `McpContentBlock[]`, or `{ content: McpContentBlock[] }`).
  */
 export function extractTextFromResult(raw) {
   if (typeof raw === "string") return raw;
@@ -99,9 +254,7 @@ export function extractTextFromResult(raw) {
   return parts.join("\n");
 }
 
-/**
- * Extracts `structuredContent` when present on an MCP result object.
- */
+/** `structuredContent` of an MCP result, when present. */
 export function extractStructuredContent(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (raw.structuredContent && typeof raw.structuredContent === "object") {
@@ -114,9 +267,88 @@ export function extractStructuredContent(raw) {
 }
 
 /**
- * Parses ONLY the nonce-verified trusted header lines emitted by antigravity-mcp
- * strictly before `--- agy output begins`. Returns null if no valid opening
- * nonce header is present.
+ * The first line of a task tool's input, for the task list. Kept in session
+ * memory only (`$.state`), never in `$.store`.
+ */
+export function taskLabelFromInput(tool, input) {
+  const e = input && typeof input === "object" ? input : {};
+  const pick = (v) => (typeof v === "string" && v.trim() ? v : null);
+  const first =
+    pick(e.prompt) ??
+    pick(e.question) ??
+    pick(e.query) ??
+    pick(e.focus) ??
+    (Array.isArray(e.tasks) && pick(e.tasks[0])
+      ? `${e.tasks.length} tasks: ${e.tasks[0]}`
+      : null) ??
+    (Array.isArray(e.files) && e.files.length ? `files: ${e.files.join(", ")}` : null) ??
+    pick(e.content);
+  return first ? sanitizeText(first.split("\n")[0], 200) : sanitizeText(tool, 40);
+}
+
+function parseMetaSegments(body, parsed) {
+  for (const part of body.split(" | ")) {
+    const seg = part.trim();
+    if (seg.startsWith("model: ")) {
+      parsed.model = sanitizeText(seg.slice("model: ".length), 80);
+    } else if (seg.startsWith("run: ")) {
+      const id = seg.slice("run: ".length).split(" ")[0];
+      if (/^[A-Za-z0-9._:-]{1,80}$/.test(id)) parsed.runId = id;
+    } else if (seg.startsWith("state: ")) {
+      const st = seg.slice("state: ".length).trim();
+      if (/^[a-z_]{3,20}$/.test(st)) parsed.runState = st;
+    } else if (seg.startsWith("tool: ")) {
+      parsed.runTool = sanitizeText(seg.slice("tool: ".length), 40);
+    } else if (seg.startsWith("cwd: ")) {
+      parsed.cwd = sanitizeText(seg.slice("cwd: ".length), 400);
+    } else if (seg === "warm session") {
+      parsed.warm = true;
+    } else if (seg.startsWith("read-only: enforced")) {
+      parsed.readOnly = { enforced: true };
+    } else if (seg.startsWith("read-only: watched")) {
+      const reasonMatch = /\(([^)]+)\)$/.exec(seg);
+      parsed.readOnly = {
+        enforced: false,
+        ...(reasonMatch ? { reason: sanitizeText(reasonMatch[1], 80) } : {}),
+      };
+    } else if (seg.startsWith("session: ")) {
+      const id = seg.slice("session: ".length).split(" ")[0];
+      if (id) parsed.sessionId = sanitizeText(id, 80);
+    } else if (seg.startsWith("tokens: ")) {
+      const n = Number(seg.slice("tokens: ".length));
+      if (Number.isFinite(n)) parsed.tokens = n;
+    } else if (seg.startsWith("complete usage unavailable") || seg === "incomplete usage") {
+      parsed.usageIncomplete = true;
+    } else if (seg.startsWith("redacted ")) {
+      const m = /^redacted (\d+)/.exec(seg);
+      if (m) parsed.redactions = Number(m[1]);
+    } else if (seg.startsWith("truncated from ")) {
+      const m = /^truncated from (\d+)/.exec(seg);
+      if (m) parsed.truncatedFrom = Number(m[1]);
+    } else if (seg.startsWith("failover: ")) {
+      parsed.failover = sanitizeText(seg.slice("failover: ".length), 140);
+    } else if (seg.startsWith("note: ")) {
+      parsed.note = sanitizeText(seg.slice("note: ".length), 140);
+    } else if (seg.startsWith("finished reason: ")) {
+      parsed.finishedReason = sanitizeText(seg.slice("finished reason: ".length), 60);
+    } else if (seg.startsWith("write-scope: ")) {
+      parsed.writeScope = sanitizeText(seg.slice("write-scope: ".length), 120);
+    } else if (seg.startsWith("queue position: #")) {
+      const n = Number(seg.slice("queue position: #".length));
+      if (Number.isFinite(n)) parsed.queuePosition = n;
+    } else if (seg.startsWith("deduplicated")) {
+      parsed.deduplicated = true;
+    }
+  }
+}
+
+/**
+ * Parses only the nonce-verified header lines emitted by antigravity-mcp
+ * before `--- agy ... begins`. Null when no opening nonce line is present.
+ *
+ * Reads the delegation header (`model: ... | run: ...`), the detached and
+ * `get_run` header (`run: ... | state: ...`), warnings, `error:` and the
+ * changed-files block.
  */
 export function parseNonceHeader(rawText) {
   if (typeof rawText !== "string" || !rawText) return null;
@@ -135,15 +367,52 @@ export function parseNonceHeader(rawText) {
     redactions: 0,
     timedOut: false,
   };
+  let inFiles = false;
 
   for (const line of lines) {
-    if (!line.startsWith(prefix)) {
-      // Any unprefixed line ends the trusted header block immediately.
-      break;
-    }
+    if (!line.startsWith(prefix)) break; // Any unprefixed line ends the trusted block.
     const body = line.slice(prefix.length);
-    if (body.startsWith("--- agy output begins")) break;
+    if (body.startsWith("--- agy ")) break;
 
+    if (inFiles) {
+      const fm = CHANGED_FILE_RE.exec(body);
+      if (fm) {
+        if (parsed.files.list.length < 200) {
+          parsed.files.list.push({
+            code: fm[1],
+            path: sanitizeText(fm[2], 240),
+            ...(fm[3] ? { gitignored: true } : {}),
+          });
+        }
+        continue;
+      }
+      if (/^\s+… and \d+ more/.test(body)) {
+        parsed.files.truncated = true;
+        continue;
+      }
+      inFiles = false;
+    }
+
+    const headMatch = CHANGED_HEAD_RE.exec(body);
+    if (headMatch) {
+      parsed.files = { total: Number(headMatch[1]), truncated: Boolean(headMatch[2]), list: [] };
+      inFiles = true;
+      continue;
+    }
+    if (body.startsWith("changed files: none")) {
+      const reason = /^changed files: none observed \((.+)\)$/.exec(body);
+      parsed.files = {
+        total: 0,
+        truncated: false,
+        list: [],
+        ...(reason ? { reason: sanitizeText(reason[1], 120) } : {}),
+      };
+      continue;
+    }
+    if (body.startsWith("WRITE SCOPE VIOLATION")) {
+      parsed.scopeViolation = true;
+      continue;
+    }
     const fanoutMatch = /^fan-out:\s*(\d+)\s+of\s+(\d+)\s+legs answered/.exec(body);
     if (fanoutMatch) {
       parsed.fanout = { answered: Number(fanoutMatch[1]), total: Number(fanoutMatch[2]) };
@@ -157,6 +426,10 @@ export function parseNonceHeader(rawText) {
       parsed.wroteInReadOnlyMode = true;
       continue;
     }
+    if (body.startsWith("error: ")) {
+      parsed.error = sanitizeText(body.slice("error: ".length), 200);
+      continue;
+    }
     const deniedMatch =
       /^agy answered but (\d+) tool action\(s\) were auto-denied \(([^)]+)\)/.exec(body);
     if (deniedMatch) {
@@ -167,44 +440,32 @@ export function parseNonceHeader(rawText) {
         .filter(Boolean);
       continue;
     }
-
-    // Parse pipe-separated primary metadata line: `model: ... | tokens: ... | session: ...`
-    if (body.startsWith("model: ")) {
-      for (const part of body.split(" | ")) {
-        const seg = part.trim();
-        if (seg.startsWith("model: ")) {
-          parsed.model = sanitizeText(seg.slice("model: ".length), 80);
-        } else if (seg === "warm session") {
-          parsed.warm = true;
-        } else if (seg.startsWith("read-only: enforced")) {
-          parsed.readOnly = { enforced: true };
-        } else if (seg.startsWith("read-only: watched")) {
-          const reasonMatch = /\(([^)]+)\)$/.exec(seg);
-          parsed.readOnly = {
-            enforced: false,
-            ...(reasonMatch ? { reason: sanitizeText(reasonMatch[1], 80) } : {}),
-          };
-        } else if (seg.startsWith("session: ")) {
-          const id = seg.slice("session: ".length).split(" ")[0];
-          if (id) parsed.sessionId = sanitizeText(id, 80);
-        } else if (seg.startsWith("tokens: ")) {
-          const n = Number(seg.slice("tokens: ".length));
-          if (Number.isFinite(n)) parsed.tokens = n;
-        } else if (seg.startsWith("complete usage unavailable")) {
-          parsed.usageIncomplete = true;
-        } else if (seg.startsWith("redacted ")) {
-          const m = /^redacted (\d+)/.exec(seg);
-          if (m) parsed.redactions = Number(m[1]);
-        } else if (seg.startsWith("truncated from ")) {
-          const m = /^truncated from (\d+)/.exec(seg);
-          if (m) parsed.truncatedFrom = Number(m[1]);
-        } else if (seg.startsWith("failover: ")) {
-          parsed.failover = sanitizeText(seg.slice("failover: ".length), 140);
-        } else if (seg.startsWith("note: ")) {
-          parsed.note = sanitizeText(seg.slice("note: ".length), 140);
-        }
-      }
+    if (body.startsWith("model: ") || body.startsWith("run: ")) {
+      parseMetaSegments(body, parsed);
     }
   }
   return parsed;
+}
+
+/**
+ * The untrusted body between the nonce-verified `--- agy ... begins` and
+ * `--- agy output ends` fences, or null when the text carries no fence.
+ */
+export function extractFencedOutput(rawText, nonce) {
+  if (typeof rawText !== "string" || !nonce) return null;
+  const prefix = `[antigravity-mcp ${nonce}] --- agy `;
+  const lines = rawText.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(prefix) && l.includes(" begins"));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = lines.length - 1; i > start; i--) {
+    if (lines[i] === `[antigravity-mcp ${nonce}] --- agy output ends ---`) {
+      end = i;
+      break;
+    }
+  }
+  return {
+    partial: lines[start].includes("partial output"),
+    text: lines.slice(start + 1, end).join("\n"),
+  };
 }

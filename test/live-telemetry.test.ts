@@ -14,7 +14,6 @@ import {
   testConfig,
   toolNamed,
 } from "./support.js";
-// @ts-expect-error -- plain ESM helper used by the Claude Code mod
 import { extractTextFromResult, parseAgyToolName, parseNonceHeader } from "../hooks/parser.js";
 
 function makeFakeSessionProcess() {
