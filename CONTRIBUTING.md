@@ -82,7 +82,7 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 - Open PRs against `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
 - Link the Linear issue in the PR body using magic keywords (`Closes PYM-123`, `Fixes PYM-123`, or `Refs PYM-123`) so Linear transitions the issue to **In Review** on open and **Done** on squash merge.
 - Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `pr-title`) must pass.
-- Keep `package.json`, `package-lock.json`, `server.json`, `README.md`, `docs/multi-client-support.md`, and `assets/banner.svg` synchronized when changing versions or public copy (`npm run check:release`).
+- Keep `package.json`, `package-lock.json`, `server.json`, `README.md`, and `docs/multi-client-support.md` synchronized when changing versions or public copy (`npm run check:release`).
 
 ## Security Vulnerabilities
 
