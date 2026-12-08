@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
+import { fixtureGit } from "./support.js";
 
 const RELAY = path.join(
   import.meta.dirname,
@@ -87,16 +89,27 @@ afterAll(() => {
 });
 
 function git(repo: string, ...args: string[]) {
-  return execFileSync("git", ["-C", repo, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  return fixtureGit(repo, args);
 }
 
-function fixture() {
-  const dir = mkdtempSync(path.join(tmpdir(), "agy-relay-test-"));
+function fixture(sourceRepo = templateRepo, tempParent = tmpdir()) {
+  const dir = mkdtempSync(path.join(tempParent, "agy-relay-test-"));
   const repo = path.join(dir, "repo");
-  cpSync(templateRepo, repo, { recursive: true });
+  try {
+    cpSync(sourceRepo, repo, { recursive: true });
+  } catch (err) {
+    let objectsEntries = "<unreadable>";
+    try {
+      objectsEntries = readdirSync(path.join(sourceRepo, ".git", "objects")).join(", ");
+    } catch {
+      // Source repo or .git/objects itself may be absent or unreadable.
+    }
+    rmSync(dir, { recursive: true, force: true });
+    throw new Error(
+      `Failed to copy relay fixture repo from ${sourceRepo} to ${repo} (.git/objects: [${objectsEntries}]): ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
   const bin = templateBin;
   const out = path.join(dir, "out"),
     argsPath = path.join(dir, "args.json"),
@@ -171,6 +184,20 @@ async function withFixture<T>(fn: (f: ReturnType<typeof fixture>) => Promise<T>)
     return await fn(f);
   } finally {
     f.cleanup();
+  }
+}
+
+async function withFixtures<T>(
+  sources: readonly string[],
+  fn: (fixtures: ReturnType<typeof fixture>[]) => Promise<T>,
+  tempParent = tmpdir(),
+): Promise<T> {
+  const created: ReturnType<typeof fixture>[] = [];
+  try {
+    for (const source of sources) created.push(fixture(source, tempParent));
+    return await fn(created);
+  } finally {
+    for (const f of created.reverse()) f.cleanup();
   }
 }
 
@@ -481,35 +508,27 @@ describe.concurrent("standalone relay capability selection", () => {
       expect(existsSync(f.argsPath)).toBe(false);
     }));
 
-  it("uses agy --version when supported, falls back to changelog, passes --disable-slash-commands by default, and supports --slash-commands opt-in", async () => {
-    const f = fixture();
-    const fLegacy = fixture();
-    const f2 = fixture();
-    try {
+  it("uses agy --version when supported, falls back to changelog, passes --disable-slash-commands by default, and supports --slash-commands opt-in", async () =>
+    withFixtures([templateRepo, templateRepo, templateRepo], async ([f, fLegacy, f2]) => {
       const [first, legacy, second] = await Promise.all([
-        f.launch([], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
-        fLegacy.launch([], { RELAY_FIXTURE_NO_VERSION: "1" }).done,
-        f2.launch(["--slash-commands"], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
+        f!.launch([], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
+        fLegacy!.launch([], { RELAY_FIXTURE_NO_VERSION: "1" }).done,
+        f2!.launch(["--slash-commands"], { RELAY_FIXTURE_VERSION: "1.5.26" }).done,
       ]);
       expect(first.code).toBe(0);
       expect(first.result?.agyVersion).toBe("1.5.26");
       expect(first.result?.slashCommands).toBe(false);
-      expect(JSON.parse(readFileSync(f.argsPath, "utf8"))).toContain("--disable-slash-commands");
+      expect(JSON.parse(readFileSync(f!.argsPath, "utf8"))).toContain("--disable-slash-commands");
 
       expect(legacy.code).toBe(0);
       expect(legacy.result?.agyVersion).toBe("1.5.14");
 
       expect(second.code).toBe(0);
       expect(second.result?.slashCommands).toBe(true);
-      expect(JSON.parse(readFileSync(f2.argsPath, "utf8"))).not.toContain(
+      expect(JSON.parse(readFileSync(f2!.argsPath, "utf8"))).not.toContain(
         "--disable-slash-commands",
       );
-    } finally {
-      f.cleanup();
-      fLegacy.cleanup();
-      f2.cleanup();
-    }
-  });
+    }));
 
   it("forwards --agent and --remote-agent flags to agy and records them in result.json", async () =>
     withFixture(async (f) => {
@@ -563,4 +582,76 @@ describe.concurrent("standalone relay capability selection", () => {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       }
     }));
+});
+
+describe("relay fixture isolation and cleanup", () => {
+  it("isolates fixture git commits from detached auto-maintenance and host gitconfig", () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "agy-relay-git-iso-"));
+    try {
+      const repo = path.join(scratch, "repo");
+      const poisonHooks = path.join(scratch, "poison-hooks");
+      const poisonConfig = path.join(scratch, "poison.gitconfig");
+      const traceLog = path.join(scratch, "trace2.log");
+      mkdirSync(repo);
+      mkdirSync(poisonHooks);
+      writeFileSync(path.join(poisonHooks, "pre-commit"), "#!/bin/sh\nexit 1\n");
+      chmodSync(path.join(poisonHooks, "pre-commit"), 0o755);
+      writeFileSync(
+        poisonConfig,
+        `[core]\n\thooksPath = ${poisonHooks}\n[commit]\n\tgpgsign = true\n[maintenance]\n\tauto = true\n`,
+      );
+
+      const env = { GIT_CONFIG_GLOBAL: poisonConfig, GIT_TRACE2_PERF: traceLog };
+      fixtureGit(repo, ["init", "-q"], env);
+      writeFileSync(path.join(repo, "tracked.txt"), "initial");
+      fixtureGit(repo, ["add", "."], env);
+      fixtureGit(
+        repo,
+        [
+          "-c",
+          "user.email=fixture@example.invalid",
+          "-c",
+          "user.name=Fixture",
+          "commit",
+          "-qm",
+          "fixture",
+        ],
+        env,
+      );
+
+      const traceLines = readFileSync(traceLog, "utf8")
+        .split("\n")
+        .filter((line) => line.includes("child_start"));
+      expect(traceLines).toEqual([]);
+      expect(existsSync(path.join(repo, ".git", "objects", "maintenance.lock"))).toBe(false);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up temp dirs and reports source/dest context when fixture setup fails", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "agy-relay-leak-check-"));
+    try {
+      const missing = path.join(scratch, "missing-template");
+      let thrown: unknown;
+      try {
+        fixture(missing, scratch);
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      const err = thrown as Error & { cause?: unknown };
+      expect(err.message).toContain(missing);
+      expect(err.message).toContain(".git/objects:");
+      expect(err.cause).toBeDefined();
+      expect(readdirSync(scratch)).toEqual([]);
+
+      await expect(
+        withFixtures([templateRepo, missing], async () => "unreachable", scratch),
+      ).rejects.toThrow(missing);
+      expect(readdirSync(scratch)).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, it, expect, vi } from "vitest";
+import { fixtureGit } from "./support.js";
 
 // agy's state directory is resolved from HOME when the module loads.
 const home = vi.hoisted(() => {
@@ -38,7 +38,7 @@ describe("snapshotTree and agy's state directory", () => {
 
   it("ignores agy's state tracked in a git repository at the root", async () => {
     const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: home });
+      fixtureGit(home, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
     git("init", "-q");
     writeFileSync(join(home, ".gemini", "tracked.json"), "1");
     git("add", "-A");
