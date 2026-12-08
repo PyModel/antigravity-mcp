@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { describe, it, expect, beforeAll } from "vitest";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -40,7 +40,8 @@ function sandbox() {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "agy-e2e-")));
   const pids = path.join(dir, "pids");
   const work = path.join(dir, "work");
-  execFileSync("mkdir", ["-p", pids, work]);
+  mkdirSync(pids, { recursive: true });
+  mkdirSync(work, { recursive: true });
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     // Inherited from an agent host, this depth would make the server refuse to
@@ -55,34 +56,31 @@ function sandbox() {
     FAKE_AGY_PIDS: pids,
   };
   const agyPids = () => readdirSync(pids).map(Number);
-  return { dir, work, env, agyPids };
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  return { dir, work, env, agyPids, cleanup };
 }
 
-const textOf = (res: unknown): string =>
-  ((res as { content: { text: string }[] }).content ?? []).map((c) => c.text).join("\n");
+type ConnectOptions = {
+  versionNegotiation?: ConstructorParameters<typeof Client>[1] extends infer O
+    ? O extends { versionNegotiation?: infer V }
+      ? V
+      : never
+    : never;
+  elicitAnswer?: { action: "accept"; content: Record<string, string> } | { action: "decline" };
+};
 
-describe("the built server over stdio", () => {
-  beforeAll(() => {
-    // Always rebuild: a stale bundle would let this suite pass against old code.
-    execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "ignore" });
-  }, 60_000);
-
-  const clients: Client[] = [];
-  afterEach(async () => {
-    await Promise.all(clients.splice(0).map((c) => c.close().catch(() => {})));
-  });
-
-  async function connect(
-    env: Record<string, string>,
-    opts: {
-      versionNegotiation?: ConstructorParameters<typeof Client>[1] extends infer O
-        ? O extends { versionNegotiation?: infer V }
-          ? V
-          : never
-        : never;
-      elicitAnswer?: { action: "accept"; content: Record<string, string> } | { action: "decline" };
-    } = {},
-  ): Promise<Client> {
+async function withSession<T>(
+  fn: (ctx: {
+    s: ReturnType<typeof sandbox>;
+    connect: (env?: Record<string, string>, opts?: ConnectOptions) => Promise<Client>;
+  }) => Promise<T>,
+): Promise<T> {
+  const s = sandbox();
+  const localClients: Client[] = [];
+  const connect = async (
+    env: Record<string, string> = s.env,
+    opts: ConnectOptions = {},
+  ): Promise<Client> => {
     const client = new Client(
       { name: "e2e", version: "0" },
       {
@@ -102,64 +100,81 @@ describe("the built server over stdio", () => {
         stderr: "ignore",
       }),
     );
-    clients.push(client);
+    localClients.push(client);
     return client;
+  };
+  try {
+    return await fn({ s, connect });
+  } finally {
+    await Promise.all(localClients.map((c) => c.close().catch(() => {})));
+    s.cleanup();
   }
+}
 
-  it("handshakes with the package version and lists every tool", async () => {
-    const client = await connect(sandbox().env);
-    expect(client.getServerVersion()?.version).toBe(VERSION);
-    const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
-  });
+const textOf = (res: unknown): string =>
+  ((res as { content: { text: string }[] }).content ?? []).map((c) => c.text).join("\n");
 
-  it("negotiates MCP 2026-07-28 (modern era) via server/discover with auto and pinned modes", async () => {
-    const s = sandbox();
-    const autoClient = await connect(s.env, { versionNegotiation: { mode: "auto" } });
-    expect(autoClient.getProtocolEra()).toBe("modern");
-    expect(autoClient.getServerVersion()?.version).toBe(VERSION);
-    const listed = await autoClient.listTools();
-    expect(listed.tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+describe.concurrent("the built server over stdio", () => {
+  beforeAll(() => {
+    // Always rebuild: a stale bundle would let this suite pass against old code.
+    execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "ignore" });
+  }, 60_000);
 
-    const pinnedClient = await connect(s.env, {
-      versionNegotiation: { mode: { pin: "2026-07-28" } },
-    });
-    expect(pinnedClient.getProtocolEra()).toBe("modern");
-    // Verify omitting cwd on stateless 2026-07-28 falls back cleanly without push listRoots errors.
-    const omittedCwdCall = await pinnedClient.callTool({
-      name: "delegate",
-      arguments: { prompt: "hello modern default cwd" },
-    });
-    expect(omittedCwdCall.isError).toBeFalsy();
-    expect(textOf(omittedCwdCall)).toContain("session: conv-e2e-1");
-    const call = await pinnedClient.callTool({
-      name: "delegate",
-      arguments: { prompt: "hello modern", cwd: s.work },
-    });
-    expect(call.isError).toBeFalsy();
-    expect(textOf(call)).toContain("session: conv-e2e-1");
-  });
+  it("handshakes with the package version and lists every tool", async () =>
+    withSession(async ({ connect }) => {
+      const client = await connect();
+      expect(client.getServerVersion()?.version).toBe(VERSION);
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    }));
+
+  it("negotiates MCP 2026-07-28 (modern era) via server/discover with auto and pinned modes", async () =>
+    withSession(async ({ s, connect }) => {
+      const autoClient = await connect(s.env, { versionNegotiation: { mode: "auto" } });
+      expect(autoClient.getProtocolEra()).toBe("modern");
+      expect(autoClient.getServerVersion()?.version).toBe(VERSION);
+      const listed = await autoClient.listTools();
+      expect(listed.tools.map((t) => t.name).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+
+      const pinnedClient = await connect(s.env, {
+        versionNegotiation: { mode: { pin: "2026-07-28" } },
+      });
+      expect(pinnedClient.getProtocolEra()).toBe("modern");
+      // Verify omitting cwd on stateless 2026-07-28 falls back cleanly without push listRoots errors.
+      const omittedCwdCall = await pinnedClient.callTool({
+        name: "delegate",
+        arguments: { prompt: "hello modern default cwd" },
+      });
+      expect(omittedCwdCall.isError).toBeFalsy();
+      expect(textOf(omittedCwdCall)).toContain("session: conv-e2e-1");
+      const call = await pinnedClient.callTool({
+        name: "delegate",
+        arguments: { prompt: "hello modern", cwd: s.work },
+      });
+      expect(call.isError).toBeFalsy();
+      expect(textOf(call)).toContain("session: conv-e2e-1");
+    }));
 
   it.each(["modern", "legacy"] as const)(
     "completes model-choice elicitation over stdio on %s era",
-    async (era) => {
-      const s = sandbox();
-      const client = await connect(
-        { ...s.env, AGY_ASK_MODEL: "true", AGY_DEFAULT_MODEL: "gemini-flash@latest-high" },
-        {
-          versionNegotiation:
-            era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
-          elicitAnswer: { action: "accept", content: { model: "gemini-3.8-flash-high" } },
-        },
-      );
-      expect(client.getProtocolEra()).toBe(era);
-      const res = await client.callTool({
-        name: "delegate",
-        arguments: { prompt: `elicited on ${era}`, cwd: s.work },
-      });
-      expect(res.isError).toBeFalsy();
-      expect(textOf(res)).toContain("model: gemini-3.8-flash-high");
-    },
+    async (era) =>
+      withSession(async ({ s, connect }) => {
+        const client = await connect(
+          { ...s.env, AGY_ASK_MODEL: "true", AGY_DEFAULT_MODEL: "gemini-flash@latest-high" },
+          {
+            versionNegotiation:
+              era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
+            elicitAnswer: { action: "accept", content: { model: "gemini-3.8-flash-high" } },
+          },
+        );
+        expect(client.getProtocolEra()).toBe(era);
+        const res = await client.callTool({
+          name: "delegate",
+          arguments: { prompt: `elicited on ${era}`, cwd: s.work },
+        });
+        expect(res.isError).toBeFalsy();
+        expect(textOf(res)).toContain("model: gemini-3.8-flash-high");
+      }),
   );
 
   it("handles --version and --help CLI flags without entering stdio mode", () => {
@@ -169,108 +184,106 @@ describe("the built server over stdio", () => {
     expect(help).toContain("antigravity-mcp update");
   });
 
-  it("delegates, then continues the same session without a resume warning", async () => {
-    const s = sandbox();
-    const client = await connect(s.env);
-    const first = await client.callTool({
-      name: "delegate",
-      arguments: { prompt: "say hello", cwd: s.work },
-    });
-    expect(first.isError).toBeFalsy();
-    expect(textOf(first)).toContain("session: conv-e2e-1");
+  it("delegates, then continues the same session without a resume warning", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect();
+      const first = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "say hello", cwd: s.work },
+      });
+      expect(first.isError).toBeFalsy();
+      expect(textOf(first)).toContain("session: conv-e2e-1");
 
-    const next = await client.callTool({
-      name: "follow_up",
-      arguments: { session_id: "conv-e2e-1", question: "and again", cwd: s.work },
-    });
-    expect(next.isError).toBeFalsy();
-    expect(textOf(next)).not.toContain("SESSION NOT RESUMED");
-  });
+      const next = await client.callTool({
+        name: "follow_up",
+        arguments: { session_id: "conv-e2e-1", question: "and again", cwd: s.work },
+      });
+      expect(next.isError).toBeFalsy();
+      expect(textOf(next)).not.toContain("SESSION NOT RESUMED");
+    }));
 
-  it("warns when agy answers a follow_up from a different conversation", async () => {
-    const s = sandbox();
-    const client = await connect(s.env);
-    const res = await client.callTool({
-      name: "follow_up",
-      arguments: { session_id: "never-issued", question: "@@FORK", cwd: s.work },
-    });
-    expect(textOf(res)).toContain("SESSION NOT RESUMED");
-    expect(textOf(res)).toContain("never-issued");
-    expect(textOf(res)).toContain("forked-new");
-  });
+  it("warns when agy answers a follow_up from a different conversation", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect();
+      const res = await client.callTool({
+        name: "follow_up",
+        arguments: { session_id: "never-issued", question: "@@FORK", cwd: s.work },
+      });
+      expect(textOf(res)).toContain("SESSION NOT RESUMED");
+      expect(textOf(res)).toContain("never-issued");
+      expect(textOf(res)).toContain("forked-new");
+    }));
 
-  it("names a missing working directory, not a missing agy", async () => {
-    const s = sandbox();
-    const client = await connect(s.env);
-    const res = await client.callTool({
-      name: "delegate",
-      arguments: { prompt: "hi", cwd: path.join(s.dir, "does-not-exist") },
-    });
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toMatch(/does-not-exist/);
-    expect(textOf(res)).not.toMatch(/agy CLI not found/);
-  });
+  it("names a missing working directory, not a missing agy", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect();
+      const res = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "hi", cwd: path.join(s.dir, "does-not-exist") },
+      });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/does-not-exist/);
+      expect(textOf(res)).not.toMatch(/agy CLI not found/);
+    }));
 
-  it("reports a missing agy binary as not installed", async () => {
-    const s = sandbox();
-    const client = await connect({ ...s.env, AGY_PATH: path.join(s.dir, "no-agy-here") });
-    const res = await client.callTool({
-      name: "delegate",
-      arguments: { prompt: "hi", cwd: s.work },
-    });
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toMatch(/agy CLI not found/);
-  });
+  it("reports a missing agy binary as not installed", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect({ ...s.env, AGY_PATH: path.join(s.dir, "no-agy-here") });
+      const res = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "hi", cwd: s.work },
+      });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/agy CLI not found/);
+    }));
 
-  it("refuses a working directory outside AGY_ALLOWED_ROOTS before spawning", async () => {
-    const s = sandbox();
-    const client = await connect({ ...s.env, AGY_ALLOWED_ROOTS: s.work });
-    const res = await client.callTool({
-      name: "delegate",
-      arguments: { prompt: "@@SLEEP", cwd: s.dir },
-    });
-    expect(res.isError).toBe(true);
-    expect(s.agyPids()).toEqual([]);
-  });
+  it("refuses a working directory outside AGY_ALLOWED_ROOTS before spawning", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect({ ...s.env, AGY_ALLOWED_ROOTS: s.work });
+      const res = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "@@SLEEP", cwd: s.dir },
+      });
+      expect(res.isError).toBe(true);
+      expect(s.agyPids()).toEqual([]);
+    }));
 
-  it("passes a prompt starting with '-' safely via --print= without flag injection", async () => {
-    const s = sandbox();
-    const client = await connect(s.env);
-    const res = await client.callTool({
-      name: "delegate",
-      arguments: { prompt: "--version", cwd: s.work },
-    });
-    expect(res.isError).toBeFalsy();
-    expect(textOf(res)).toContain("echo: --version");
-  });
+  it("passes a prompt starting with '-' safely via --print= without flag injection", async () =>
+    withSession(async ({ s, connect }) => {
+      const client = await connect();
+      const res = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "--version", cwd: s.work },
+      });
+      expect(res.isError).toBeFalsy();
+      expect(textOf(res)).toContain("echo: --version");
+    }));
 
-  it("kills agy when the client cancels the call, even one that ignores SIGTERM", async () => {
-    const s = sandbox();
-    const client = await connect(s.env);
-    const abort = new AbortController();
-    const call = client
-      .callTool(
-        { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: s.work } },
-        { signal: abort.signal },
-      )
-      .catch((e: Error) => e);
-    expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
-    abort.abort();
-    expect(await call).toBeInstanceOf(Error);
-    const [pid] = s.agyPids();
-    expect(await until(() => !alive(pid!), 15_000)).toBe(true);
-  }, 30_000);
+  it(
+    "kills agy when the client cancels the call, even one that ignores SIGTERM",
+    async () =>
+      withSession(async ({ s, connect }) => {
+        const client = await connect();
+        const abort = new AbortController();
+        const call = client
+          .callTool(
+            { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: s.work } },
+            { signal: abort.signal },
+          )
+          .catch((e: Error) => e);
+        expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
+        abort.abort();
+        expect(await call).toBeInstanceOf(Error);
+        const [pid] = s.agyPids();
+        expect(await until(() => !alive(pid!), 15_000)).toBe(true);
+      }),
+    30_000,
+  );
 
-  describe("when the client goes away mid-run", () => {
-    let server: ChildProcess | undefined;
-    afterEach(() => {
-      if (server?.pid && alive(server.pid)) server.kill("SIGKILL");
-    });
-
+  describe.concurrent("when the client goes away mid-run", () => {
     /** Handshake by hand, so the test controls exactly how the pipe closes. */
     async function startRaw(env: Record<string, string>, work: string) {
       const child = spawn(process.execPath, [SERVER], { env, stdio: ["pipe", "pipe", "ignore"] });
-      server = child;
       let out = "";
       child.stdout.on("data", (d: Buffer) => (out += d.toString()));
       const send = (msg: object) => child.stdin.write(`${JSON.stringify(msg)}\n`);
@@ -301,25 +314,35 @@ describe("the built server over stdio", () => {
     it("exits and reaps agy when stdin closes", async () => {
       const s = sandbox();
       const child = await startRaw(s.env, s.work);
-      expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
-      child.stdin.end();
-      expect(await until(() => child.exitCode !== null || child.signalCode !== null, 15_000)).toBe(
-        true,
-      );
-      const [pid] = s.agyPids();
-      expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+      try {
+        expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
+        child.stdin.end();
+        expect(
+          await until(() => child.exitCode !== null || child.signalCode !== null, 15_000),
+        ).toBe(true);
+        const [pid] = s.agyPids();
+        expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+      } finally {
+        if (child.pid && alive(child.pid)) child.kill("SIGKILL");
+        s.cleanup();
+      }
     }, 40_000);
 
     it("reaps agy when the server is sent SIGTERM", async () => {
       const s = sandbox();
       const child = await startRaw(s.env, s.work);
-      expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
-      child.kill("SIGTERM");
-      expect(await until(() => child.exitCode !== null || child.signalCode !== null, 10_000)).toBe(
-        true,
-      );
-      const [pid] = s.agyPids();
-      expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+      try {
+        expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
+        child.kill("SIGTERM");
+        expect(
+          await until(() => child.exitCode !== null || child.signalCode !== null, 10_000),
+        ).toBe(true);
+        const [pid] = s.agyPids();
+        expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+      } finally {
+        if (child.pid && alive(child.pid)) child.kill("SIGKILL");
+        s.cleanup();
+      }
     }, 30_000);
   });
 });
