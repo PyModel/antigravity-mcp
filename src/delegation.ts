@@ -971,8 +971,8 @@ export class Delegator {
   async runMany(
     req: DelegationRequest,
     legs: FanoutLeg[],
-    opts: { modelsChosen?: boolean } = {},
-  ): Promise<{ label: string; delegation?: Delegation; error?: string }[]> {
+    opts: { modelsChosen?: boolean; background?: boolean; waitSec?: number } = {},
+  ) {
     const chosen = req.model !== undefined || opts.modelsChosen === true;
     if (this.cfg.askModel && !this.prefs.load() && !chosen && !req.conversationId) {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
@@ -982,8 +982,11 @@ export class Delegator {
       legs,
       models: this.models,
       liveRuns: this.liveRuns,
+      runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
-      runLeg: (legReq) => this.run(legReq),
+      dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
+      background: opts.background,
+      waitSec: opts.waitSec,
     });
   }
 }

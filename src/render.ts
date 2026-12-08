@@ -5,7 +5,7 @@ import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner.js";
-import type { CancelResult } from "./run-manager.js";
+import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
 import { TOOLS } from "./tools.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
@@ -54,8 +54,10 @@ export function renderWriteSummaryLines(summary: WriteSummary, maxShown = 40): s
     `changed files (${summary.totalChanged}${summary.truncated ? ", list truncated" : ""}):`,
     ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
   );
-  if (summary.changedFiles.length > maxShown) {
-    lines.push(`  … and ${summary.changedFiles.length - maxShown} more (inspect via get_run)`);
+  const shown = Math.min(summary.changedFiles.length, maxShown);
+  const total = Math.max(summary.totalChanged, summary.changedFiles.length);
+  if (total > shown) {
+    lines.push(`  … and ${total - shown} more (inspect via get_run)`);
   }
   return lines;
 }
@@ -180,6 +182,30 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
   };
 }
 
+export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
+  if (rec.structuredOutput === undefined) return undefined;
+  return {
+    result: rec.structuredOutput,
+    run_id: rec.runId,
+    ...(rec.model ? { model: rec.model } : {}),
+    ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
+    ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
+    denied_actions: rec.deniedActions ?? [],
+    tokens: rec.usage?.totalTokens ?? 0,
+    usage_known: rec.usageKnown !== false,
+    timed_out: rec.timedOut ?? rec.state === "timed_out",
+    ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
+    ...(rec.readOnly ? { read_only: rec.readOnly } : {}),
+    ...(rec.wroteInReadOnlyMode !== undefined
+      ? { wrote_in_read_only_mode: rec.wroteInReadOnlyMode }
+      : {}),
+    ...(rec.writableDirs?.length ? { writable_dirs: rec.writableDirs } : {}),
+    ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.truncatedFrom !== undefined ? { truncated_from: rec.truncatedFrom } : {}),
+    redactions: rec.redactions ?? 0,
+  };
+}
+
 export function renderFanout(
   results: { label: string; delegation?: Delegation; error?: string }[],
   timeoutSec: number,
@@ -208,10 +234,35 @@ function formatAgeSec(from: number, to = Date.now()): string {
   return `${s}s`;
 }
 
+function renderFanoutSummaryLines(rec: RunRecord, nonce: string): string[] {
+  if (!rec.fanout) return [];
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] fan-out: ${rec.fanout.answered} of ${rec.fanout.total} legs answered (${rec.fanout.completed}/${rec.fanout.total} finished)`,
+  ];
+  for (const leg of rec.fanout.legs) {
+    const parts = [
+      leg.model ? `model=${leg.model}` : undefined,
+      leg.runId ? `run=${leg.runId}` : undefined,
+      leg.tokens ? `tokens=${leg.tokens}` : undefined,
+      leg.sessionId ? `session=${leg.sessionId}` : undefined,
+      leg.error ? `error=${leg.error.slice(0, 120)}` : undefined,
+    ].filter(Boolean);
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   - ${leg.label} [${leg.state}]${parts.length ? ` | ${parts.join(" | ")}` : ""}`,
+    );
+  }
+  return lines;
+}
+
 export function renderDetachedRun(
   rec: RunRecord,
   nonce: string,
-  opts: { queuePosition?: number; deduplicated?: boolean; updateNotice?: string } = {},
+  opts: {
+    queuePosition?: number;
+    deduplicated?: boolean;
+    updateNotice?: string;
+    redact?: boolean;
+  } = {},
 ): string {
   const now = Date.now();
   const meta: string[] = [
@@ -232,12 +283,14 @@ export function renderDetachedRun(
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
     `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    ...renderFanoutSummaryLines(rec, nonce),
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
   if (rec.partialOutput?.trim()) {
+    const safe = opts.redact === false ? rec.partialOutput : redact(rec.partialOutput).text;
     lines.push(
       `[${SERVER_NAME} ${nonce}] --- partial output so far (untrusted) ---`,
-      rec.partialOutput.trim().slice(-4000),
+      safe.trim().slice(-4000),
       `[${SERVER_NAME} ${nonce}] --- partial output ends ---`,
     );
   }
@@ -247,7 +300,13 @@ export function renderDetachedRun(
 export function renderRunRecord(
   rec: RunRecord,
   nonce: string,
-  opts: { includeOutput?: boolean; queuePosition?: number; deduplicated?: boolean } = {},
+  opts: {
+    includeOutput?: boolean;
+    queuePosition?: number;
+    deduplicated?: boolean;
+    redact?: boolean;
+    maxPartialChars?: number;
+  } = {},
 ): string {
   const now = Date.now();
   const end = rec.finishedAt ?? now;
@@ -272,13 +331,23 @@ export function renderRunRecord(
     ...(opts.deduplicated ? ["deduplicated"] : []),
   ];
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
+  header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
   if (rec.writeSummary) {
     for (const line of renderWriteSummaryLines(rec.writeSummary)) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
-  const body = rec.output ?? rec.partialOutput;
+  const body =
+    rec.output !== undefined
+      ? rec.output
+      : rec.partialOutput !== undefined
+        ? clipPartialOutput(
+            rec.partialOutput,
+            opts.redact !== false,
+            opts.maxPartialChars ?? MAX_PARTIAL_OUTPUT_CHARS,
+          )
+        : undefined;
   if (opts.includeOutput !== false && body !== undefined && body.length > 0) {
     return (
       `${header.join("\n")}\n` +
@@ -391,12 +460,12 @@ export function renderStatus(
         ? `, max_queue_wait=${status.concurrency.maxQueueWaitSec}s (AGY_MAX_QUEUE_WAIT_SEC)`
         : ""),
     `delegation depth: ${status.depth}`,
-    status.budget !== undefined
+    (status.budget !== undefined
       ? `reported tokens: ${status.spent} of ${status.budget} admission budget (in-flight/unknown usage may exceed it)`
-      : `reported tokens: ${status.spent} (no budget set)` +
-        (status.maxTokensPerRun !== undefined
-          ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
-          : ""),
+      : `reported tokens: ${status.spent} (no budget set)`) +
+      (status.maxTokensPerRun !== undefined
+        ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
+        : ""),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
