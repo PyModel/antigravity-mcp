@@ -45,6 +45,9 @@ Arguments that matter:
 | `sandbox`        | Enables agy's terminal restrictions. Not a permission boundary.                                                                                                                |
 | `model`          | An exact ID/label from the current inventory, or a configured family selector such as `gemini-neon@latest`. Exact variants remain fixed; an unavailable choice fails.          |
 | `effort`         | `low` / `medium` / `high` / `xhigh` / `max`, limited to the chosen model's advertised variants. Selectors can select a listed sibling; a conflict with an exact variant fails. |
+| `agent`          | Optional named agent from `agy agents` / `agy_status` (passed as `--agent`).                                                                                                   |
+| `project`        | Optional project ID or name for new sessions (passed as `--project`).                                                                                                          |
+| `remote_agent`   | Run the conversation in a cloud sandbox via `agy --remote-agent` (`false` by default).                                                                                         |
 | `schema`         | A JSON Schema **string** constraining the answer; returns `structuredContent` too. Use it when the caller will parse the result.                                               |
 | `slash_commands` | Off by default, so a hostile file in the workspace cannot steer the implementer through your own skills. Leave it off.                                                         |
 
@@ -97,9 +100,10 @@ What the header can carry:
 **There is no `touchedFiles` list**, so establish what changed with `git status --porcelain`,
 `git diff`, and `git diff --cached`, and open untracked files directly. There _is_ a violation check:
 the bridge fingerprints the tree around every plan-mode run and adds a `READ-ONLY VIOLATION` warning
-to the header when it moved. No warning is only a bounded snapshot observation; a tree it could not
-fingerprint produces no clean-tree claim. Snapshot coverage has documented limits; an unchanged
-snapshot does not prove that the run had no external effects.
+(when running watched without confinement) or `WORKING TREE CHANGED` warning (when the tree moved
+despite macOS write confinement) to the header when it moved. No warning is only a bounded snapshot
+observation; a tree it could not fingerprint produces no clean-tree claim. Snapshot coverage has
+documented limits; an unchanged snapshot does not prove that the run had no external effects.
 
 Output is truncated at `AGY_MAX_OUTPUT_CHARS` (default 50000) to protect your context.
 

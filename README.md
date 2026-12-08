@@ -137,11 +137,35 @@ Your host's subscription or API key does not authenticate AGY. Model access and 
 
 ## Install
 
-Build the source revision containing this rename, then register that build with your chosen host. Keep the checkout and its installed dependencies available while the host uses it.
+Install as a native plugin (recommended for Claude Code and Codex), install globally from npm, run zero-install via `npx`, or build from source.
+
+### Native plugins (Claude Code & Codex)
+
+This repository is a self-hosted plugin marketplace for both **Claude Code** and **Codex**. Installing the native plugin registers the `antigravity` MCP server (with the recommended 61-minute tool timeout) and loads both bundled skills (`antigravity-mcp` and `antigravity-mcp-routing`) in one step:
+
+**Claude Code** (2.1.275+ one-liner, or marketplace add + install):
+
+```bash
+# Inside Claude Code (2.1.275+):
+/plugin install antigravity-mcp --marketplace PyModel/antigravity-mcp
+
+# Or from your terminal:
+claude plugin marketplace add PyModel/antigravity-mcp
+claude plugin install antigravity-mcp@pymodel-antigravity-mcp
+```
+
+**Codex CLI / App:**
+
+```bash
+codex plugin marketplace add PyModel/antigravity-mcp
+codex plugin add antigravity-mcp@pymodel-antigravity-mcp
+```
+
+Both plugins work directly from the Git marketplace without a local build. See the [client guide](docs/multi-client-support.md#native-plugins-claude-code-and-codex) for details and plugin tool-name prefixes.
 
 ### Build
 
-From the repository checkout:
+From the repository checkout (keep the checkout and its installed dependencies available while the host uses it):
 
 ```bash
 npm ci
@@ -157,7 +181,7 @@ From that same directory, run the registration command for **one** host:
 
 | Host        | Register the local build                                                                 |
 | ----------- | ---------------------------------------------------------------------------------------- |
-| Pi          | `pi mcp add antigravity -- node "$PWD/dist/index.js"`                                    |
+| Pi          | `pi mcp add antigravity --exposure direct -- node "$PWD/dist/index.js"`                  |
 | OpenCode    | `opencode mcp add antigravity -- node "$PWD/dist/index.js"`                              |
 | Codex       | `codex mcp add antigravity -- node "$PWD/dist/index.js"`                                 |
 | Claude Code | `claude mcp add --transport stdio --scope user antigravity -- node "$PWD/dist/index.js"` |
@@ -179,10 +203,12 @@ Update explicitly with supply-chain verification (24-hour release-age cooldown, 
 ```bash
 antigravity-mcp update --check          # inspect available version and cooldown status
 antigravity-mcp update --sync-skills    # verify signatures & provenance, update, and sync skills
+antigravity-mcp update --major          # opt in to a breaking major version upgrade
 antigravity-mcp update --now            # bypass the 24h cooldown for urgent security patches
+antigravity-mcp update --now --major    # bypass cooldown and opt in to a major release together
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@1.1.0` to pin an exact version in locked-down environments):
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.0.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp
@@ -193,29 +219,36 @@ npx -y @pymodel/antigravity-mcp
 
 See the [per-client package registration commands](docs/multi-client-support.md#npm-installation). Starting the executable with no arguments launches a protocol server (not an interactive chat command); pass `--help`, `--version`, or `update` for CLI commands.
 
-Run the separate skill installer with:
+Run the bundled skill auto-linker (or use `skills.sh` directly):
 
 ```bash
+# Built-in canonical installer (writes ~/.agents/skills and symlinks every detected agent):
 npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills
+
+# Or via skills.sh:
+npx skills add PyModel/antigravity-mcp
 ```
 
 ### Bundled skills
 
-The package ships two reusable skills. Installing or registering the server exposes its tools; run the skill installer separately to activate the instructions in your host.
+The package ships two reusable skills. Native Claude Code and Codex plugins load both skills automatically; for standalone MCP registrations or other coding agents, install them with `antigravity-mcp-install-skills` (or `npx skills add PyModel/antigravity-mcp`).
 
 | Skill                                                                | What it does                                                                                                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | [`antigravity-mcp`](skills/antigravity-mcp/SKILL.md)                 | Writes a task brief, dispatches it, reviews the result, and verifies changes. Includes a CLI relay for hosts without MCP. |
 | [`antigravity-mcp-routing`](skills/antigravity-mcp-routing/SKILL.md) | Routes bounded research, analysis, reviews, and implementation to the appropriate tool.                                   |
 
-From the checkout, preview discovery and choose an explicit destination:
+By default, `antigravity-mcp-install-skills` writes one canonical copy under `~/.agents/skills/` (or `.agents/skills/` with `--project`) and creates relative symlinks into every detected coding agent (`Claude Code`, `Cursor`, `Pi`, `Windsurf`, `GitHub Copilot`, `Cline`, `Roo Code`, `Goose`, `zcode`, and existing `OpenCode` skill folders). Agents already covered by an active native `antigravity-mcp` plugin (Claude Code or Codex) are skipped automatically to prevent duplicate skill loading.
 
 ```bash
-node scripts/install-skills.mjs --list
-node scripts/install-skills.mjs --dir /absolute/path/to/your/agent/skills
+node scripts/install-skills.mjs --list                       # preview skills & detected targets
+node scripts/install-skills.mjs --agent claude-code,cursor   # target specific agents
+node scripts/install-skills.mjs --project                    # install into project-local dirs
+node scripts/install-skills.mjs --copy                       # copy instead of symlinking
+node scripts/install-skills.mjs --dir /path/to/agent/skills  # install directly into one dir
 ```
 
-Without `--dir`, the installer selects existing agent skill directories; `--list` previews without writing. Use `--force` only when deliberately replacing a symlinked skill. The [client guide](docs/multi-client-support.md#optional-bundled-skills) documents Codex and OpenCode locations and overlapping discovery paths.
+Foreign symlinks pointing to a checkout you maintain are preserved unless `--force` is passed. The [client guide](docs/multi-client-support.md#optional-bundled-skills) documents agent locations and plugin coexistence.
 
 Existing `agy-delegate` and `agy-delegation` installations need the [installed-skill migration](#installed-skills). The installer warns about these old folders and leaves them intact.
 
@@ -244,7 +277,7 @@ git remote set-url origin https://github.com/PyModel/antigravity-mcp.git
 
 The repository rename does not publish the new npm package or change the existing `@pymodel/claude-agy-mcp` package.
 
-The new package retains both old executable names as aliases. Those aliases identify executables inside the new package: an existing `npx @pymodel/claude-agy-mcp` command still requests the **old npm package**. Update the configured package or point the host at the source build. The new package and registry metadata are prepared in this source revision; merging a change does not itself publish either registry entry.
+The new package retains both old executable names as aliases. Those aliases identify executables inside the new package: an existing `npx @pymodel/claude-agy-mcp` command still requests the **old npm package**. Update the configured package to `@pymodel/antigravity-mcp` or point the host at the source build.
 
 Keep the existing MCP registration key if you need stable host tool prefixes, and replace its launch command. Stop the previous server process and reconnect the host. Avoid registering both copies of the same bridge. Tool IDs, `AGY_*` settings, AGY session IDs, and model routing behavior remain compatible.
 
@@ -382,7 +415,7 @@ All optional, via environment variables:
 | `AGY_TIMEOUT`               | `AGY_MAX_RUNTIME`    | Seconds; overrides the ceiling for every tool, passed as `--print-timeout`, enforced with a 15s kill grace                                                                                                                                                                                                                                                                                          |
 | `AGY_TIMEOUT_<TOOL>`        | `AGY_MAX_RUNTIME`    | Seconds; overrides the ceiling for a single tool, e.g. `AGY_TIMEOUT_DEEP_SEARCH=900`. Wins over `AGY_TIMEOUT`                                                                                                                                                                                                                                                                                       |
 | `AGY_MAX_OUTPUT_CHARS`      | `50000`              | Truncation cap for tool output                                                                                                                                                                                                                                                                                                                                                                      |
-| `AGY_DEFAULT_MODEL`         | unset (auto)         | Proposed by `set_model` and appended to unpinned chains. When unset, auto-selects the first listed model from `gemini-neon@latest-medium` → `gemini-hydrogen@latest-high` → legacy `gemini-flash@latest-high` → first listed model                                                                                                                                                                  |
+| `AGY_DEFAULT_MODEL`         | unset (auto)         | Proposed by `set_model` and appended to unpinned chains. When unset, auto-selects the first listed model from `gemini-neon@latest-medium` → `gemini-hydrogen@latest-high` → `gemini-flash@latest-high` → `gemini-neon@latest-high` → `gemini-pro@latest-low` → first listed model                                                                                                                   |
 | `AGY_ASK_MODEL`             | `false`              | When `true`, refuse to delegate until the user has chosen a model via `set_model` (asked once, saved per machine); `false` routes immediately on built-in chains (still honoring any saved preference)                                                                                                                                                                                              |
 | `AGY_EFFORT`                | unset                | `low` \| `medium` \| `high` \| `xhigh` \| `max`; applied only when a compatible listed variant can be selected                                                                                                                                                                                                                                                                                      |
 | `AGY_AGENT`                 | unset                | Default named agent (`--agent`, see `agy agents`) when a tool call omits `agent`                                                                                                                                                                                                                                                                                                                    |
@@ -391,7 +424,7 @@ All optional, via environment variables:
 | `AGY_SETTINGS`              | unset                | Operator-only session settings passed as `agy --settings` (inline JSON object or file path; never saved or controllable by tool callers)                                                                                                                                                                                                                                                            |
 | `AGY_SKIP_PERMISSIONS`      | `true`               | Pass `--dangerously-skip-permissions` to agy                                                                                                                                                                                                                                                                                                                                                        |
 | _(all boolean vars)_        | —                    | Accept `true/false`, `1/0`, `yes/no`, `on/off`, case-insensitive. An unrecognized value is a startup error, never a silent default                                                                                                                                                                                                                                                                  |
-| _(all numeric vars)_        | —                    | Plain decimal digits only (`1e3`, `0x10` and padded values are startup errors). Enum vars (`AGY_EFFORT`, `AGY_ON_FAILURE`) are case-insensitive                                                                                                                                                                                                                                                     |
+| _(all numeric vars)_        | —                    | Plain decimal digits only (`1e3`, `0x10` and padded values are startup errors). Enum vars (`AGY_EFFORT`, `AGY_ON_FAILURE`, `AGY_READ_ONLY_ENFORCEMENT`, `AGY_UPDATE_CHECK`) are case-insensitive                                                                                                                                                                                                    |
 | `AGY_SANDBOX`               | `false`              | Require agy's `--sandbox` on every run (fails closed if unsupported)                                                                                                                                                                                                                                                                                                                                |
 | `AGY_READ_ONLY_SANDBOX`     | `false`              | Opt in to passing `agy`'s own `--sandbox` on read-only (`plan`) runs when supported. Off by default because `agy --sandbox` (`exebox`) collides with macOS `sandbox-exec` and breaks shell commands; opt in per call with `sandbox: true`                                                                                                                                                           |
 | `AGY_ON_FAILURE`            | `fallback`           | `strict` appends an instruction to failed-tool errors telling the calling agent not to absorb the work itself                                                                                                                                                                                                                                                                                       |
@@ -523,7 +556,7 @@ Delegated work runs through your own `agy` sign-in, so Google's [Antigravity Add
 
 Releases are automated and need no stored registry tokens:
 
-1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, this README, and the changelog.
+1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/plugin.json`, this README, and the changelog.
 2. Merging that PR tags `vX.Y.Z` and creates the GitHub release.
 3. The same [Release workflow](.github/workflows/release.yml) then runs the gates and publishes `@pymodel/antigravity-mcp` to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC, with provenance), and `io.github.PyModel/antigravity-mcp` to the [MCP Registry](https://registry.modelcontextprotocol.io) with `mcp-publisher login github-oidc`.
 
@@ -538,6 +571,7 @@ Every official release of [`google-antigravity/antigravity-cli`](https://github.
 ```bash
 npm ci
 npm run check:lines   # single-file length cap (<= 1000 lines)
+npm run check:guards  # doc links, AGY_* env parity, plugin manifests, workflow & stdin safety guards
 npm run format:check  # Prettier formatting
 npm run typecheck
 npm test              # unit + fake-CLI process + recorded agy contract tests; no paid model calls

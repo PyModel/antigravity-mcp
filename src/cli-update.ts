@@ -459,6 +459,34 @@ export function formatCliHelp(version: string): string {
   ].join("\n");
 }
 
+/** Derives the npm global prefix containing an installed package root, when recognizable. */
+export function deriveGlobalPrefix(
+  packageRoot: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const isWin = platform === "win32";
+  const isUnc = isWin && /^[\\/]{2}[^\\/]/.test(packageRoot);
+  const normalized = isWin
+    ? (isUnc ? "//" : "") +
+      (isUnc ? packageRoot.replace(/^[\\/]+/, "") : packageRoot)
+        .replace(/\\/g, "/")
+        .replace(/\/+/g, "/")
+    : packageRoot.replace(/\/+/g, "/");
+  const markers = isWin ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
+  for (const marker of markers) {
+    const idx = normalized.lastIndexOf(marker);
+    if (idx !== -1) {
+      const prefix = normalized.slice(0, idx);
+      if (!prefix) return isWin ? undefined : "/";
+      if (isUnc && !/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(prefix)) return undefined;
+      if (!isWin) return prefix.startsWith("/") ? prefix : undefined;
+      const winPrefix = /^[A-Za-z]:$/.test(prefix) ? `${prefix}\\` : path.win32.normalize(prefix);
+      return path.win32.isAbsolute(winPrefix) ? winPrefix : undefined;
+    }
+  }
+  return undefined;
+}
+
 async function installVerified(
   npmBin: string,
   spec: string,
@@ -469,6 +497,7 @@ async function installVerified(
   runCmd: RunCommand,
   fetchFn: typeof fetch,
   out: (line: string) => void,
+  derivedPrefix?: string,
 ): Promise<string | undefined> {
   const stageDir = await mkdtemp(path.join(tmpdir(), `${SERVER_NAME}-verify-`));
   const stageCache = path.join(stageDir, ".npm-cache");
@@ -570,18 +599,21 @@ async function installVerified(
     const slsa = verifySlsaAttestation(attestationJson, targetVersion, integrity.sha512Hex);
     if (!slsa.ok) abortUnverified(slsa.reason);
     out(`Verified npm signatures and SLSA provenance (${slsa.repository} · ${slsa.workflowPath}).`);
-    // Resolve the user's configured global prefix from a clean cwd (ignoring $PWD/.npmrc)
-    // so isolated --userconfig on global install still targets the user's global prefix.
-    let globalPrefix: string | undefined;
-    try {
-      const { stdout } = await runCmd(npmBin, ["prefix", "-g"], {
-        cwd: stageDir,
-        env,
-        timeoutMs: 15_000,
-      });
-      if (stdout.trim()) globalPrefix = stdout.trim();
-    } catch {
-      // Fall back to npm's default global prefix if lookup fails.
+    // Prefer the prefix derived from the invoked package root so multi-Node setups
+    // (nvm, fnm, absolute MCP paths) upgrade the running installation rather than
+    // creating a shadow copy in a different Node's global prefix.
+    let globalPrefix = derivedPrefix;
+    if (!globalPrefix) {
+      try {
+        const { stdout } = await runCmd(npmBin, ["prefix", "-g"], {
+          cwd: stageDir,
+          env,
+          timeoutMs: 15_000,
+        });
+        if (stdout.trim()) globalPrefix = stdout.trim();
+      } catch {
+        // Fall back to npm's default global prefix if lookup fails.
+      }
     }
     out(`Installing ${spec} globally offline from the audited cache (--ignore-scripts)...`);
     await runCmd(
@@ -649,15 +681,17 @@ export async function runUpdateCli(
   if (status.state === "error") return 1;
   if (options.checkOnly || status.state === "current") return 0;
   if (status.state === "cooldown") {
+    const overrideFlags = status.major ? "--now --major" : "--now";
     errOut(
-      `Refusing to install ${status.latest} before the ${cfg.updateCooldownHours}h cooldown elapses. Re-run with \`${SERVER_NAME} update --now\` to override.`,
+      `Refusing to install ${status.latest} before the ${cfg.updateCooldownHours}h cooldown elapses. Re-run with \`${SERVER_NAME} update ${overrideFlags}\` to override.`,
     );
     return 0;
   }
   if (status.state !== "available") return 0;
   if (status.major && !options.major) {
+    const retryFlags = options.now ? "--now --major" : "--major";
     errOut(
-      `Refusing automatic major upgrade (${status.current} -> ${status.latest}). Review release notes and re-run with \`${SERVER_NAME} update --major\`.`,
+      `Refusing automatic major upgrade (${status.current} -> ${status.latest}). Review release notes and re-run with \`${SERVER_NAME} update ${retryFlags}\`.`,
     );
     return 0;
   }
@@ -686,7 +720,8 @@ export async function runUpdateCli(
             `(only ${DEFAULT_REGISTRY} is supported). Re-run with --no-verify only if you explicitly trust this registry.`,
         );
       }
-      let globalPrefix: string | undefined;
+      const derivedPrefix = deriveGlobalPrefix(packageRoot);
+      let globalPrefix: string | undefined = derivedPrefix;
       if (options.verifySignatures) {
         globalPrefix = await installVerified(
           npmBin,
@@ -698,13 +733,26 @@ export async function runUpdateCli(
           runCmd,
           fetchFn,
           out,
+          derivedPrefix,
         );
       } else {
         out(`Installing ${spec} globally with --no-verify and --ignore-scripts...`);
-        await runCmd(npmBin, ["install", "-g", ...NPM_SAFE_FLAGS, "--registry", registry, spec], {
-          cwd: tmpdir(),
-          env: procEnv,
-        });
+        await runCmd(
+          npmBin,
+          [
+            "install",
+            "-g",
+            ...NPM_SAFE_FLAGS,
+            ...(derivedPrefix ? ["--prefix", derivedPrefix] : []),
+            "--registry",
+            registry,
+            spec,
+          ],
+          {
+            cwd: tmpdir(),
+            env: procEnv,
+          },
+        );
       }
       out(`Updated ${PACKAGE_NAME} to ${status.latest}. Restart your MCP client to load it.`);
       if (options.syncSkills) {

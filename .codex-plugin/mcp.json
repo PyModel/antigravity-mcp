@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "antigravity": {
+      "command": "npx",
+      "args": ["-y", "@pymodel/antigravity-mcp"],
+      "tool_timeout_sec": 3660
+    }
+  }
+}

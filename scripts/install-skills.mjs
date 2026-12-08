@@ -1,23 +1,32 @@
 #!/usr/bin/env node
 /**
- * Installs the skills bundled with Antigravity MCP into an agent's skills directory.
+ * Installs the skills bundled with Antigravity MCP across coding agents.
  *
  * The MCP server gives an agent the *tools*; a skill tells it when and how to
  * use them. Shipping both in one package means installing the server is enough,
  * instead of asking every user to find and vendor the skill separately.
  *
+ * By default this uses a skills.sh-style canonical store (`~/.agents/skills/`
+ * globally, or `.agents/skills/` with `--project`) and creates relative symlinks
+ * into every detected coding agent's skills directory. Agents already covered by
+ * an active native `antigravity-mcp` plugin (Claude Code or Codex) are skipped
+ * automatically to prevent duplicate skill loading (pass `--force` to override).
+ *
  * The package exposes this as its own bin, so it is a package selection rather
  * than a subcommand. `npx @pymodel/antigravity-mcp-install-skills` looks like a
  * package name to npx and 404s; `npx @pymodel/antigravity-mcp install-skills`
- * starts the stdio server with a stray argument and hangs.
+ * exits with status 2 because `install-skills` is not a server subcommand.
  *
  *   npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills
  *   npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills --list
+ *   npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills --agent claude-code,cursor
+ *   npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills --project
  *   npx --package @pymodel/antigravity-mcp antigravity-mcp-install-skills --dir DIR
  *
  * Already installed, globally or in a project: `antigravity-mcp-install-skills`.
  * The legacy claude-agy-mcp-install-skills executable remains an alias.
  */
+import { realpathSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -25,10 +34,12 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -55,30 +66,114 @@ async function packageMeta() {
 }
 
 /**
- * Where the agents on this machine keep skills.
+ * Supported coding-agent skill locations.
  *
- * Only directories that already exist are written to: creating `~/.claude` for
- * someone who does not use Claude Code would be litter, not installation.
+ * Antigravity CLI (`agy`) directories under `~/.gemini/` are intentionally
+ * omitted because `agy` itself must ignore these delegation skills.
  */
-const TARGETS = [
-  { name: "Claude Code", dir: path.join(homedir(), ".claude", "skills") },
-  // Read by Codex and other shared-agent hosts, and since agy 1.5.16 by the
-  // Antigravity CLI itself; the skills tell agy to ignore them.
-  {
-    name: "Codex / shared agents, incl. agy 1.5.16+",
-    dir: path.join(homedir(), ".agents", "skills"),
-  },
-  {
-    name: "OpenCode",
-    dir: path.join(
-      process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config"),
-      "opencode",
-      "skills",
-    ),
-  },
-  { name: "Pi", dir: path.join(homedir(), ".pi", "agent", "skills") },
-  { name: "zcode", dir: path.join(homedir(), ".zcode", "skills") },
-];
+export function buildAgentCatalog(home = homedir(), env = process.env, cwd = process.cwd()) {
+  const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, ".config");
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+  const codexRoot = env.CODEX_HOME || path.join(home, ".codex");
+  return [
+    {
+      id: "codex",
+      name: "Codex / shared agents, incl. agy 1.5.16+",
+      universal: true,
+      pluginHost: "codex",
+      globalDir: path.join(home, ".agents", "skills"),
+      projectDir: path.join(cwd, ".agents", "skills"),
+      detectDirs: [path.join(home, ".agents", "skills"), path.join(home, ".agents"), codexRoot],
+    },
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      universal: false,
+      pluginHost: "claude",
+      globalDir: path.join(claudeRoot, "skills"),
+      projectDir: path.join(cwd, ".claude", "skills"),
+      detectDirs: [path.join(claudeRoot, "skills"), claudeRoot],
+    },
+    {
+      id: "cursor",
+      name: "Cursor",
+      universal: false,
+      globalDir: path.join(home, ".cursor", "skills"),
+      projectDir: path.join(cwd, ".cursor", "skills"),
+      detectDirs: [path.join(home, ".cursor", "skills"), path.join(home, ".cursor")],
+    },
+    {
+      // OpenCode natively reads ~/.agents/skills. Only link ~/.config/opencode/skills
+      // when that legacy skills directory already exists (to keep old copies in sync)
+      // or when the user explicitly selects `--agent opencode`.
+      id: "opencode",
+      name: "OpenCode",
+      universal: false,
+      globalDir: path.join(xdgConfig, "opencode", "skills"),
+      projectDir: path.join(cwd, ".opencode", "skills"),
+      detectDirs: [path.join(xdgConfig, "opencode", "skills")],
+    },
+    {
+      id: "pi",
+      name: "Pi",
+      universal: false,
+      globalDir: path.join(home, ".pi", "agent", "skills"),
+      projectDir: path.join(cwd, ".pi", "skills"),
+      detectDirs: [path.join(home, ".pi", "agent", "skills"), path.join(home, ".pi", "agent")],
+    },
+    {
+      id: "windsurf",
+      name: "Windsurf",
+      universal: false,
+      globalDir: path.join(home, ".codeium", "windsurf", "skills"),
+      projectDir: path.join(cwd, ".windsurf", "skills"),
+      detectDirs: [
+        path.join(home, ".codeium", "windsurf", "skills"),
+        path.join(home, ".codeium", "windsurf"),
+      ],
+    },
+    {
+      id: "copilot",
+      name: "GitHub Copilot",
+      universal: false,
+      globalDir: path.join(home, ".copilot", "skills"),
+      projectDir: path.join(cwd, ".github", "skills"),
+      detectDirs: [path.join(home, ".copilot", "skills"), path.join(home, ".copilot")],
+    },
+    {
+      id: "cline",
+      name: "Cline",
+      universal: false,
+      globalDir: path.join(home, ".cline", "skills"),
+      projectDir: path.join(cwd, ".cline", "skills"),
+      detectDirs: [path.join(home, ".cline", "skills"), path.join(home, ".cline")],
+    },
+    {
+      id: "roo",
+      name: "Roo Code",
+      universal: false,
+      globalDir: path.join(home, ".roo", "skills"),
+      projectDir: path.join(cwd, ".roo", "skills"),
+      detectDirs: [path.join(home, ".roo", "skills"), path.join(home, ".roo")],
+    },
+    {
+      id: "goose",
+      name: "Goose",
+      universal: false,
+      globalDir: path.join(xdgConfig, "goose", "skills"),
+      projectDir: path.join(cwd, ".goose", "skills"),
+      detectDirs: [path.join(xdgConfig, "goose", "skills"), path.join(xdgConfig, "goose")],
+    },
+    {
+      id: "zcode",
+      name: "zcode",
+      universal: false,
+      globalDir: path.join(home, ".zcode", "skills"),
+      projectDir: path.join(cwd, ".zcode", "skills"),
+      detectDirs: [path.join(home, ".zcode", "skills"), path.join(home, ".zcode")],
+    },
+  ];
+}
 
 async function isDir(p) {
   try {
@@ -88,11 +183,106 @@ async function isDir(p) {
   }
 }
 
+let stdoutClosed = false;
+
+function log(line = "") {
+  if (stdoutClosed) return;
+  try {
+    console.log(line);
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "EPIPE") {
+      stdoutClosed = true;
+      return;
+    }
+    throw err;
+  }
+}
+
+async function safeRealpath(p) {
+  const resolved = path.resolve(p);
+  try {
+    return await realpath(resolved);
+  } catch {
+    const parent = path.dirname(resolved);
+    if (parent === resolved) return resolved;
+    return path.join(await safeRealpath(parent), path.basename(resolved));
+  }
+}
+
+/** Read-only check for active native antigravity-mcp plugins in Claude Code and Codex. */
+export async function detectActivePlugins(home = homedir(), env = process.env) {
+  const active = { claude: null, codex: null };
+
+  // Claude Code: ~/.claude/plugins/installed_plugins.json + settings.json enabledPlugins
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+  try {
+    const installed = JSON.parse(
+      await readFile(path.join(claudeRoot, "plugins", "installed_plugins.json"), "utf8"),
+    );
+    let enabledPlugins = {};
+    try {
+      const settings = JSON.parse(await readFile(path.join(claudeRoot, "settings.json"), "utf8"));
+      if (settings && typeof settings.enabledPlugins === "object" && settings.enabledPlugins) {
+        enabledPlugins = settings.enabledPlugins;
+      }
+    } catch {
+      // Missing or unreadable settings.json: treat installed plugin as active by default.
+    }
+    const pluginsMap = installed?.plugins;
+    if (pluginsMap && typeof pluginsMap === "object") {
+      for (const [key, entries] of Object.entries(pluginsMap)) {
+        if (!/^antigravity-mcp(?:@|$)/.test(key)) continue;
+        if (!Array.isArray(entries) || entries.length === 0) continue;
+        const hasUserScope = entries.some(
+          (entry) => entry && typeof entry === "object" && entry.scope === "user",
+        );
+        if (!hasUserScope) continue;
+        if (enabledPlugins[key] === false) continue;
+        active.claude = key;
+        break;
+      }
+    }
+  } catch {
+    // No Claude Code plugin registry present.
+  }
+
+  // Codex: ~/.codex/config.toml [plugins."antigravity-mcp@..."] enabled = true
+  const codexRoot = env.CODEX_HOME || path.join(home, ".codex");
+  try {
+    const toml = await readFile(path.join(codexRoot, "config.toml"), "utf8");
+    let currentPlugin = null;
+    for (const rawLine of toml.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, "").trim();
+      if (!line) continue;
+      const section = /^\[([^\]]+)\]$/.exec(line);
+      if (section) {
+        const inner = section[1].trim();
+        const match = /^plugins\.(?:"([^"]+)"|'([^']+)'|([^\s.]+))$/.exec(inner);
+        const pluginId = match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
+        currentPlugin = pluginId && /^antigravity-mcp(?:@|$)/.test(pluginId) ? pluginId : null;
+        continue;
+      }
+      if (currentPlugin && /^enabled\s*=\s*true\b/i.test(line)) {
+        active.codex = currentPlugin;
+        break;
+      }
+      if (currentPlugin && /^enabled\s*=\s*false\b/i.test(line)) {
+        currentPlugin = null;
+      }
+    }
+  } catch {
+    // No Codex config.toml present.
+  }
+
+  return active;
+}
+
 /** The skills this package ships, read from disk rather than hardcoded. */
 async function bundledSkills() {
   const names = (await readdir(SOURCE, { withFileTypes: true }))
     .filter((e) => e.isDirectory())
-    .map((e) => e.name);
+    .map((e) => e.name)
+    .sort();
   return Promise.all(
     names.map(async (name) => {
       const text = await readFile(path.join(SOURCE, name, "SKILL.md"), "utf8");
@@ -103,14 +293,41 @@ async function bundledSkills() {
   );
 }
 
-/**
- * True when `dest` is a symlink, which means someone deliberately pointed this
- * skill at a checkout they edit. Replacing it with a frozen copy would silently
- * cut that source of truth loose, so it is skipped unless --force is passed.
- */
 async function isSymlink(dest) {
   try {
     return (await lstat(dest)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+async function entryRealpath(p) {
+  const resolved = path.resolve(p);
+  return path.join(await safeRealpath(path.dirname(resolved)), path.basename(resolved));
+}
+
+async function isManagedCanonicalLink(linkPath, canonicalTarget) {
+  try {
+    const st = await lstat(linkPath);
+    if (!st.isSymbolicLink()) return false;
+    const [linkEntry, canonicalEntry] = await Promise.all([
+      entryRealpath(linkPath),
+      entryRealpath(canonicalTarget),
+    ]);
+    // The canonical entry itself (even reached via an aliased parent dir) is never
+    // a managed link to itself.
+    if (linkEntry === canonicalEntry) return false;
+    // If the canonical slot itself is a symlink (e.g. to a user-maintained checkout),
+    // do not treat links referencing it as installer-owned canonical copies.
+    try {
+      if ((await lstat(canonicalTarget)).isSymbolicLink()) return false;
+    } catch {
+      // Missing canonical target (dangling managed link) may still be replaced in copy mode.
+    }
+    const rawTarget = await readlink(linkPath);
+    const resolvedTarget = path.resolve(path.dirname(linkEntry), rawTarget);
+    const targetEntry = await entryRealpath(resolvedTarget);
+    return targetEntry === canonicalEntry;
   } catch {
     return false;
   }
@@ -131,23 +348,26 @@ async function reportLegacySkills(parent) {
     }
   }
   if (renamed.length) {
-    console.log(`Legacy skills in ${parent}: ${renamed.join("; ")}.`);
-    console.log(
+    log(`Legacy skills in ${parent}: ${renamed.join("; ")}.`);
+    log(
       "Existing copies are left untouched, including with --force. Migrate custom changes, " +
         "then remove old copies yourself to avoid loading duplicate skills.",
     );
   }
 }
 
-async function install(skill, parent, force) {
-  const dest = path.join(parent, skill.name);
-  await mkdir(parent, { recursive: true });
+async function assertNotOverSource(parent) {
   const sourceRoot = await realpath(SOURCE);
   const targetRoot = await realpath(parent);
   if (targetRoot === sourceRoot || targetRoot.startsWith(`${sourceRoot}${path.sep}`)) {
     throw new Error("the install directory cannot be the bundled skills source or inside it");
   }
-  const lock = path.join(parent, `.${skill.name}.install-lock`);
+}
+
+async function withSkillLock(parent, skillName, fn) {
+  await mkdir(parent, { recursive: true });
+  await assertNotOverSource(parent);
+  const lock = path.join(parent, `.${skillName}.install-lock`);
   try {
     await mkdir(lock);
   } catch (error) {
@@ -156,64 +376,144 @@ async function install(skill, parent, force) {
     }
     throw error;
   }
-  let staging;
-  let previous;
-  let preserveBackup = false;
   try {
-    if (!force && (await isSymlink(dest))) return { dest, skipped: "symlink" };
-    staging = await mkdtemp(path.join(parent, `.${skill.name}.install-`));
-    const next = path.join(staging, "next");
-    // Finish copying before touching the installed version. Staging beside the
-    // destination keeps both publication renames on the same filesystem.
-    await cp(path.join(SOURCE, skill.name), next, { recursive: true });
-    await readFile(path.join(next, "SKILL.md"), "utf8");
-    const meta = await packageMeta();
-    if (meta) {
-      await writeFile(
-        path.join(next, SKILL_VERSION_FILE),
-        `${JSON.stringify({ ...meta, installedAt: new Date().toISOString() }, null, 2)}\n`,
-        "utf8",
-      );
-    }
-    try {
-      await lstat(dest);
-      previous = path.join(staging, "previous");
-      await rename(dest, previous);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      previous = undefined;
-    }
-    try {
-      await rename(next, dest);
-    } catch (error) {
-      if (previous) {
-        try {
-          await rename(previous, dest);
-          previous = undefined;
-        } catch (rollbackError) {
-          preserveBackup = true;
-          throw new Error(
-            `publication failed (${error.message}); rollback failed (${rollbackError.message}); ` +
-              `the previous skill is preserved at ${previous}`,
-          );
-        }
-      }
-      throw error;
-    }
-    return { dest };
+    return await fn();
   } finally {
-    // A failed rollback must retain its recovery copy. A completed publication
-    // removes stale references by replacing the directory instead of merging.
-    try {
-      if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
-    } finally {
-      await rm(lock, { recursive: true, force: true });
-    }
+    await rm(lock, { recursive: true, force: true });
   }
 }
 
-function parseArgs(args) {
-  const options = { explicit: undefined, listOnly: false, force: false, help: false };
+async function installCopy(skill, parent, force, ownedTarget) {
+  const dest = path.join(parent, skill.name);
+  return withSkillLock(parent, skill.name, async () => {
+    let staging;
+    let previous;
+    let preserveBackup = false;
+    try {
+      const alreadyOwned = ownedTarget ? await isManagedCanonicalLink(dest, ownedTarget) : false;
+      if (!force && !alreadyOwned && (await isSymlink(dest))) return { dest, skipped: "symlink" };
+      staging = await mkdtemp(path.join(parent, `.${skill.name}.install-`));
+      const next = path.join(staging, "next");
+      // Finish copying before touching the installed version. Staging beside the
+      // destination keeps both publication renames on the same filesystem.
+      await cp(path.join(SOURCE, skill.name), next, { recursive: true });
+      await readFile(path.join(next, "SKILL.md"), "utf8");
+      const meta = await packageMeta();
+      if (meta) {
+        await writeFile(
+          path.join(next, SKILL_VERSION_FILE),
+          `${JSON.stringify({ ...meta, installedAt: new Date().toISOString() }, null, 2)}\n`,
+          "utf8",
+        );
+      }
+      try {
+        await lstat(dest);
+        previous = path.join(staging, "previous");
+        await rename(dest, previous);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        previous = undefined;
+      }
+      try {
+        await rename(next, dest);
+      } catch (error) {
+        if (previous) {
+          try {
+            await rename(previous, dest);
+            previous = undefined;
+          } catch (rollbackError) {
+            preserveBackup = true;
+            throw new Error(
+              `publication failed (${error.message}); rollback failed (${rollbackError.message}); ` +
+                `the previous skill is preserved at ${previous}`,
+            );
+          }
+        }
+        throw error;
+      }
+      return { dest, mode: "copied" };
+    } finally {
+      if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
+    }
+  });
+}
+
+async function installSymlink(skill, parent, canonicalDest, force) {
+  const dest = path.join(parent, skill.name);
+  return withSkillLock(parent, skill.name, async () => {
+    const [realParent, realCanonicalParent] = await Promise.all([
+      safeRealpath(parent),
+      safeRealpath(path.dirname(canonicalDest)),
+    ]);
+    if (realParent === realCanonicalParent) {
+      return { dest, mode: "canonical" };
+    }
+    const alreadyOwned = await isManagedCanonicalLink(dest, canonicalDest);
+    if (!force && !alreadyOwned && (await isSymlink(dest))) {
+      return { dest, skipped: "symlink" };
+    }
+    const realCanonicalDest = await safeRealpath(canonicalDest);
+    const relTarget = path.relative(realParent, realCanonicalDest);
+    let staging;
+    let previous;
+    let preserveBackup = false;
+    try {
+      staging = await mkdtemp(path.join(parent, `.${skill.name}.link-`));
+      const nextLink = path.join(staging, "next");
+      try {
+        await symlink(relTarget, nextLink, "dir");
+      } catch (err) {
+        if (err.code === "EPERM" || err.code === "ENOSYS" || err.code === "ENOTSUP") {
+          await rm(staging, { recursive: true, force: true });
+          staging = undefined;
+          return { fallbackCopy: true };
+        }
+        throw err;
+      }
+      try {
+        await lstat(dest);
+        previous = path.join(staging, "previous");
+        await rename(dest, previous);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        previous = undefined;
+      }
+      try {
+        await rename(nextLink, dest);
+      } catch (error) {
+        if (previous) {
+          try {
+            await rename(previous, dest);
+            previous = undefined;
+          } catch (rollbackError) {
+            preserveBackup = true;
+            throw new Error(
+              `link publication failed (${error.message}); rollback failed (${rollbackError.message}); ` +
+                `the previous skill is preserved at ${previous}`,
+            );
+          }
+        }
+        throw error;
+      }
+      return { dest, mode: "linked", linkTarget: relTarget };
+    } finally {
+      if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
+    }
+  });
+}
+
+export function parseArgs(args) {
+  const options = {
+    explicit: undefined,
+    agents: [],
+    listOnly: false,
+    force: false,
+    copy: false,
+    project: false,
+    global: false,
+    yes: false,
+    help: false,
+  };
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
       case "--dir": {
@@ -224,6 +524,33 @@ function parseArgs(args) {
         options.explicit = value;
         break;
       }
+      case "--agent":
+      case "-a": {
+        const value = args[++i];
+        if (!value?.trim() || value.startsWith("-"))
+          throw new Error("--agent requires one or more agent IDs");
+        for (const item of value.split(",")) {
+          const id = item.trim().toLowerCase();
+          if (!id) throw new Error("--agent contains an empty agent ID");
+          if (!options.agents.includes(id)) options.agents.push(id);
+        }
+        break;
+      }
+      case "--copy":
+        options.copy = true;
+        break;
+      case "--project":
+      case "-p":
+        options.project = true;
+        break;
+      case "--global":
+      case "-g":
+        options.global = true;
+        break;
+      case "--yes":
+      case "-y":
+        options.yes = true;
+        break;
       case "--list":
         options.listOnly = true;
         break;
@@ -238,74 +565,298 @@ function parseArgs(args) {
         throw new Error(`unknown argument: ${args[i]}`);
     }
   }
+  if (options.project && options.global) {
+    throw new Error("--project and --global cannot be combined");
+  }
+  if (options.explicit && (options.agents.length > 0 || options.project || options.global)) {
+    throw new Error("--dir cannot be combined with --agent, --project, or --global");
+  }
   return options;
 }
 
-let options;
-try {
-  options = parseArgs(process.argv.slice(2));
-} catch (error) {
-  console.error(`install-skills: ${error.message}`);
-  process.exit(2);
-}
-const { explicit, listOnly, force, help } = options;
-if (help) {
-  console.log("Usage: antigravity-mcp-install-skills [--dir <path>] [--list] [--force]");
-  console.log("--list previews without writing; --force replaces a symlinked installation.");
-  process.exit(0);
-}
-
-const skills = await bundledSkills();
-if (listOnly) {
-  console.log("Skills bundled with Antigravity MCP:\n");
-  for (const s of skills) console.log(`  ${s.name}\n    ${s.summary}\n`);
-}
-
-const targets = explicit
-  ? [{ name: "explicit", dir: path.resolve(explicit) }]
-  : (await Promise.all(TARGETS.map(async (t) => ((await isDir(t.dir)) ? t : null)))).filter(
-      Boolean,
-    );
-
-for (const target of targets) await reportLegacySkills(target.dir);
-
-if (listOnly) {
-  console.log(
-    targets.length
-      ? `Would install into:\n${targets.map((t) => `  ${t.dir} (${t.name})`).join("\n")}`
-      : "No agent skills directory found. Pass --dir to name one.",
-  );
-  process.exit(0);
+function formatHelp(catalog) {
+  const ids = catalog.map((a) => a.id).join(", ");
+  return [
+    "Usage: antigravity-mcp-install-skills [options]",
+    "",
+    "Installs bundled skills into a canonical store (~/.agents/skills or .agents/skills)",
+    "and links every detected coding agent via relative symlinks.",
+    "",
+    "Options:",
+    "  --list                 Preview bundled skills and detected targets without writing",
+    "  --agent, -a <ids>      Target specific agent(s) (comma-separated or repeatable)",
+    "  --project, -p          Install into project-scoped directories under the current cwd",
+    "  --global, -g           Install into user-global directories (default)",
+    "  --copy                 Copy skills directly instead of symlinking from .agents/skills",
+    "  --dir <path>           Install directly into a single explicit directory",
+    "  --force                Replace foreign symlinks and override active native plugin guards",
+    "  --yes, -y              Non-interactive compatibility flag (default behavior)",
+    "  --help, -h             Show this help message",
+    "",
+    `Supported --agent IDs: ${ids}`,
+  ].join("\n");
 }
 
-if (!targets.length) {
-  console.error(
-    "No agent skills directory found on this machine.\n" +
-      "Pass --dir <path> to install somewhere explicitly, or --list to see what is bundled.",
-  );
-  process.exit(1);
-}
+async function resolveTargets(options, catalog, activePlugins) {
+  if (options.explicit) {
+    return {
+      mode: "explicit",
+      canonicalDir: null,
+      ownedCanonicalDir: null,
+      targets: [{ id: "explicit", name: "explicit", dir: path.resolve(options.explicit) }],
+      pluginSkips: [],
+    };
+  }
 
-let failed = false;
-let skipped = 0;
-for (const target of targets) {
-  for (const skill of skills) {
-    try {
-      const { dest, skipped: why } = await install(skill, target.dir, force);
-      if (why) {
-        skipped++;
-        console.log(`skipped ${skill.name} -> ${dest} (symlink; --force to replace)`);
-      } else {
-        console.log(`installed ${skill.name} -> ${dest}`);
+  const byId = new Map(catalog.map((a) => [a.id, a]));
+  const selected = [];
+  if (options.agents.length > 0) {
+    for (const id of options.agents) {
+      const entry = byId.get(id);
+      if (!entry) {
+        const valid = catalog.map((a) => a.id).join(", ");
+        throw new Error(`unknown --agent "${id}" (expected one of: ${valid})`);
       }
-    } catch (err) {
-      failed = true;
-      console.error(`failed ${skill.name} -> ${target.dir}: ${err.message}`);
+      selected.push(entry);
+    }
+  } else if (options.project) {
+    selected.push(byId.get("codex"));
+    for (const entry of catalog) {
+      if (entry.universal) continue;
+      const projectParent = path.dirname(entry.projectDir);
+      if (projectParent !== process.cwd() && (await isDir(projectParent))) {
+        selected.push(entry);
+      }
+    }
+  } else {
+    const detected = await Promise.all(
+      catalog.map(async (entry) => {
+        for (const probe of entry.detectDirs) {
+          if (await isDir(probe)) return entry;
+        }
+        return null;
+      }),
+    );
+    selected.push(...detected.filter(Boolean));
+  }
+
+  const canonicalBase = options.project
+    ? path.join(process.cwd(), ".agents", "skills")
+    : path.join(homedir(), ".agents", "skills");
+  const codexPluginBlocksCanonical =
+    !options.project && Boolean(activePlugins.codex) && !options.force;
+  const realCanonicalBase = codexPluginBlocksCanonical ? await safeRealpath(canonicalBase) : null;
+
+  const pluginSkips = [];
+  const filtered = [];
+  for (const entry of selected) {
+    const dir = options.project ? entry.projectDir : entry.globalDir;
+    const activePluginId =
+      !options.project && entry.pluginHost ? activePlugins[entry.pluginHost] : null;
+    if (activePluginId && !options.force && options.agents.length === 0) {
+      pluginSkips.push({ name: entry.name, dir, pluginId: activePluginId });
+      continue;
+    }
+    if (realCanonicalBase && !options.agents.includes("codex")) {
+      const realDir = await safeRealpath(dir);
+      if (realDir === realCanonicalBase) {
+        pluginSkips.push({ name: entry.name, dir, pluginId: activePlugins.codex });
+        continue;
+      }
+    }
+    filtered.push({ ...entry, dir });
+  }
+
+  const useCanonicalSymlinks = !options.copy && !codexPluginBlocksCanonical && filtered.length > 0;
+
+  return {
+    mode: useCanonicalSymlinks ? "canonical" : "copy",
+    canonicalDir: useCanonicalSymlinks ? canonicalBase : null,
+    ownedCanonicalDir: canonicalBase,
+    targets: filtered,
+    pluginSkips,
+  };
+}
+
+async function main() {
+  const home = homedir();
+  const catalog = buildAgentCatalog(home, process.env, process.cwd());
+  let options;
+  try {
+    options = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(`install-skills: ${error.message}`);
+    process.exit(2);
+  }
+  if (options.help) {
+    log(formatHelp(catalog));
+    process.exit(0);
+  }
+
+  const activePlugins = await detectActivePlugins(home, process.env);
+  let plan;
+  try {
+    plan = await resolveTargets(options, catalog, activePlugins);
+  } catch (error) {
+    console.error(`install-skills: ${error.message}`);
+    process.exit(2);
+  }
+
+  const skills = await bundledSkills();
+  if (options.listOnly) {
+    log("Skills bundled with Antigravity MCP:\n");
+    for (const s of skills) log(`  ${s.name}\n    ${s.summary}\n`);
+  }
+
+  for (const skip of plan.pluginSkips) {
+    log(
+      `Skipped ${skip.name} (${skip.dir}): native plugin ${skip.pluginId} already provides these skills (--force to install anyway).`,
+    );
+  }
+
+  const legacyDirs = new Set(plan.targets.map((t) => t.dir));
+  if (plan.canonicalDir) legacyDirs.add(plan.canonicalDir);
+  for (const dir of legacyDirs) await reportLegacySkills(dir);
+
+  if (options.listOnly) {
+    if (plan.targets.length) {
+      if (plan.mode === "canonical" && plan.canonicalDir) {
+        log(`Canonical store: ${plan.canonicalDir}`);
+      }
+      log(`Would install into:\n${plan.targets.map((t) => `  ${t.dir} (${t.name})`).join("\n")}`);
+    } else if (plan.pluginSkips.length) {
+      log("All detected agents are already covered by native plugins.");
+    } else {
+      log("No agent skills directory found. Pass --dir <path> or --agent <id> to name one.");
+    }
+    process.exit(0);
+  }
+
+  if (!plan.targets.length) {
+    if (plan.pluginSkips.length) {
+      log("All detected agents are already covered by native plugins; nothing to write.");
+      process.exit(0);
+    }
+    console.error(
+      "No agent skills directory found on this machine.\n" +
+        "Pass --dir <path> or --agent <id> to install explicitly, or --list to see what is bundled.",
+    );
+    process.exit(1);
+  }
+
+  let failed = false;
+  let skipped = 0;
+
+  if (plan.mode === "canonical" && plan.canonicalDir) {
+    const canonicalBySkill = new Map();
+    const skippedCanonical = new Set();
+    for (const skill of skills) {
+      try {
+        const res = await installCopy(skill, plan.canonicalDir, options.force);
+        if (res.skipped) {
+          skippedCanonical.add(skill.name);
+          skipped++;
+          log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
+        } else {
+          canonicalBySkill.set(skill.name, res.dest);
+          log(`installed ${skill.name} -> ${res.dest}`);
+        }
+      } catch (err) {
+        failed = true;
+        console.error(`failed ${skill.name} -> ${plan.canonicalDir}: ${err.message}`);
+      }
+    }
+
+    for (const target of plan.targets) {
+      if (
+        (await safeRealpath(target.dir)) === (await safeRealpath(plan.canonicalDir)) ||
+        target.universal
+      ) {
+        continue;
+      }
+      for (const skill of skills) {
+        const canonicalDest = canonicalBySkill.get(skill.name);
+        if (!canonicalDest) {
+          if (skippedCanonical.has(skill.name)) {
+            skipped++;
+            log(
+              `skipped ${skill.name} -> ${path.join(target.dir, skill.name)} (canonical entry skipped; --force to replace)`,
+            );
+          }
+          continue;
+        }
+        try {
+          const res = await installSymlink(skill, target.dir, canonicalDest, options.force);
+          if (res.fallbackCopy) {
+            const copyRes = await installCopy(skill, target.dir, options.force, canonicalDest);
+            if (copyRes.skipped) {
+              skipped++;
+              log(`skipped ${skill.name} -> ${copyRes.dest} (symlink; --force to replace)`);
+            } else {
+              log(`installed ${skill.name} -> ${copyRes.dest} (symlink unsupported, copied)`);
+            }
+          } else if (res.skipped) {
+            skipped++;
+            log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
+          } else if (res.mode === "linked") {
+            log(`linked ${skill.name} -> ${res.dest} -> ${res.linkTarget}`);
+          }
+        } catch (err) {
+          failed = true;
+          console.error(`failed ${skill.name} -> ${target.dir}: ${err.message}`);
+        }
+      }
+    }
+  } else {
+    for (const target of plan.targets) {
+      for (const skill of skills) {
+        const ownedTarget = plan.ownedCanonicalDir
+          ? path.join(plan.ownedCanonicalDir, skill.name)
+          : undefined;
+        try {
+          const { dest, skipped: why } = await installCopy(
+            skill,
+            target.dir,
+            options.force,
+            ownedTarget,
+          );
+          if (why) {
+            skipped++;
+            log(`skipped ${skill.name} -> ${dest} (symlink; --force to replace)`);
+          } else {
+            log(`installed ${skill.name} -> ${dest}`);
+          }
+        } catch (err) {
+          failed = true;
+          console.error(`failed ${skill.name} -> ${target.dir}: ${err.message}`);
+        }
+      }
     }
   }
+
+  if (failed) process.exit(1);
+  if (skipped) {
+    log(`\n${skipped} skipped because they are symlinks to a checkout you maintain.`);
+  }
+  log("\nRestart your agent so it picks the skills up.");
 }
-if (failed) process.exit(1);
-if (skipped) {
-  console.log(`\n${skipped} skipped because they are symlinks to a checkout you maintain.`);
+
+function isSameEntry(argvPath, moduleUrl) {
+  const modulePath = fileURLToPath(moduleUrl);
+  try {
+    return realpathSync(argvPath) === realpathSync(modulePath);
+  } catch {
+    return path.resolve(argvPath) === path.resolve(modulePath);
+  }
 }
-console.log("\nRestart your agent so it picks the skills up.");
+
+if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+  process.stdout.on("error", (err) => {
+    if (err.code === "EPIPE") {
+      stdoutClosed = true;
+      return;
+    }
+    throw err;
+  });
+  await main();
+}
