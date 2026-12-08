@@ -287,9 +287,16 @@ previews and does not write. See the
 
 ## npm installation
 
-These commands register the canonical npm package (requires **Node.js 20+**). For
-Pi, Codex, and OpenCode, keep the timeout settings from their configuration sections;
-registration alone does not add those custom values.
+**Recommended (offline-safe, zero registry latency at boot, requires Node.js 20+):**
+install globally with `npm install -g @pymodel/antigravity-mcp`, register
+`antigravity-mcp` as the stdio command, and upgrade explicitly with
+`antigravity-mcp update --sync-skills` (which verifies npm signatures and Sigstore
+SLSA provenance before installing).
+
+**Zero-install (`npx`):** these commands register the canonical npm package (requires
+**Node.js 20+**; append `@<version>` to pin an exact release). For Pi, Codex, and
+OpenCode, keep the timeout settings from their configuration sections; registration
+alone does not add those custom values.
 
 > [!NOTE]
 > Never run local `npm i @pymodel/antigravity-mcp` inside an application repository

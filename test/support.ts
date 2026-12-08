@@ -185,6 +185,8 @@ export const testConfig: Config = {
   warmMax: 2,
   warmIdleSec: 300,
   readOnlyEnforcement: "auto",
+  updateCheck: "off",
+  updateCooldownHours: 24,
 };
 
 /** The model listing tests resolve chains against, in agy's real tab-separated shape. */

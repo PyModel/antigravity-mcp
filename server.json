@@ -92,6 +92,20 @@
           "format": "string",
           "isSecret": false,
           "name": "AGY_SETTINGS"
+        },
+        {
+          "description": "Background npm update check mode: `notify` (default, non-blocking post-handshake check) or `off`",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_UPDATE_CHECK"
+        },
+        {
+          "description": "Minimum release age in hours before an npm update is surfaced or installed by default (default 24, 0 disables)",
+          "isRequired": false,
+          "format": "number",
+          "isSecret": false,
+          "name": "AGY_UPDATE_COOLDOWN_HOURS"
         }
       ]
     }

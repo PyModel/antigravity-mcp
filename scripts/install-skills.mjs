@@ -29,6 +29,7 @@ import {
   rename,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -36,6 +37,22 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.join(HERE, "..", "skills");
+const SKILL_VERSION_FILE = ".antigravity-mcp-version";
+
+async function packageMeta() {
+  try {
+    const raw = JSON.parse(await readFile(path.join(HERE, "..", "package.json"), "utf8"));
+    if (typeof raw?.version === "string" && raw.version.trim()) {
+      return {
+        package: typeof raw.name === "string" ? raw.name : "@pymodel/antigravity-mcp",
+        version: raw.version.trim(),
+      };
+    }
+  } catch {
+    // Synthetic test fixtures may copy only scripts/ and skills/ without package.json.
+  }
+  return null;
+}
 
 /**
  * Where the agents on this machine keep skills.
@@ -150,6 +167,14 @@ async function install(skill, parent, force) {
     // destination keeps both publication renames on the same filesystem.
     await cp(path.join(SOURCE, skill.name), next, { recursive: true });
     await readFile(path.join(next, "SKILL.md"), "utf8");
+    const meta = await packageMeta();
+    if (meta) {
+      await writeFile(
+        path.join(next, SKILL_VERSION_FILE),
+        `${JSON.stringify({ ...meta, installedAt: new Date().toISOString() }, null, 2)}\n`,
+        "utf8",
+      );
+    }
     try {
       await lstat(dest);
       previous = path.join(staging, "previous");

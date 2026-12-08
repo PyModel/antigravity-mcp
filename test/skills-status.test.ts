@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { VERSION } from "../src/server.js";
+import {
+  SKILL_VERSION_FILE,
+  formatSkillsStatusLine,
+  inspectInstalledSkills,
+} from "../src/skills-status.js";
+
+const run = promisify(execFile);
+const INSTALLER = path.join(import.meta.dirname, "..", "scripts", "install-skills.mjs");
+const SKILLS = path.join(import.meta.dirname, "..", "skills");
+const temps: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "agy-skill-status-"));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("skill version stamping and drift inspection", () => {
+  it("stamps .antigravity-mcp-version on install and detects current vs stale vs symlink", async () => {
+    const dir = tempDir();
+    await run(process.execPath, [INSTALLER, "--dir", dir]);
+
+    const stamp = JSON.parse(
+      readFileSync(path.join(dir, "antigravity-mcp", SKILL_VERSION_FILE), "utf8"),
+    ) as { package: string; version: string };
+    expect(stamp.package).toBe("@pymodel/antigravity-mcp");
+    expect(stamp.version).toBe(VERSION);
+
+    const currentReports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }]);
+    expect(currentReports.every((r) => r.state === "current")).toBe(true);
+    expect(formatSkillsStatusLine(currentReports, VERSION)).toBe(
+      `bundled skills: up to date (${VERSION})`,
+    );
+
+    const staleReports = inspectInstalledSkills("9.9.9", [{ name: "Test", dir }]);
+    expect(staleReports.every((r) => r.state === "stale")).toBe(true);
+    expect(formatSkillsStatusLine(staleReports, "9.9.9")).toContain("stale vs server 9.9.9");
+  });
+
+  it("reports symlinks and untracked copies without modifying either", () => {
+    const dir = tempDir();
+    symlinkSync(path.join(SKILLS, "antigravity-mcp"), path.join(dir, "antigravity-mcp"), "dir");
+    const untracked = path.join(dir, "antigravity-mcp-routing");
+    mkdirSync(untracked);
+    writeFileSync(path.join(untracked, "SKILL.md"), "---\nname: antigravity-mcp-routing\n---\n");
+
+    const reports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }]);
+    expect(reports).toEqual([
+      { target: "Test", skill: "antigravity-mcp", state: "symlink" },
+      { target: "Test", skill: "antigravity-mcp-routing", state: "untracked" },
+    ]);
+    expect(formatSkillsStatusLine(reports, VERSION)).toContain("without version stamp");
+  });
+});
