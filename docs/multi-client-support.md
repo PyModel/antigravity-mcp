@@ -59,9 +59,9 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
     ```
 
   - **Manual update:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp`
-    (or `/plugin marketplace update pymodel-antigravity-mcp`), then `/reload-plugins`
-    to apply in-session (or restart Claude Code; new versions also load automatically
-    on next launch).
+    (or `/plugin marketplace update pymodel-antigravity-mcp`), then run `/reload-plugins`
+    in a CLI session (on Claude Desktop, start a new session or restart to apply plugin
+    MCP server and monitor updates; new versions also load automatically on next launch).
 
   The plugin's `.mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
   which prefers a local built `dist/index.js` whose dependencies resolve, falls back to a

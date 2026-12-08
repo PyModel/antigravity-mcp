@@ -38,7 +38,7 @@ claude plugin marketplace add PyModel/antigravity-mcp
 claude plugin install antigravity-mcp@pymodel-antigravity-mcp
 ```
 
-Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live monitor. To enable automatic background updates from this marketplace, open `/plugin` → **Marketplaces** → `pymodel-antigravity-mcp` → **Auto-update** (or set `"autoUpdate": true` in `settings.json` — see [Auto-update & other clients](#install)).
+Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live monitor (one-step `/plugin install` works on Claude Code `2.1.275+`; loading the `/agy` monitor requires `2.1.287+`, Desktop `2.1.286+`, or VS Code `2.1.299+`, while `2.1.275–2.1.286` still gets full MCP tools and skills). To enable automatic background updates from this marketplace, open `/plugin` → **Marketplaces** → `pymodel-antigravity-mcp` → **Auto-update** (or set `"autoUpdate": true` in `settings.json` — see [Auto-update & other clients](#install)).
 
 ![Antigravity MCP live AGY monitor in Claude Code](assets/agy-monitor.png)
 
@@ -201,7 +201,7 @@ Claude Code leaves background auto-update **off** by default for third-party mar
   }
   ```
 
-- **Manual update anytime:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp` (or `/plugin marketplace update pymodel-antigravity-mcp`), then run `/reload-plugins` in an active session or restart Claude Code.
+- **Manual update anytime:** run `claude plugin update antigravity-mcp@pymodel-antigravity-mcp` (or `/plugin marketplace update pymodel-antigravity-mcp`), then run `/reload-plugins` in a CLI session (on Claude Desktop, start a new session or restart to apply plugin MCP server and monitor updates).
 
 #### Claude Code live telemetry UI (bundled mod)
 
