@@ -8,8 +8,7 @@
         { "type": "json", "path": "server.json", "jsonpath": "$.version" },
         { "type": "json", "path": "server.json", "jsonpath": "$.packages[0].version" },
         "README.md",
-        "docs/multi-client-support.md",
-        "assets/banner.svg"
+        "docs/multi-client-support.md"
       ]
     }
   }
