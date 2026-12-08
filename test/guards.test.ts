@@ -245,6 +245,81 @@ describe("repository cleanup guards", () => {
     expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
   });
 
+  it("catches Claude Code mod manifest errors and sandbox violations in hooks/", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
+    mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
+    mkdirSync(path.join(root, ".agents", "plugins"), { recursive: true });
+    mkdirSync(path.join(root, "hooks"), { recursive: true });
+    mkdirSync(path.join(root, "types"), { recursive: true });
+    mkdirSync(path.join(root, "scripts"), { recursive: true });
+    mkdirSync(path.join(root, "skills"), { recursive: true });
+    writeFileSync(path.join(root, "scripts", "launch-mcp.mjs"), "");
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "2.0.0" }),
+    );
+    writeFileSync(
+      path.join(root, ".claude-plugin", "plugin.json"),
+      JSON.stringify({
+        name: "antigravity-mcp",
+        version: "2.0.0",
+        types: "./types/index.d.ts",
+        userConfig: { bad_flag: { type: "boolean" } },
+      }),
+    );
+    writeFileSync(path.join(root, "types", "index.d.ts"), "export {};\n");
+    writeFileSync(
+      path.join(root, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({ plugins: [{ name: "antigravity-mcp", version: "2.0.0", source: "./" }] }),
+    );
+    writeFileSync(
+      path.join(root, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { antigravity: { command: "node", args: ["scripts/launch-mcp.mjs"] } },
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".codex-plugin", "plugin.json"),
+      JSON.stringify({
+        name: "antigravity-mcp",
+        version: "2.0.0",
+        skills: "./skills",
+        mcpServers: "./.codex-plugin/mcp.json",
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".codex-plugin", "mcp.json"),
+      JSON.stringify({
+        mcpServers: { antigravity: { command: "npx", args: ["-y", "@pymodel/antigravity-mcp"] } },
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".agents", "plugins", "marketplace.json"),
+      JSON.stringify({ plugins: [{ name: "antigravity-mcp", source: { path: "./" } }] }),
+    );
+    writeFileSync(
+      path.join(root, "hooks", "hooks.json"),
+      JSON.stringify({ modules: ["./register.js", "./missing.js"] }),
+    );
+    writeFileSync(
+      path.join(root, "hooks", "register.js"),
+      [
+        'import fs from "node:fs";',
+        "setInterval(() => {}, 1000);",
+        'on("classic.SessionStart", () => {});',
+        "$.fs.readFile('x');",
+      ].join("\n"),
+    );
+    const errs = checkPluginManifests(root);
+    expect(errs.some((e) => e.includes("export {}"))).toBe(true);
+    expect(errs.some((e) => e.includes("userConfig.bad_flag"))).toBe(true);
+    expect(errs.some((e) => e.includes('module "./missing.js"'))).toBe(true);
+    expect(errs.some((e) => e.includes("node:* built-ins"))).toBe(true);
+    expect(errs.some((e) => e.includes("setTimeout/setInterval"))).toBe(true);
+    expect(errs.some((e) => e.includes("classic.* hooks"))).toBe(true);
+    expect(errs.some((e) => e.includes("$.fs/$.process/$.http/$.env"))).toBe(true);
+  });
   it("fetches paginated PR commits and reports failing commitlint messages", async () => {
     const pages: number[] = [];
     const fetchFn: typeof fetch = async (input) => {
@@ -277,7 +352,6 @@ describe("repository cleanup guards", () => {
       { sha: "bbbbbbb", subject: "bad commit message", output: "type missing" },
     ]);
   });
-
   it("fails explicitly when GitHub PR commits pagination hits the 250-commit API limit", async () => {
     const cappedFetch: typeof fetch = async (input) => {
       const page = Number(new URL(String(input)).searchParams.get("page"));

@@ -37,6 +37,15 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   Claude Code namespaces plugin-provided MCP tools as
   `mcp__plugin_antigravity-mcp_antigravity__<tool>`.
 
+  On **Claude Code `2.1.287+`** (Desktop `2.1.286+`, VS Code `2.1.299+`), the plugin also
+  loads its bundled **Claude Code Mod** (`hooks/hooks.json`, `hooks/register.js`,
+  `types/index.d.ts`), providing live `Spinner` / `AbovePrompt` / `ToolUse` progress,
+  `ToolResult` / `ToolGroup` telemetry footers, and the `/antigravity` 3-tab inspector
+  (`Live`, `History`, `Quota & Models`). Individual surfaces can be toggled under
+  `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`). Older Claude
+  Code builds, `claude -p` / `--bare`, and `allowManagedModsOnly` policies ignore or fall
+  back cleanly without affecting the MCP server or skills.
+
 - **Codex CLI / App:**
 
   ```bash
@@ -51,7 +60,8 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
 
 > [!NOTE]
 > If you install a native plugin, do **not** also register a standalone `antigravity`
-> MCP server or manually copy duplicate skills into the same host. In auto-detected
+> MCP server or manually copy duplicate skills into the same host (for example, remove a
+> prior manual Claude Code entry with `claude mcp remove antigravity`). In auto-detected
 > global mode, `antigravity-mcp-install-skills` detects active user-wide Claude Code
 > and Codex plugins automatically and skips duplicate skill links unless `--force` is
 > passed. Explicit `--agent` selection (for example `--agent claude-code`), `--project`

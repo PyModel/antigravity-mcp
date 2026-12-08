@@ -227,6 +227,12 @@ export class WarmTimeout extends Error {
   }
 }
 
+export interface WarmProgressMeta {
+  stepIndex: number;
+  stepType: string;
+  tokens: number;
+}
+
 interface Session {
   key: string;
   /** The directory this process was started in; a turn elsewhere must not reuse it. */
@@ -254,7 +260,7 @@ interface Session {
     sent?: boolean;
     resolve(envelope: AgyEnvelope): void;
     reject(err: Error): void;
-    onProgress?: (text: string) => void;
+    onProgress?: (text: string, meta?: WarmProgressMeta) => void;
     text: string;
   };
 }
@@ -278,7 +284,7 @@ export interface TurnOptions {
   /** How long the turn may take; the session is dropped when it elapses. */
   timeoutMs: number;
   signal?: AbortSignal;
-  onProgress?: (text: string) => void;
+  onProgress?: (text: string, meta?: WarmProgressMeta) => void;
   /** Roots the resident process must be denied writes beneath, fixed for its whole life. */
   confineTo?: string[];
   confineOpts?: ReadOnlyWrapOptions;
@@ -650,7 +656,11 @@ export class WarmSessions {
       if (ev.kind === "step" && session.pending) {
         session.pending.text += ev.textDelta;
         try {
-          session.pending.onProgress?.(session.pending.text);
+          session.pending.onProgress?.(session.pending.text, {
+            stepIndex: ev.stepIndex,
+            stepType: ev.stepType,
+            tokens: ev.usage?.totalTokens ?? 0,
+          });
         } catch {
           // This runs in a stream 'data' handler, where a throw crashes the bridge.
         }

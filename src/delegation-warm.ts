@@ -67,8 +67,14 @@ export async function runWarmAttempt(
       ...(req.signal ? { signal: req.signal } : {}),
       ...(req.onProgress
         ? {
-            onProgress: (text: string) =>
-              req.onProgress?.({ text, stepIndex: 0, stepType: "agent_response", tokens: 0 }),
+            onProgress: (text: string, meta) =>
+              req.onProgress?.({
+                text,
+                stepIndex: meta?.stepIndex ?? 0,
+                stepType: meta?.stepType || "agent_response",
+                tokens: meta?.tokens ?? 0,
+                ...(knownModel ? { model: knownModel } : {}),
+              }),
           }
         : {}),
     });

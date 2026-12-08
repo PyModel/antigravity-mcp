@@ -5,7 +5,8 @@ import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
-import type { RunnerDeps, RunProgress } from "./runner.js";
+import type { ProgressNotificationUpdate } from "./progress.js";
+import type { RunnerDeps } from "./runner.js";
 import type { RunStore, WriteSummary } from "./run-store.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
@@ -60,7 +61,9 @@ export interface DelegationRequest {
   /** Bypass automatic active-write duplicate guard. */
   allowDuplicate?: boolean;
   signal?: AbortSignal;
-  onProgress?: (p: RunProgress) => void;
+  onProgress?: (p: ProgressNotificationUpdate) => void;
+  /** Internal fan-out parent tracking for per-leg live progress. */
+  fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
 }
 
 export interface ReadOnlyState {
@@ -128,6 +131,8 @@ export interface Delegation {
    * believes it is continuing. Absent means there is nothing to claim.
    */
   continuation?: { requested: string; resumed: boolean };
+  /** Wall-clock delegation duration in milliseconds. */
+  durationMs?: number;
 }
 
 /** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */

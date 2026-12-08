@@ -1,4 +1,6 @@
 import path from "node:path";
+import type { Capabilities } from "./capabilities.js";
+import type { Admission } from "./concurrency.js";
 import type { Config } from "./config.js";
 import {
   classifyWriteTargets,
@@ -11,11 +13,15 @@ import {
 import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { isEffort, type Effort, type ModelInfo, type ModelRegistry } from "./models.js";
-import type { ModelPreference } from "./preferences.js";
+import type { ModelPreference, PreferenceStore } from "./preferences.js";
+import type { CooldownRegistry } from "./quota.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
 import { truncate } from "./runner.js";
-import type { WriteSummary } from "./run-store.js";
+import type { RunManager } from "./run-manager.js";
+import type { RunRecord, WriteSummary } from "./run-store.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
+import type { UsageLedger } from "./usage.js";
+import type { WarmSessions } from "./warm.js";
 import {
   captureFileManifest,
   createPreRunBackup,
@@ -297,4 +303,131 @@ export async function startWriteTracking(opts: {
     opts.onSummary(summary);
     return summary;
   };
+}
+
+export type DispatchOutcome =
+  | { kind: "completed"; delegation: Delegation; deduplicated?: boolean }
+  | { kind: "detached"; record: RunRecord; queuePosition?: number; deduplicated?: boolean }
+  | { kind: "saved"; record: RunRecord; deduplicated: true };
+
+/** Builds the complete `agy_status` snapshot from the delegator's live subsystems. */
+export function buildDelegatorStatus(parts: {
+  cfg: Config;
+  caps: Capabilities;
+  confinement?: Confinement;
+  prefs: PreferenceStore;
+  ledger: UsageLedger;
+  cooldowns: CooldownRegistry;
+  admission: Admission;
+  runs: RunManager;
+  warm: WarmSessions;
+  depth: number;
+}) {
+  const { cfg, caps, confinement, prefs, ledger, cooldowns, admission, runs, warm, depth } = parts;
+  const enforced = cfg.readOnlyEnforcement !== "off" && confinement?.available === true;
+  const mode = enforced
+    ? (confinement?.mode ?? (cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace"))
+    : undefined;
+  const active = runs.active();
+  const queuedWithPos = active.queued
+    .map((r) => ({ ...r, queuePosition: admission.queuePosition(r.runId) }))
+    .sort(
+      (a, b) =>
+        (a.queuePosition ?? 9999) - (b.queuePosition ?? 9999) || a.enqueuedAt - b.enqueuedAt,
+    );
+  return {
+    preference: prefs.load(),
+    askModel: cfg.askModel,
+    agyVersion: caps.version,
+    missingFlags: caps.missing,
+    spent: ledger.spent,
+    ...(ledger.budget !== undefined ? { budget: ledger.budget } : {}),
+    usage: ledger.rows(),
+    cooldowns: cooldowns.active(),
+    inFlight: admission.inFlight,
+    inFlightRead: admission.inFlightRead,
+    inFlightWrite: admission.inFlightWrite,
+    queued: admission.queued,
+    concurrency: {
+      max: admission.maxConcurrency,
+      maxWrite: admission.maxWriteConcurrency,
+      ...(admission.maxQueueDepth !== undefined ? { maxQueueDepth: admission.maxQueueDepth } : {}),
+      ...(cfg.maxQueueWaitSec !== undefined ? { maxQueueWaitSec: cfg.maxQueueWaitSec } : {}),
+    },
+    activeRuns: { running: active.running, queued: queuedWithPos },
+    recentRuns: runs
+      .list({ limit: 8 })
+      .filter((r) => r.state !== "queued" && r.state !== "running"),
+    warm: warm.stats(),
+    depth,
+    perToolEfforts: cfg.perToolEfforts,
+    perToolModels: cfg.perToolModels,
+    reviewerModel: cfg.reviewerModel,
+    maxTokensPerRun: cfg.maxTokensPerRun,
+    briefPrecedence: cfg.briefPrecedence,
+    writeConfinement: cfg.writeConfinement,
+    readOnly: {
+      policy: cfg.readOnlyEnforcement,
+      enforced,
+      ...(mode ? { mode } : {}),
+      ...(enforced
+        ? {}
+        : {
+            reason:
+              cfg.readOnlyEnforcement === "off"
+                ? "AGY_READ_ONLY_ENFORCEMENT is off"
+                : (confinement?.reason ?? "write confinement was not set up"),
+          }),
+    },
+  };
+}
+
+/** Resolves a live run handle according to `background`, `waitSec`, and client abort policy. */
+export async function awaitDispatchHandle(params: {
+  handle: {
+    runId: string;
+    record: RunRecord;
+    promise: Promise<Delegation>;
+    controller: AbortController;
+  };
+  runs: RunManager;
+  admission: Admission;
+  signal?: AbortSignal;
+  opts: { background?: boolean; waitSec?: number };
+  deduplicated?: boolean;
+  abortHandleOnSignal: boolean;
+}): Promise<DispatchOutcome> {
+  const { handle, runs, admission, signal, opts, deduplicated, abortHandleOnSignal } = params;
+  const dupTag = deduplicated ? { deduplicated: true as const } : {};
+  if (opts.background || opts.waitSec === 0) {
+    return {
+      kind: "detached",
+      record: { ...handle.record },
+      queuePosition: admission.queuePosition(handle.runId),
+      ...dupTag,
+    };
+  }
+  if (opts.waitSec !== undefined && opts.waitSec > 0) {
+    const waited = await runs.waitFor(handle.runId, opts.waitSec, signal);
+    if (!waited.done) {
+      return {
+        kind: "detached",
+        record: waited.record,
+        queuePosition: admission.queuePosition(handle.runId),
+        ...dupTag,
+      };
+    }
+    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+  }
+  if (!abortHandleOnSignal) {
+    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+  }
+  const onClientAbort = () => handle.controller.abort(signal?.reason);
+  if (signal?.aborted) onClientAbort();
+  else signal?.addEventListener("abort", onClientAbort, { once: true });
+  try {
+    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+  } finally {
+    signal?.removeEventListener("abort", onClientAbort);
+  }
 }

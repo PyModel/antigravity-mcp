@@ -304,7 +304,9 @@ function answerOf(
   streamed: string,
 ): string {
   if (envelope) return envelope.response.trim();
-  if (format === "stream-json") return streamed.trim();
+  if (format === "stream-json") {
+    if (streamed || stdout.trimStart().startsWith('{"event":')) return streamed.trim();
+  }
   return stdout.trim();
 }
 

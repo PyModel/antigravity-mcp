@@ -12,6 +12,8 @@
   },
   "files": [
     "dist",
+    "hooks",
+    "types",
     "skills",
     ".claude-plugin",
     ".codex-plugin",
@@ -40,6 +42,7 @@
     "check:guards": "node scripts/check-guards.mjs",
     "check:release": "node scripts/check-release.mjs",
     "test:package": "node scripts/smoke-package.mjs",
+    "test:mod": "node scripts/test-claude-mod.mjs",
     "test:agy-contract": "node scripts/check-agy-contract.mjs",
     "sync:agy-changelog": "node scripts/sync-agy-changelog.mjs",
     "install-skills": "node scripts/install-skills.mjs"

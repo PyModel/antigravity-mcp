@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,7 +8,6 @@ import {
   type CallToolResult,
   type ClientCapabilities,
   type InputRequiredResult,
-  type ServerContext,
 } from "@modelcontextprotocol/server";
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
@@ -17,12 +15,11 @@ import { loadConfig, timeoutFor, type Config } from "./config.js";
 import { FileCooldownStore } from "./cooldown-store.js";
 import { FilePreferenceStore } from "./preferences.js";
 import { Delegator, ModelNotChosenError, NotRepeatedError } from "./delegation.js";
-import { redact, redactDeep } from "./egress.js";
+import { redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { removeLogDir, sweepStaleLogs } from "./runner.js";
 import { EFFORTS, ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
-import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { FileRunStore, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
 import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
@@ -33,6 +30,7 @@ import {
   inspectInstalledSkills,
 } from "./skills-status.js";
 import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
+import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureText,
   renderCancelResult,
@@ -45,9 +43,19 @@ import {
   renderWriteSummaryLines,
   structuredOf,
 } from "./render.js";
+import {
+  buildDelegationPluginMeta,
+  buildSetModelStructured,
+  buildStatusStructured,
+  fanoutLegs,
+  makeNonce,
+  renderLiveStatus,
+} from "./status-view.js";
 
 export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
 export { renderDelegation } from "./render.js";
+export { makeNonce } from "./status-view.js";
+export type { HandlerContext } from "./progress.js";
 
 const SET_MODEL_ARGS = z.object({
   model: z.string().min(1).optional(),
@@ -55,6 +63,11 @@ const SET_MODEL_ARGS = z.object({
   reviewer_model: z.string().min(1).optional(),
   reviewer_effort: z.enum(EFFORTS).optional(),
   tool_efforts: z.record(z.string(), z.enum(EFFORTS)).optional(),
+});
+
+const STATUS_ARGS = z.object({
+  detail: z.enum(["live", "full"]).optional(),
+  force_refresh: z.boolean().optional(),
 });
 
 const GET_RUN_ARGS = z.object({
@@ -79,6 +92,12 @@ const CANCEL_RUN_ARGS = z
     message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
   });
 
+/**
+ * Read from package.json rather than restated here, so the handshake cannot
+ * advertise a version the package does not have. `../package.json` resolves to
+ * the package root from both `src/` and the bundled `dist/`, and npm always
+ * ships package.json regardless of the `files` array.
+ */
 export const VERSION: string = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
     version: string;
@@ -94,93 +113,12 @@ export const SERVER_CACHE_HINTS = {
 
 export type ToolResponse = CallToolResult | InputRequiredResult;
 
-interface LegacyHandlerExtra {
-  signal?: AbortSignal;
-  _meta?: { progressToken?: string | number };
-  sendNotification?: (notification: {
-    method: "notifications/progress";
-    params: { progressToken: string | number; progress: number; message?: string };
-  }) => Promise<void>;
-}
-
-export interface HandlerContext extends LegacyHandlerExtra {
-  mcpReq?: Partial<ServerContext["mcpReq"]>;
-}
-
-function signalOf(ctx: HandlerContext | undefined): AbortSignal | undefined {
-  return ctx?.mcpReq?.signal ?? ctx?.signal;
-}
-
-function progressTokenOf(ctx: HandlerContext | undefined): string | number | undefined {
-  return ctx?.mcpReq?._meta?.progressToken ?? ctx?._meta?.progressToken;
-}
-
-function notifyProgressOf(
-  ctx: HandlerContext | undefined,
-):
-  | ((params: {
-      progressToken: string | number;
-      progress: number;
-      message?: string;
-    }) => Promise<void>)
-  | undefined {
-  const notify = ctx?.mcpReq?.notify;
-  if (notify) return (params) => notify({ method: "notifications/progress", params });
-  const send = ctx?.sendNotification;
-  if (send) return (params) => send({ method: "notifications/progress", params });
-  return undefined;
-}
-
-export function makeNonce(): string {
-  return randomBytes(6).toString("hex");
-}
-
-const DEFAULT_HEARTBEAT_MS = 15_000;
-
-function progressReporter(
-  ctx: HandlerContext | undefined,
-  scrub: boolean,
-  heartbeatMs = DEFAULT_HEARTBEAT_MS,
-):
-  | {
-      onProgress: (p: { text: string; stepIndex: number; stepType: string }) => void;
-      stop: () => void;
-    }
-  | undefined {
-  const token = progressTokenOf(ctx);
-  const send = notifyProgressOf(ctx);
-  if (token === undefined || !send) return undefined;
-  let last = 0;
-  let lastSentAt = Date.now();
-  let sequence = 0;
-  const emit = (message: string) => {
-    lastSentAt = Date.now();
-    send({
-      progressToken: token,
-      progress: ++sequence,
-      message: (scrub ? redact(message).text : message).slice(-200),
-    }).catch(() => {});
-  };
-  const heartbeat =
-    heartbeatMs > 0
-      ? setInterval(() => {
-          if (Date.now() - lastSentAt >= Math.floor(heartbeatMs * 0.9)) emit("agy running...");
-        }, heartbeatMs)
-      : undefined;
-  heartbeat?.unref?.();
-  return {
-    onProgress: (p) => {
-      const now = Date.now();
-      if (now - last < 1000) return;
-      last = now;
-      emit(`agy ${p.stepType}: ${p.text.slice(-1024)}`);
-    },
-    stop: () => {
-      if (heartbeat) clearInterval(heartbeat);
-    },
-  };
-}
-
+/**
+ * Resolves a default workspace `cwd` from the client's MCP `roots/list` on
+ * legacy 2025-11-25 connections when the client advertises `roots` capability.
+ * On stateless MCP 2026-07-28 connections, push `roots/list` is unsupported and
+ * omitted `cwd` falls back to `process.cwd()`.
+ */
 function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
   let cached: string | null | undefined;
   try {
@@ -205,19 +143,7 @@ function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
   };
 }
 
-function fanoutLegs(args: Record<string, unknown>): FanoutLeg[] {
-  const tasks = Array.isArray(args.tasks) ? (args.tasks as string[]) : [];
-  const models = Array.isArray(args.models) ? (args.models as string[]) : [];
-  if (tasks.length) return tasks.map((prompt, i) => ({ prompt, label: `task ${i + 1}` }));
-  if (models.length) return models.map((model) => ({ model, label: model }));
-  if (typeof args.model === "string") return [{ model: args.model, label: args.model }];
-  return COUNCIL_SLOTS.map((slot) => ({
-    label: slot.label,
-    selectors: slot.selectors,
-    automatic: true,
-  }));
-}
-
+/** Key identifying the model-selection form inside MRTR `inputRequests` / `inputResponses`. */
 export const MODEL_ELICIT_KEY = "model";
 
 async function buildModelElicitation(
@@ -341,34 +267,73 @@ export function createToolHandler(
 
     try {
       if (tool.kind === "status") {
-        const [available, account, agents] = await Promise.all([
+        const parsed = STATUS_ARGS.parse(args ?? {});
+        const detail = parsed.detail ?? "full";
+        const status = delegator.status();
+        const activeRuns = delegator.activeRuns();
+        const recentRuns = delegator.recentRuns();
+        const updateLine = options.updateMonitor
+          ? formatUpdateStatusLine(options.updateMonitor.status)
+          : undefined;
+        if (detail === "live") {
+          const structured = buildStatusStructured({
+            detail: "live",
+            version: VERSION,
+            protocolLabel: SUPPORTED_PROTOCOL_LABEL,
+            status,
+            activeRuns,
+            recentRuns,
+            quota: delegator.lastAccountQuota(),
+            ...(updateLine ? { updateLine } : {}),
+          });
+          return {
+            content: [{ type: "text", text: renderLiveStatus(VERSION, status, activeRuns, nonce) }],
+            structuredContent: structured,
+          };
+        }
+        const forceRefresh = parsed.force_refresh === true;
+        const [available, account, agents, effective] = await Promise.all([
           delegator.availableModels(),
-          delegator.accountQuota(),
-          delegator.availableAgents(),
+          delegator.accountQuota(forceRefresh),
+          delegator.availableAgents(forceRefresh),
+          delegator.effectiveRoutes(),
         ]);
         const extraLines: string[] = [];
-        if (options.updateMonitor) {
-          extraLines.push(formatUpdateStatusLine(options.updateMonitor.status));
-        }
+        if (updateLine) extraLines.push(updateLine);
         const skillsLine = options.inspectSkills?.();
         if (skillsLine) extraLines.push(skillsLine);
+        const structured = buildStatusStructured({
+          detail: "full",
+          version: VERSION,
+          protocolLabel: SUPPORTED_PROTOCOL_LABEL,
+          status,
+          activeRuns,
+          recentRuns,
+          quota: account,
+          routes: effective,
+          models: available,
+          agents,
+          ...(updateLine ? { updateLine } : {}),
+          ...(skillsLine ? { skillsLine } : {}),
+        });
         return {
           content: [
             {
               type: "text",
               text: renderStatus(
-                delegator.status(),
+                status,
                 available,
                 nonce,
                 VERSION,
                 SUPPORTED_PROTOCOL_LABEL,
-                await delegator.effectiveRoutes(),
+                effective,
                 account,
                 agents,
                 extraLines,
               ),
             },
           ],
+          structuredContent: structured,
         };
       }
       if (tool.kind === "configure") {
@@ -404,6 +369,7 @@ export function createToolHandler(
                 ". Saved for this machine; every tool routes to it first from now on.",
             },
           ],
+          structuredContent: buildSetModelStructured(pref),
         };
       }
       if (tool.kind === "get_run") {
@@ -447,7 +413,10 @@ export function createToolHandler(
 
       const routing = ROUTING_ARGS.parse(args);
       const timeoutSec = timeoutFor(cfg, tool.name, routing.timeout_sec);
-      const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+      const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs, {
+        tool: tool.name,
+        ...(routing.model ? { model: routing.model } : {}),
+      });
       const signal = signalOf(ctx);
       const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
       const writableDirs = [
@@ -507,8 +476,16 @@ export function createToolHandler(
           const results = outcome.value;
           const updateNotice = options.updateMonitor?.consumeHeaderNotice();
           const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice);
+          const latestRecord = delegator.recentRuns(1)[0];
+          const meta =
+            latestRecord && latestRecord.tool === tool.name
+              ? buildDelegationPluginMeta(latestRecord, cfg.redact)
+              : undefined;
           if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text);
-          return { content: [{ type: "text", text }] };
+          return {
+            content: [{ type: "text", text }],
+            ...(meta ? { _meta: meta } : {}),
+          };
         }
 
         const outcome = await gated(() =>
@@ -520,7 +497,6 @@ export function createToolHandler(
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
         const updateNotice = options.updateMonitor?.consumeHeaderNotice();
-
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -552,11 +528,16 @@ export function createToolHandler(
 
         const delegation = dispatch.delegation;
         const structured = structuredOf(delegation);
+        const record = delegation.runId
+          ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId)
+          : undefined;
+        const meta = record ? buildDelegationPluginMeta(record, cfg.redact) : undefined;
         return {
           content: [
             { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) },
           ],
           ...(structured ? { structuredContent: structured } : {}),
+          ...(meta ? { _meta: meta } : {}),
           isError: delegation.timedOut || undefined,
         };
       } finally {
@@ -785,6 +766,7 @@ function createMcpServerWithTools(
     const meta = {
       description: tool.description,
       inputSchema: tool.schema,
+      ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
       annotations: tool.annotations,
     };
     if (delegatorOrReady instanceof Promise) {

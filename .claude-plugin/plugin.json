@@ -9,5 +9,26 @@
   "homepage": "https://github.com/PyModel/antigravity-mcp",
   "repository": "https://github.com/PyModel/antigravity-mcp",
   "license": "MIT",
-  "keywords": ["mcp", "claude-code", "antigravity", "agy", "gemini", "delegation"]
+  "keywords": ["mcp", "claude-code", "antigravity", "agy", "gemini", "delegation"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "show_live_bar": {
+      "type": "boolean",
+      "title": "Show live progress bar",
+      "description": "Display the Antigravity MCP live progress and quota strip above the prompt while delegations run.",
+      "default": true
+    },
+    "show_spinner_badge": {
+      "type": "boolean",
+      "title": "Show spinner telemetry",
+      "description": "Append active Antigravity model, step, and token progress to Claude Code's spinner.",
+      "default": true
+    },
+    "show_result_footer": {
+      "type": "boolean",
+      "title": "Show tool telemetry footers",
+      "description": "Attach Antigravity model, token, confinement, and session telemetry lines to tool rows in the transcript.",
+      "default": true
+    }
+  }
 }
