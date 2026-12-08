@@ -12,15 +12,19 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 
+const GITHUB_PR_COMMITS_CAP = 250;
+
 export async function fetchPrCommits({
   repo,
   prNumber,
   token,
   apiBase = "https://api.github.com",
   fetchFn = fetch,
+  expectedCount,
 }) {
   const commits = [];
   let page = 1;
+  let reachedLoopCap = false;
   while (page <= 10) {
     const url = `${apiBase.replace(/\/+$/, "")}/repos/${repo}/pulls/${prNumber}/commits?per_page=100&page=${page}`;
     const headers = {
@@ -43,7 +47,24 @@ export async function fetchPrCommits({
       }
     }
     if (batch.length < 100) break;
+    if (page === 10) {
+      reachedLoopCap = true;
+      break;
+    }
     page++;
+  }
+  const truncatedByCount = expectedCount !== undefined && commits.length < expectedCount;
+  const hitApiCapWithoutExactCount =
+    expectedCount === undefined && commits.length >= GITHUB_PR_COMMITS_CAP;
+  if (reachedLoopCap || truncatedByCount || hitApiCapWithoutExactCount) {
+    const detail =
+      expectedCount !== undefined
+        ? `retrieved ${commits.length} of ${expectedCount}`
+        : `retrieved ${commits.length} commits`;
+    throw new Error(
+      `GitHub PR commits API hit its ${GITHUB_PR_COMMITS_CAP}-commit limit for ${repo}#${prNumber} (${detail}); ` +
+        "cannot verify full PR commit range via REST API. Check out full history and run --from <base> --to <head>.",
+    );
   }
   return commits;
 }
@@ -137,6 +158,9 @@ async function main() {
       prNumber,
       token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
       apiBase: process.env.GITHUB_API_URL || "https://api.github.com",
+      ...(typeof event?.pull_request?.commits === "number"
+        ? { expectedCount: event.pull_request.commits }
+        : {}),
     });
   }
 

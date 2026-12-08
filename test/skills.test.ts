@@ -481,6 +481,147 @@ describe("install-skills", () => {
       });
     }
   });
+
+  it("does not suppress global Claude Code install for project- or local-scoped plugin entries", async () => {
+    const home = tempDir();
+    const claudeDir = path.join(home, ".claude");
+    mkdirSync(path.join(claudeDir, "plugins"), { recursive: true });
+    writeFileSync(
+      path.join(claudeDir, "plugins", "installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          "antigravity-mcp@pymodel-antigravity-mcp": [
+            { scope: "project", projectPath: "/tmp/some-repo", installPath: "/tmp/cache" },
+            { scope: "local", projectPath: "/tmp/other-repo", installPath: "/tmp/cache2" },
+          ],
+        },
+      }),
+    );
+    writeFileSync(
+      path.join(claudeDir, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "antigravity-mcp@pymodel-antigravity-mcp": true } }),
+    );
+    const env = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      CLAUDE_CONFIG_DIR: claudeDir,
+      CODEX_HOME: path.join(home, ".codex"),
+    };
+    const res = await run(process.execPath, [INSTALLER, "--list"], { env });
+    expect(res.stdout).not.toContain("Skipped Claude Code");
+    expect(res.stdout).toContain(`${path.join(claudeDir, "skills")} (Claude Code)`);
+  });
+
+  it("does not link dependent agents to a skipped canonical symlink entry", async () => {
+    const home = tempDir();
+    const foreign = path.join(home, "custom-checkout");
+    mkdirSync(foreign, { recursive: true });
+    writeFileSync(path.join(foreign, "SKILL.md"), "custom");
+    mkdirSync(path.join(home, ".agents", "skills"), { recursive: true });
+    mkdirSync(path.join(home, ".cursor"), { recursive: true });
+    symlinkSync(foreign, path.join(home, ".agents", "skills", "antigravity-mcp"), "dir");
+
+    const env = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      CODEX_HOME: path.join(home, ".codex"),
+    };
+    const res = await run(process.execPath, [INSTALLER], { env });
+    expect(res.stdout).toContain("skipped antigravity-mcp");
+    expect(existsSync(path.join(home, ".cursor", "skills", "antigravity-mcp"))).toBe(false);
+    // Unskipped sibling skill still installs and links normally.
+    expect(
+      lstatSync(path.join(home, ".cursor", "skills", "antigravity-mcp-routing")).isSymbolicLink(),
+    ).toBe(true);
+  });
+
+  it("blocks copying into an agent directory that symlinks to ~/.agents/skills when Codex plugin is active", async () => {
+    const home = tempDir();
+    const codexDir = path.join(home, ".codex");
+    const agentsSkills = path.join(home, ".agents", "skills");
+    mkdirSync(codexDir, { recursive: true });
+    mkdirSync(agentsSkills, { recursive: true });
+    mkdirSync(path.join(home, ".cursor"), { recursive: true });
+    mkdirSync(path.join(home, ".pi", "agent"), { recursive: true });
+    symlinkSync(agentsSkills, path.join(home, ".cursor", "skills"), "dir");
+    writeFileSync(
+      path.join(codexDir, "config.toml"),
+      '[plugins."antigravity-mcp@pymodel-antigravity-mcp"]\nenabled = true\n',
+    );
+    const env = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      CODEX_HOME: codexDir,
+    };
+    const res = await run(process.execPath, [INSTALLER], { env });
+    expect(res.stdout).toContain("Skipped Cursor");
+    expect(existsSync(path.join(agentsSkills, "antigravity-mcp"))).toBe(false);
+    // Distinct non-aliased agent (Pi) still receives its copy.
+    expect(
+      existsSync(path.join(home, ".pi", "agent", "skills", "antigravity-mcp", "SKILL.md")),
+    ).toBe(true);
+  });
+
+  it("replaces canonical-store-owned symlinks in agent copy mode while still protecting foreign symlinks", async () => {
+    const home = tempDir();
+    mkdirSync(path.join(home, ".cursor"), { recursive: true });
+    mkdirSync(path.join(home, ".pi", "agent", "skills"), { recursive: true });
+    const foreign = path.join(home, "foreign-skill");
+    mkdirSync(foreign, { recursive: true });
+    writeFileSync(path.join(foreign, "SKILL.md"), "foreign");
+    symlinkSync(foreign, path.join(home, ".pi", "agent", "skills", "antigravity-mcp"), "dir");
+
+    const env = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, ".config"),
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      CODEX_HOME: path.join(home, ".codex"),
+    };
+    // First install links Cursor -> ~/.agents/skills/antigravity-mcp.
+    await run(process.execPath, [INSTALLER], { env });
+    const cursorSkill = path.join(home, ".cursor", "skills", "antigravity-mcp");
+    expect(lstatSync(cursorSkill).isSymbolicLink()).toBe(true);
+
+    // Switching to --copy replaces our own canonical symlink without --force,
+    // while keeping Pi's foreign checkout symlink intact.
+    const copied = await run(process.execPath, [INSTALLER, "--copy"], { env });
+    expect(copied.stdout).toContain(`installed antigravity-mcp -> ${cursorSkill}`);
+    expect(lstatSync(cursorSkill).isSymbolicLink()).toBe(false);
+    expect(lstatSync(cursorSkill).isDirectory()).toBe(true);
+    expect(readlinkSync(path.join(home, ".pi", "agent", "skills", "antigravity-mcp"))).toBe(
+      foreign,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "finishes installing remaining skills and cleaning locks when stdout hits EPIPE",
+    async () => {
+      const dir = tempDir();
+      // Close the read end after receiving the first chunk to trigger EPIPE mid-install.
+      const { spawn } = await import("node:child_process");
+      const child = spawn(process.execPath, [INSTALLER, "--dir", dir], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      child.stdout.once("data", () => {
+        child.stdout.destroy();
+      });
+      const exitCode = await new Promise<number | null>((resolve) => {
+        child.on("close", (code) => resolve(code));
+      });
+      expect(exitCode).toBe(0);
+      for (const name of names) {
+        expect(existsSync(path.join(dir, name, "SKILL.md"))).toBe(true);
+      }
+      expect(readdirSync(dir).filter((entry) => entry.startsWith("."))).toEqual([]);
+    },
+  );
 });
 
 /**

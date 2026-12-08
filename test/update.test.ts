@@ -23,6 +23,7 @@ import {
   EXPECTED_PROVENANCE_BUILDER,
   EXPECTED_PROVENANCE_REPO,
   EXPECTED_PROVENANCE_WORKFLOW,
+  deriveGlobalPrefix,
   extractStagedPackageIntegrity,
   parseUpdateArgs,
   runUpdateCli,
@@ -1102,7 +1103,7 @@ describe("runUpdateCli", () => {
     const fakeNvmPrefix = path.join(tempDir(), "nvm-v22");
     const invokedPkgRoot = path.join(
       fakeNvmPrefix,
-      "lib",
+      ...(process.platform === "win32" ? [] : ["lib"]),
       "node_modules",
       "@pymodel",
       "antigravity-mcp",
@@ -1169,5 +1170,30 @@ describe("runUpdateCli", () => {
     const noVerifyInstall = noVerifyCmds.find((a) => a[0] === "install" && a.includes("-g"));
     expect(noVerifyInstall).toBeTruthy();
     expect(noVerifyInstall![noVerifyInstall!.indexOf("--prefix") + 1]).toBe(fakeNvmPrefix);
+  });
+
+  it("preserves Windows UNC prefixes and rejects malformed UNC paths in deriveGlobalPrefix", () => {
+    expect(
+      deriveGlobalPrefix(
+        "\\\\fileserver\\tools\\npm\\node_modules\\@pymodel\\antigravity-mcp",
+        "win32",
+      ),
+    ).toBe("\\\\fileserver\\tools\\npm");
+    const shareRoot = deriveGlobalPrefix(
+      "\\\\fileserver\\share\\node_modules\\@pymodel\\antigravity-mcp",
+      "win32",
+    );
+    expect(shareRoot).toBe("\\\\fileserver\\share\\");
+    expect(path.win32.join(shareRoot!, "node_modules")).toBe("\\\\fileserver\\share\\node_modules");
+    // Missing share component is malformed and must fall back to npm prefix -g.
+    expect(
+      deriveGlobalPrefix("\\\\fileserver\\node_modules\\@pymodel\\antigravity-mcp", "win32"),
+    ).toBeUndefined();
+    expect(
+      deriveGlobalPrefix(
+        "C:\\Users\\alice\\AppData\\Roaming\\npm\\node_modules\\@pymodel\\antigravity-mcp",
+        "win32",
+      ),
+    ).toBe("C:\\Users\\alice\\AppData\\Roaming\\npm");
   });
 });

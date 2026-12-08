@@ -84,7 +84,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm run check:guards
+      - name: Run repository cleanup guards (when declared by tag)
+        run: |
+          set -euo pipefail
+          if node -e 'process.exit(require("./package.json").scripts?.["check:guards"] ? 0 : 1)'; then
+            npm run check:guards
+          else
+            echo "Tag $TAG does not declare check:guards; skipping."
+          fi
       - run: npm run check:release
       - name: Publish to npm (trusted publishing, provenance)
         run: |

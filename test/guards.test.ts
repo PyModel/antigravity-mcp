@@ -12,6 +12,7 @@ import {
   runAllGuards,
 } from "../scripts/check-guards.mjs";
 import { fetchPrCommits, lintCommitMessages } from "../scripts/check-pr-commits.mjs";
+import { isNonRootDockerUser } from "../scripts/smoke-docker.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const temps: string[] = [];
@@ -31,19 +32,32 @@ describe("repository cleanup guards", () => {
 
   it("catches broken relative markdown links and missing heading anchors", () => {
     const root = tempDir();
+    mkdirSync(path.join(root, "docs", "nested"), { recursive: true });
+    writeFileSync(path.join(root, "README.md"), "# Hello\n");
     writeFileSync(
-      path.join(root, "README.md"),
+      path.join(root, "docs", "nested", "guide.md"),
       [
-        "# Hello",
-        "[ok](#hello)",
-        "[missing file](docs/nope.md)",
+        "# Guide",
+        "[root-ok](/README.md#hello)",
+        "[root-missing](/docs/nope.md)",
+        "[rel-ok](../../README.md#hello)",
+        "[missing file](nope.md)",
         "[missing anchor](#does-not-exist)",
+        "````markdown",
+        "```",
+        "[inside-4-backtick-fence](still-ignored.md)",
+        "````",
+        "```ts",
+        "```not-a-closing-fence",
+        "[inside-3-backtick-fence](also-ignored.md)",
+        "```",
       ].join("\n"),
     );
     const errs = checkMarkdownLinks(root);
-    expect(errs).toHaveLength(2);
-    expect(errs[0]).toContain("broken relative link");
-    expect(errs[1]).toContain("broken anchor");
+    expect(errs).toHaveLength(3);
+    expect(errs[0]).toContain('broken relative link "/docs/nope.md"');
+    expect(errs[1]).toContain('broken relative link "nope.md"');
+    expect(errs[2]).toContain("broken anchor");
   });
 
   it("catches undocumented AGY_* config variables", () => {
@@ -205,5 +219,62 @@ describe("repository cleanup guards", () => {
     expect(failures).toEqual([
       { sha: "bbbbbbb", subject: "bad commit message", output: "type missing" },
     ]);
+  });
+
+  it("fails explicitly when GitHub PR commits pagination hits the 250-commit API limit", async () => {
+    const cappedFetch: typeof fetch = async (input) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      const count = page <= 2 ? 100 : 50;
+      const items = Array.from({ length: count }, (_, i) => ({
+        sha: `p${page}c${String(i).padStart(4, "0")}abcdef`,
+        commit: { message: `chore: commit ${page}-${i}` },
+      }));
+      return new Response(JSON.stringify(items), { status: 200 });
+    };
+
+    await expect(
+      fetchPrCommits({
+        repo: "PyModel/antigravity-mcp",
+        prNumber: 99,
+        fetchFn: cappedFetch,
+      }),
+    ).rejects.toThrow(/250-commit/);
+
+    await expect(
+      fetchPrCommits({
+        repo: "PyModel/antigravity-mcp",
+        prNumber: 99,
+        fetchFn: cappedFetch,
+        expectedCount: 251,
+      }),
+    ).rejects.toThrow(/250-commit/);
+
+    // Exact 250-commit PR when expectedCount confirms no commits were truncated.
+    const exact = await fetchPrCommits({
+      repo: "PyModel/antigravity-mcp",
+      prNumber: 99,
+      fetchFn: cappedFetch,
+      expectedCount: 250,
+    });
+    expect(exact).toHaveLength(250);
+  });
+
+  it("rejects root, UID 0, and empty user components in Docker USER strings while allowing non-root user:group", () => {
+    for (const bad of [
+      "",
+      "0",
+      "0:0",
+      "0:1000",
+      "root",
+      "root:root",
+      "ROOT:node",
+      ":node",
+      " :1000",
+    ]) {
+      expect(isNonRootDockerUser(bad), `expected "${bad}" to be rejected`).toBe(false);
+    }
+    for (const good of ["node", "node:node", "1000", "1000:1000", "appuser:0"]) {
+      expect(isNonRootDockerUser(good), `expected "${good}" to be accepted`).toBe(true);
+    }
   });
 });

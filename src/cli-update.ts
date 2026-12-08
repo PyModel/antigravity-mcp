@@ -467,7 +467,12 @@ export function deriveGlobalPrefix(
   packageRoot: string,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const normalized = packageRoot.split(/[\\/]+/).join("/");
+  const isUnc = platform === "win32" && /^[\\/]{2}[^\\/]/.test(packageRoot);
+  const normalized =
+    (isUnc ? "//" : "") +
+    (isUnc ? packageRoot.replace(/^[\\/]+/, "") : packageRoot)
+      .replace(/\\/g, "/")
+      .replace(/\/+/g, "/");
   const markers =
     platform === "win32" ? ["/node_modules/"] : ["/lib/node_modules/", "/node_modules/"];
   for (const marker of markers) {
@@ -475,6 +480,7 @@ export function deriveGlobalPrefix(
     if (idx !== -1) {
       const prefix = normalized.slice(0, idx);
       if (!prefix) return platform === "win32" ? undefined : "/";
+      if (isUnc && !/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(prefix)) return undefined;
       return platform === "win32" ? path.win32.normalize(prefix) : prefix;
     }
   }

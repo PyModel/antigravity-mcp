@@ -51,9 +51,12 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
 
 > [!NOTE]
 > If you install a native plugin, do **not** also register a standalone `antigravity`
-> MCP server or manually copy duplicate skills into the same host. The bundled
-> `antigravity-mcp-install-skills` command detects active Claude Code and Codex plugins
-> automatically and skips duplicate skill links unless `--force` is passed.
+> MCP server or manually copy duplicate skills into the same host. In auto-detected
+> global mode, `antigravity-mcp-install-skills` detects active user-wide Claude Code
+> and Codex plugins automatically and skips duplicate skill links unless `--force` is
+> passed. Explicit `--agent` selection (for example `--agent claude-code`), `--project`
+> mode, and `--dir` bypass automatic plugin skipping and can still create duplicate
+> skill installations; check for existing plugin-provided skills before using those modes.
 
 ## Start with the local build
 

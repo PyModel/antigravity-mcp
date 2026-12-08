@@ -23,19 +23,27 @@ function stripFencedCode(markdown) {
   const out = [];
   let inFence = false;
   let fenceChar = "";
+  let fenceLen = 0;
   for (const line of markdown.split(/\r?\n/)) {
     const trimmed = line.trimStart();
-    const fence = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (fence) {
-      if (!inFence) {
+    if (!inFence) {
+      const open = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+      if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
         inFence = true;
-        fenceChar = fence[1][0];
-      } else if (fence[1][0] === fenceChar) {
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        out.push("");
+        continue;
+      }
+    } else {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(trimmed);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
         inFence = false;
         fenceChar = "";
+        fenceLen = 0;
+        out.push("");
+        continue;
       }
-      out.push("");
-      continue;
     }
     out.push(inFence ? "" : line);
   }
@@ -147,7 +155,11 @@ export function checkMarkdownLinks(root) {
         }
         const [rawPath, rawHash] = target.split("#");
         const decodedPath = rawPath ? decodeURIComponent(rawPath) : "";
-        const dest = decodedPath ? path.resolve(path.dirname(file), decodedPath) : file;
+        const dest = decodedPath
+          ? decodedPath.startsWith("/")
+            ? path.resolve(root, decodedPath.replace(/^\/+/, ""))
+            : path.resolve(path.dirname(file), decodedPath)
+          : file;
         if (!existsSync(dest)) {
           errors.push(`${relFile}:${idx + 1}: broken relative link "${target}"`);
           continue;

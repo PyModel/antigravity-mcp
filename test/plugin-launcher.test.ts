@@ -1,9 +1,22 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { readPluginPackageMeta, resolveLaunchPlan } from "../scripts/launch-mcp.mjs";
+import {
+  probeGlobalBinaryVersion,
+  readPluginPackageMeta,
+  resolveLaunchPlan,
+} from "../scripts/launch-mcp.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const PKG = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
@@ -89,17 +102,161 @@ describe("native plugin launcher", () => {
     });
   });
 
-  it("executes when invoked via a symlinked path", () => {
+  it("fails loudly on invalid or missing package.json during fallback while leaving local builds untouched", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-bad-meta-"));
+    try {
+      writeFileSync(path.join(tmp, "package.json"), "{not-valid-json");
+      expect(() =>
+        resolveLaunchPlan({
+          pluginRoot: tmp,
+          hasLocal: () => false,
+          probeGlobal: () => "2.0.0",
+        }),
+      ).toThrow(/package\.json/i);
+
+      // Local build path stays unchanged even if package.json is unreadable.
+      expect(
+        resolveLaunchPlan({
+          pluginRoot: tmp,
+          hasLocal: () => true,
+        }),
+      ).toEqual({
+        kind: "local",
+        entry: path.join(tmp, "dist", "index.js"),
+      });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "terminates a SIGTERM-ignoring global binary promptly when probing version",
+    () => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-hang-"));
+      try {
+        const stub = path.join(tmp, "antigravity-mcp");
+        writeFileSync(
+          stub,
+          `#!${process.execPath}\nprocess.on("SIGTERM", () => {});\nsetTimeout(() => {}, 30_000);\n`,
+        );
+        chmodSync(stub, 0o755);
+        const start = Date.now();
+        const ver = probeGlobalBinaryVersion(stub, process.env, 250);
+        const elapsed = Date.now() - start;
+        expect(ver).toBeUndefined();
+        expect(elapsed).toBeLessThan(3_000);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "forwards subsequent SIGTERM even after SIGINT was already forwarded to a running child",
+    async () => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-sig-"));
+      try {
+        const plugin = path.join(tmp, "plugin");
+        const binDir = path.join(tmp, "bin");
+        mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+        mkdirSync(binDir, { recursive: true });
+        cpSync(
+          path.join(REPO_ROOT, "scripts", "launch-mcp.mjs"),
+          path.join(plugin, "scripts", "launch-mcp.mjs"),
+        );
+        writeFileSync(
+          path.join(plugin, "package.json"),
+          JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "9.9.9" }),
+        );
+        const fakeGlobal = path.join(binDir, "antigravity-mcp");
+        writeFileSync(
+          fakeGlobal,
+          [
+            `#!${process.execPath}`,
+            'if (process.argv.includes("--version")) { console.log("9.9.9"); process.exit(0); }',
+            'process.on("SIGINT", () => { console.log("GOT_SIGINT"); });',
+            'process.on("SIGTERM", () => { console.log("GOT_SIGTERM"); process.exit(0); });',
+            'console.log("READY");',
+            "setInterval(() => {}, 1000);",
+          ].join("\n"),
+        );
+        chmodSync(fakeGlobal, 0o755);
+        const child = spawn(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
+          env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        child.stdout.on("data", (d: Buffer) => {
+          out += d.toString("utf8");
+        });
+        const waitFor = async (substr: string, ms: number) => {
+          const deadline = Date.now() + ms;
+          while (Date.now() < deadline) {
+            if (out.includes(substr)) return true;
+            await new Promise((r) => setTimeout(r, 25));
+          }
+          return false;
+        };
+        const exited = new Promise<number | null>((resolve) =>
+          child.once("exit", (code) => resolve(code)),
+        );
+        try {
+          expect(await waitFor("READY", 5_000)).toBe(true);
+          child.kill("SIGINT");
+          expect(await waitFor("GOT_SIGINT", 5_000)).toBe(true);
+          child.kill("SIGTERM");
+          expect(await waitFor("GOT_SIGTERM", 5_000)).toBe(true);
+          expect(await exited).toBe(0);
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        }
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("executes a local plugin fixture offline when invoked via a symlinked path", () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-link-"));
     try {
+      const plugin = path.join(tmp, "plugin");
+      mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+      mkdirSync(path.join(plugin, "dist"), { recursive: true });
+      mkdirSync(path.join(plugin, "node_modules", "@modelcontextprotocol", "server"), {
+        recursive: true,
+      });
+      cpSync(
+        path.join(REPO_ROOT, "scripts", "launch-mcp.mjs"),
+        path.join(plugin, "scripts", "launch-mcp.mjs"),
+      );
+      writeFileSync(
+        path.join(plugin, "package.json"),
+        JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "9.9.9" }),
+      );
+      writeFileSync(
+        path.join(plugin, "node_modules", "@modelcontextprotocol", "server", "package.json"),
+        JSON.stringify({
+          name: "@modelcontextprotocol/server",
+          type: "module",
+          exports: { "./stdio": "./stdio.js" },
+        }),
+      );
+      writeFileSync(
+        path.join(plugin, "node_modules", "@modelcontextprotocol", "server", "stdio.js"),
+        "export {};\n",
+      );
+      writeFileSync(
+        path.join(plugin, "dist", "index.js"),
+        'console.log(`stub-entry:${process.argv.slice(2).join(",")}`);\n',
+      );
       const link = path.join(tmp, "launch-link.mjs");
-      symlinkSync(path.join(REPO_ROOT, "scripts", "launch-mcp.mjs"), link);
+      symlinkSync(path.join(plugin, "scripts", "launch-mcp.mjs"), link);
       const out = execFileSync(process.execPath, [link, "--version"], {
-        cwd: REPO_ROOT,
+        cwd: tmp,
         encoding: "utf8",
         timeout: 15_000,
       }).trim();
-      expect(out).toBe(PKG.version);
+      expect(out).toBe("stub-entry:--version");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

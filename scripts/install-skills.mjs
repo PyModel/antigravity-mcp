@@ -183,11 +183,29 @@ async function isDir(p) {
   }
 }
 
-async function safeRealpath(p) {
+let stdoutClosed = false;
+
+function log(line = "") {
+  if (stdoutClosed) return;
   try {
-    return await realpath(p);
+    console.log(line);
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "EPIPE") {
+      stdoutClosed = true;
+      return;
+    }
+    throw err;
+  }
+}
+
+async function safeRealpath(p) {
+  const resolved = path.resolve(p);
+  try {
+    return await realpath(resolved);
   } catch {
-    return path.resolve(p);
+    const parent = path.dirname(resolved);
+    if (parent === resolved) return resolved;
+    return path.join(await safeRealpath(parent), path.basename(resolved));
   }
 }
 
@@ -215,6 +233,10 @@ export async function detectActivePlugins(home = homedir(), env = process.env) {
       for (const [key, entries] of Object.entries(pluginsMap)) {
         if (!/^antigravity-mcp(?:@|$)/.test(key)) continue;
         if (!Array.isArray(entries) || entries.length === 0) continue;
+        const hasUserScope = entries.some(
+          (entry) => entry && typeof entry === "object" && entry.scope === "user",
+        );
+        if (!hasUserScope) continue;
         if (enabledPlugins[key] === false) continue;
         active.claude = key;
         break;
@@ -310,8 +332,8 @@ async function reportLegacySkills(parent) {
     }
   }
   if (renamed.length) {
-    console.log(`Legacy skills in ${parent}: ${renamed.join("; ")}.`);
-    console.log(
+    log(`Legacy skills in ${parent}: ${renamed.join("; ")}.`);
+    log(
       "Existing copies are left untouched, including with --force. Migrate custom changes, " +
         "then remove old copies yourself to avoid loading duplicate skills.",
     );
@@ -345,14 +367,15 @@ async function withSkillLock(parent, skillName, fn) {
   }
 }
 
-async function installCopy(skill, parent, force) {
+async function installCopy(skill, parent, force, ownedTarget) {
   const dest = path.join(parent, skill.name);
   return withSkillLock(parent, skill.name, async () => {
     let staging;
     let previous;
     let preserveBackup = false;
     try {
-      if (!force && (await isSymlink(dest))) return { dest, skipped: "symlink" };
+      const alreadyOwned = ownedTarget ? await symlinkPointsTo(dest, ownedTarget) : false;
+      if (!force && !alreadyOwned && (await isSymlink(dest))) return { dest, skipped: "symlink" };
       staging = await mkdtemp(path.join(parent, `.${skill.name}.install-`));
       const next = path.join(staging, "next");
       // Finish copying before touching the installed version. Staging beside the
@@ -563,6 +586,7 @@ async function resolveTargets(options, catalog, activePlugins) {
     return {
       mode: "explicit",
       canonicalDir: null,
+      ownedCanonicalDir: null,
       targets: [{ id: "explicit", name: "explicit", dir: path.resolve(options.explicit) }],
       pluginSkips: [],
     };
@@ -600,6 +624,13 @@ async function resolveTargets(options, catalog, activePlugins) {
     selected.push(...detected.filter(Boolean));
   }
 
+  const canonicalBase = options.project
+    ? path.join(process.cwd(), ".agents", "skills")
+    : path.join(homedir(), ".agents", "skills");
+  const codexPluginBlocksCanonical =
+    !options.project && Boolean(activePlugins.codex) && !options.force;
+  const realCanonicalBase = codexPluginBlocksCanonical ? await safeRealpath(canonicalBase) : null;
+
   const pluginSkips = [];
   const filtered = [];
   for (const entry of selected) {
@@ -610,19 +641,22 @@ async function resolveTargets(options, catalog, activePlugins) {
       pluginSkips.push({ name: entry.name, dir, pluginId: activePluginId });
       continue;
     }
+    if (realCanonicalBase && !options.agents.includes("codex")) {
+      const realDir = await safeRealpath(dir);
+      if (realDir === realCanonicalBase) {
+        pluginSkips.push({ name: entry.name, dir, pluginId: activePlugins.codex });
+        continue;
+      }
+    }
     filtered.push({ ...entry, dir });
   }
 
-  const canonicalBase = options.project
-    ? path.join(process.cwd(), ".agents", "skills")
-    : path.join(homedir(), ".agents", "skills");
-  const codexPluginBlocksCanonical =
-    !options.project && Boolean(activePlugins.codex) && !options.force;
   const useCanonicalSymlinks = !options.copy && !codexPluginBlocksCanonical && filtered.length > 0;
 
   return {
     mode: useCanonicalSymlinks ? "canonical" : "copy",
     canonicalDir: useCanonicalSymlinks ? canonicalBase : null,
+    ownedCanonicalDir: canonicalBase,
     targets: filtered,
     pluginSkips,
   };
@@ -639,7 +673,7 @@ async function main() {
     process.exit(2);
   }
   if (options.help) {
-    console.log(formatHelp(catalog));
+    log(formatHelp(catalog));
     process.exit(0);
   }
 
@@ -654,12 +688,12 @@ async function main() {
 
   const skills = await bundledSkills();
   if (options.listOnly) {
-    console.log("Skills bundled with Antigravity MCP:\n");
-    for (const s of skills) console.log(`  ${s.name}\n    ${s.summary}\n`);
+    log("Skills bundled with Antigravity MCP:\n");
+    for (const s of skills) log(`  ${s.name}\n    ${s.summary}\n`);
   }
 
   for (const skip of plan.pluginSkips) {
-    console.log(
+    log(
       `Skipped ${skip.name} (${skip.dir}): native plugin ${skip.pluginId} already provides these skills (--force to install anyway).`,
     );
   }
@@ -671,24 +705,20 @@ async function main() {
   if (options.listOnly) {
     if (plan.targets.length) {
       if (plan.mode === "canonical" && plan.canonicalDir) {
-        console.log(`Canonical store: ${plan.canonicalDir}`);
+        log(`Canonical store: ${plan.canonicalDir}`);
       }
-      console.log(
-        `Would install into:\n${plan.targets.map((t) => `  ${t.dir} (${t.name})`).join("\n")}`,
-      );
+      log(`Would install into:\n${plan.targets.map((t) => `  ${t.dir} (${t.name})`).join("\n")}`);
     } else if (plan.pluginSkips.length) {
-      console.log("All detected agents are already covered by native plugins.");
+      log("All detected agents are already covered by native plugins.");
     } else {
-      console.log(
-        "No agent skills directory found. Pass --dir <path> or --agent <id> to name one.",
-      );
+      log("No agent skills directory found. Pass --dir <path> or --agent <id> to name one.");
     }
     process.exit(0);
   }
 
   if (!plan.targets.length) {
     if (plan.pluginSkips.length) {
-      console.log("All detected agents are already covered by native plugins; nothing to write.");
+      log("All detected agents are already covered by native plugins; nothing to write.");
       process.exit(0);
     }
     console.error(
@@ -703,15 +733,17 @@ async function main() {
 
   if (plan.mode === "canonical" && plan.canonicalDir) {
     const canonicalBySkill = new Map();
+    const skippedCanonical = new Set();
     for (const skill of skills) {
       try {
         const res = await installCopy(skill, plan.canonicalDir, options.force);
-        canonicalBySkill.set(skill.name, res.dest);
         if (res.skipped) {
+          skippedCanonical.add(skill.name);
           skipped++;
-          console.log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
+          log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
         } else {
-          console.log(`installed ${skill.name} -> ${res.dest}`);
+          canonicalBySkill.set(skill.name, res.dest);
+          log(`installed ${skill.name} -> ${res.dest}`);
         }
       } catch (err) {
         failed = true;
@@ -728,24 +760,30 @@ async function main() {
       }
       for (const skill of skills) {
         const canonicalDest = canonicalBySkill.get(skill.name);
-        if (!canonicalDest) continue;
+        if (!canonicalDest) {
+          if (skippedCanonical.has(skill.name)) {
+            skipped++;
+            log(
+              `skipped ${skill.name} -> ${path.join(target.dir, skill.name)} (canonical entry skipped; --force to replace)`,
+            );
+          }
+          continue;
+        }
         try {
           const res = await installSymlink(skill, target.dir, canonicalDest, options.force);
           if (res.fallbackCopy) {
-            const copyRes = await installCopy(skill, target.dir, options.force);
+            const copyRes = await installCopy(skill, target.dir, options.force, canonicalDest);
             if (copyRes.skipped) {
               skipped++;
-              console.log(`skipped ${skill.name} -> ${copyRes.dest} (symlink; --force to replace)`);
+              log(`skipped ${skill.name} -> ${copyRes.dest} (symlink; --force to replace)`);
             } else {
-              console.log(
-                `installed ${skill.name} -> ${copyRes.dest} (symlink unsupported, copied)`,
-              );
+              log(`installed ${skill.name} -> ${copyRes.dest} (symlink unsupported, copied)`);
             }
           } else if (res.skipped) {
             skipped++;
-            console.log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
+            log(`skipped ${skill.name} -> ${res.dest} (symlink; --force to replace)`);
           } else if (res.mode === "linked") {
-            console.log(`linked ${skill.name} -> ${res.dest} -> ${res.linkTarget}`);
+            log(`linked ${skill.name} -> ${res.dest} -> ${res.linkTarget}`);
           }
         } catch (err) {
           failed = true;
@@ -756,13 +794,21 @@ async function main() {
   } else {
     for (const target of plan.targets) {
       for (const skill of skills) {
+        const ownedTarget = plan.ownedCanonicalDir
+          ? path.join(plan.ownedCanonicalDir, skill.name)
+          : undefined;
         try {
-          const { dest, skipped: why } = await installCopy(skill, target.dir, options.force);
+          const { dest, skipped: why } = await installCopy(
+            skill,
+            target.dir,
+            options.force,
+            ownedTarget,
+          );
           if (why) {
             skipped++;
-            console.log(`skipped ${skill.name} -> ${dest} (symlink; --force to replace)`);
+            log(`skipped ${skill.name} -> ${dest} (symlink; --force to replace)`);
           } else {
-            console.log(`installed ${skill.name} -> ${dest}`);
+            log(`installed ${skill.name} -> ${dest}`);
           }
         } catch (err) {
           failed = true;
@@ -774,9 +820,9 @@ async function main() {
 
   if (failed) process.exit(1);
   if (skipped) {
-    console.log(`\n${skipped} skipped because they are symlinks to a checkout you maintain.`);
+    log(`\n${skipped} skipped because they are symlinks to a checkout you maintain.`);
   }
-  console.log("\nRestart your agent so it picks the skills up.");
+  log("\nRestart your agent so it picks the skills up.");
 }
 
 function isSameEntry(argvPath, moduleUrl) {
@@ -790,7 +836,10 @@ function isSameEntry(argvPath, moduleUrl) {
 
 if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
   process.stdout.on("error", (err) => {
-    if (err.code === "EPIPE") process.exit(0);
+    if (err.code === "EPIPE") {
+      stdoutClosed = true;
+      return;
+    }
     throw err;
   });
   await main();
