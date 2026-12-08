@@ -1,0 +1,209 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  checkConfigEnvParity,
+  checkMarkdownLinks,
+  checkNoBlockingStdinRead,
+  checkPluginManifests,
+  checkVersionPins,
+  checkWorkflows,
+  runAllGuards,
+} from "../scripts/check-guards.mjs";
+import { fetchPrCommits, lintCommitMessages } from "../scripts/check-pr-commits.mjs";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const temps: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "agy-guards-"));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("repository cleanup guards", () => {
+  it("passes every guard against the live repository", () => {
+    expect(runAllGuards(REPO_ROOT)).toEqual([]);
+  });
+
+  it("catches broken relative markdown links and missing heading anchors", () => {
+    const root = tempDir();
+    writeFileSync(
+      path.join(root, "README.md"),
+      [
+        "# Hello",
+        "[ok](#hello)",
+        "[missing file](docs/nope.md)",
+        "[missing anchor](#does-not-exist)",
+      ].join("\n"),
+    );
+    const errs = checkMarkdownLinks(root);
+    expect(errs).toHaveLength(2);
+    expect(errs[0]).toContain("broken relative link");
+    expect(errs[1]).toContain("broken anchor");
+  });
+
+  it("catches undocumented AGY_* config variables", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    writeFileSync(path.join(root, "src", "config.ts"), "export const x = env.AGY_SECRET_TOGGLE;\n");
+    writeFileSync(path.join(root, "README.md"), "# Readme\nNo mention here.\n");
+    const errs = checkConfigEnvParity(root);
+    expect(errs).toEqual([
+      "README.md is missing documentation for config env var `AGY_SECRET_TOGGLE`",
+    ]);
+  });
+
+  it("catches stale package version pins in docs and bug templates", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "2.0.0" }),
+    );
+    writeFileSync(path.join(root, "README.md"), "Run `npx -y @pymodel/antigravity-mcp@1.1.0`.\n");
+    writeFileSync(
+      path.join(root, ".github", "ISSUE_TEMPLATE", "bug_report.yml"),
+      "placeholder: |\n  - @pymodel/antigravity-mcp: 1.1.0\n",
+    );
+    const errs = checkVersionPins(root);
+    expect(errs).toHaveLength(2);
+    expect(errs[0]).toContain("stale package pin");
+    expect(errs[1]).toContain("hardcoding a concrete bridge version");
+  });
+
+  it("bans blocking readFileSync(0) calls in runtime directories", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, "scripts"), { recursive: true });
+    writeFileSync(
+      path.join(root, "scripts", "bad.mjs"),
+      'import { readFileSync } from "node:fs";\nconst s = readFileSync(0, "utf8");\n',
+    );
+    const errs = checkNoBlockingStdinRead(root);
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toContain("EAGAIN");
+  });
+
+  it("catches unpinned actions, workflow write scopes, missing timeouts, missing --ignore-scripts, fetch-depth: 0, and large inline node -e", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
+    writeFileSync(
+      path.join(root, ".github", "workflows", "ci.yml"),
+      [
+        "name: CI",
+        "permissions:",
+        "  contents: write",
+        "jobs:",
+        "  build:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - uses: actions/checkout@v4",
+        "        with:",
+        "          fetch-depth: 0",
+        "      - run: npm ci",
+        "      - run: |",
+        "          node -e '",
+        "            const a = 1;",
+        "            const b = 2;",
+        "            const c = 3;",
+        "            const d = 4;",
+        "            console.log(a+b+c+d);",
+        "          '",
+      ].join("\n"),
+    );
+    const errs = checkWorkflows(root);
+    expect(errs.some((e) => e.includes("40-char commit SHA"))).toBe(true);
+    expect(errs.some((e) => e.includes("move write permission"))).toBe(true);
+    expect(errs.some((e) => e.includes("missing timeout-minutes"))).toBe(true);
+    expect(errs.some((e) => e.includes("--ignore-scripts"))).toBe(true);
+    expect(errs.some((e) => e.includes("fetch-depth: 0"))).toBe(true);
+    expect(errs.some((e) => e.includes("inline multi-line `node -e`"))).toBe(true);
+  });
+
+  it("catches plugin manifest version and missing path drift", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
+    mkdirSync(path.join(root, ".codex-plugin"), { recursive: true });
+    mkdirSync(path.join(root, ".agents", "plugins"), { recursive: true });
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "2.0.0" }),
+    );
+    writeFileSync(
+      path.join(root, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: "antigravity-mcp", version: "1.9.0" }),
+    );
+    writeFileSync(
+      path.join(root, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({ plugins: [{ name: "wrong-name", version: "2.0.0", source: "./missing" }] }),
+    );
+    writeFileSync(
+      path.join(root, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { antigravity: { command: "node", args: ["scripts/launch-mcp.mjs"] } },
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".codex-plugin", "plugin.json"),
+      JSON.stringify({
+        name: "antigravity-mcp",
+        version: "2.0.0",
+        skills: "./missing-skills",
+        mcpServers: "./.codex-plugin/mcp.json",
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".codex-plugin", "mcp.json"),
+      JSON.stringify({
+        mcpServers: { antigravity: { command: "npx", args: ["-y", "@pymodel/antigravity-mcp"] } },
+      }),
+    );
+    writeFileSync(
+      path.join(root, ".agents", "plugins", "marketplace.json"),
+      JSON.stringify({ plugins: [{ name: "antigravity-mcp", source: { path: "./" } }] }),
+    );
+    const errs = checkPluginManifests(root);
+    expect(errs.some((e) => e.includes(".claude-plugin/plugin.json: version"))).toBe(true);
+    expect(errs.some((e) => e.includes(".claude-plugin/marketplace.json: plugins[0].name"))).toBe(
+      true,
+    );
+    expect(errs.some((e) => e.includes(".mcp.json: launcher script missing"))).toBe(true);
+    expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
+  });
+
+  it("fetches paginated PR commits and reports failing commitlint messages", async () => {
+    const pages: number[] = [];
+    const fetchFn: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      const page = Number(url.searchParams.get("page"));
+      pages.push(page);
+      if (page === 1) {
+        const items = Array.from({ length: 100 }, (_, i) => ({
+          sha: `aaaaaaa${i}`,
+          commit: { message: `chore: commit ${i}` },
+        }));
+        return new Response(JSON.stringify(items), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify([{ sha: "bbbbbbb0", commit: { message: "bad commit message" } }]),
+        { status: 200 },
+      );
+    };
+    const commits = await fetchPrCommits({
+      repo: "PyModel/antigravity-mcp",
+      prNumber: 99,
+      fetchFn,
+    });
+    expect(pages).toEqual([1, 2]);
+    expect(commits).toHaveLength(101);
+    const failures = lintCommitMessages(commits, (msg) =>
+      msg.startsWith("chore:") ? { ok: true, output: "" } : { ok: false, output: "type missing" },
+    );
+    expect(failures).toEqual([
+      { sha: "bbbbbbb", subject: "bad commit message", output: "type missing" },
+    ]);
+  });
+});

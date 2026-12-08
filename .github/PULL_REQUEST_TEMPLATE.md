@@ -32,6 +32,7 @@ Refs PYM-456
 <!-- Paste exact commands run and pass/fail/skipped counts. -->
 
 - [ ] `npm run check:lines`
+- [ ] `npm run check:guards`
 - [ ] `npm run format:check`
 - [ ] `npm run typecheck`
 - [ ] `npm test`

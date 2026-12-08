@@ -64,6 +64,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
+          cache: npm
           registry-url: https://registry.npmjs.org
       - name: Ensure npm supports trusted publishing (>= 11.5.1)
         run: |
@@ -73,7 +74,7 @@ jobs:
             npm install -g npm@^11.5.1
           fi
           npm -v
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Check the tag matches the package version
         run: |
           set -euo pipefail
@@ -83,6 +84,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run check:guards
       - run: npm run check:release
       - name: Publish to npm (trusted publishing, provenance)
         run: |
