@@ -532,7 +532,10 @@ describe("createToolHandler", () => {
         },
       },
     );
-    await new Promise((r) => setTimeout(r, 70));
+    const deadline = Date.now() + 2000;
+    while (notes.length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     release();
     const res = await call;
     expect(res.isError).toBeUndefined();

@@ -143,6 +143,9 @@ function fixture(opts: { managed?: boolean } = {}) {
     child.stderr.on("data", (data) => {
       stderr += data;
     });
+    child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code !== "EPIPE") throw err;
+    });
     child.stdin.end("Review this disposable fixture.");
     const done = new Promise<{
       code: number | null;
@@ -537,6 +540,46 @@ describe("standalone relay capability selection", () => {
         "reviewer",
       ]);
       expect(args).toContain("--remote-agent");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("waits for a delayed stdin brief instead of failing with EAGAIN on a non-blocking pipe", async () => {
+    const f = fixture({ managed: false });
+    try {
+      const child = spawn(
+        process.execPath,
+        [RELAY, "--cd", f.repo, "--out-dir", f.out, "--timeout", "5s"],
+        {
+          env: {
+            ...process.env,
+            PATH: path.dirname(path.join(templateBin, "agy")) + path.delimiter + process.env.PATH,
+            RELAY_FIXTURE_MODELS: LISTING,
+            RELAY_FIXTURE_ARGS: f.argsPath,
+            RELAY_FIXTURE_TARGET: f.target,
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d) => {
+        stderr += d;
+      });
+      child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code !== "EPIPE") throw err;
+      });
+      const closed = new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      // Delay stdin write past child startup so readFileSync(0) hits EAGAIN on macOS pipes.
+      await new Promise((r) => setTimeout(r, 120));
+      child.stdin.end("Delayed stdin brief.");
+      const code = await closed;
+      expect(code, stderr).toBe(0);
+      const args = JSON.parse(readFileSync(f.argsPath, "utf8")) as string[];
+      expect(args).toContain("--print=Delayed stdin brief.");
     } finally {
       f.cleanup();
     }

@@ -242,7 +242,8 @@ function progressReporter(
   const heartbeat =
     heartbeatMs > 0
       ? setInterval(() => {
-          if (Date.now() - lastSentAt >= heartbeatMs) emit("agy running...");
+          // Allow 10% timer jitter so a 1ms-early interval callback does not skip a full period.
+          if (Date.now() - lastSentAt >= Math.floor(heartbeatMs * 0.9)) emit("agy running...");
         }, heartbeatMs)
       : undefined;
   heartbeat?.unref?.();

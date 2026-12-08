@@ -323,7 +323,7 @@ function headerComment() {
   return `${match[1].replace(/^\s*\* ?/gm, "").trim()}\n`;
 }
 
-function readBrief(opts) {
+async function readBrief(opts) {
   if (opts.brief) {
     if (!existsSync(opts.brief)) fail(`brief file not found: ${opts.brief}`);
     return readFileSync(opts.brief, "utf8");
@@ -331,13 +331,17 @@ function readBrief(opts) {
   if (process.stdin.isTTY) {
     fail("no --brief given and stdin is a TTY; pass --brief <file> or pipe the brief on stdin");
   }
-  let stdin = "";
+  // Read stdin asynchronously so non-blocking pipes on macOS/Linux never hit
+  // EAGAIN before the parent flushes the brief into the pipe.
+  const chunks = [];
   try {
-    stdin = readFileSync(0, "utf8");
+    for await (const chunk of process.stdin) {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    }
   } catch {
-    stdin = "";
+    return "";
   }
-  return stdin;
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function killChild(child, signal = "SIGTERM") {
@@ -859,9 +863,9 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
   child.once("close", (code, signal) => finish(code, signal));
 }
 
-function main() {
+async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const brief = readBrief(opts);
+  const brief = await readBrief(opts);
   if (!brief.trim()) fail("empty brief (pass --brief <file> or pipe the brief on stdin)");
 
   // agy --print takes the prompt as a CLI argument, so the brief rides argv. The OS caps a
@@ -966,4 +970,6 @@ function printSummary(result, resultPath) {
   process.stdout.write(`${lines.join("\n")}\n`);
 }
 
-main();
+main().catch((error) => {
+  fail(error instanceof Error ? error.message : String(error), 1);
+});
