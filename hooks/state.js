@@ -22,11 +22,12 @@ const connectionAtom = atom(
 );
 const freshnessAtom = atom(
   { plugin: "antigravity-mcp", key: "freshness" },
-  { status: "idle", lastSuccessAt: null, lastAttemptAt: null, error: null },
+  { status: "idle", lastSuccessAt: null, observedAt: null, lastAttemptAt: null, error: null },
 );
 const eventsAtom = atom({ plugin: "antigravity-mcp", key: "events" }, {});
 const paneTabAtom = atom({ plugin: "antigravity-mcp", key: "paneTab" }, "live");
 const paneViewAtom = atom({ plugin: "antigravity-mcp", key: "paneView" }, "list");
+const outputRunIdAtom = atom({ plugin: "antigravity-mcp", key: "outputRunId" }, null);
 const paneOpenAtom = atom({ plugin: "antigravity-mcp", key: "paneOpen" }, false);
 const selectedTaskAtom = atom({ plugin: "antigravity-mcp", key: "selectedTask" }, null);
 const runDetailAtom = atom({ plugin: "antigravity-mcp", key: "runDetail" }, null);
@@ -95,6 +96,7 @@ export async function readFreshness($) {
     (await read($, freshnessAtom)) ?? {
       status: "idle",
       lastSuccessAt: null,
+      observedAt: null,
       lastAttemptAt: null,
       error: null,
     }
@@ -105,6 +107,7 @@ export async function patchFreshness($, patch) {
   await update($, freshnessAtom, (prev) => ({
     status: "idle",
     lastSuccessAt: null,
+    observedAt: null,
     lastAttemptAt: null,
     error: null,
     ...(prev ?? {}),
@@ -128,6 +131,7 @@ export async function writePaneTab($, tab) {
   const safe = normalizeTab(tab) ?? "live";
   await update($, paneTabAtom, () => safe);
   await update($, paneViewAtom, () => "list");
+  await update($, outputRunIdAtom, () => null);
   await savePrefsToStore($, { paneTab: safe });
 }
 
@@ -137,6 +141,16 @@ export async function readPaneView($) {
 
 export async function writePaneView($, view) {
   await update($, paneViewAtom, () => (view === "output" ? "output" : "list"));
+  if (view !== "output") await update($, outputRunIdAtom, () => null);
+}
+
+export async function readOutputRunId($) {
+  const v = await read($, outputRunIdAtom);
+  return typeof v === "string" ? v : null;
+}
+
+export async function writeOutputRunId($, runId) {
+  await update($, outputRunIdAtom, () => (typeof runId === "string" && runId ? runId : null));
 }
 
 export async function readPaneOpen($) {

@@ -147,15 +147,13 @@ function wrapToLines(raw, cols, maxRows) {
   return lines.length ? lines : [""];
 }
 
-/** The selected task's whole name, word-wrapped to at most `maxRows` rows. */
+/** The selected task's whole name, rendered as individual rows matching `wrapToLines`. */
 function titleRows(ctx, task, maxRows) {
   const full = taskTitle(task);
   const lines = wrapToLines(full, ctx.cols, maxRows);
-  const rows = lines.length;
-  const text = rows === 1 ? lines[0] : lines.join(" ");
   return {
-    rows,
-    el: ctx.Text({ bold: true, wrap: rows === 1 ? "truncate-end" : "wrap", children: [text] }),
+    rows: lines.length,
+    els: lines.map((line) => ctx.Text({ bold: true, wrap: "truncate-end", children: [line] })),
   };
 }
 
@@ -258,7 +256,7 @@ export function liveBody(ctx) {
   }
   const title = titleRows(ctx, selected, avail >= 4 ? 2 : 1);
   avail -= title.rows - 1;
-  out.push(title.el);
+  out.push(...title.els);
   if (primary >= 2) out.push(progressRow(ctx, selected));
   const ws = workspaceLine(selected, ctx.cols);
   const secondary = [...(ws ? [ws] : []), ...metaLines(selected, sep)];
@@ -463,18 +461,35 @@ export function filesBody(ctx) {
     out.push(dim(ctx, `This run changed no files${files.reason ? ` (${files.reason})` : ""}.`));
     return out;
   }
-  out.push(
-    plain(
-      ctx,
-      `${files.total} file(s) this run changed${files.truncated ? ", list cut by the server" : ""}`,
-    ),
-  );
-  const avail = Math.max(0, ctx.budget - out.length);
-  const showFooter = avail >= 3;
-  const maxEntries = Math.max(1, avail - (showFooter ? 1 : 0));
-  const needsMore = files.list.length > maxEntries || files.total > files.list.length;
-  const room = Math.max(1, maxEntries - (needsMore && maxEntries > 1 ? 1 : 0));
+  const avail = Math.max(0, ctx.budget - out.length - 1);
+  const showFooter = avail >= 4;
+  const listBudget = Math.max(0, avail - (showFooter ? 1 : 0));
+  const hasServerCuts = files.truncated || files.total > files.list.length;
+  const needsOverflow = files.list.length > listBudget || hasServerCuts;
+  const canShowOverflowRow = needsOverflow && listBudget >= 2;
+  const room =
+    listBudget === 0
+      ? 0
+      : canShowOverflowRow
+        ? listBudget - 1
+        : Math.min(listBudget, files.list.length);
   const shown = files.list.slice(0, room);
+  const paneHidden = Math.max(0, files.list.length - shown.length);
+  const serverOmitted = Math.max(0, files.total - files.list.length);
+  const inlineOmit = !canShowOverflowRow
+    ? paneHidden > 0 && serverOmitted > 0
+      ? `, ${paneHidden} hidden here (get_run shows them), ${serverOmitted} cut by server`
+      : paneHidden > 0 && files.truncated
+        ? `, ${paneHidden} hidden here (get_run shows them), list cut by server`
+        : paneHidden > 0
+          ? `, ${paneHidden} hidden here (get_run shows them)`
+          : serverOmitted > 0
+            ? `, ${serverOmitted} cut by server`
+            : files.truncated
+              ? ", list cut by server"
+              : ""
+    : "";
+  out.push(plain(ctx, `${files.total} file(s) this run changed${inlineOmit}`));
   const compactFiles = ctx.cols < 40;
   for (const f of shown) {
     const word = compactFiles ? sanitizeText(f.code, 1) : (FILE_WORDS[f.code] ?? f.code).padEnd(8);
@@ -493,8 +508,18 @@ export function filesBody(ctx) {
       }),
     );
   }
-  if (files.list.length > shown.length || files.total > files.list.length) {
-    out.push(dim(ctx, `... ${files.total - shown.length} more; get_run lists them all`));
+  if (canShowOverflowRow) {
+    const note =
+      paneHidden > 0 && serverOmitted > 0
+        ? `... ${paneHidden} more hidden here (get_run shows them); server cut ${serverOmitted}`
+        : paneHidden > 0 && files.truncated
+          ? `... ${paneHidden} more hidden here (get_run shows them); list cut by server`
+          : paneHidden > 0
+            ? `... ${paneHidden} more hidden here; get_run shows them`
+            : serverOmitted > 0
+              ? `... ${serverOmitted} more cut by the server`
+              : "... list cut by the server";
+    out.push(dim(ctx, note));
   }
   if (showFooter) out.push(dim(ctx, "Server write tracking; names only, no diff preview."));
   return out;
@@ -537,27 +562,33 @@ function quotaLines(ctx) {
       }
       const pct =
         typeof b.remainingFraction === "number" ? Math.round(b.remainingFraction * 100) : null;
-      const left = pct !== null ? `${String(pct).padStart(3)}% left` : "left not reported";
+      const prefix = `  ${name} `;
+      const prefixW = displayWidth(prefix);
+      const leftRoom = Math.max(0, ctx.cols - prefixW);
+      const rawLeft = pct !== null ? `${String(pct).padStart(3)}% left` : "left not reported";
+      const shownLeft =
+        pct === null && displayWidth(rawLeft) > leftRoom
+          ? clipCols("n/a", leftRoom)
+          : clipCols(rawLeft, leftRoom);
       const leftColor =
         pct === null ? undefined : pct >= 50 ? "success" : pct >= 15 ? "warning" : "error";
       const reset = resetWords(b.resetTime, ctx.now);
+      const resetRoom = Math.max(0, ctx.cols - prefixW - displayWidth(shownLeft));
+      const shownReset = reset && resetRoom >= 6 ? clipCols(`  ${reset}`, resetRoom) : "";
       out.push(
         ctx.Box({
           flexDirection: "row",
           children: [
-            ctx.Text({ dimColor: true, children: [`  ${name} `] }),
-            ctx.Text({
-              ...(leftColor ? { color: leftColor } : { dimColor: true }),
-              children: [left],
-            }),
-            ...(reset
+            ctx.Text({ dimColor: true, children: [prefix] }),
+            ...(shownLeft
               ? [
                   ctx.Text({
-                    dimColor: true,
-                    children: [clipCols(`  ${reset}`, Math.max(0, ctx.cols - 18))],
+                    ...(leftColor ? { color: leftColor } : { dimColor: true }),
+                    children: [shownLeft],
                   }),
                 ]
               : []),
+            ...(shownReset ? [ctx.Text({ dimColor: true, children: [shownReset] })] : []),
           ],
         }),
       );
@@ -580,15 +611,42 @@ export function modelsBody(ctx) {
   const snap = ctx.snapshot;
   const agy = snap?.server?.agyVersion;
   const budget = Math.max(2, ctx.budget ?? 20);
-  const out = [
-    plain(ctx, `Provider: Antigravity via agy ${agy ? sanitizeText(agy, 20) : "(not reported)"}`),
-    plain(ctx, `Default for new tasks: ${defaultWords(snap)}`),
-  ];
-  const models = Array.isArray(snap?.models) ? snap.models.slice(0, MAX_MODEL_BUTTONS) : null;
-  const reserveForSwitch = models && models.length > 0 && budget >= 6 ? 2 : 0;
+  const allModels = Array.isArray(snap?.models) ? snap.models : null;
+  const current = snap?.preference?.model;
+  // Find the saved default in the full snapshot before applying the visible cap,
+  // preserving at least one switchable alternative whenever available.
+  let models = null;
+  if (allModels) {
+    const indexed = allModels.map((m, index) => ({ m, index }));
+    const limited = indexed.slice(0, MAX_MODEL_BUTTONS);
+    if (current && limited.length > 0 && !limited.some(({ m }) => m.id === current)) {
+      const savedIdx = allModels.findIndex((m) => m.id === current);
+      if (savedIdx >= 0) {
+        limited[limited.length - 1] = { m: allModels[savedIdx], index: savedIdx };
+      }
+    }
+    models = limited;
+  }
+  const hasSwitchable = Boolean(models && models.some(({ m }) => m.id !== current));
+  // Reserve at least one actionable switch row whenever models exist, even at
+  // the default inline height (4 body rows).
+  const reserveForSwitch =
+    models && models.length > 0 ? (budget >= 6 ? 2 : hasSwitchable && budget >= 3 ? 2 : 1) : 0;
+  const out = [];
   const pushInfo = (el) => {
     if (out.length < budget - reserveForSwitch) out.push(el);
   };
+  if (budget - reserveForSwitch >= 2) {
+    pushInfo(
+      plain(ctx, `Provider: Antigravity via agy ${agy ? sanitizeText(agy, 20) : "(not reported)"}`),
+    );
+    pushInfo(plain(ctx, `Default for new tasks: ${defaultWords(snap)}`));
+  } else {
+    pushInfo(plain(ctx, `Default for new tasks: ${defaultWords(snap)}`));
+    pushInfo(
+      plain(ctx, `Provider: Antigravity via agy ${agy ? sanitizeText(agy, 20) : "(not reported)"}`),
+    );
+  }
   if (ctx.selected) {
     pushInfo(
       plain(
@@ -631,19 +689,29 @@ export function modelsBody(ctx) {
   if (showNote) {
     out.push(dim(ctx, "Use sets the machine default; a model named in a call wins."));
   }
-  const current = snap?.preference?.model;
   const listRoom = Math.max(0, budget - out.length);
-  const needsMore = models.length > listRoom;
-  const showCount = needsMore ? Math.max(1, listRoom - 1) : models.length;
-  let shown = models.slice(0, showCount).map((m, index) => ({ m, index }));
-  if (
-    current &&
-    shown.length > 0 &&
-    !shown.some(({ m }) => m.id === current) &&
-    models.some((m) => m.id === current)
-  ) {
-    const idx = models.findIndex((m) => m.id === current);
-    shown[shown.length - 1] = { m: models[idx], index: idx };
+  const totalModels = allModels.length;
+  const needsMore = totalModels > listRoom;
+  const showCount = needsMore && listRoom > 1 ? listRoom - 1 : Math.min(listRoom, models.length);
+  let shown = models.slice(0, showCount);
+  if (shown.length > 0 && current) {
+    const hasCurrent = shown.some(({ m }) => m.id === current);
+    const hasAlt = shown.some(({ m }) => m.id !== current);
+    if (!hasCurrent) {
+      const savedEntry = models.find(({ m }) => m.id === current);
+      if (savedEntry) {
+        if (shown.length === 1 && hasSwitchable) {
+          // One button slot left: keep an actionable switch target rather than a no-op Default.
+        } else {
+          shown[shown.length - 1] = savedEntry;
+        }
+      }
+    } else if (!hasAlt && hasSwitchable) {
+      const altEntry = models.find(({ m }) => m.id !== current);
+      if (altEntry) {
+        shown = shown.length === 1 ? [altEntry] : [...shown.slice(0, shown.length - 1), altEntry];
+      }
+    }
   }
   const narrow = ctx.cols < 24;
   const labelRoom = Math.max(4, ctx.cols - (narrow ? 6 : 10));
@@ -684,7 +752,7 @@ export function modelsBody(ctx) {
     );
   }
   if (needsMore && out.length < budget) {
-    out.push(dim(ctx, `... ${models.length - shown.length} more model(s)`));
+    out.push(dim(ctx, `... ${totalModels - shown.length} more model(s)`));
   }
   return out;
 }
@@ -693,7 +761,7 @@ export function modelsBody(ctx) {
 export function outputBody(ctx) {
   const { selected, detail } = ctx;
   const sep = sepOf(ctx);
-  const runId = selected?.runId;
+  const runId = ctx.outputRunId ?? selected?.runId;
   const tabLabel = ctx.tab ? ctx.tab[0].toUpperCase() + ctx.tab.slice(1) : null;
   const titleParts = ["Output", `run ${shortRunId(runId)}`];
   if (detail?.output?.partial) titleParts.push("partial");

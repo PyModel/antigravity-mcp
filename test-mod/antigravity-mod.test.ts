@@ -347,8 +347,15 @@ test("the spinner keeps its word and gains the aggregate", async ($, on) => {
   await p;
 });
 
-test("ToolGroup counts task calls, background ones and failures; status tools keep native rows", async ($, on) => {
-  stubSession(on, { status: () => snapshot() });
+test("ToolGroup counts task calls, background ones, settled dispatched ones and failures; status tools keep native rows", async ($, on) => {
+  const RUN_FINISHED = "run_m1abe_55556666";
+  const { clock } = stubSession(on, {
+    status: () =>
+      snapshot({
+        activeRuns: [liveRun({ runId: RUN_A, state: "queued" })],
+        recentRuns: [recentRun({ runId: RUN_FINISHED, status: "ok" })],
+      }),
+  });
   on("tool.call", (_$, e) =>
     e.tool_use_id === "g-3"
       ? {
@@ -356,10 +363,18 @@ test("ToolGroup counts task calls, background ones and failures; status tools ke
             `run: ${RUN_A} | state: queued | tool: delegate | lane: read | priority: normal | cwd: /w | queued: 0s`,
           ),
         }
-      : { result: "ok" },
+      : e.tool_use_id === "g-5"
+        ? {
+            result: header(
+              `run: ${RUN_FINISHED} | state: running | tool: delegate | lane: read | priority: normal | cwd: /w | running: 0s (queued 0s)`,
+            ),
+          }
+        : { result: "ok" },
   );
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
   await $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "g-3", prompt: "bg" });
+  await $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "g-5", prompt: "bg done" });
+  await clock.advance(400);
 
   const group = await $.ui.mount({
     plugin: "antigravity-mcp",
@@ -397,6 +412,22 @@ test("ToolGroup counts task calls, background ones and failures; status tools ke
           isInterrupted: false,
         },
         {
+          tool_use_id: "g-5",
+          tool: PLUGIN_DELEGATE,
+          input: {},
+          isRunning: false,
+          isErrored: false,
+          isInterrupted: false,
+        },
+        {
+          tool_use_id: "g-err",
+          tool: PLUGIN_DELEGATE,
+          input: {},
+          isRunning: false,
+          isErrored: true,
+          isInterrupted: false,
+        },
+        {
           tool_use_id: "g-4",
           tool: "mcp__plugin_antigravity-mcp_antigravity__get_run",
           input: {},
@@ -408,7 +439,7 @@ test("ToolGroup counts task calls, background ones and failures; status tools ke
     },
   });
   expect(await joinedTexts(group)).toMatch(
-    /^agy: 3 task calls \| 1 running \| 1 in background \| 1\.5k tok$/,
+    /^agy: 5 task calls \| 1 running \| 1 in background \| 1 dispatched \| 1 failed \| 1\.5k tok$/,
   );
   await group.unmount();
 
@@ -431,10 +462,134 @@ test("keeps the newest 40 call outcomes", async ($, on) => {
   for (let i = 1; i <= 45; i += 1) {
     await $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: `tu-cap-${i}`, prompt: `task ${i}` });
   }
-  const evicted = await $.ui.mount(toolUse("tu-cap-1", { output: "plain" }));
+  const evicted = await $.ui.mount(toolUse("tu-cap-5", { output: "plain" }));
   expect(await evicted.keepsBeneath()).toBe(true);
   await evicted.unmount();
-  const kept = await $.ui.mount(toolUse("tu-cap-45", { output: "plain" }));
-  expect(await kept.find({ type: "Text", text: /sess-tu-cap-45/ })).toBeDefined();
+  const kept = await $.ui.mount(toolUse("tu-cap-6", { output: "plain" }));
+  expect(await kept.find({ type: "Text", text: /sess-tu-cap-6/ })).toBeDefined();
   await kept.unmount();
+});
+
+test("a tool call that started before Stop finishing afterward does not clear the Stop pause", async ($, on) => {
+  const { clock, mcpCalls } = stubSession(on, {
+    status: () => snapshot({ activeRuns: [liveRun()] }),
+  });
+  on("tool.call", async () => {
+    await clock.sleep(3000);
+    return { result: header(`model: gemini-4-neon-high | run: ${RUN_A} | tokens: 500`, "ok") };
+  });
+
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  const pending = $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "tu-prestop", prompt: "slow" });
+  await clock.advance(1000);
+  await $.session.stop({ source: "user", isTurnRunning: true });
+  const atStop = mcpCalls.length;
+  // Let the pre-Stop tool call finish and advance past several poll intervals.
+  await clock.advance(2500);
+  await pending;
+  await clock.advance(10_000);
+  expect(mcpCalls.length).toBe(atStop);
+});
+
+test("an open idle monitor shows transport/refresh problems in the band and yields when healthy", async ($, on) => {
+  let hang = false;
+  const { clock } = stubSession(on, {
+    status: () => snapshot({ activeRuns: [], recentRuns: [] }),
+    statusDelayMs: () => (hang ? 60_000 : 0),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+
+  // Open and idle and healthy: band yields.
+  const healthy = await $.ui.mount({ ...bandProps(), surface: "terminal" });
+  expect(await healthy.keepsBeneath()).toBe(true);
+  await healthy.unmount();
+
+  // Idle poll times out while monitor stays open and idle: band surfaces the problem.
+  hang = true;
+  await clock.advance(10_100 + 5_100);
+  const broken = await $.ui.mount({ ...bandProps(), surface: "terminal" });
+  expect(await joinedTexts(broken)).toBe("AGY Refresh timed out");
+  await broken.unmount();
+});
+
+test("narrow closed band keeps Refresh timed out ahead of the task title", async ($, on) => {
+  let hang = false;
+  const { clock } = stubSession(on, {
+    status: () => snapshot({ activeRuns: [liveRun()] }),
+    statusDelayMs: () => (hang ? 60_000 : 0),
+  });
+  on("tool.call", () => ({
+    result: header(
+      `run: ${RUN_A} | state: running | tool: delegate | lane: read | priority: normal | cwd: /work | running: 0s (queued 0s)`,
+    ),
+  }));
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.tool.call({
+    tool: PLUGIN_DELEGATE,
+    tool_use_id: "tu-narrow-warn",
+    prompt: "Very long refactoring task title that would push a trailing warning off the line",
+    background: true,
+  });
+  await clock.advance(400);
+  hang = true;
+  await clock.advance(2100 + 5100);
+
+  // Medium narrow width: warning comes before title (or stands alone), never truncated away.
+  const narrow = await $.ui.mount({ ...bandProps({ bodyColumns: 48 }), surface: "terminal" });
+  const text = await joinedTexts(narrow);
+  expect(text).toContain("Refresh timed out");
+  expect(text.length).toBeLessThanOrEqual(48 - 16);
+  await narrow.unmount();
+
+  // Tight width where prefix + warning won't fit: falls back to "AGY Refresh timed out" alone.
+  const tight = await $.ui.mount({ ...bandProps({ bodyColumns: 38 }), surface: "terminal" });
+  const tightText = await joinedTexts(tight);
+  expect(tightText).toContain("Refresh timed out");
+  expect(tightText.length).toBeLessThanOrEqual(38 - 16);
+  await tight.unmount();
+});
+
+test("live fan-out says legs settled while finished fan-out says legs answered", async ($, on) => {
+  let done = false;
+  const { clock } = stubSession(on, {
+    status: () =>
+      snapshot({
+        activeRuns: done
+          ? []
+          : [liveRun({ tool: "delegate_many", fanout: { total: 3, completed: 2, legs: [] } })],
+        recentRuns: done
+          ? [recentRun({ runId: RUN_A, tool: "delegate_many", fanout: { total: 3, answered: 2 } })]
+          : [],
+      }),
+  });
+  on("tool.call", () => ({
+    result: header(
+      `run: ${RUN_A} | state: running | tool: delegate_many | lane: read | priority: normal | cwd: /work | running: 0s (queued 0s)`,
+    ),
+  }));
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.tool.call({
+    tool: `${PLUGIN_DELEGATE}_many`,
+    tool_use_id: "tu-fan",
+    tasks: ["a", "b", "c"],
+    background: true,
+  });
+  await clock.advance(400);
+
+  const liveFooter = await $.ui.mount(toolUse("tu-fan", { tool: `${PLUGIN_DELEGATE}_many` }));
+  expect(await joinedTexts(liveFooter)).toContain("2/3 legs settled");
+  await liveFooter.unmount();
+
+  await $.command.run({ command: "agy", args: "" });
+  const livePane = await $.ui.mount(paneProps(64, 24));
+  expect(await joinedTexts(livePane)).toContain("2/3 legs settled");
+  await livePane.unmount();
+
+  done = true;
+  await clock.advance(2100);
+  const donePane = await $.ui.mount(paneProps(64, 24));
+  expect(await joinedTexts(donePane)).toContain("2/3 legs answered");
+  await donePane.unmount();
 });

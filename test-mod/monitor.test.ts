@@ -35,6 +35,79 @@ function recordText(
   return lines.join("\n");
 }
 
+interface UiNode {
+  type?: string;
+  props?: Record<string, unknown>;
+  children?: Array<UiNode | string>;
+}
+
+const WIDE_SEG =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+const WIDE_CHAR_RE =
+  /^[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]$/u;
+
+function termWidth(str: string): number {
+  const segs = WIDE_SEG ? [...WIDE_SEG.segment(str)].map((s) => s.segment) : [...str];
+  let w = 0;
+  for (const g of segs) {
+    if (!g || /^[\p{Mn}\p{Me}\u200d\ufe00-\ufe0f]+$/u.test(g)) continue;
+    const isWideEmoji =
+      /\p{Extended_Pictographic}/u.test(g) && /\ufe0f|[\u{1f000}-\u{1ffff}]/u.test(g);
+    const first = [...g][0] ?? "";
+    w += isWideEmoji || WIDE_CHAR_RE.test(first) ? 2 : 1;
+  }
+  return w;
+}
+
+function inlineMeasure(node: UiNode | string): { text: string; width: number } {
+  if (typeof node === "string") return { text: node, width: termWidth(node) };
+  if (node.type === "Text") {
+    const text = (node.children ?? [])
+      .map((c) => (typeof c === "string" ? c : inlineMeasure(c).text))
+      .join("");
+    return { text, width: termWidth(text) };
+  }
+  if (node.type === "Button") {
+    const hk = typeof node.props?.hotkey === "string" ? `${node.props.hotkey}: ` : "";
+    const body =
+      typeof node.props?.label === "string"
+        ? node.props.label
+        : (node.children ?? []).map((c) => inlineMeasure(c).text).join("");
+    const text = hk + body;
+    return { text, width: termWidth(text) };
+  }
+  if (node.type === "Box") {
+    const children = (node.children ?? []).map(inlineMeasure);
+    const gap = Number(node.props?.columnGap ?? 0);
+    const text = children.map((c) => c.text).join(" ".repeat(gap));
+    const width =
+      children.reduce((sum, c) => sum + c.width, 0) + Math.max(0, children.length - 1) * gap;
+    return { text, width };
+  }
+  return { text: "", width: 0 };
+}
+
+function renderedRows(node: UiNode): Array<{ text: string; width: number }> {
+  if (node.type === "Box" && node.props?.flexDirection === "column") {
+    const rows: Array<{ text: string; width: number }> = [];
+    for (const child of node.children ?? []) {
+      if (
+        typeof child !== "string" &&
+        child.type === "Box" &&
+        child.props?.flexDirection === "column"
+      ) {
+        rows.push(...renderedRows(child));
+      } else {
+        rows.push(inlineMeasure(child));
+      }
+    }
+    return rows;
+  }
+  return [inlineMeasure(node)];
+}
+
 async function texts(view: { findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>> }) {
   return (await view.findAll({ type: "Text" })).map((t) => t.text);
 }
@@ -108,13 +181,17 @@ test("wide Live: identity, transport and freshness, tabs, the task table and the
   expect(
     all.some((t) => t.includes("call returned a run id; the run goes on in the background")),
   ).toBe(true);
-  // Every row fits the body: 64 columns less two cells of padding a side;
-  // the selected task's whole name wraps onto at most two rows.
+  // Every rendered row fits the body (64 cols minus border & padding = 60);
+  // the selected task's whole name wraps onto separate physical rows.
   for (const t of all) {
-    expect(t.length).toBeLessThanOrEqual(
-      t.startsWith("Refactor the session refresh path") ? 120 : 60,
-    );
+    expect(t.length).toBeLessThanOrEqual(60);
   }
+  const titleLines = all.filter(
+    (t) =>
+      t.startsWith("Refactor the session refresh path") ||
+      t.includes("cannot overwrite a newer one"),
+  );
+  expect(titleLines.length).toBe(2);
   await pane.unmount();
 });
 
@@ -464,13 +541,45 @@ test("wide characters and long names never overflow the body", async ($, on) => 
   for (const cols of [64, 50, 34]) {
     const pane = await $.ui.mount(paneProps(cols, 20));
     const inner = cols >= 60 ? cols - 4 : cols >= 44 ? cols - 2 : cols;
-    for (const x of await texts(pane)) {
-      let w = 0;
-      for (const ch of x) w += /[　-鿿＀-｠]/.test(ch) ? 2 : 1;
-      expect(w).toBeLessThanOrEqual(inner * 2);
+    const root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+    const rows = renderedRows(root);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.width).toBeLessThanOrEqual(inner);
     }
     await pane.unmount();
   }
+});
+
+test("wrapped unbroken filenames stay intact across separate title rows without inserting spaces", async ($, on) => {
+  const longPath = "src/components/very-long-unbroken-component-filename-without-any-spaces.tsx";
+  const { clock } = stubSession(on, {
+    status: () => snapshot({ activeRuns: [liveRun()] }),
+  });
+  on("tool.call", () => ({
+    result: `[antigravity-mcp ${NONCE}] run: ${RUN_A} | state: running | tool: delegate | lane: read | priority: normal | cwd: /w | running: 0s (queued 0s)`,
+  }));
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.tool.call({
+    tool: PLUGIN_DELEGATE,
+    tool_use_id: "tu-path",
+    prompt: longPath,
+    background: true,
+  });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+  const pane = await $.ui.mount(paneProps(50, 20));
+  const root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+  const rows = renderedRows(root);
+  for (const row of rows) expect(row.width).toBeLessThanOrEqual(48);
+  // Detail title rows follow the blank separator after the task table and wrap the unbroken path without spaces.
+  const taskIdx = rows.findIndex((r) => r.text.startsWith("> "));
+  const blankIdx = rows.findIndex((r, idx) => idx > taskIdx && r.text === " ");
+  const titleRows = rows.slice(blankIdx + 1, blankIdx + 3).map((r) => r.text);
+  expect(titleRows.length).toBe(2);
+  expect(titleRows.join("")).toBe(longPath);
+  expect(titleRows.every((p) => !p.includes(" "))).toBe(true);
+  await pane.unmount();
 });
 
 test("a legacy saved tab name opens Models; a reload finds the monitor still up", async ($, on) => {
@@ -664,5 +773,89 @@ test("refused pre-dispatch calls merge into one dim line, keep real finished run
   expect(t.some((x) => x.startsWith("gemini-3.1-pro-high | run 9f2c1a"))).toBe(true);
   expect(t.some((x) => x.includes("…Running"))).toBe(false);
   expect(t.some((x) => x.includes("Running the refresh tests"))).toBe(true);
+  await pane.unmount();
+});
+
+test("opening Live and switching to Models triggers detail=full; default inline height keeps a Use button and retains a saved default beyond index 8", async ($, on) => {
+  const manyModels = Array.from({ length: 12 }, (_, i) => ({
+    id: i === 10 ? "gemini-saved-beyond-eight" : `model-opt-${i}`,
+    name: `Option ${i}`,
+  }));
+  const { clock, mcpCalls } = stubSession(on, {
+    status: () =>
+      snapshot({
+        preference: { model: "gemini-saved-beyond-eight", effort: "high" },
+        models: manyModels,
+      }),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+  expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.detail === "live")).toBe(true);
+  expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.detail === "full")).toBe(false);
+
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-tab-models" });
+  await clock.advance(100);
+  await pane.redraw();
+  expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.detail === "full")).toBe(true);
+  // Saved default at index 10 is preserved and marked Default alongside a switchable Use button.
+  expect(await pane.find({ key: "agy-model-10" })).toBeDefined();
+  expect(await pane.find({ key: "agy-model-0" })).toBeDefined();
+  expect(await texts(pane)).toContain("> Default");
+  expect(await texts(pane)).toContain("  Use    ");
+  await pane.unmount();
+
+  // At default inline height (rows = 8 -> body budget 4), Models still reserves an actionable Use button.
+  const inline = await $.ui.mount(paneProps(64, 8, "inline"));
+  const inlineTexts = await texts(inline);
+  expect(inlineTexts.some((x) => x.trim() === "Use")).toBe(true);
+  expect(await inline.find({ key: "agy-model-0" })).toBeDefined();
+  await inline.unmount();
+});
+
+test("Output stays bound to the opened run id across selection fallback and Refresh until Back", async ($, on) => {
+  let dropB = false;
+  const { clock, mcpCalls } = stubSession(on, {
+    status: () =>
+      snapshot({
+        activeRuns: [liveRun({ runId: RUN_A })],
+        recentRuns: dropB ? [] : [recentRun({ runId: RUN_B })],
+      }),
+    getRun: (args) => ({
+      text: recordText(String(args.run_id), {
+        output: `output for ${String(args.run_id)}`,
+      }),
+    }),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: `agy-task-${RUN_B}` });
+  await pane.press({ key: "agy-output" });
+  await clock.advance(50);
+  await pane.redraw();
+  expect(await texts(pane)).toContain(`output for ${RUN_B}`);
+
+  // RUN_B disappears from snapshot so resolveSelection falls back to RUN_A.
+  dropB = true;
+  await clock.advance(2100);
+  await pane.redraw();
+  const afterFallback = await texts(pane);
+  expect(afterFallback.some((x) => x.startsWith("Output | run 0a0b0c"))).toBe(true);
+  expect(afterFallback).toContain(`output for ${RUN_B}`);
+
+  // Refresh in Output still reloads RUN_B, never RUN_A.
+  const before = mcpCalls.filter((c) => c.tool === "get_run").length;
+  await pane.press({ key: "agy-refresh" });
+  await clock.advance(50);
+  const getRuns = mcpCalls.filter((c) => c.tool === "get_run");
+  expect(getRuns.length).toBe(before + 1);
+  expect(getRuns[getRuns.length - 1]?.args).toMatchObject({ run_id: RUN_B, include_output: true });
+
+  await pane.press({ key: "agy-back" });
+  expect(await pane.find({ key: "agy-inspect" })).toBeDefined();
   await pane.unmount();
 });

@@ -71,6 +71,7 @@ declare module "claude-code" {
       freshness: {
         status: "idle" | "refreshing" | "ok" | "timed_out" | "error";
         lastSuccessAt: number | null;
+        observedAt?: number | null;
         lastAttemptAt: number | null;
         error: string | null;
       };
@@ -78,6 +79,8 @@ declare module "claude-code" {
       events: Record<string, AgyRunEvent[]>;
       paneTab: "live" | "history" | "files" | "models";
       paneView: "list" | "output";
+      /** Run id bound to the open Output view so selection changes cannot drift it. */
+      outputRunId: string | null;
       paneOpen: boolean;
       /** Selected task id (a run id, or `call:<tool_use_id>`). */
       selectedTask: string | null;

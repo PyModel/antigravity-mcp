@@ -112,14 +112,17 @@ export function progressParts(task, now) {
   const look = lookOf(task.state);
   const parts = [{ text: look.word, color: look.color, bold: true }];
   if (task.state === "running") {
-    if (task.fanout) parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs answered` });
-    else if (task.stepIndex > 0) {
+    if (task.fanout) {
+      const verb = task.fanout.kind === "answered" ? "answered" : "settled";
+      parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs ${verb}` });
+    } else if (task.stepIndex > 0) {
       parts.push({
         text: `step ${task.stepIndex}${task.stepType ? ` ${sanitizeText(task.stepType, 20)}` : ""}`,
       });
     }
   } else if (task.fanout) {
-    parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs answered` });
+    const verb = task.fanout.kind ?? "answered";
+    parts.push({ text: `${task.fanout.done}/${task.fanout.total} legs ${verb}` });
   }
   const elapsed = elapsedOf(task, now);
   if (elapsed !== undefined) {

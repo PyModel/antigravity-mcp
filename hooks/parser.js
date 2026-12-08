@@ -206,9 +206,10 @@ export function neutralizeOutput(raw, opts = {}) {
   const maxLines = opts.maxLines ?? 200;
   const maxLineCols = opts.maxLineCols ?? 400;
   if (typeof raw !== "string" || !raw) return { lines: [], cutLines: 0, cutChars: 0 };
-  const tail = raw.length > maxChars ? raw.slice(raw.length - maxChars) : raw;
-  const clean = redactSecrets(
-    tail
+  // Redact before taking the tail so credentials crossing the maxChars boundary
+  // never lose their prefix and leak their secret suffix.
+  const fullClean = redactSecrets(
+    raw
       .replace(/\r\n?/g, "\n")
       .replace(ESCAPE_SEQ_RE, "")
       .replace(C1_RE, "")
@@ -216,12 +217,14 @@ export function neutralizeOutput(raw, opts = {}) {
       .replace(/\t/g, "  ")
       .replace(LINE_CONTROL_RE, " "),
   );
-  const all = clean.split("\n");
+  const tail =
+    fullClean.length > maxChars ? fullClean.slice(fullClean.length - maxChars) : fullClean;
+  const all = tail.split("\n");
   const kept = all.slice(-maxLines).map((l) => cut(l.trimEnd(), maxLineCols));
   return {
     lines: kept,
     cutLines: all.length - kept.length,
-    cutChars: raw.length - tail.length,
+    cutChars: fullClean.length - tail.length,
   };
 }
 
@@ -442,7 +445,7 @@ export function parseNonceHeader(rawText) {
   for (const line of lines) {
     if (!line.startsWith(prefix)) break; // Any unprefixed line ends the trusted block.
     const body = line.slice(prefix.length);
-    if (body.startsWith("--- agy ")) break;
+    if (body.startsWith("--- agy ") || body.startsWith("leg: ")) break;
 
     if (inFiles) {
       const fm = CHANGED_FILE_RE.exec(body);

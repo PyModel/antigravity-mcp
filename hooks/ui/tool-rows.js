@@ -90,7 +90,7 @@ async function loadTasks($) {
     sep: info?.isScreenReader ? ", " : SEP,
     tasks: buildTasks({
       snapshot,
-      snapshotAt: fresh.lastSuccessAt ?? undefined,
+      snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
       activeCalls,
       completedCalls,
     }),
@@ -233,20 +233,21 @@ export async function renderToolGroup($, e, next, opts) {
   if (agyCalls.length === 0) return next(e);
 
   const theirs = await next(e);
-  const [completed, info] = await Promise.all([
-    readCompletedCalls($),
-    $.session.info().catch(() => ({ isScreenReader: false })),
-  ]);
-  const sep = info?.isScreenReader ? ", " : SEP;
+  const { tasks, completedCalls: completed, sep } = await loadTasks($);
   let running = 0;
   let errored = 0;
-  let dispatched = 0;
+  let inBackground = 0;
+  let dispatchedSettled = 0;
   let totalTokens = 0;
   for (const c of agyCalls) {
     if (c.isRunning) running++;
     if (c.isErrored) errored++;
     const rec = c.tool_use_id ? completed[c.tool_use_id] : null;
-    if (rec?.outcome === "dispatched") dispatched++;
+    if (rec?.outcome === "dispatched") {
+      const task = rec.runId ? tasks.byId.get(rec.runId) : null;
+      if (task && (task.state === "running" || task.state === "queued")) inBackground++;
+      else dispatchedSettled++;
+    }
     if (rec?.tokens) {
       totalTokens += rec.tokens;
     } else if (c.output) {
@@ -261,7 +262,9 @@ export async function renderToolGroup($, e, next, opts) {
     },
   ];
   if (running > 0) parts.push({ text: `${running} running`, color: "warning" });
-  if (dispatched > 0) parts.push({ text: `${dispatched} in background`, color: "planMode" });
+  if (inBackground > 0) parts.push({ text: `${inBackground} in background`, color: "planMode" });
+  if (dispatchedSettled > 0)
+    parts.push({ text: `${dispatchedSettled} dispatched`, dimColor: true });
   if (errored > 0) parts.push({ text: `${errored} failed`, color: "error" });
   if (totalTokens > 0) parts.push({ text: `${formatTokens(totalTokens)} tok`, color: "success" });
 

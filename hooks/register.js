@@ -29,6 +29,7 @@ import {
   bumpEpoch,
   clearStopPause,
   fetchStatusSnapshot,
+  isStoppedByUser,
   pauseForStop,
   resolveServer,
   startPoller,
@@ -44,6 +45,7 @@ import {
   readSnapshot,
   recordCallFinish,
   recordCallStart,
+  writeOutputRunId,
   writePaneOpen,
   writeRunDetail,
   writeSeenAt,
@@ -83,13 +85,19 @@ async function runMonitorCommand($, e) {
   const arg = typeof e.args === "string" ? e.args.trim().toLowerCase() : "";
   const tab = normalizeTab(arg);
   if (tab) await writePaneTab($, tab);
+  const wantFull = arg === "refresh" || tab === "models";
+  const forceRefresh = arg === "refresh";
   const placed = await openMonitor($, {
-    full: arg === "refresh" || tab === "models",
-    forceRefresh: arg === "refresh",
+    full: wantFull,
+    forceRefresh,
   });
   if (placed && placed.isPlaced) return {};
-  // No surface draws panes (`claude -p`): answer with plain text.
-  await fetchStatusSnapshot($, { detail: "live", userAsked: true });
+  // No surface draws panes (`claude -p`): await the requested refresh, then answer in plain text.
+  await fetchStatusSnapshot($, {
+    detail: wantFull ? "full" : "live",
+    userAsked: true,
+    ...(forceRefresh ? { forceRefresh: true } : {}),
+  });
   const [snapshot, activeCalls, completedCalls, connection, fresh, now] = await Promise.all([
     readSnapshot($),
     readActiveCalls($),
@@ -144,6 +152,7 @@ export function register(on, rawOptions) {
     const settled = await next(e);
     if (settled && !settled.skip) {
       bumpEpoch();
+      await writeOutputRunId($, null);
       await writeRunDetail($, null);
       await hydratePrefsFromStore($);
     }
@@ -230,9 +239,20 @@ export function register(on, rawOptions) {
         const finishedAt = await $.clock.now();
         const rawText = outcome ? extractTextFromResult(outcome.text ?? outcome.result) : "";
         const header = parseNonceHeader(rawText);
+        const metaRunId = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"]?.runId;
+        const trustedMetaRunId =
+          typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
+            ? metaRunId
+            : undefined;
+        const effectiveHeader =
+          header && !header.runId && trustedMetaRunId
+            ? { ...header, runId: trustedMetaRunId }
+            : !header && trustedMetaRunId
+              ? { runId: trustedMetaRunId }
+              : header;
         const denied = Boolean(outcome?.deny);
         const isError = threw || denied || Boolean(outcome?.isError);
-        const call = callOutcomeOf({ header, isError, threw, denied });
+        const call = callOutcomeOf({ header: effectiveHeader, isError, threw, denied });
         const errorText =
           call.outcome === "error" || call.outcome === "denied"
             ? sanitizeText(
@@ -274,9 +294,11 @@ export function register(on, rawOptions) {
           ...(header?.note ? { note: header.note } : {}),
           ...(header?.fanout ? { fanout: header.fanout } : {}),
         });
-        // Refresh outside the call's own time: the result is not held for it.
-        swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
-        startPoller($, parsedTool.server);
+        // Refresh outside the call's own time, without clearing an active Stop pause.
+        if (!isStoppedByUser()) {
+          swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
+          startPoller($, parsedTool.server);
+        }
       }
     },
   ).catch(($, e, next) => next(e));

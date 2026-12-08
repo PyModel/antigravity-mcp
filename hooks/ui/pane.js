@@ -32,6 +32,7 @@ import {
   readFreshness,
   readHistoryFilter,
   readHistoryPage,
+  readOutputRunId,
   readPaneTab,
   readPaneView,
   readRunDetail,
@@ -39,6 +40,7 @@ import {
   readSnapshot,
   writeHistoryFilter,
   writeHistoryPage,
+  writeOutputRunId,
   writePaneTab,
   writePaneOpen,
   writeSeenAt,
@@ -115,6 +117,7 @@ function actionsFor($, ctx) {
     output: async () => {
       if (!runId) return;
       await writeSelectedTask($, ctx.selected.id);
+      await writeOutputRunId($, runId);
       await writePaneView($, "output");
       swallow(fetchRunDetail($, runId, "output"));
     },
@@ -123,8 +126,9 @@ function actionsFor($, ctx) {
     },
     refresh: async () => {
       clearStopPause();
-      if (ctx.view === "output" && runId) {
-        swallow(fetchRunDetail($, runId, "output"));
+      const targetOutputId = ctx.outputRunId ?? runId;
+      if (ctx.view === "output" && targetOutputId) {
+        swallow(fetchRunDetail($, targetOutputId, "output"));
         return;
       }
       if (ctx.tab === "files" && runId) swallow(fetchRunDetail($, runId, "record"));
@@ -324,6 +328,7 @@ async function drawPane($, e) {
   const [
     tab,
     view,
+    outputRunId,
     selectedId,
     snapshot,
     activeCalls,
@@ -339,6 +344,7 @@ async function drawPane($, e) {
   ] = await Promise.all([
     readPaneTab($),
     readPaneView($),
+    readOutputRunId($),
     readSelectedTask($),
     readSnapshot($),
     readActiveCalls($),
@@ -354,7 +360,7 @@ async function drawPane($, e) {
   ]);
   const tasks = buildTasks({
     snapshot,
-    snapshotAt: fresh.lastSuccessAt ?? undefined,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
     activeCalls,
     completedCalls,
   });
@@ -376,6 +382,7 @@ async function drawPane($, e) {
     sep: isScreenReader ? ", " : " | ",
     tab,
     view,
+    outputRunId,
     tasks,
     selected,
     snapshot,
@@ -455,7 +462,7 @@ export function renderPlainStatusText({
 }) {
   const tasks = buildTasks({
     snapshot,
-    snapshotAt: fresh?.lastSuccessAt ?? undefined,
+    snapshotAt: fresh?.observedAt ?? fresh?.lastSuccessAt ?? undefined,
     activeCalls,
     completedCalls,
   });
@@ -466,6 +473,12 @@ export function renderPlainStatusText({
   lines.push(summary ? `active: ${summary}` : "active: none");
   for (const t of [...tasks.active, ...tasks.finished].slice(0, 10)) {
     lines.push(`- ${t.runId ?? "(no run id)"} ${t.tool} ${t.state}: ${taskTitle(t)}`);
+  }
+  const refused = Array.isArray(tasks.refused) ? tasks.refused : [];
+  if (refused.length > 0) {
+    const reason = refused.find((r) => r.error)?.error;
+    const head = `not started: ${refused.length} ${refused.length === 1 ? "call" : "calls"}`;
+    lines.push(reason ? `${head} (${sanitizeText(reason, 160)})` : head);
   }
   return lines.join("\n");
 }

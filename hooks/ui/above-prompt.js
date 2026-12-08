@@ -60,13 +60,12 @@ export async function renderAbovePrompt($, e, next, opts) {
     ]);
   const tasks = buildTasks({
     snapshot,
-    snapshotAt: fresh.lastSuccessAt ?? undefined,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
     activeCalls,
     completedCalls,
   });
   const summary = summarize(tasks);
   const attention = paneOpen ? [] : attentionOf(tasks, seenAt);
-  if (summary.active === 0 && attention.length === 0) return next(e);
 
   const [now, info] = await Promise.all([
     $.clock.now(),
@@ -86,6 +85,7 @@ export async function renderAbovePrompt($, e, next, opts) {
       children: [truncateCols(`AGY ${problem}`, cols)],
     });
   }
+  if (summary.active === 0 && attention.length === 0) return next(e);
 
   const compactBtn = cols < 32;
   const buttonLabel = compactBtn ? "Monitor" : "Open monitor";
@@ -98,29 +98,45 @@ export async function renderAbovePrompt($, e, next, opts) {
   if (attention.length) {
     prefixParts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`);
   }
-  const suffixParts = [];
-  if (problem) suffixParts.push(problem);
-  else if (f.word === "stale" && summary.active > 0) suffixParts.push("stale");
+  const warningParts = [];
+  if (problem) warningParts.push(problem);
+  else if (f.word === "stale" && summary.active > 0) warningParts.push("stale");
 
-  const parts = [...prefixParts];
   const newest = summary.newest ?? attention[0] ?? null;
-  if (newest) {
+  const titlePart = (() => {
+    if (!newest) return null;
     const elapsed = summary.newest ? elapsedOf(newest, now) : undefined;
     const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
+    const leadParts = [...prefixParts, ...warningParts];
     const reserved =
       4 +
-      displayWidth(prefixParts.join(sep)) +
-      (prefixParts.length ? sep.length : 0) +
-      (suffixParts.length ? sep.length + displayWidth(suffixParts.join(sep)) : 0) +
+      displayWidth(leadParts.join(sep)) +
+      (leadParts.length ? sep.length : 0) +
       displayWidth(elapsedStr);
-    const titleCap = Math.max(16, Math.min(100, lineBudget - reserved));
-    parts.push(`${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}`);
-  }
-  parts.push(...suffixParts);
-  const line = truncateCols(`AGY ${parts.join(sep)}`, lineBudget);
+    const roomForTitle = lineBudget - reserved;
+    if (roomForTitle < 6) return null;
+    const titleCap = Math.min(100, roomForTitle);
+    return `${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}`;
+  })();
+
   const lineChildren = [];
   if (problem) {
-    lineChildren.push(Text({ color: "error", wrap: "truncate-end", children: [line] }));
+    // Keep the warning ahead of any title; if prefix + warning will not fit,
+    // show the problem alone so narrow widths never hide it.
+    const withPrefix = `AGY ${[...prefixParts, problem].join(sep)}`;
+    const baseText =
+      displayWidth(withPrefix) <= lineBudget
+        ? titlePart
+          ? `AGY ${[...prefixParts, problem, titlePart].join(sep)}`
+          : withPrefix
+        : `AGY ${problem}`;
+    lineChildren.push(
+      Text({
+        color: "error",
+        wrap: "truncate-end",
+        children: [truncateCols(baseText, lineBudget)],
+      }),
+    );
   } else {
     const segs = [{ text: "AGY", bold: true }];
     if (active) segs.push({ text: active, color: "warning" });
@@ -130,19 +146,8 @@ export async function renderAbovePrompt($, e, next, opts) {
         color: "error",
       });
     }
-    if (newest) {
-      const elapsed = summary.newest ? elapsedOf(newest, now) : undefined;
-      const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
-      const reserved =
-        4 +
-        displayWidth(prefixParts.join(sep)) +
-        (prefixParts.length ? sep.length : 0) +
-        (suffixParts.length ? sep.length + displayWidth(suffixParts.join(sep)) : 0) +
-        displayWidth(elapsedStr);
-      const titleCap = Math.max(16, Math.min(100, lineBudget - reserved));
-      segs.push({ text: `${sanitizeText(taskTitle(newest), titleCap)}${elapsedStr}` });
-    }
-    for (const s of suffixParts) segs.push({ text: s, color: "warning" });
+    for (const w of warningParts) segs.push({ text: w, color: "warning" });
+    if (titlePart) segs.push({ text: titlePart });
     let used = 0;
     const sepW = displayWidth(sep);
     for (let i = 0; i < segs.length; i += 1) {

@@ -178,6 +178,8 @@ export interface StubOpts {
   /** Milliseconds the stubbed agy_status waits before answering. */
   statusDelayMs?: (args: Record<string, unknown>) => number;
   getRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
+  /** Milliseconds the stubbed get_run waits before answering. */
+  getRunDelayMs?: (args: Record<string, unknown>) => number;
   screenReader?: boolean;
   saved?: Map<string, unknown>;
   placed?: () => boolean;
@@ -240,7 +242,16 @@ export function stubSession(on: On, opts: StubOpts = {}) {
       if (delay > 0) await clock.sleep(delay);
       // As Claude Code 2.1.339's $.mcp.call answers: content and isError only,
       // with structuredContent serialized whole as the sole text block.
-      const structured = opts.status ? opts.status(args) : snapshot();
+      // Live polls omit full-only fields (models, routes, agents, skillsLine)
+      // just like the real server's detail="live" handler.
+      const raw = opts.status ? opts.status(args) : snapshot();
+      const structured =
+        args.detail === "live" && raw.detail !== "full"
+          ? (({ models: _m, routes: _r, agents: _a, skillsLine: _s, ...live }) => ({
+              ...live,
+              detail: "live",
+            }))(raw)
+          : { ...raw, detail: args.detail === "live" ? "live" : "full" };
       return {
         value: {
           content: [{ type: "text" as const, text: JSON.stringify(structured) }],
@@ -249,6 +260,8 @@ export function stubSession(on: On, opts: StubOpts = {}) {
       };
     }
     if (e.tool === "get_run" && opts.getRun) {
+      const delay = opts.getRunDelayMs ? opts.getRunDelayMs(args) : 0;
+      if (delay > 0) await clock.sleep(delay);
       const r = opts.getRun(args);
       return { value: { content: [{ type: "text", text: r.text }], isError: r.isError ?? false } };
     }

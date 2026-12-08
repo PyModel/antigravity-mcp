@@ -21,7 +21,7 @@ export async function renderSpinner($, e, next, opts) {
   const summary = summarize(
     buildTasks({
       snapshot,
-      snapshotAt: fresh.lastSuccessAt ?? undefined,
+      snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
       activeCalls,
       completedCalls,
     }),

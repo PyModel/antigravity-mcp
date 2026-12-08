@@ -31,7 +31,13 @@ import {
   summaryText,
 } from "../hooks/store.js";
 import { scrubPreview } from "../src/live-runs.js";
-import { renderDelegation, renderDetachedRun, renderRunRecord } from "../src/render.js";
+import {
+  renderDelegation,
+  renderDetachedRun,
+  renderFanout,
+  renderRunRecord,
+} from "../src/render.js";
+import { testConfig } from "./support.js";
 import type { Delegation } from "../src/delegation-types.js";
 import type { RunRecord } from "../src/run-store.js";
 
@@ -191,6 +197,28 @@ describe("server header -> mod parser contract", () => {
       reason: "not a git tree",
     });
   });
+
+  it("parses parent runId from renderFanout and stops before leg headers", () => {
+    const text = renderFanout(
+      [
+        {
+          label: "leg 1",
+          delegation: delegation({ runId: "run_leg_11111111", model: "gemini-3.8-flash-high" }),
+        },
+        { label: "leg 2", error: "quota exhausted" },
+      ],
+      600,
+      NONCE,
+      testConfig,
+      undefined,
+      "run_parent_99999999",
+    );
+    const h = parseNonceHeader(text);
+    expect(h?.runId).toBe("run_parent_99999999");
+    expect(h?.runId).not.toBe("run_leg_11111111");
+    expect(h?.model).toBeUndefined();
+    expect(h?.fanout).toEqual({ answered: 1, total: 2 });
+  });
 });
 
 describe("structured status extraction and diagnostics", () => {
@@ -291,6 +319,17 @@ describe("display neutralizing", () => {
     expect(out.lines).toHaveLength(50);
     expect(out.lines[49]).toBe("line 299");
     expect(out.cutLines).toBe(250);
+  });
+
+  it("redacts secrets crossing the maxChars tail boundary before clipping", () => {
+    const secret = "github_pat_11ABCDEFGH0123456789_secretTailXYZ987654321";
+    // Place the secret prefix just before the tail cut so only its suffix would remain if clipped first.
+    const raw = "A".repeat(119) + " " + secret + "\n" + "B".repeat(160);
+    const out = neutralizeOutput(raw, { maxChars: 200, maxLines: 10, maxLineCols: 80 });
+    const joined = out.lines.join("\n");
+    expect(joined).not.toContain("secretTailXYZ");
+    expect(joined).not.toContain("github_pat_");
+    expect(out.lines.every((l) => l.length <= 80)).toBe(true);
   });
 
   it("labels a task by its first prompt line", () => {
@@ -414,7 +453,7 @@ describe("task store", () => {
     expect(summaryText(summarize(tasks))).toBe("1 running");
   });
 
-  it("reads a dispatched run missing from a newer snapshot as unknown, not done", () => {
+  it("reads a dispatched run missing from a newer snapshot as unknown, stamps observation time, and surfaces in attentionOf", () => {
     const tasks = buildTasks({
       snapshot: { activeRuns: [], recentRuns: [] },
       snapshotAt: 30_000,
@@ -424,7 +463,12 @@ describe("task store", () => {
       },
     });
     expect(tasks.finished[0]?.state).toBe("unknown");
+    expect(tasks.finished[0]?.updatedAt).toBe(30_000);
+    expect(tasks.finished[0]?.finishedAt).toBeUndefined();
+    expect(tasks.finished[0]?.durationMs).toBeUndefined();
     expect(tasks.active).toHaveLength(0);
+    expect(attentionOf(tasks, 20_000).map((t) => t.id)).toEqual(["run_x_00000009"]);
+    expect(attentionOf(tasks, 30_000)).toEqual([]);
   });
 
   it("never shows unknown tokens as zero", () => {

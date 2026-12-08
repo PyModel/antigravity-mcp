@@ -56,9 +56,12 @@ let epoch = 0;
 let seq = 0;
 let appliedSeq = 0;
 const inFlight = { live: null, full: null };
+let inFlightFullForced = false;
+let pendingForcedFull = null;
 // Calls past their deadline that have not settled. `$.mcp.call` takes no
 // cancel signal, so no replacement of the same kind starts until they do.
-const outstanding = { live: null, full: null, detail: null };
+const outstanding = { live: null, full: null };
+let detailInFlight = null;
 
 function holdUntilSettled(kind, raw) {
   outstanding[kind] = raw;
@@ -76,6 +79,10 @@ export function bumpEpoch() {
 
 export function clearStopPause() {
   stoppedByUser = false;
+}
+
+export function isStoppedByUser() {
+  return stoppedByUser;
 }
 
 export function stopPoller($) {
@@ -171,9 +178,29 @@ function mergeSnapshot(prev, incoming, detail, isNewest) {
 export function fetchStatusSnapshot($, opts = {}) {
   const detail = opts.detail === "full" ? "full" : "live";
   if (detail === "live" && stoppedByUser && !opts.userAsked) return Promise.resolve(null);
+  if (detail === "full" && opts.forceRefresh && inFlight.full && !inFlightFullForced) {
+    // Do not reuse a pending ordinary full probe for a forced refresh: queue one
+    // forced probe right after the current ordinary full probe (and its raw call) settles.
+    if (!pendingForcedFull) {
+      const queuedEpoch = epoch;
+      pendingForcedFull = inFlight.full
+        .catch(() => null)
+        .then(() => (outstanding.full ? outstanding.full.catch(() => null) : null))
+        .then(() => {
+          pendingForcedFull = null;
+          if (queuedEpoch !== epoch) return null;
+          return fetchStatusSnapshot($, { ...opts, detail: "full", forceRefresh: true });
+        });
+    }
+    return pendingForcedFull;
+  }
   if (inFlight[detail]) return inFlight[detail];
+  if (detail === "full") inFlightFullForced = Boolean(opts.forceRefresh);
   const p = runStatusRequest($, detail, opts).finally(() => {
-    inFlight[detail] = null;
+    if (inFlight[detail] === p) {
+      inFlight[detail] = null;
+      if (detail === "full") inFlightFullForced = false;
+    }
   });
   inFlight[detail] = p;
   return p;
@@ -208,37 +235,43 @@ async function runStatusRequest($, detail, opts) {
     res = await withDeadline($, raw, detail === "full" ? FULL_DEADLINE_MS : LIVE_DEADLINE_MS);
   } catch (err) {
     if (myEpoch !== epoch) return null;
-    failures += 1;
-    // A thrown call can mean the transport dropped: look the server up again next time.
-    await writeConnection($, { status: "unknown", server: null });
-    await patchFreshness($, {
-      status: "error",
-      lastAttemptAt: startedAt,
-      error: sanitizeText(err?.message ?? String(err), 140),
-    });
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      // A thrown call can mean the transport dropped: look the server up again next time.
+      await writeConnection($, { status: "unknown", server: null });
+      await patchFreshness($, {
+        status: "error",
+        lastAttemptAt: startedAt,
+        error: sanitizeText(err?.message ?? String(err), 140),
+      });
+    }
     return null;
   }
   if (res === TIMED_OUT) holdUntilSettled(detail, raw);
   if (myEpoch !== epoch) return null;
   if (res === TIMED_OUT) {
-    failures += 1;
-    await patchFreshness($, {
-      status: "timed_out",
-      lastAttemptAt: startedAt,
-      error: "Refresh timed out",
-    });
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      await patchFreshness($, {
+        status: "timed_out",
+        lastAttemptAt: startedAt,
+        error: "Refresh timed out",
+      });
+    }
     return null;
   }
   const structured = res?.isError ? null : extractStructuredContent(res);
   if (!structured) {
-    failures += 1;
-    await patchFreshness($, {
-      status: "error",
-      lastAttemptAt: startedAt,
-      error: res?.isError
-        ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
-        : describeUnrecognizedStatus(res),
-    });
+    if (mySeq >= appliedSeq) {
+      failures += 1;
+      await patchFreshness($, {
+        status: "error",
+        lastAttemptAt: startedAt,
+        error: res?.isError
+          ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
+          : describeUnrecognizedStatus(res),
+      });
+    }
     return null;
   }
   failures = 0;
@@ -249,7 +282,14 @@ async function runStatusRequest($, detail, opts) {
   await writeSnapshot($, merged);
   if (isNewest) await updateEvents($, (ev) => foldEvents(ev, structured));
   const finishedAt = await $.clock.now();
-  await patchFreshness($, { status: "ok", lastSuccessAt: finishedAt, error: null });
+  // Keep response receipt time for refresh-age display, while using the request's
+  // start time as the conservative observation bound for classifying dispatched runs.
+  await patchFreshness($, {
+    status: "ok",
+    lastSuccessAt: finishedAt,
+    ...(isNewest ? { observedAt: startedAt } : {}),
+    error: null,
+  });
   return merged;
 }
 
@@ -263,7 +303,7 @@ async function loopInputs($) {
   ]);
   const tasks = buildTasks({
     snapshot,
-    snapshotAt: fresh.lastSuccessAt ?? undefined,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
     activeCalls,
     completedCalls,
   });
@@ -314,12 +354,80 @@ export function startPoller($, fallbackServer = null) {
  * (`mode: "output"`). Only nonce-verified header lines are parsed; output
  * is shown neutralized. A reply for a superseded load is dropped.
  */
+async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt) {
+  let releaseFlight = () => {};
+  const gate = new Promise((resolve) => {
+    releaseFlight = () => {
+      if (detailInFlight === gate) detailInFlight = null;
+      resolve();
+    };
+  });
+  detailInFlight = gate;
+  let rawAttached = false;
+  try {
+    const server = await resolveServer($);
+    const fail = async (error) => {
+      if (myToken !== detailToken || myEpoch !== epoch) return;
+      await writeRunDetail($, { runId, mode, status: "error", fetchedAt: startedAt, error });
+    };
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+    if (!server) return await fail("Antigravity MCP server not connected");
+    let res;
+    const raw = $.mcp.call(server, "get_run", {
+      run_id: runId,
+      include_output: mode === "output",
+    });
+    rawAttached = true;
+    raw.then(releaseFlight, releaseFlight);
+    try {
+      res = await withDeadline($, raw, RUN_DEADLINE_MS);
+    } catch (err) {
+      return await fail(sanitizeText(err?.message ?? String(err), 140));
+    }
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+    if (res === TIMED_OUT) return await fail("Loading the run timed out");
+    const text = extractTextFromResult(res);
+    const header = parseNonceHeader(text);
+    // get_run marks failed runs isError but still returns their record.
+    if (!header || header.runId !== runId) {
+      return await fail(sanitizeText(text || "get_run returned no record", 140));
+    }
+    let output = null;
+    if (mode === "output") {
+      const fenced = extractFencedOutput(text, header.nonce);
+      if (fenced) {
+        const n = neutralizeOutput(fenced.text);
+        output = { ...n, partial: fenced.partial };
+      } else {
+        output = { lines: [], cutLines: 0, cutChars: 0, partial: false };
+      }
+    }
+    const fetchedAt = await $.clock.now();
+    await writeRunDetail($, {
+      runId,
+      mode,
+      status: "ok",
+      fetchedAt,
+      ...(header.runState ? { runState: header.runState } : {}),
+      ...(header.cwd ? { cwd: header.cwd } : {}),
+      ...(header.error ? { error: header.error } : {}),
+      ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
+      files: header.files ?? null,
+      ...(header.scopeViolation ? { scopeViolation: true } : {}),
+      output: mode === "output" ? output : prev?.runId === runId ? (prev.output ?? null) : null,
+    });
+  } finally {
+    if (!rawAttached) releaseFlight();
+  }
+}
+
 export async function fetchRunDetail($, runId, mode) {
   if (typeof runId !== "string" || !runId) return;
   const myToken = ++detailToken;
   const myEpoch = epoch;
   const prev = await readRunDetail($);
   const startedAt = await $.clock.now();
+  if (myToken !== detailToken || myEpoch !== epoch) return;
   await writeRunDetail($, {
     runId,
     mode,
@@ -329,53 +437,13 @@ export async function fetchRunDetail($, runId, mode) {
       ? { files: prev.files ?? null, output: prev.output ?? null }
       : {}),
   });
-  const server = await resolveServer($);
-  const fail = async (error) => {
+  // Wait for any active or timed-out raw get_run call to settle so only the
+  // latest requested load (keeping record vs output distinct) runs next.
+  while (detailInFlight) {
+    await detailInFlight;
     if (myToken !== detailToken || myEpoch !== epoch) return;
-    await writeRunDetail($, { runId, mode, status: "error", fetchedAt: startedAt, error });
-  };
-  if (!server) return fail("Antigravity MCP server not connected");
-  if (outstanding.detail) return fail("An earlier load has not answered yet; try again shortly");
-  let res;
-  const raw = $.mcp.call(server, "get_run", { run_id: runId, include_output: mode === "output" });
-  try {
-    res = await withDeadline($, raw, RUN_DEADLINE_MS);
-  } catch (err) {
-    return fail(sanitizeText(err?.message ?? String(err), 140));
   }
-  if (res === TIMED_OUT) holdUntilSettled("detail", raw);
-  if (myToken !== detailToken || myEpoch !== epoch) return;
-  if (res === TIMED_OUT) return fail("Loading the run timed out");
-  const text = extractTextFromResult(res);
-  const header = parseNonceHeader(text);
-  // get_run marks failed runs isError but still returns their record.
-  if (!header || header.runId !== runId) {
-    return fail(sanitizeText(text || "get_run returned no record", 140));
-  }
-  let output = null;
-  if (mode === "output") {
-    const fenced = extractFencedOutput(text, header.nonce);
-    if (fenced) {
-      const n = neutralizeOutput(fenced.text);
-      output = { ...n, partial: fenced.partial };
-    } else {
-      output = { lines: [], cutLines: 0, cutChars: 0, partial: false };
-    }
-  }
-  const fetchedAt = await $.clock.now();
-  await writeRunDetail($, {
-    runId,
-    mode,
-    status: "ok",
-    fetchedAt,
-    ...(header.runState ? { runState: header.runState } : {}),
-    ...(header.cwd ? { cwd: header.cwd } : {}),
-    ...(header.error ? { error: header.error } : {}),
-    ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
-    files: header.files ?? null,
-    ...(header.scopeViolation ? { scopeViolation: true } : {}),
-    output: mode === "output" ? output : prev?.runId === runId ? (prev.output ?? null) : null,
-  });
+  await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
 }
 
 /**

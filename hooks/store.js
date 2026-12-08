@@ -106,7 +106,13 @@ function fromActiveRun(run) {
     tokens: num(run.tokens),
     tokensKnown: num(run.tokens) !== undefined && run.tokens > 0,
     ...(run.fanout
-      ? { fanout: { done: num(run.fanout.completed) ?? 0, total: num(run.fanout.total) ?? 0 } }
+      ? {
+          fanout: {
+            done: num(run.fanout.completed) ?? 0,
+            total: num(run.fanout.total) ?? 0,
+            kind: "settled",
+          },
+        }
       : {}),
     sessionId: run.conversationId,
     callOutcome: null,
@@ -130,7 +136,13 @@ function fromRecentRun(rec) {
     tokens: num(rec.usage?.totalTokens),
     tokensKnown: rec.usageKnown !== false && num(rec.usage?.totalTokens) !== undefined,
     ...(rec.fanout
-      ? { fanout: { done: num(rec.fanout.answered) ?? 0, total: num(rec.fanout.total) ?? 0 } }
+      ? {
+          fanout: {
+            done: num(rec.fanout.answered) ?? 0,
+            total: num(rec.fanout.total) ?? 0,
+            kind: "answered",
+          },
+        }
       : {}),
     sessionId: rec.sessionId,
     error: typeof rec.error === "string" ? rec.error : undefined,
@@ -171,6 +183,7 @@ function fromCallRecord(call, snapshotAt) {
     state,
     write: call.write === true,
     startedAt: num(call.startedAt),
+    ...(state === "unknown" ? { updatedAt: num(snapshotAt) ?? num(call.finishedAt) } : {}),
     ...(TERMINAL_STATES.has(state) ? { finishedAt: num(call.finishedAt) } : {}),
     ...(TERMINAL_STATES.has(state) ? { durationMs: num(call.durationMs) } : {}),
     tokens: num(call.tokens),
