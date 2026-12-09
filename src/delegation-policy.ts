@@ -2,7 +2,6 @@ import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
 import {
   AbortError,
-  pathsOverlap,
   type Admission,
   type Lane,
   type Priority,
@@ -18,7 +17,7 @@ import {
   type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
-import { assertWithinRoots, canonical, redact, redactDeep } from "./egress.js";
+import { assertWithinRoots, redact, redactDeep } from "./egress.js";
 import {
   assertSafePathArg,
   freezeFileScope,
@@ -53,20 +52,14 @@ import {
   truncate,
 } from "./runner-args.js";
 import { computeRunFingerprint, type RunManager } from "./run-manager.js";
-import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
+import { PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
 import type { UpstreamState } from "./upstream-breaker.js";
 import { modeFor, TOOLS, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
-import {
-  captureFileManifest,
-  createPreRunBackup,
-  diffFileManifests,
-  finalizeBackup,
-  type BackupHandle,
-  type FileManifest,
-} from "./write-tracker.js";
+import { startWriteTracking } from "./write-tracker.js";
+export { startWriteTracking };
 import {
   DelegationDepthError,
   type Delegation,
@@ -355,65 +348,6 @@ export function finishDelegation(
     output: cut.text,
     ...(cut.from !== undefined ? { truncatedFrom: cut.from } : {}),
     redactions: scrubbed.count + (structured?.count ?? 0),
-  };
-}
-
-/** Captures a pre-run manifest (and optional backup) and returns a collector for post-run diffing. */
-export async function startWriteTracking(opts: {
-  runId: string;
-  roots: string[];
-  cwd: string;
-  writePaths?: string[];
-  writableDirs?: string[];
-  backup: boolean;
-  scopeLabel?: string;
-  allowedPaths?: string[];
-  /**
-   * The sandbox confines this run to `allowedPaths`, and the write lock lets a
-   * disjoint writer share its checkout: attribute and back up only that scope,
-   * or the other writer's files show up as this run's changes (PR #102 review).
-   */
-  scopeOnly?: boolean;
-  onSummary: (summary: WriteSummary) => void;
-}): Promise<() => Promise<WriteSummary | undefined>> {
-  const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
-  const excludeScratch = (opts.writableDirs ?? [])
-    .map((dir) => path.resolve(opts.cwd, dir))
-    .filter((resolvedDir) => {
-      const cDir = canonical(resolvedDir, opts.cwd);
-      return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
-    });
-  const scoped = opts.scopeOnly === true && (opts.allowedPaths?.length ?? 0) > 0;
-  const manifestOpts = scoped
-    ? {
-        includePaths: opts.writePaths?.length ? opts.writePaths : opts.allowedPaths,
-        includeOnly: true,
-        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
-      }
-    : {
-        includePaths: opts.writePaths,
-        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
-      };
-  const beforeManifest: FileManifest = await captureFileManifest(opts.roots, manifestOpts);
-  const backupHandle: BackupHandle | undefined = opts.backup
-    ? await createPreRunBackup(opts.runId, beforeManifest)
-    : undefined;
-  return async () => {
-    const afterManifest = await captureFileManifest(opts.roots, {
-      ...manifestOpts,
-      previous: beforeManifest,
-    });
-    const summary = await diffFileManifests(beforeManifest, afterManifest, {
-      cwd: opts.cwd,
-      scopeLabel: opts.scopeLabel,
-      allowedWritePaths: opts.allowedPaths,
-    });
-    if (backupHandle) {
-      const keptDir = await finalizeBackup(backupHandle, summary);
-      if (keptDir) summary.backupDir = keptDir;
-    }
-    opts.onSummary(summary);
-    return summary;
   };
 }
 

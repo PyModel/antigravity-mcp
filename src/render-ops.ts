@@ -1,7 +1,7 @@
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
-import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import type { ChangedFile, GitTruthSummary, RunRecord, WriteSummary } from "./run-store.js";
 import { headerSafe, type SteerBroadcastResult, type SteerMode } from "./steering.js";
 
 /** Scrubs secrets BEFORE clipping via headerSafe so credential fragments never survive caps. */
@@ -36,6 +36,52 @@ function formatChangedFile(f: ChangedFile): string {
   return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
 }
 
+function renderGitTruthLines(git: GitTruthSummary, redactOutput = true): string[] {
+  const lines: string[] = [];
+  const head =
+    git.beforeHead && git.afterHead
+      ? git.beforeHead === git.afterHead
+        ? `${git.afterHead.slice(0, 12)} (unchanged)`
+        : `${git.beforeHead.slice(0, 12)} -> ${git.afterHead.slice(0, 12)}`
+      : git.afterHead
+        ? `(unborn) -> ${git.afterHead.slice(0, 12)}`
+        : git.beforeHead
+          ? `${git.beforeHead.slice(0, 12)} -> (unborn)`
+          : "unborn";
+  const branch = git.branch ? ` | branch: ${safeField(git.branch, 120, redactOutput)}` : "";
+  const commitCount = git.totalCommits ?? git.commits?.length ?? 0;
+  const commitsTag = commitCount > 0 ? ` | ${commitCount} commit(s)` : "";
+  const dirtyTag = git.porcelain?.length
+    ? ` | ${git.porcelain.length}${git.porcelainTruncated ? "+" : ""} dirty path(s)`
+    : " | working tree clean";
+  lines.push(`git truth: HEAD ${head}${branch}${commitsTag}${dirtyTag}`);
+  if (git.commits?.length) {
+    for (const c of git.commits.slice(0, 10)) {
+      lines.push(`  commit ${c.sha.slice(0, 12)} ${safeField(c.subject, 200, redactOutput)}`);
+    }
+    const total = git.totalCommits ?? git.commits.length;
+    if (total > 10) lines.push(`  ... and ${total - 10} more commit(s)`);
+  }
+  if (git.diffStat) {
+    lines.push("git diff --stat:");
+    for (const l of git.diffStat.split(/\r?\n/)) {
+      lines.push(`  ${safeField(l, 240, redactOutput)}`);
+    }
+  }
+  if (git.porcelain?.length) {
+    lines.push(
+      `git status --porcelain (${git.porcelain.length}${git.porcelainTruncated ? "+" : ""}):`,
+    );
+    for (const l of git.porcelain.slice(0, 20)) {
+      lines.push(`  ${safeField(l, 240, redactOutput)}`);
+    }
+    if (git.porcelain.length > 20 || git.porcelainTruncated) {
+      lines.push("  ... (more paths in git status)");
+    }
+  }
+  return lines;
+}
+
 /**
  * `runView` is the get_run rendering: it lists every recorded file, so its
  * overflow note must not send the caller back to get_run.
@@ -47,6 +93,9 @@ export function renderWriteSummaryLines(
   redactOutput = true,
 ): string[] {
   const lines: string[] = [];
+  if (summary.git) {
+    lines.push(...renderGitTruthLines(summary.git, redactOutput));
+  }
   if (summary.scopeViolations?.length) {
     lines.push(
       `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ` +
@@ -171,13 +220,20 @@ export function renderCancelResult(res: CancelResult, nonce: string): string {
     for (const c of res.cancelled) {
       const note =
         c.previousState === "queued"
-          ? "dequeued before start — zero side effects"
+          ? "dequeued before start - zero side effects"
           : c.hadSideEffects
-            ? "killed while running write turn — inspect working tree / get_run for partial output & changed files"
+            ? c.writeSummary
+              ? `killed while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              : "killed while running write turn - inspect working tree / get_run for partial output & changed files"
             : "killed while running";
       lines.push(
-        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}): ${note}`,
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
       );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
     }
   }
   if (res.alreadyFinished.length) {

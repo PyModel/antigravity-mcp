@@ -110,6 +110,9 @@ export interface CancelResult {
     previousState: RunState;
     sessionId?: string;
     hadSideEffects: boolean;
+    /** Collected diff/git summary when a running write turn settled before cancel returned (`AG-23`). */
+    writeSummary?: WriteSummary;
+    outputPath?: string;
   }[];
   alreadyFinished: { runId: string; state: RunState }[];
   /** Queued or running in another bridge process: this one cannot stop it. */
@@ -153,6 +156,30 @@ export class RunManager {
         : {}),
       ...(rec.error !== undefined ? { error: this.scrubText(rec.error) } : {}),
       ...(rec.outputError !== undefined ? { outputError: this.scrubText(rec.outputError) } : {}),
+      ...(rec.writeSummary?.git && this.redactOutput
+        ? {
+            writeSummary: {
+              ...rec.writeSummary,
+              git: {
+                ...rec.writeSummary.git,
+                ...(rec.writeSummary.git.commits
+                  ? {
+                      commits: rec.writeSummary.git.commits.map((c) => ({
+                        sha: c.sha,
+                        subject: this.scrubText(c.subject)!,
+                      })),
+                    }
+                  : {}),
+                ...(rec.writeSummary.git.diffStat !== undefined
+                  ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat)! }
+                  : {}),
+                ...(rec.writeSummary.git.porcelain
+                  ? { porcelain: rec.writeSummary.git.porcelain.map((l) => this.scrubText(l)!) }
+                  : {}),
+              },
+            },
+          }
+        : {}),
       ...(rec.structuredOutput !== undefined && this.redactOutput
         ? { structuredOutput: redactDeep(rec.structuredOutput).value }
         : {}),
@@ -295,8 +322,12 @@ export class RunManager {
         this.persist(record);
       }
     };
+    // Post-abort write/git summaries may arrive right after shutdown() marks the
+    // record cancelled; persist them once so no cancelled write summary is lost (`AG-23`).
     const onWriteSummary = (summary: WriteSummary) => {
-      if (isTerminalState(record.state)) return;
+      if (isTerminalState(record.state) && (record.state !== "cancelled" || record.writeSummary)) {
+        return;
+      }
       record.writeSummary = summary;
       this.persist(record);
     };
@@ -436,10 +467,16 @@ export class RunManager {
           if (typeof e.outputError === "string") record.outputError = e.outputError;
         };
         if (isTerminalState(record.state)) {
+          let dirty = false;
           if (e.outputPath || e.outputError) {
             applyOutputFile();
-            this.persist(record);
+            dirty = true;
           }
+          if (e.writeSummary && !record.writeSummary) {
+            record.writeSummary = e.writeSummary;
+            dirty = true;
+          }
+          if (dirty) this.persist(record);
           this.live.delete(runId);
           throw Object.assign(e, { runId });
         }
@@ -820,7 +857,7 @@ export class RunManager {
             () => {},
           ),
           new Promise<void>((r) => {
-            timer = setTimeout(r, 1500);
+            timer = setTimeout(r, 3_000);
             timer.unref?.();
           }),
         ]).finally(() => {
@@ -835,6 +872,8 @@ export class RunManager {
         previousState: prev,
         ...(latest.sessionId ? { sessionId: latest.sessionId } : {}),
         hadSideEffects: prev === "running" && handle.record.lane === "write",
+        ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
+        ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
       });
     }
     return result;

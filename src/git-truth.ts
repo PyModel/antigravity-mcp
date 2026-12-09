@@ -1,0 +1,157 @@
+import { execFile } from "node:child_process";
+import type { GitCommitRef, GitTruthSummary } from "./run-store.js";
+
+const GIT_TIMEOUT_MS = 4_000;
+const GIT_MAX_BUFFER = 512 * 1024;
+const HEX_SHA_RE = /^[0-9a-f]{40}$/i;
+const MAX_COMMITS = 30;
+const MAX_PORCELAIN_LINES = 40;
+const MAX_DIFF_STAT_LINES = 24;
+const MAX_DIFF_STAT_CHARS = 2_400;
+
+export interface GitBeforeSnapshot {
+  root: string;
+  branch?: string;
+  beforeHead?: string;
+}
+
+function runGit(cwd: string, args: string[]): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      },
+      (err, stdout) => {
+        if (err) {
+          resolve(undefined);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+  });
+}
+
+async function revParseHead(root: string): Promise<string | undefined> {
+  const out = await runGit(root, ["rev-parse", "--verify", "HEAD"]);
+  const sha = out?.trim();
+  return sha && HEX_SHA_RE.test(sha) ? sha : undefined;
+}
+
+async function currentBranch(root: string): Promise<string | undefined> {
+  const out = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const name = out?.trim();
+  return name && name !== "HEAD" ? name : undefined;
+}
+
+function boundDiffStat(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trimEnd();
+  if (!trimmed) return undefined;
+  const lines = trimmed.split(/\r?\n/);
+  let out =
+    lines.length > MAX_DIFF_STAT_LINES
+      ? [
+          ...lines.slice(0, MAX_DIFF_STAT_LINES - 1),
+          `... (${lines.length - MAX_DIFF_STAT_LINES + 1} more diff-stat line(s))`,
+          lines[lines.length - 1]!,
+        ].join("\n")
+      : trimmed;
+  if (out.length > MAX_DIFF_STAT_CHARS) {
+    out = `${out.slice(0, MAX_DIFF_STAT_CHARS - 3)}...`;
+  }
+  return out;
+}
+
+/** Captures pre-run git root, branch, and `HEAD` SHA when `cwd` is inside a git repo. */
+export async function captureGitBefore(cwd: string): Promise<GitBeforeSnapshot | undefined> {
+  const topOut = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  const root = topOut?.trim();
+  if (!root) return undefined;
+  const [beforeHead, branch] = await Promise.all([revParseHead(root), currentBranch(root)]);
+  return {
+    root,
+    ...(branch ? { branch } : {}),
+    ...(beforeHead ? { beforeHead } : {}),
+  };
+}
+
+/**
+ * Captures post-run git truth (`HEAD` before/after, commits created, `git diff --stat`,
+ * and `git status --porcelain=v1`) against a pre-run snapshot (`AG-23`).
+ */
+export async function captureGitAfter(
+  before: GitBeforeSnapshot | undefined,
+): Promise<GitTruthSummary | undefined> {
+  if (!before) return undefined;
+  const { root, beforeHead } = before;
+  const [afterHead, branch, porcelainRaw] = await Promise.all([
+    revParseHead(root),
+    currentBranch(root),
+    runGit(root, ["status", "--porcelain=v1"]),
+  ]);
+
+  let commits: GitCommitRef[] | undefined;
+  let totalCommits: number | undefined;
+  if (afterHead && afterHead !== beforeHead) {
+    const range = beforeHead ? `${beforeHead}..${afterHead}` : afterHead;
+    const [logRaw, countRaw] = await Promise.all([
+      runGit(root, ["log", "--format=%H%x09%s", `-n`, String(MAX_COMMITS), range, "--"]),
+      runGit(root, ["rev-list", "--count", range, "--"]),
+    ]);
+    if (logRaw) {
+      const parsed: GitCommitRef[] = [];
+      for (const line of logRaw.split(/\r?\n/)) {
+        if (!line) continue;
+        const tab = line.indexOf("\t");
+        if (tab <= 0) continue;
+        const sha = line.slice(0, tab).trim();
+        const subject = line.slice(tab + 1).trim();
+        if (HEX_SHA_RE.test(sha)) parsed.push({ sha, subject });
+      }
+      if (parsed.length > 0) {
+        commits = parsed;
+        const n = countRaw ? Number.parseInt(countRaw.trim(), 10) : Number.NaN;
+        totalCommits = Number.isFinite(n) && n >= parsed.length ? n : parsed.length;
+      }
+    }
+  }
+
+  let diffRaw: string | undefined;
+  if (beforeHead) {
+    diffRaw = await runGit(root, ["diff", "--stat", beforeHead, "--"]);
+  } else if (afterHead) {
+    diffRaw = await runGit(root, ["diff", "--stat", "--root", afterHead, "--"]);
+  } else {
+    diffRaw =
+      (await runGit(root, ["diff", "--stat", "--cached", "--"])) ||
+      (await runGit(root, ["diff", "--stat", "--"]));
+  }
+  const diffStat = boundDiffStat(diffRaw);
+
+  let porcelain: string[] | undefined;
+  let porcelainTruncated = false;
+  if (porcelainRaw) {
+    const lines = porcelainRaw.split(/\r?\n/).filter((l) => l.length > 0);
+    if (lines.length > 0) {
+      porcelainTruncated = lines.length > MAX_PORCELAIN_LINES;
+      porcelain = lines.slice(0, MAX_PORCELAIN_LINES);
+    }
+  }
+
+  return {
+    root,
+    ...((branch ?? before.branch) ? { branch: branch ?? before.branch } : {}),
+    ...(beforeHead ? { beforeHead } : {}),
+    ...(afterHead ? { afterHead } : {}),
+    ...(commits?.length ? { commits, totalCommits } : {}),
+    ...(diffStat ? { diffStat } : {}),
+    ...(porcelain?.length ? { porcelain } : {}),
+    ...(porcelainTruncated ? { porcelainTruncated: true } : {}),
+  };
+}

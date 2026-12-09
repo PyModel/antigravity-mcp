@@ -30,6 +30,26 @@ export interface ChangedFile {
   gitignored?: boolean;
 }
 
+export interface GitCommitRef {
+  sha: string;
+  subject: string;
+}
+
+export interface GitTruthSummary {
+  root: string;
+  branch?: string;
+  beforeHead?: string;
+  afterHead?: string;
+  /** Commits created during the run (newest first, capped at 30). */
+  commits?: GitCommitRef[];
+  totalCommits?: number;
+  /** Bounded `git diff --stat` relative to pre-run `HEAD`. */
+  diffStat?: string;
+  /** Bounded `git status --porcelain=v1` lines. */
+  porcelain?: string[];
+  porcelainTruncated?: boolean;
+}
+
 export interface WriteSummary {
   changedFiles: ChangedFile[];
   totalChanged: number;
@@ -38,6 +58,8 @@ export interface WriteSummary {
   scope?: string;
   scopeViolations?: string[];
   reason?: string;
+  /** Git truth captured before/after the write run when `cwd` is in a git repo (`AG-23`). */
+  git?: GitTruthSummary;
 }
 
 export interface FanoutLegRecord {
