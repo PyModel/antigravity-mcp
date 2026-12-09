@@ -49,6 +49,8 @@ export declare function sanitizeText(value: unknown, maxLen?: number): string;
 export declare function truncateCols(text: unknown, maxCols: number): string;
 export declare function clipCols(text: unknown, maxCols: number): string;
 export declare function clipStart(text: unknown, maxCols: number): string;
+export declare function graphemesOf(text: string): string[];
+export declare function cellWidth(grapheme: string): number;
 export declare function displayWidth(text: string): number;
 export declare function splitCellChunk(text: string, maxCols: number): [string, string];
 export declare function fitCols(text: string, width: number): string;

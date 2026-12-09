@@ -169,7 +169,7 @@ const PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
 const WIDE_RE =
   /^[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]$/u;
 
-function graphemesOf(text) {
+export function graphemesOf(text) {
   const s = String(text ?? "");
   if (!GRAPHEME_SEG) return [...s];
   const out = [];
@@ -177,7 +177,7 @@ function graphemesOf(text) {
   return out;
 }
 
-function cellWidth(cluster) {
+export function cellWidth(cluster) {
   if (!cluster || ZERO_WIDTH_CLUSTER_RE.test(cluster)) return 0;
   if (PICTOGRAPHIC_RE.test(cluster) && EMOJI_WIDE_RE.test(cluster)) return 2;
   const first = [...cluster][0];

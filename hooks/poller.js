@@ -22,6 +22,7 @@ import {
   sanitizeText,
 } from "./parser.js";
 import { buildTasks, foldEvents, summarize } from "./store.js";
+import { ANIM_REDRAW_MS } from "./ui/shimmer.js";
 import {
   patchFreshness,
   readActiveCalls,
@@ -54,6 +55,7 @@ const TIMED_OUT = Symbol("timed-out");
 
 let timer = null;
 let scheduledDelay = null;
+let animTimer = null;
 let ticking = false;
 let pollGen = 0;
 let wakePending = false;
@@ -96,6 +98,41 @@ function holdUntilSettled($, kind, raw) {
   raw.then(clear, clear);
 }
 
+export function stopAnimTimer() {
+  if (animTimer) {
+    animTimer.cancel();
+    animTimer = null;
+  }
+}
+
+/**
+ * Schedules a single coalesced `ui.render` invalidation after `ANIM_REDRAW_MS`.
+ * Called by `ui.render` hooks only when an active animated surface actually drew,
+ * so headless sessions, idle states, screen-reader mode, and hidden surfaces run
+ * zero animation timers.
+ */
+export function scheduleAnimFrame($) {
+  if (stoppedByUser || animTimer) return;
+  const myEpoch = epoch;
+  try {
+    animTimer = $.clock.after(ANIM_REDRAW_MS, () => {
+      animTimer = null;
+      if (stoppedByUser || myEpoch !== epoch) return;
+      try {
+        $.ui.invalidate("ui.render");
+      } catch {
+        // Headless or restricted surfaces may not expose ui.invalidate.
+      }
+    });
+  } catch {
+    animTimer = null;
+  }
+}
+
+export function currentEpoch() {
+  return epoch;
+}
+
 /** Marks a session change: drops pre-switch replies and resets in-flight coalescing. */
 export function bumpEpoch() {
   epoch += 1;
@@ -107,6 +144,7 @@ export function bumpEpoch() {
     timer = null;
     scheduledDelay = null;
   }
+  stopAnimTimer();
   failures = 0;
   appliedSeq = seq;
   inFlight.live = null;
@@ -138,6 +176,7 @@ export function stopPoller($) {
     timer = null;
     scheduledDelay = null;
   }
+  stopAnimTimer();
   try {
     $.ui.status(undefined);
   } catch {
@@ -426,6 +465,7 @@ async function tick($, fallbackServer) {
     // No status-line entry: the band above the prompt carries the aggregate.
     const { summary, paneOpen } = await loopInputs($);
     if (stoppedByUser || myGen !== pollGen) return;
+    if (summary.active === 0) stopAnimTimer();
     const delay = wakePending ? 250 : nextDelay(summary, paneOpen);
     wakePending = false;
     if (delay !== null && !timer) {

@@ -18,9 +18,11 @@ import {
   parseNonceHeader,
   sanitizeText,
 } from "../parser.js";
+import { scheduleAnimFrame } from "../poller.js";
 import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
 import { buildTasks, elapsedOf, lookOf } from "../store.js";
 import { progressParts, shortRunId } from "./look.js";
+import { shimmerLineNodes } from "./shimmer.js";
 
 const SEP = " | ";
 
@@ -33,11 +35,13 @@ async function loadTasks($) {
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
+  const isScreenReader = Boolean(info?.isScreenReader);
   return {
     activeCalls,
     completedCalls,
     now,
-    sep: info?.isScreenReader ? ", " : SEP,
+    isScreenReader,
+    sep: isScreenReader ? ", " : SEP,
     tasks: buildTasks({
       snapshot,
       snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
@@ -52,14 +56,34 @@ function findTaskForCall(tasks, toolUseId) {
   return null;
 }
 
-function joinColoredParts(Box, Text, parts, sep) {
+function joinColoredParts(Box, Text, parts, sep, anim = null) {
+  if (anim) {
+    const items = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      if (i > 0) items.push({ text: sep, dimColor: true });
+      items.push(parts[i]);
+    }
+    return Box({
+      flexDirection: "row",
+      paddingLeft: 2,
+      children: shimmerLineNodes(Text, items, anim.now, { spinner: anim.spinner ?? " " }),
+    });
+  }
   const children = [];
   for (let i = 0; i < parts.length; i += 1) {
     if (i > 0) children.push(Text({ dimColor: true, children: [sep] }));
-    const { text, ...style } = parts[i];
+    const { text, shimmer: _s, ...style } = parts[i];
     children.push(Text({ ...style, children: [text] }));
   }
   return Box({ flexDirection: "row", paddingLeft: 2, children });
+}
+
+function shimmerProgressParts(parts) {
+  return parts.map((p) =>
+    p.color === "success" || p.dimColor
+      ? p
+      : { text: p.text, ...(p.bold ? { bold: true } : {}), shimmer: true },
+  );
 }
 
 function completedTelemetryParts(record, fallbackHeader) {
@@ -116,28 +140,44 @@ function completedTelemetryParts(record, fallbackHeader) {
   return parts;
 }
 
-function dispatchedParts(record, task, now) {
+function dispatchedParts(record, task, now, allowAnim) {
   const id = shortRunId(record.runId);
-  const head = [
-    { text: "agy", dimColor: true },
-    { text: `run ${id} dispatched`, color: "planMode" },
-  ];
   if (task && task.runId === record.runId) {
     const look = lookOf(task.state);
     if (task.state === "running" || task.state === "queued") {
-      return [...head, ...progressParts(task, now), { text: "/agy to watch", dimColor: true }];
+      const head = [
+        { text: "agy", ...(allowAnim ? { shimmer: true } : { dimColor: true }) },
+        { text: `run ${id} dispatched`, color: "planMode" },
+      ];
+      const progress = progressParts(task, now);
+      return {
+        active: true,
+        parts: [
+          ...head,
+          ...(allowAnim ? shimmerProgressParts(progress) : progress),
+          { text: "/agy to watch", dimColor: true },
+        ],
+      };
     }
-    return [
-      ...head,
-      { text: `now ${look.word}`, color: look.color },
-      { text: "/agy for output", dimColor: true },
-    ];
+    return {
+      active: false,
+      parts: [
+        { text: "agy", dimColor: true },
+        { text: `run ${id} dispatched`, color: "planMode" },
+        { text: `now ${look.word}`, color: look.color },
+        { text: "/agy for output", dimColor: true },
+      ],
+    };
   }
-  return [
-    ...head,
-    { text: record.runState ?? "state unknown", dimColor: true },
-    { text: "/agy to watch", dimColor: true },
-  ];
+  return {
+    active: false,
+    parts: [
+      { text: "agy", dimColor: true },
+      { text: `run ${id} dispatched`, color: "planMode" },
+      { text: record.runState ?? "state unknown", dimColor: true },
+      { text: "/agy to watch", dimColor: true },
+    ],
+  };
 }
 
 export async function renderToolUse($, e, next, opts) {
@@ -146,12 +186,19 @@ export async function renderToolUse($, e, next, opts) {
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, activeCalls, completedCalls, now, sep } = await loadTasks($);
+  const { tasks, activeCalls, completedCalls, now, sep, isScreenReader } = await loadTasks($);
+  const allowAnim = !isScreenReader;
   let parts = null;
+  let animated = false;
   if (e.props.isRunning) {
+    animated = allowAnim;
     const task = findTaskForCall(tasks, e.props.tool_use_id);
     if (task) {
-      parts = [{ text: "agy", dimColor: true }, ...progressParts(task, now)];
+      const progress = progressParts(task, now);
+      parts = [
+        { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
+        ...(animated ? shimmerProgressParts(progress) : progress),
+      ];
     } else {
       const activeCall = activeCalls[e.props.tool_use_id];
       const sameToolLive = activeCall
@@ -167,10 +214,15 @@ export async function renderToolUse($, e, next, opts) {
       if (sameToolLive.length > 0 && states.size > 1) {
         const elapsed = elapsedOf({ state: "running", startedAt: activeCall.startedAt }, now);
         parts = [
-          { text: "agy", dimColor: true },
-          { text: "in progress", dimColor: true },
+          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
+          { text: "in progress", ...(animated ? { shimmer: true } : { dimColor: true }) },
           ...(elapsed !== undefined
-            ? [{ text: `elapsed ${formatElapsed(elapsed)}`, dimColor: true }]
+            ? [
+                {
+                  text: `elapsed ${formatElapsed(elapsed)}`,
+                  ...(animated ? { shimmer: true } : { dimColor: true }),
+                },
+              ]
             : []),
         ];
       } else if (sameToolLive.length > 0) {
@@ -178,8 +230,12 @@ export async function renderToolUse($, e, next, opts) {
         const look = lookOf(state);
         const elapsed = elapsedOf({ state, startedAt: activeCall.startedAt }, now);
         parts = [
-          { text: "agy", dimColor: true },
-          { text: look.word, color: look.color, bold: true },
+          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
+          {
+            text: look.word,
+            ...(animated ? { shimmer: true } : { color: look.color }),
+            bold: true,
+          },
           ...(elapsed !== undefined
             ? [
                 {
@@ -187,32 +243,40 @@ export async function renderToolUse($, e, next, opts) {
                     state === "queued"
                       ? `waiting ${formatElapsed(elapsed)}`
                       : `elapsed ${formatElapsed(elapsed)}`,
-                  color: look.color,
+                  ...(animated ? { shimmer: true } : { color: look.color }),
                 },
               ]
             : []),
         ];
       } else {
         parts = [
-          { text: "agy", dimColor: true },
-          { text: "starting", color: "warning" },
+          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
+          { text: "starting", ...(animated ? { shimmer: true } : { color: "warning" }) },
         ];
       }
     }
   } else {
     const record = completedCalls[e.props.tool_use_id] ?? null;
     if (record?.outcome === "dispatched" && record.runId) {
-      parts = dispatchedParts(record, tasks.byId.get(record.runId) ?? null, now);
+      const dispatched = dispatchedParts(
+        record,
+        tasks.byId.get(record.runId) ?? null,
+        now,
+        allowAnim,
+      );
+      parts = dispatched.parts;
+      animated = dispatched.active && allowAnim;
     } else {
       const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
       if (record || fallback) parts = completedTelemetryParts(record, fallback);
     }
   }
   if (!parts) return theirs;
+  if (animated) scheduleAnimFrame($);
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, joinColoredParts(Box, Text, parts, sep)],
+    children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
   });
 }
 
@@ -227,7 +291,7 @@ export async function renderToolGroup($, e, next, opts) {
   if (agyCalls.length === 0) return next(e);
 
   const theirs = await next(e);
-  const { tasks, completedCalls: completed, sep } = await loadTasks($);
+  const { tasks, completedCalls: completed, now, sep, isScreenReader } = await loadTasks($);
   let running = 0;
   let errored = 0;
   let inBackground = 0;
@@ -249,22 +313,34 @@ export async function renderToolGroup($, e, next, opts) {
       if (hdr?.tokens) totalTokens += hdr.tokens;
     }
   }
+  const animated = (running > 0 || inBackground > 0) && !isScreenReader;
   const parts = [
     {
       text: `agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`,
-      dimColor: true,
+      ...(animated ? { shimmer: true } : { dimColor: true }),
     },
   ];
-  if (running > 0) parts.push({ text: `${running} running`, color: "warning" });
-  if (inBackground > 0) parts.push({ text: `${inBackground} in background`, color: "planMode" });
+  if (running > 0) {
+    parts.push({
+      text: `${running} running`,
+      ...(animated ? { shimmer: true } : { color: "warning" }),
+    });
+  }
+  if (inBackground > 0) {
+    parts.push({
+      text: `${inBackground} in background`,
+      ...(animated ? { shimmer: true } : { color: "planMode" }),
+    });
+  }
   if (dispatchedSettled > 0)
     parts.push({ text: `${dispatchedSettled} dispatched`, dimColor: true });
   if (errored > 0) parts.push({ text: `${errored} failed`, color: "error" });
   if (totalTokens > 0) parts.push({ text: `${formatTokens(totalTokens)} tok`, color: "success" });
 
+  if (animated) scheduleAnimFrame($);
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, joinColoredParts(Box, Text, parts, sep)],
+    children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
   });
 }

@@ -18,8 +18,10 @@
 import { PANE_ID, displayWidth, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
 import {
   clearStopPause,
+  currentEpoch,
   fetchRunDetail,
   fetchStatusSnapshot,
+  scheduleAnimFrame,
   startPoller,
   STALE_AFTER_MS,
   switchDefaultModel,
@@ -51,6 +53,7 @@ import {
 import { buildTasks, freshnessOf, resolveSelection, summarize, summaryText } from "../store.js";
 import { connectionWords, identityLine, taskTitle } from "./look.js";
 import { filesBody, historyBody, liveBody, modelsBody, outputBody } from "./pane-tabs.js";
+import { shimmerNodes, spinnerNode, SPINNER_WIDTH } from "./shimmer.js";
 
 export const PANE_TITLE = "AGY monitor";
 /** Columns the monitor asks for when docked; the surface may grant fewer. */
@@ -188,6 +191,24 @@ function tabsRow(ctx) {
 }
 
 function identityRow(ctx) {
+  if (ctx.isActive && !ctx.isScreenReader) {
+    const prefixCols = SPINNER_WIDTH + 4;
+    return ctx.Box({
+      flexDirection: "row",
+      children: [
+        spinnerNode(ctx.Text, ctx.now, " "),
+        ...shimmerNodes(ctx.Text, "AGY", ctx.now, { bold: true, spanCols: 3 }),
+        ctx.Text({ children: [" "] }),
+        ctx.Text({
+          dimColor: true,
+          wrap: "truncate-end",
+          children: [
+            truncateCols(identityLine(ctx.snapshot, ctx.sep), Math.max(4, ctx.cols - prefixCols)),
+          ],
+        }),
+      ],
+    });
+  }
   return ctx.Box({
     flexDirection: "row",
     children: [
@@ -301,11 +322,22 @@ function actionsRow(ctx) {
 
 /** The desktop app's minimized seat: a glance, no controls. */
 function widget(ctx) {
-  const summary = summarize(ctx.tasks);
+  const summary = ctx.summary ?? summarize(ctx.tasks);
   const text = summaryText(summary);
-  const lines = [
-    ctx.Text({ bold: true, children: [truncateCols(text ? `AGY ${text}` : "AGY idle", ctx.cols)] }),
-  ];
+  const headline = text ? `AGY ${text}` : "AGY idle";
+  const header =
+    ctx.isActive && !ctx.isScreenReader && ctx.cols >= 6
+      ? ctx.Box({
+          flexDirection: "row",
+          children: [
+            spinnerNode(ctx.Text, ctx.now, " "),
+            ...shimmerNodes(ctx.Text, truncateCols(headline, ctx.cols - SPINNER_WIDTH), ctx.now, {
+              bold: true,
+            }),
+          ],
+        })
+      : ctx.Text({ bold: true, children: [truncateCols(headline, ctx.cols)] });
+  const lines = [header];
   if (summary.newest) {
     lines.push(
       ctx.Text({ dimColor: true, children: [truncateCols(taskTitle(summary.newest), ctx.cols)] }),
@@ -317,25 +349,40 @@ function widget(ctx) {
 /** First release whose `Box` takes `overflowY: "scroll"` in a Pane. */
 const BODY_SCROLL_SINCE = [2, 1, 337];
 
+let cachedScrollEpoch = -1;
+let cachedScrollValue = false;
+
 /**
  * Whether this host scrolls the pane body. Older supported hosts (2.1.287+)
  * draw the body at its full height, so the body must fit the row budget there.
  * A host too old for `$.session.version` is older than nested scrolling.
  */
 async function hostScrollsBody($) {
+  const ep = currentEpoch();
+  if (cachedScrollEpoch === ep) return cachedScrollValue;
   let version;
   try {
     version = (await $.session.version())?.version;
   } catch {
+    cachedScrollEpoch = ep;
+    cachedScrollValue = false;
     return false;
   }
   const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === "string" ? version : "");
-  if (!parts) return false;
-  for (let i = 0; i < 3; i++) {
-    const n = Number(parts[i + 1]);
-    if (n !== BODY_SCROLL_SINCE[i]) return n > BODY_SCROLL_SINCE[i];
+  let result = false;
+  if (parts) {
+    result = true;
+    for (let i = 0; i < 3; i++) {
+      const n = Number(parts[i + 1]);
+      if (n !== BODY_SCROLL_SINCE[i]) {
+        result = n > BODY_SCROLL_SINCE[i];
+        break;
+      }
+    }
   }
-  return true;
+  cachedScrollEpoch = ep;
+  cachedScrollValue = result;
+  return result;
 }
 
 /** Without body scrolling, cut the body to its rows and say what was cut. */
@@ -369,40 +416,50 @@ async function drawPane($, e) {
   const [
     tab,
     view,
-    outputRunId,
-    selectedId,
     snapshot,
     activeCalls,
     completedCalls,
     connection,
     fresh,
-    events,
-    detail,
-    historyFilter,
-    historyPage,
-    hookFaults,
     now,
     info,
     scrollable,
   ] = await Promise.all([
     readPaneTab($),
     readPaneView($),
-    readOutputRunId($),
-    readSelectedTask($),
     readSnapshot($),
     readActiveCalls($),
     readCompletedCalls($),
     readConnection($),
     readFreshness($),
-    readEvents($),
-    readRunDetail($),
-    readHistoryFilter($),
-    readHistoryPage($),
-    readHookFaults($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
     hostScrollsBody($),
   ]);
+  const needOutput = view === "output";
+  const needDetail = needOutput || tab === "files";
+  const needLive = !needOutput && tab === "live";
+  const needHistory = !needOutput && tab === "history";
+  const needSelection = needOutput || tab !== "models";
+  let outputRunId = null;
+  let selectedId = null;
+  let events = {};
+  let detail = null;
+  let historyFilter = "all";
+  let historyPage = 0;
+  let hookFaults = [];
+  if (needOutput || needSelection || needLive || needDetail || needHistory) {
+    [outputRunId, selectedId, events, detail, historyFilter, historyPage, hookFaults] =
+      await Promise.all([
+        needOutput ? readOutputRunId($) : null,
+        needSelection ? readSelectedTask($) : null,
+        needLive ? readEvents($) : {},
+        needDetail ? readRunDetail($) : null,
+        needHistory ? readHistoryFilter($) : "all",
+        needHistory ? readHistoryPage($) : 0,
+        needLive ? readHookFaults($) : [],
+      ]);
+  }
   const tasks = buildTasks({
     snapshot,
     snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
@@ -410,7 +467,15 @@ async function drawPane($, e) {
     completedCalls,
   });
   const selected = resolveSelection(tasks, selectedId);
+  const summary = summarize(tasks);
+  const f = freshnessOf(fresh, now, STALE_AFTER_MS);
+  const transportBroken =
+    connection?.status === "unavailable" ||
+    f.word === "Refresh timed out" ||
+    f.word === "Refresh failed";
+  const isActive = summary.active > 0 && !transportBroken;
   const isScreenReader = Boolean(info?.isScreenReader);
+  if (isActive && !isScreenReader) scheduleAnimFrame($);
   const framed = e.props.placement === "dock" && bodyCols >= 56 && rows >= 18 && !isScreenReader;
   const pad = framed ? 1 : bodyCols >= 60 ? 2 : bodyCols >= 44 ? 1 : 0;
   const cols = bodyCols - pad * 2 - (framed ? 2 : 0);
@@ -424,6 +489,8 @@ async function drawPane($, e) {
     rows,
     now,
     isScreenReader,
+    summary,
+    isActive,
     sep: isScreenReader ? ", " : " | ",
     tab,
     view,
