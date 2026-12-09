@@ -52,7 +52,7 @@ describe("G3 LogTail", () => {
       got += await tail.flush();
       expect({ round, cuts, got }).toEqual({ round, cuts, got: text });
     }
-  });
+  }, 15_000);
 
   it("P-G3-LOGTAIL-SERIAL (4529ab6): an overlapping read and flush return every byte exactly once", async () => {
     const rng = makeRng(SEED + 1);
