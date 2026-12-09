@@ -287,30 +287,24 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       progressed = false;
       let matchCall = null;
       let matchRun = null;
-      for (const target of unmatchedRuns) {
-        const rivals = unmatchedCalls.filter((other) =>
-          compatibleRunsFor(other, unmatchedRuns, unmatchedCalls).includes(target),
-        );
-        if (rivals.length === 1) {
-          matchCall = rivals[0];
-          matchRun = target;
-          break;
-        }
+      // Compatibility once per pass: call -> runs, and how many calls fit each run.
+      const compatOf = new Map(
+        unmatchedCalls.map((c) => [c, compatibleRunsFor(c, unmatchedRuns, unmatchedCalls)]),
+      );
+      const callsPerRun = new Map();
+      for (const runs of compatOf.values()) {
+        for (const r of runs) callsPerRun.set(r, (callsPerRun.get(r) ?? 0) + 1);
       }
-      if (!matchCall) {
-        for (const callEntry of unmatchedCalls) {
-          const compat = compatibleRunsFor(callEntry, unmatchedRuns, unmatchedCalls);
-          if (compat.length !== 1) continue;
-          const target = compat[0];
-          const rivals = unmatchedCalls.filter((other) =>
-            compatibleRunsFor(other, unmatchedRuns, unmatchedCalls).includes(target),
-          );
-          if (rivals.length === 1) {
-            matchCall = callEntry;
-            matchRun = target;
-            break;
-          }
-        }
+      // Attach a call to a run only when that run fits no other call and the call
+      // is the sole fit of no other run. A call that also fits an external
+      // delegate started just before it then stays unattached instead of
+      // borrowing that run's progress (PR #102 review).
+      for (const callEntry of unmatchedCalls) {
+        const exclusive = compatOf.get(callEntry).filter((r) => callsPerRun.get(r) === 1);
+        if (exclusive.length !== 1) continue;
+        matchCall = callEntry;
+        matchRun = exclusive[0];
+        break;
       }
       if (matchCall && matchRun) {
         matchRun.label = matchCall.label ?? matchRun.label;

@@ -313,6 +313,46 @@ function widget(ctx) {
   return ctx.Box({ flexDirection: "column", children: lines });
 }
 
+/** First release whose `Box` takes `overflowY: "scroll"` in a Pane. */
+const BODY_SCROLL_SINCE = [2, 1, 337];
+
+/**
+ * Whether this host scrolls the pane body. Older supported hosts (2.1.287+)
+ * draw the body at its full height, so the body must fit the row budget there.
+ * A host too old for `$.session.version` is older than nested scrolling.
+ */
+async function hostScrollsBody($) {
+  let version;
+  try {
+    version = (await $.session.version())?.version;
+  } catch {
+    return false;
+  }
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === "string" ? version : "");
+  if (!parts) return false;
+  for (let i = 0; i < 3; i++) {
+    const n = Number(parts[i + 1]);
+    if (n !== BODY_SCROLL_SINCE[i]) return n > BODY_SCROLL_SINCE[i];
+  }
+  return true;
+}
+
+/** Without body scrolling, cut the body to its rows and say what was cut. */
+function fitBody(ctx, body) {
+  if (ctx.scrollable || body.length <= ctx.budget) return body;
+  const keep = Math.max(1, ctx.budget - 1);
+  return [
+    ...body.slice(0, keep),
+    ctx.Text({
+      dimColor: true,
+      wrap: "truncate-end",
+      children: [
+        truncateCols(`... ${body.length - keep} more row(s); a taller pane shows them`, ctx.cols),
+      ],
+    }),
+  ];
+}
+
 async function drawPane($, e) {
   const { Box, Text, Button } = $.ui.resolve(e);
   const bodyCols = Math.max(
@@ -340,6 +380,7 @@ async function drawPane($, e) {
     historyPage,
     now,
     info,
+    scrollable,
   ] = await Promise.all([
     readPaneTab($),
     readPaneView($),
@@ -356,6 +397,7 @@ async function drawPane($, e) {
     readHistoryPage($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
+    hostScrollsBody($),
   ]);
   const tasks = buildTasks({
     snapshot,
@@ -391,7 +433,7 @@ async function drawPane($, e) {
     detail,
     historyFilter,
     historyPage,
-    scrollable: true,
+    scrollable,
     budget: Math.max(1, rows - 4 - gap * 2 - (framed ? 2 : 0)),
   };
   ctx.act = actionsFor($, ctx);
@@ -425,11 +467,9 @@ async function drawPane($, e) {
       statusRow(ctx),
       tabsRow(ctx),
       ...spacer(),
-      Box({
-        flexDirection: "column",
-        overflowY: "scroll",
-        children: body,
-      }),
+      ...(scrollable
+        ? [Box({ flexDirection: "column", overflowY: "scroll", children: body })]
+        : fitBody(ctx, body)),
       ...spacer(),
       actionsRow(ctx),
     ],

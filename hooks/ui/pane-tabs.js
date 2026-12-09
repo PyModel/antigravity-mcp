@@ -32,6 +32,16 @@ function isFanoutTask(task) {
   return Boolean(task && (task.tool === "delegate_many" || task.fanout));
 }
 
+/**
+ * Why a fan-out parent has no record. Only a call that returned its legs can say
+ * the answers came back inline; a background call returned just a run id.
+ */
+function fanoutMissingHint(ctx, task) {
+  return task?.callOutcome === "answered"
+    ? dim(ctx, "Leg answers were returned inline to delegate_many.")
+    : dim(ctx, "Its record was pruned or is kept by another server; list_runs may find it.");
+}
+
 function isUnknownRunIdError(err) {
   return typeof err === "string" && /\bunknown run_id\b/i.test(err);
 }
@@ -410,7 +420,7 @@ export function filesBody(ctx) {
     if (isFanoutTask(selected) && isUnknownRunIdError(detail.error)) {
       out.push(
         plain(ctx, "Fan-out parent has no stored run record on this server.", { color: "warning" }),
-        dim(ctx, "Leg answers were returned inline to delegate_many."),
+        fanoutMissingHint(ctx, selected),
       );
       return out;
     }
@@ -649,6 +659,18 @@ export function modelsBody(ctx) {
       shown[shown.length - 1] = { m: allModels[savedIdx], index: savedIdx };
     }
   }
+  if (ctx.scrollable === false) {
+    // No body scrolling (Claude Code before 2.1.337): the rows past the budget
+    // are cut, so give model rows their room first, with at least one row that
+    // switches the default, then fill what is left with the lines above.
+    const budget = Math.max(2, ctx.budget ?? 20);
+    const reserve = Math.min(shown.length, budget >= 6 ? 2 : 1);
+    const firstSwitch = shown.findIndex(({ m }) => m.id !== current);
+    const picked = shown.slice(0, reserve);
+    if (firstSwitch >= reserve) picked[picked.length - 1] = shown[firstSwitch];
+    shown.splice(0, shown.length, ...picked);
+    out.splice(Math.max(0, budget - reserve));
+  }
   const narrow = ctx.cols < 24;
   const labelRoom = Math.max(4, ctx.cols - (narrow ? 6 : 10));
   for (const { m, index } of shown) {
@@ -687,7 +709,7 @@ export function modelsBody(ctx) {
       }),
     );
   }
-  if (allModels.length > shown.length) {
+  if (allModels.length > shown.length && ctx.scrollable !== false) {
     out.push(dim(ctx, `... ${allModels.length - shown.length} more model(s)`));
   }
   return out;
@@ -713,7 +735,7 @@ export function outputBody(ctx) {
       return [
         ...out,
         plain(ctx, "Fan-out parent has no stored output on this server.", { color: "warning" }),
-        dim(ctx, "Leg answers were returned inline to delegate_many."),
+        fanoutMissingHint(ctx, task),
       ];
     }
     return [

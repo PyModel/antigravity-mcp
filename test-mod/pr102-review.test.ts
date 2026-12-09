@@ -3,7 +3,43 @@ import { expect, test } from "claude-code/testing";
 import { clearStopPause } from "../hooks/poller.js";
 import { register } from "../hooks/register.js";
 import { writePaneOpen } from "../hooks/state.js";
-import { NONCE, RUN_A, RUN_B, paneProps, recentRun, snapshot, stubSession } from "./stub.ts";
+import { buildTasks } from "../hooks/store.js";
+import { filesBody, outputBody } from "../hooks/ui/pane-tabs.js";
+import {
+  NONCE,
+  PLUGIN_DELEGATE,
+  RUN_A,
+  RUN_B,
+  liveRun,
+  paneProps,
+  recentRun,
+  snapshot,
+  stubSession,
+} from "./stub.ts";
+
+interface UiNode {
+  type?: string;
+  key?: string;
+  props?: Record<string, unknown>;
+  children?: Array<UiNode | string>;
+}
+
+function collectNodes(node: UiNode | string, pred: (n: UiNode) => boolean, out: UiNode[] = []) {
+  if (typeof node === "string") return out;
+  if (pred(node)) out.push(node);
+  for (const child of node.children ?? []) collectNodes(child, pred, out);
+  return out;
+}
+
+function flatText(node: UiNode | string): string {
+  return typeof node === "string" ? node : (node.children ?? []).map(flatText).join("");
+}
+
+const mk = (type: string) => (props: Record<string, unknown>) => ({
+  type,
+  props,
+  children: (props.children as Array<UiNode | string>) ?? [],
+});
 
 async function texts(view: { findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>> }) {
   return (await view.findAll({ type: "Text" })).map((t) => t.text);
@@ -128,4 +164,131 @@ test("m4: /rewind (session.load) keeps an open monitor refreshing", async () => 
   await writePaneOpen(fakeApi, true);
   await loadHook!(fakeApi, { id: "sess-2" }, async () => ({ id: "sess-2" }));
   expect(scheduled.length).toBeGreaterThan(0);
+});
+
+test("m1: an in-flight call that fits an external run as well as its own attaches to neither", () => {
+  // An external delegate (no call here) started at 10_100; this session's call
+  // started at 10_500 and its run at 10_600. Both runs fit the call's window.
+  const tasks = buildTasks({
+    snapshot: snapshot({
+      activeRuns: [
+        liveRun({ runId: RUN_A, startedAt: 10_100, preview: "external work" }),
+        liveRun({ runId: RUN_B, startedAt: 10_600, preview: "our work" }),
+      ],
+    }),
+    snapshotAt: 11_000,
+    activeCalls: {
+      "tu-m1": { toolUseId: "tu-m1", tool: "delegate", label: "ours", startedAt: 10_500 },
+    },
+    completedCalls: {},
+  });
+  expect(tasks.byId.get(RUN_A)?.toolUseId).toBeUndefined();
+  expect(tasks.byId.get(RUN_A)?.label ?? null).not.toBe("ours");
+});
+
+test("m3: a background delegate_many parent with no record does not claim answers came back inline", () => {
+  const base = {
+    Box: mk("Box"),
+    Text: mk("Text"),
+    Button: mk("Button"),
+    cols: 60,
+    rows: 24,
+    budget: 20,
+    now: 20_000,
+    sep: " | ",
+    tab: "files",
+    act: {},
+  };
+  const parent = (callOutcome: string) => ({
+    id: RUN_A,
+    runId: RUN_A,
+    tool: "delegate_many",
+    state: "completed",
+    callOutcome,
+  });
+  const detail = {
+    runId: RUN_A,
+    mode: "record",
+    status: "error",
+    error: `Unknown run_id "${RUN_A}".`,
+  };
+  const render = (callOutcome: string) => {
+    const task = parent(callOutcome);
+    const ctx = {
+      ...base,
+      selected: task,
+      outputRunId: RUN_A,
+      tasks: { byId: new Map([[RUN_A, task]]), active: [], recent: [task] },
+      detail,
+    };
+    return [...filesBody(ctx), ...outputBody({ ...ctx, detail: { ...detail, mode: "output" } })]
+      .map(flatText)
+      .join("\n");
+  };
+  expect(render("dispatched")).not.toContain("returned inline");
+  expect(render("answered")).toContain("Leg answers were returned inline to delegate_many.");
+});
+
+test("m5: a running call that cannot be tied to one run shows a neutral word, not another run's state", async ($, on) => {
+  const { clock } = stubSession(on, {
+    status: () =>
+      snapshot({
+        activeRuns: [
+          liveRun({ runId: RUN_A, startedAt: 10_100, state: "running" }),
+          liveRun({ runId: RUN_B, startedAt: 10_150, state: "queued" }),
+        ],
+      }),
+  });
+  on("tool.call", async () => {
+    await clock.sleep(10_000);
+    return { result: "ok" };
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  const call = $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "tu-m5", prompt: "one of two" });
+  await clock.advance(2_100);
+  const row = await $.ui.mount({
+    plugin: "antigravity-mcp",
+    component: "ToolUse",
+    requestId: "tu-m5",
+    surface: "terminal",
+    viewport: { columns: 120, rows: 30 },
+    props: {
+      tool_use_id: "tu-m5",
+      tool: PLUGIN_DELEGATE,
+      input: { prompt: "one of two" },
+      isRunning: true,
+      isErrored: false,
+      isInterrupted: false,
+      isExpanded: false,
+    },
+  } as const);
+  const joined = (await row.findAll({ type: "Text" })).map((x) => x.text).join(" ");
+  expect(joined).toContain("in progress");
+  expect(joined).not.toMatch(/\b(running|queued)\b/);
+  await row.unmount();
+  await clock.advance(10_000);
+  await call;
+});
+
+test("m6: a host without nested scrolling gets a budgeted body with a visible Use row on Models", async ($, on) => {
+  const models = Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, name: `Model ${i}` }));
+  const { clock } = stubSession(on, {
+    hostVersion: "2.1.300",
+    status: () => snapshot({ preference: { model: "model-0", effort: "high" }, models }),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "models" });
+  await clock.advance(400);
+  const pane = await $.ui.mount(paneProps(64, 10, "dock"));
+  const root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+  expect(collectNodes(root, (n) => n.props?.overflowY === "scroll")).toHaveLength(0);
+  // 10 rows, unframed below 18 and no gaps below 14: 3 header rows, 1 action row,
+  // 6 body rows. Every row the pane draws fits the 10 it has.
+  expect((root.children ?? []).length).toBeLessThanOrEqual(10);
+  const use = collectNodes(
+    root,
+    (n) => typeof n.props?.key === "string" && /^agy-model-\d+$/.test(n.props.key as string),
+  ).filter((n) => flatText(n).includes("Use"));
+  expect(use.length).toBeGreaterThan(0);
+  await pane.unmount();
 });
