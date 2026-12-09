@@ -8,6 +8,7 @@
  * handlers, timers and events.
  */
 import { atom, read, update } from "claude-code";
+import { stampMissingDispatchedCalls } from "./store.js";
 
 const MAX_COMPLETED_CALLS = 40;
 const STORE_PREFS_KEY = "ui_prefs_v1";
@@ -73,6 +74,12 @@ export async function readCompletedCalls($) {
 export async function readCompletedCall($, toolUseId) {
   const map = await readCompletedCalls($);
   return map[toolUseId] ?? null;
+}
+
+export async function stampUnknownCalls($, snapshot, observedAt) {
+  const current = await readCompletedCalls($);
+  const next = stampMissingDispatchedCalls(current, snapshot, observedAt);
+  if (next) await update($, completedCallsAtom, () => next);
 }
 
 export async function readSnapshot($) {

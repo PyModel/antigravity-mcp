@@ -47,12 +47,60 @@ const ESCAPE_SEQ_RE =
   /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
 const C1_RE = /[\u0080-\u009f]/g;
 // Bidi overrides/isolates and zero-width joiners that can reorder or hide text.
-const BIDI_RE = /[​-‏‪-‮⁦-⁩﻿]/g;
+const BIDI_RE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const LINE_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
 const ALL_CONTROL_RE = /[\x00-\x1f\x7f]/g;
 const OPENING_NONCE_RE = /^\[antigravity-mcp ([0-9a-f]{12})\] (.*)$/;
-const CHANGED_FILE_RE = /^\s+([AMDT]) (.+?)( \[gitignored\])? \([^()]*\)$/;
 const CHANGED_HEAD_RE = /^changed files \((\d+)(, list truncated)?\):$/;
+
+/**
+ * Parses one changed-file line (`  M path [gitignored] (annotation)`),
+ * stripping one balanced trailing parenthesized annotation so both paths and
+ * annotations containing parentheses parse cleanly.
+ */
+function parseChangedFileLine(body) {
+  if (!body.endsWith(")")) return null;
+  let depth = 0;
+  let annotStart = -1;
+  for (let i = body.length - 1; i >= 0; i -= 1) {
+    const ch = body[i];
+    if (ch === ")") depth += 1;
+    else if (ch === "(") {
+      depth -= 1;
+      if (depth === 0) {
+        annotStart = i;
+        break;
+      }
+    }
+  }
+  if (annotStart <= 0 || body[annotStart - 1] !== " ") return null;
+  const head = body.slice(0, annotStart - 1);
+  const m = /^\s+([AMRDT]) (.+?)( \[gitignored\])?$/.exec(head);
+  if (!m) return null;
+  return {
+    code: m[1],
+    path: sanitizeText(m[2], 240),
+    ...(m[3] ? { gitignored: true } : {}),
+  };
+}
+
+/** Splits a comma-separated list while ignoring commas inside parentheses. */
+function splitTopCommas(raw) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")" && depth > 0) depth -= 1;
+    else if (ch === "," && depth === 0) {
+      parts.push(raw.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(raw.slice(start));
+  return parts;
+}
 
 /** Credential shapes redacted from any text the monitor shows. */
 const SECRET_PATTERNS = [
@@ -153,6 +201,31 @@ function takeCells(text, cells) {
     w += cw;
   }
   return out;
+}
+
+/**
+ * Splits `text` at a grapheme boundary into `[head, rest]` where `head` fits in
+ * `maxCols` terminal cells (always advancing by at least one grapheme cluster
+ * so wrapping never stalls or splits a UTF-16 surrogate pair).
+ */
+export function splitCellChunk(text, maxCols) {
+  const clusters = graphemesOf(text);
+  if (clusters.length === 0) return ["", ""];
+  const limit = typeof maxCols === "number" && Number.isFinite(maxCols) ? Math.floor(maxCols) : 1;
+  let w = 0;
+  let count = 0;
+  for (const g of clusters) {
+    const cw = cellWidth(g);
+    if (count > 0 && w + cw > limit) break;
+    if (count === 0 && cw > limit) {
+      count = 1;
+      break;
+    }
+    w += cw;
+    count += 1;
+  }
+  if (count === 0) count = 1;
+  return [clusters.slice(0, count).join(""), clusters.slice(count).join("")];
 }
 
 function cut(text, maxLen) {
@@ -356,7 +429,7 @@ export function taskLabelFromInput(tool, input) {
       : null) ??
     (Array.isArray(e.files) && e.files.length ? `files: ${e.files.join(", ")}` : null) ??
     pick(e.content);
-  return first ? sanitizeText(first.split("\n")[0], 200) : sanitizeText(tool, 40);
+  return first ? sanitizeText(first.split(/\r?\n/)[0], 200) : sanitizeText(tool, 40);
 }
 
 function parseMetaSegments(body, parsed) {
@@ -425,7 +498,7 @@ function parseMetaSegments(body, parsed) {
  */
 export function parseNonceHeader(rawText) {
   if (typeof rawText !== "string" || !rawText) return null;
-  const lines = rawText.split("\n");
+  const lines = rawText.split(/\r?\n/);
   const first = OPENING_NONCE_RE.exec(lines[0] ?? "");
   if (!first) return null;
 
@@ -448,14 +521,10 @@ export function parseNonceHeader(rawText) {
     if (body.startsWith("--- agy ") || body.startsWith("leg: ")) break;
 
     if (inFiles) {
-      const fm = CHANGED_FILE_RE.exec(body);
+      const fm = parseChangedFileLine(body);
       if (fm) {
         if (parsed.files.list.length < 200) {
-          parsed.files.list.push({
-            code: fm[1],
-            path: sanitizeText(fm[2], 240),
-            ...(fm[3] ? { gitignored: true } : {}),
-          });
+          parsed.files.list.push(fm);
         }
         continue;
       }
@@ -463,6 +532,7 @@ export function parseNonceHeader(rawText) {
         parsed.files.truncated = true;
         continue;
       }
+      if (/^\s{2,}\S/.test(body)) continue;
       inFiles = false;
     }
 
@@ -504,11 +574,10 @@ export function parseNonceHeader(rawText) {
       continue;
     }
     const deniedMatch =
-      /^agy answered but (\d+) tool action\(s\) were auto-denied \(([^)]+)\)/.exec(body);
+      /^agy answered but (\d+) tool action\(s\) were auto-denied \((.+?)\)(?: —|$)/.exec(body);
     if (deniedMatch) {
       parsed.deniedActions = Number(deniedMatch[1]);
-      parsed.deniedNames = deniedMatch[2]
-        .split(",")
+      parsed.deniedNames = splitTopCommas(deniedMatch[2])
         .map((s) => sanitizeText(s, 60))
         .filter(Boolean);
       continue;
@@ -527,7 +596,7 @@ export function parseNonceHeader(rawText) {
 export function extractFencedOutput(rawText, nonce) {
   if (typeof rawText !== "string" || !nonce) return null;
   const prefix = `[antigravity-mcp ${nonce}] --- agy `;
-  const lines = rawText.split("\n");
+  const lines = rawText.split(/\r?\n/);
   const start = lines.findIndex((l) => l.startsWith(prefix) && l.includes(" begins"));
   if (start < 0) return null;
   let end = lines.length;

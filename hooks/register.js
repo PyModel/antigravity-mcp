@@ -47,6 +47,7 @@ import {
   recordCallStart,
   writeOutputRunId,
   writePaneOpen,
+  writePaneView,
   writeRunDetail,
   writeSeenAt,
   writePaneTab,
@@ -152,6 +153,7 @@ export function register(on, rawOptions) {
     const settled = await next(e);
     if (settled && !settled.skip) {
       bumpEpoch();
+      await writePaneView($, "list");
       await writeOutputRunId($, null);
       await writeRunDetail($, null);
       await hydratePrefsFromStore($);
@@ -237,13 +239,26 @@ export function register(on, rawOptions) {
         throw err;
       } finally {
         const finishedAt = await $.clock.now();
-        const rawText = outcome ? extractTextFromResult(outcome.text ?? outcome.result) : "";
+        const rawText = outcome
+          ? typeof outcome.text === "string" && outcome.text.length > 0
+            ? outcome.text
+            : extractTextFromResult(outcome.result ?? outcome)
+          : "";
         const header = parseNonceHeader(rawText);
-        const metaRunId = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"]?.runId;
+        const pluginMeta = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"];
+        const metaRunId = pluginMeta?.runId;
         const trustedMetaRunId =
           typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
             ? metaRunId
             : undefined;
+        const metaEffort = pluginMeta?.effort;
+        const trustedMetaEffort =
+          typeof metaEffort === "string" && /^[A-Za-z0-9._-]{1,16}$/.test(metaEffort)
+            ? metaEffort
+            : undefined;
+        const requestedEffort =
+          typeof e.effort === "string" && e.effort ? sanitizeText(e.effort, 16) : undefined;
+        const resolvedEffort = trustedMetaEffort ?? requestedEffort;
         const effectiveHeader =
           header && !header.runId && trustedMetaRunId
             ? { ...header, runId: trustedMetaRunId }
@@ -256,7 +271,7 @@ export function register(on, rawOptions) {
         const errorText =
           call.outcome === "error" || call.outcome === "denied"
             ? sanitizeText(
-                (header?.error ?? (denied ? outcome.deny : rawText.split("\n")[0])) ||
+                (header?.error ?? (denied ? outcome.deny : rawText.split(/\r?\n/)[0])) ||
                   "call failed",
                 160,
               )
@@ -276,7 +291,9 @@ export function register(on, rawOptions) {
           isError,
           write: e.write === true,
           ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
+          ...(requestedEffort ? { requestedEffort } : {}),
           ...(header?.model ? { model: header.model } : {}),
+          ...(resolvedEffort ? { effort: resolvedEffort } : {}),
           warm: Boolean(header?.warm),
           ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
           ...(header?.tokens !== undefined ? { tokens: header.tokens } : {}),

@@ -228,7 +228,7 @@ test("medium and compact widths keep task and state; full detail stays on the se
   await compact.unmount();
 });
 
-test("short panes drop events, then metadata, then finished rows; name, state and selection stay", async ($, on) => {
+test("short panes keep events, metadata, finished rows and selection inside the scrolling body", async ($, on) => {
   let step = 3;
   const { clock } = stubSession(on, {
     status: () =>
@@ -257,9 +257,15 @@ test("short panes drop events, then metadata, then finished rows; name, state an
   await tall.unmount();
 
   const short = await $.ui.mount(paneProps(64, 8));
+  const shortRoot = (await short.find({ type: "Box" })) as unknown as UiNode;
+  expect(
+    (shortRoot.children ?? []).some(
+      (c) => typeof c !== "string" && c.type === "Box" && c.props?.overflowY === "scroll",
+    ),
+  ).toBe(true);
   const s = await texts(short);
-  expect(s.some((x) => / s\d+ tool_call: /.test(x))).toBe(false);
-  expect(s.some((x) => x.includes("run 9f2c1a"))).toBe(false);
+  expect(s.some((x) => / s\d+ tool_call: /.test(x))).toBe(true);
+  expect(s.some((x) => x.includes("run 9f2c1a"))).toBe(true);
   expect(s.some((x) => x.startsWith("> 9f2c1a"))).toBe(true);
   expect(s.some((x) => x === "running")).toBe(true);
   expect(await short.find({ key: "agy-inspect" })).toBeDefined();
@@ -466,18 +472,23 @@ test("a hung refresh times out, keeps the last update time, sends no second requ
   await pane.unmount();
 });
 
-test("a reply sent before a session restart is dropped; old data reads stale", async ($, on) => {
-  let calls = 0;
+test("a reply sent before a session restart is dropped; old data reads stale and hung refresh times out", async ($, on) => {
+  let dispatched = 0;
+  let nextStatusIsOld = false;
   let hang = false;
   const { clock } = stubSession(on, {
     status: () => {
-      calls += 1;
+      const old = nextStatusIsOld;
+      nextStatusIsOld = false;
       return snapshot({
-        activeRuns: [liveRun({ runId: calls === 1 ? "run_old_00000001" : RUN_A })],
+        activeRuns: [liveRun({ runId: old ? "run_old_00000001" : RUN_A })],
       });
     },
     // The first reply takes 3 s; the restart lands while it is out.
-    statusDelayMs: () => (hang ? 120_000 : calls === 0 ? 3000 : 0),
+    statusDelayMs: () => {
+      dispatched += 1;
+      return hang ? 120_000 : dispatched === 1 ? 3000 : 0;
+    },
     panes: () => [
       {
         id: "antigravity-mcp",
@@ -492,19 +503,35 @@ test("a reply sent before a session restart is dropped; old data reads stale", a
   await $.command.run({ command: "agy", args: "" });
   await clock.advance(1000);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await clock.advance(2500);
+  // Epoch 2 polls at t=11_250 (0ms delay) and loads RUN_A while Epoch 1's 3s call is still in flight.
+  await clock.advance(500);
+  await clock.advance(1400);
+  // Right before Epoch 1's 3s call settles at t=13_000, mark its payload as the stale old run.
+  nextStatusIsOld = true;
+  await clock.advance(200);
   const pane = await $.ui.mount(paneProps(64, 20));
   let t = await texts(pane);
+  expect(t.some((x) => x.startsWith("> 9f2c1a"))).toBe(true);
   expect(t.some((x) => x.startsWith("  000000") || x.startsWith("> 000000"))).toBe(false);
   await pane.unmount();
 
-  // Then the server stops answering in time.
+  // Path 1: stop polling while last snapshot is ok and advance past STALE_AFTER_MS -> "stale".
+  await $.session.stop({ source: "user", isTurnRunning: true });
+  await clock.advance(16_000);
+  const stalePane = await $.ui.mount(paneProps(64, 20));
+  t = await texts(stalePane);
+  expect(t).toContain("stale");
+  expect(t).not.toContain("Refresh timed out");
+
+  // Path 2: resume with a hung refresh and advance past LIVE_DEADLINE_MS -> "Refresh timed out".
   hang = true;
-  await clock.advance(30_000);
-  const later = await $.ui.mount(paneProps(64, 20));
-  t = await texts(later);
-  expect(t.some((x) => x === "stale" || x === "Refresh timed out")).toBe(true);
-  await later.unmount();
+  await stalePane.press({ key: "agy-refresh" });
+  await clock.advance(5_500);
+  await stalePane.redraw();
+  t = await texts(stalePane);
+  expect(t).toContain("Refresh timed out");
+  expect(t).not.toContain("stale");
+  await stalePane.unmount();
 });
 
 test("transport states: authentication required and disconnected read as such, with the fix", async ($, on) => {
@@ -677,7 +704,13 @@ test("narrow widths, 6-char quota buckets, wrapped errors, active selection pinn
   await modelsTall.unmount();
 
   const modelsShort = await $.ui.mount(paneProps(64, 8));
-  expect((await texts(modelsShort)).length).toBeLessThan(20);
+  const msRoot = (await modelsShort.find({ type: "Box" })) as unknown as UiNode;
+  expect(
+    (msRoot.children ?? []).some(
+      (c) => typeof c !== "string" && c.type === "Box" && c.props?.overflowY === "scroll",
+    ),
+  ).toBe(true);
+  expect(await modelsShort.find({ key: "agy-model-7" })).toBeDefined();
   await modelsShort.unmount();
 
   // History tab: singular "1 needs a look" and ultra-narrow cols (20) never explode width.
@@ -755,7 +788,10 @@ test("refused pre-dispatch calls merge into one dim line, keep real finished run
     },
   });
   const bandText = await band.find({ type: "Text", text: /1 needs a look/ });
-  expect(bandText?.text).not.toContain("7 need a look");
+  expect(bandText).toBeDefined();
+  const joinedBand = (await texts(band)).join("");
+  expect(joinedBand).toContain("1 needs a look");
+  expect(joinedBand).not.toContain("7 need a look");
   await band.unmount();
 
   await $.command.run({ command: "agy", args: "" });

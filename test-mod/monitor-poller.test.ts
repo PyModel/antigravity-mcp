@@ -243,7 +243,7 @@ test("headless /agy refresh awaits forced full status while plain /agy stays liv
   expect(refreshRes.text).toContain("AGY monitor");
 });
 
-test("Files respects tight row budgets and distinguishes pane-hidden vs server-cut; narrow Quota rows never overflow", async ($, on) => {
+test("Files renders full server list inside the scrolling body while reporting server cuts; narrow Quota rows never overflow", async ($, on) => {
   const serverFiles = Array.from(
     { length: 40 },
     (_, i) => `M src/dir/file-${String(i).padStart(2, "0")}.ts (sha256:aaaa -> bbbb)`,
@@ -278,27 +278,28 @@ test("Files respects tight row budgets and distinguishes pane-hidden vs server-c
   await $.command.run({ command: "agy", args: "" });
   await clock.advance(400);
 
-  // Open Inspect on a tall pane: distinguishes pane-hidden (get_run shows them) vs server cut (5).
+  // Open Inspect on a 16-row pane: renders all 40 returned files in the scroll box and reports server cut (5).
   const tall = await $.ui.mount(paneProps(64, 16));
   await tall.press({ key: "agy-inspect" });
   await clock.advance(50);
   await tall.redraw();
   const tallTexts = await texts(tall);
-  expect(tallTexts.some((x) => x.includes("hidden here (get_run shows them); server cut 5"))).toBe(
-    true,
-  );
+  expect(tallTexts.some((x) => x.includes("file-39.ts"))).toBe(true);
+  expect(tallTexts.some((x) => x.includes("... 5 more cut by the server"))).toBe(true);
   await tall.unmount();
 
-  // Tight height (rows = 8 -> budget 4, after title+record+cwd only 1 row left -> avail = 0):
-  // folds omission counts into the count line and stays within total row budget.
+  // Tight height (rows = 8, inline): keeps all 40 returned files scrollable while keeping chrome fixed.
   const tight = await $.ui.mount(paneProps(64, 8, "inline"));
   const tightRoot = (await tight.find({ type: "Box" })) as unknown as UiNode;
-  const tightRows = renderedRows(tightRoot);
-  // Header(3) + body(<=4) + actions(1) <= 8 rows total.
-  expect(tightRows.length).toBeLessThanOrEqual(8);
   expect(
-    (await texts(tight)).some((x) => x.includes("45 file(s) this run changed, 40 hidden here")),
+    (tightRoot.children ?? []).some(
+      (c) => typeof c !== "string" && c.type === "Box" && c.props?.overflowY === "scroll",
+    ),
   ).toBe(true);
+  const tightTexts = await texts(tight);
+  expect(tightTexts).toContain("45 file(s) this run changed");
+  expect(tightTexts.some((x) => x.includes("file-39.ts"))).toBe(true);
+  expect(tightTexts.some((x) => x.includes("... 5 more cut by the server"))).toBe(true);
   await tight.unmount();
 
   // Narrow Quota tab with "left not reported" + resetTime stays strictly within inner width.

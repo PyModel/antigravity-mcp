@@ -80,10 +80,9 @@ export async function openMonitor($, opts = {}) {
       rows: PANE_ROWS,
     })
     .catch(() => ({ isPlaced: false, reason: "no-surface" }));
-  if (placed?.isPlaced) {
-    await writePaneOpen($, true);
-    await writeSeenAt($, await $.clock.now());
-  }
+  if (!placed?.isPlaced) return placed;
+  await writePaneOpen($, true);
+  await writeSeenAt($, await $.clock.now());
   swallow(
     fetchStatusSnapshot($, {
       detail: opts.full ? "full" : "live",
@@ -392,6 +391,7 @@ async function drawPane($, e) {
     detail,
     historyFilter,
     historyPage,
+    scrollable: true,
     budget: Math.max(1, rows - 4 - gap * 2 - (framed ? 2 : 0)),
   };
   ctx.act = actionsFor($, ctx);
@@ -418,7 +418,6 @@ async function drawPane($, e) {
           borderStyle: "single",
           borderColor: "promptBorder",
           borderDimColor: true,
-          minHeight: rows,
         }
       : {}),
     children: [
@@ -426,7 +425,11 @@ async function drawPane($, e) {
       statusRow(ctx),
       tabsRow(ctx),
       ...spacer(),
-      ...body,
+      Box({
+        flexDirection: "column",
+        overflowY: "scroll",
+        children: body,
+      }),
       ...spacer(),
       actionsRow(ctx),
     ],
