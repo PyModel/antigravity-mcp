@@ -10,4 +10,4 @@ export declare function killChild(
     runTaskkill?: (file: string, args: string[]) => number | null;
     killGroup?: (pid: number, signal: NodeJS.Signals) => void;
   },
-): void;
+): boolean;

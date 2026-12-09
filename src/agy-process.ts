@@ -30,8 +30,8 @@ export function signalAgyProcess(
   child: ChildProcess,
   signal: NodeJS.Signals,
   deps: SignalAgyProcessDeps = {},
-): void {
-  killChild(child, signal, deps);
+): boolean {
+  return killChild(child, signal, deps);
 }
 
 export interface RunWithTreeTimeoutOptions {
@@ -80,14 +80,15 @@ export function runWithTreeTimeout(
       stdout: Buffer.concat(out).toString("utf8"),
       stderr: Buffer.concat(err).toString("utf8"),
     });
-    const killTree = () => {
-      signalAgyProcess(child, "SIGKILL", {
+    const killTree = (): boolean => {
+      const stopped = signalAgyProcess(child, "SIGKILL", {
         platform,
         ...(opts.env ? { env: opts.env } : {}),
         ...(deps.runTaskkill ? { runTaskkill: deps.runTaskkill } : {}),
       });
       child.stdout?.destroy();
       child.stderr?.destroy();
+      return stopped;
     };
     const settle = (fn: () => void) => {
       if (settled) return;
@@ -118,10 +119,13 @@ export function runWithTreeTimeout(
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         if (settled) return;
-        killTree();
+        // Closing our ends of the pipes is not a kill: when the leader already
+        // exited on Windows, a descendant holding them may still be running.
+        const stopped = killTree();
         failWith(`Command timed out after ${timeoutMs}ms: ${label}`, {
           code: "ETIMEDOUT",
-          killed: true,
+          killed: stopped,
+          ...(stopped ? {} : { treeKillUnconfirmed: true }),
         });
       }, timeoutMs);
       timer.unref?.();

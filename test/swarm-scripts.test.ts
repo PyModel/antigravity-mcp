@@ -62,7 +62,7 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
         runTaskkill?: (file: string, args: string[]) => number | null;
         killGroup?: (pid: number, signal: NodeJS.Signals) => void;
       },
-    ) => void;
+    ) => boolean;
   }
 
   it("ports signalAgyProcess / resolveWindowsSystemRoot semantics to kill-tree.mjs", async () => {
@@ -145,7 +145,7 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
     expect(kill5).toHaveBeenCalledWith("SIGTERM");
   });
 
-  it("retries the tree kill after a failed taskkill even once the leader has exited", async () => {
+  it("never retries taskkill by PID once the leader has exited (PID reuse, PR #102 review)", async () => {
     const { killChild } = await importScript<KillTreeModule>(
       "skills/antigravity-mcp/scripts/kill-tree.mjs",
     );
@@ -156,20 +156,12 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
       .mockReturnValueOnce(128)
       .mockReturnValueOnce(0);
     const deps = { platform: "win32" as const, env: { SystemRoot: "C:\\Windows" }, runTaskkill };
-    killChild(child, "SIGTERM", deps);
+    expect(killChild(child, "SIGTERM", deps)).toBe(false);
     expect(kill).toHaveBeenCalledWith("SIGTERM");
     child.exitCode = 1;
-    killChild(child, "SIGKILL", deps);
-    expect(runTaskkill).toHaveBeenCalledTimes(2);
-    expect(runTaskkill).toHaveBeenLastCalledWith("C:\\Windows\\System32\\taskkill.exe", [
-      "/PID",
-      "4106",
-      "/T",
-      "/F",
-    ]);
+    expect(killChild(child, "SIGKILL", deps)).toBe(false);
+    expect(runTaskkill).toHaveBeenCalledTimes(1);
     expect(kill).toHaveBeenCalledTimes(1);
-    killChild(child, "SIGKILL", deps);
-    expect(runTaskkill).toHaveBeenCalledTimes(2);
   });
 
   it("sets windowsHide: true on all relay/kill-tree/model-selection/workspace subprocess spawns", () => {
