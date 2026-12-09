@@ -11,6 +11,12 @@ Before a file would pass the limit, split it along a real seam (a module, a help
 tests) instead of compressing lines. CI fails on any code file over the limit, tests included
 (`npm run check:lines`).
 
+## Issues ledger
+
+When a change fixes or clears an issue listed in [issues_ledger.md](issues_ledger.md) (or moves it
+to a GitHub issue), remove that entry from [issues_ledger.md](issues_ledger.md) in the same change.
+Never reuse a removed `AG-` number; new unresolved faults take the next free number.
+
 ## About Antigravity MCP
 
 Antigravity MCP connects a coding-agent host to the local Antigravity CLI (`agy`).
