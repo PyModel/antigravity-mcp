@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.5.0](https://github.com/PyModel/antigravity-mcp/compare/v2.4.1...v2.5.0) (2026-12-09)
+
+
+### Features
+
+* **ci:** prevent silent test hangs and credit release contributors ([#118](https://github.com/PyModel/antigravity-mcp/issues/118)) ([3db3966](https://github.com/PyModel/antigravity-mcp/commit/3db3966aba2d5e043b4c24f0b9e9ef838f867911)) by @crimson-paw9
+
+
+### Bug Fixes
+
+* harden bridge diagnostics, auth, run-store recovery, and monitor linking ([#115](https://github.com/PyModel/antigravity-mcp/issues/115)) ([c0d4f9a](https://github.com/PyModel/antigravity-mcp/commit/c0d4f9abd6a43cbea13f4fb77de85a20bc7406b1)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 for contributing to this release!
+
 ## [2.4.1](https://github.com/PyModel/antigravity-mcp/compare/v2.4.0...v2.4.1) (2026-12-09)
 
 
