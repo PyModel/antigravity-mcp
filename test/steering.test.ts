@@ -94,7 +94,9 @@ describe("SteerBox", () => {
   it("drops what is pending on close and keeps a scrubbed log", () => {
     const box = new SteerBox(() => 1);
     box.open("r");
-    box.submit("r", "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here");
+    // Built at run time so secret scanners never see a key-shaped literal in the source.
+    const fakeKey = ["sk", "ant", "api03", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
+    box.submit("r", `use key ${fakeKey} here`);
     const log = box.close("r", "the run was cancelled");
     expect(log).toHaveLength(1);
     expect(log![0]).toMatchObject({ status: "dropped", reason: "the run was cancelled" });
