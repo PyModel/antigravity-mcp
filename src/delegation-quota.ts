@@ -3,13 +3,14 @@ import type { Config } from "./config.js";
 import type { ModelRegistry } from "./models.js";
 import {
   exhaustedGroupFor,
+  formatUntil,
   groupSiblingsFor,
   readAccountQuota,
   USAGE_MIN_VERSION,
   versionAtLeast,
   type AccountQuota,
 } from "./account-quota.js";
-import { formatDuration, type CooldownRegistry } from "./quota.js";
+import type { CooldownRegistry } from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
@@ -111,18 +112,23 @@ export class QuotaInventory {
     if (row && available?.filter((item) => item.name === row.name).length === 1) {
       aliases.add(row.name);
     }
-    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
-    if (longest) return `quota cooldown, ${this.cooldowns.describe(longest.model)} left`;
+    // The shared group comes first: it names the cause, and a model's own cooldown
+    // is usually just that group's exhaustion recorded per model.
     if (available) {
       const quota = await this.cachedAccountQuota();
       const exhausted = quota ? exhaustedGroupFor(model, available, quota, this.now()) : undefined;
       if (exhausted) {
         const when =
           exhausted.resetSeconds !== undefined
-            ? `, ${formatDuration(exhausted.resetSeconds)} left`
+            ? `, ${formatUntil(exhausted.resetSeconds, this.now())}`
             : "";
         return `shared quota group "${exhausted.groupName}" exhausted${when}`;
       }
+    }
+    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
+    if (longest) {
+      const span = this.cooldowns.describe(longest.model);
+      return `quota cooldown, ${formatUntil(longest.secondsLeft, this.now(), span)}`;
     }
     return undefined;
   }

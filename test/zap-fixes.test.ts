@@ -19,7 +19,8 @@ import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
 import { classifyMessage } from "../src/failure.js";
 import { CooldownRegistry, QuotaError } from "../src/quota.js";
-import { groupSiblingsFor } from "../src/account-quota.js";
+import { groupSiblingsFor, renderAccountQuota } from "../src/account-quota.js";
+import { QuotaInventory } from "../src/delegation-quota.js";
 import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
@@ -533,5 +534,49 @@ describe("R4: finished runs split queue wait from run time", () => {
       finishedReason: "not_started",
       status: "error",
     });
+  });
+});
+
+describe("W5: an exhausted quota group is named in one plain line with its reset time", () => {
+  const now = Date.parse("2026-12-09T00:00:00Z");
+  const quota = {
+    available: true as const,
+    groups: [
+      {
+        name: "Claude and GPT",
+        description: "Models within this group: Claude Opus 5.5",
+        buckets: [
+          {
+            name: "Weekly Limit Remaining",
+            disabled: false,
+            remainingFraction: 0,
+            resetTime: "2026-12-15T04:25:52Z",
+          },
+          { name: "Five Hour Limit Remaining", disabled: true, remainingFraction: 0.26 },
+        ],
+      },
+    ],
+  };
+
+  it("agy_status leads the group with EXHAUSTED and the absolute reset time", () => {
+    const lines = renderAccountQuota(quota, now);
+    expect(lines[1]).toBe(
+      "  EXHAUSTED Claude and GPT, 6d 4h 25m left (until 2026-12-15T04:25:52.000Z)",
+    );
+  });
+
+  it("the routing refusal names the group even when the model has its own cooldown", async () => {
+    const cooldowns = new CooldownRegistry(undefined, () => now);
+    cooldowns.set("claude-opus-5-5-high", 534_352);
+    const inventory = new QuotaInventory(
+      testConfig,
+      fullCaps,
+      new ModelRegistry(async () => "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"),
+      cooldowns,
+      { accountQuota: async () => quota, now: () => now },
+    );
+    expect(await inventory.coolingFor("claude-opus-5-5-high")).toBe(
+      'shared quota group "Claude and GPT" exhausted, 6d 4h 25m left (until 2026-12-15T04:25:52.000Z)',
+    );
   });
 });

@@ -453,7 +453,11 @@ describe("fan-out resolves only its requested mode", () => {
     live.push(delegator);
     const result = await delegator.run(request());
     expect(result.model).toBe("gemini-3.1-pro-low");
-    expect(result.attempts).toEqual(["gemini-3.8-flash-high: quota cooldown, 10m left"]);
+    expect(result.attempts).toEqual([
+      expect.stringMatching(
+        /^gemini-3\.8-flash-high: quota cooldown, 10m left \(until \d{4}-\d\d-\d\dT[\d:.]+Z\)$/,
+      ),
+    ]);
     await delegator.run(request({ model: "gemini-3.8-flash-high" }));
     expect(valueOf(agy.runs[1]!, "--model")).toBe("gemini-3.8-flash-high");
     const council = await createToolHandler(

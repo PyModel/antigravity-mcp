@@ -1,4 +1,4 @@
-import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
+import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import type { Config } from "./config.js";
 import { Delegator, treeMovedWarning, type Delegation } from "./delegation.js";
 import { redact } from "./egress.js";
@@ -556,7 +556,9 @@ export function renderStatus(
     }
   }
   lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
-  for (const c of status.cooldowns) lines.push(`  ${c.model}: ${c.secondsLeft}s left`);
+  for (const c of status.cooldowns) {
+    lines.push(`  ${c.model}: ${formatUntil(c.secondsLeft, now)}`);
+  }
   if (account) lines.push("", ...renderAccountQuota(account));
   lines.push("", "configured tool chains (selectors, not observed model use):");
   for (const tool of TOOLS) {
