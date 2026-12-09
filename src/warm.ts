@@ -23,6 +23,7 @@ import {
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
 import {
+  EMPTY_USAGE,
   parseStreamEvents,
   type AgyEnvelope,
   type AgyUsage,
@@ -638,13 +639,7 @@ export class WarmSessions {
       exited: false,
       busy: false,
       lastUsed: this.now(),
-      usageSoFar: {
-        inputTokens: 0,
-        outputTokens: 0,
-        thinkingTokens: 0,
-        cacheReadTokens: 0,
-        totalTokens: 0,
-      },
+      usageSoFar: { ...EMPTY_USAGE },
     };
     session.proc.onData((chunk) => this.consume(session, chunk));
     session.proc.onExit((info) => {

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
-import type { AgyUsage } from "./envelope.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
 import type { RunRecord } from "./run-store.js";
 
@@ -560,14 +560,7 @@ export function completedFromError(
     cause?: unknown;
   };
   const cause = (e?.cause ?? e) as typeof e;
-  const usage: AgyUsage = cause?.usage ??
-    e?.usage ?? {
-      inputTokens: 0,
-      outputTokens: 0,
-      thinkingTokens: 0,
-      cacheReadTokens: 0,
-      totalTokens: 0,
-    };
+  const usage: AgyUsage = cause?.usage ?? e?.usage ?? { ...EMPTY_USAGE };
   const denied = cause?.deniedActions ?? e?.deniedActions ?? [];
   return {
     tool,
@@ -599,13 +592,7 @@ export function completedFromFanout(
   tool: string,
   results: { label: string; delegation?: Delegation; error?: string }[],
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
-  const usage: AgyUsage = {
-    inputTokens: 0,
-    outputTokens: 0,
-    thinkingTokens: 0,
-    cacheReadTokens: 0,
-    totalTokens: 0,
-  };
+  const usage: AgyUsage = { ...EMPTY_USAGE };
   let answered = 0;
   let usageKnown = true;
   let deniedActions = 0;
@@ -685,15 +672,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     numTurns: rec.numTurns ?? 0,
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
-    usage: rec.usage
-      ? { ...rec.usage }
-      : {
-          inputTokens: 0,
-          outputTokens: 0,
-          thinkingTokens: 0,
-          cacheReadTokens: 0,
-          totalTokens: 0,
-        },
+    usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
     usageKnown: rec.usageKnown !== false,
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
