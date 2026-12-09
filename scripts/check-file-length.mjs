@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const MAX_LINES = 1000;
+const WARN_LINES = 920;
 const EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "coverage"]);
 
@@ -41,6 +42,7 @@ function listCodeFiles(root) {
 }
 
 const violations = [];
+const warnings = [];
 const files = listCodeFiles(ROOT);
 for (const file of files) {
   const content = readFileSync(file, "utf8");
@@ -48,6 +50,8 @@ for (const file of files) {
     content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
   if (lines > MAX_LINES) {
     violations.push({ file: path.relative(ROOT, file), lines });
+  } else if (lines > WARN_LINES) {
+    warnings.push({ file: path.relative(ROOT, file), lines });
   }
 }
 
@@ -56,6 +60,12 @@ if (violations.length > 0) {
     console.error(`${v.file}: ${v.lines} lines exceeds the ${MAX_LINES}-line limit.`);
   }
   process.exit(1);
+}
+
+for (const w of warnings) {
+  console.warn(
+    `warning: ${w.file}: ${w.lines}/${MAX_LINES} lines (above ${WARN_LINES}; split along a seam before adding more code).`,
+  );
 }
 
 console.log(`File length check passed (${files.length} files, all <= ${MAX_LINES} lines).`);

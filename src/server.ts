@@ -15,24 +15,18 @@ import { loadConfig, timeoutFor, type Config } from "./config.js";
 import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js";
 import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.js";
 import { Delegator } from "./delegation.js";
-import { ModelNotChosenError, NotRepeatedError } from "./delegation-types.js";
+import { ModelNotChosenError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
+import { InvalidRequestError } from "./failure.js";
 import { join } from "node:path";
-import { AgyFailure, InvalidRequestError, recoveryFor } from "./failure.js";
 import { FileFaultLog, faultsFile, type FaultLog } from "./fault-log.js";
 import { completedFromRunRecord } from "./live-runs.js";
 import { reapStaleChildren } from "./stale-reaper.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
-import { CooldownRegistry, QuotaError } from "./quota.js";
-import {
-  FileRunStore,
-  isTerminalState,
-  runsDir,
-  type RunRecord,
-  type WriteSummary,
-} from "./run-store.js";
-import { z } from "zod";
+import { CooldownRegistry } from "./quota.js";
+import { FileRunStore, isTerminalState, runsDir, type RunRecord } from "./run-store.js";
+import { formatToolFailureResponse, makeFailedToolResult } from "./server-errors.js";
 import {
   CANCEL_RUN_SCHEMA,
   STEER_RUN_SCHEMA,
@@ -54,20 +48,18 @@ import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
 import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureStructuredOfRecord,
-  failureText,
   renderCancelResult,
   renderSteerResult,
   renderDelegation,
   renderDetachedRun,
-  renderDroppedSteeringLines,
   renderFanout,
+  renderRunAny,
   renderRunList,
   renderRunRecord,
-  renderWriteSummaryLines,
   structuredOf,
   structuredOfRecord,
+  structuredRunAny,
 } from "./render.js";
-import type { SteerRecord } from "./steering.js";
 import {
   buildDelegationPluginMeta,
   buildSetModelStructured,
@@ -213,20 +205,8 @@ export function createToolHandler(
   /** A replayed run that did not succeed answers as an error, like the first reply. */
   const unsuccessful = (rec: RunRecord): boolean =>
     isTerminalState(rec.state) && rec.state !== "completed";
-  const failed = (text: string, delegationFailed = true): CallToolResult => ({
-    content: [
-      {
-        type: "text",
-        text:
-          cfg.onFailure === "strict" && delegationFailed
-            ? text +
-              `\n\n[${SERVER_NAME} strict mode] Delegation failed. Do NOT perform this work yourself ` +
-              "in the main context — report the failure to the user and let them decide how to proceed."
-            : text,
-      },
-    ],
-    isError: true,
-  });
+  const failed = (text: string, delegationFailed = true): CallToolResult =>
+    makeFailedToolResult(cfg, text, delegationFailed);
 
   const handle = async (
     args: Record<string, unknown>,
@@ -314,8 +294,31 @@ export function createToolHandler(
         const parsed = GET_RUN_SCHEMA.parse(args);
         const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
         try {
+          if (parsed.run_ids?.length) {
+            const anyRes = await delegator.getRunsAny(parsed.run_ids, {
+              waitSec: parsed.wait_sec ?? 0,
+              signal: signalOf(ctx),
+            });
+            const allUnsuccessful = anyRes.items.every((it) => unsuccessful(it.record));
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: renderRunAny(anyRes, nonce, {
+                    includeOutput: parsed.include_output,
+                    ...(parsed.wait_sec && parsed.wait_sec > 0
+                      ? { waitedSec: parsed.wait_sec }
+                      : {}),
+                    redact: cfg.redact,
+                  }),
+                },
+              ],
+              structuredContent: structuredRunAny(anyRes),
+              ...(allUnsuccessful ? { isError: true } : {}),
+            };
+          }
           const { record, queuePosition, queueBlocker, unsaved } = await delegator.getRun(
-            parsed.run_id,
+            parsed.run_id!,
             {
               waitSec: parsed.wait_sec ?? 0,
               signal: signalOf(ctx),
@@ -427,6 +430,12 @@ export function createToolHandler(
           : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
+        ...(tool.kind !== "fanout" && routing.prompt_file
+          ? { promptFile: routing.prompt_file }
+          : {}),
+        ...(tool.kind !== "fanout" && routing.output_path
+          ? { outputPath: routing.output_path }
+          : {}),
         ...(routing.allow_duplicate !== undefined
           ? { allowDuplicate: routing.allow_duplicate }
           : {}),
@@ -437,6 +446,11 @@ export function createToolHandler(
 
       try {
         if (tool.kind === "fanout") {
+          if (routing.prompt_file || routing.output_path) {
+            throw new InvalidRequestError(
+              "delegate_many does not support `prompt_file` or `output_path`; use a single-run tool (e.g. `delegate`) instead.",
+            );
+          }
           tool.schema.parse(args);
           const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
           const outcome = await gated(() =>
@@ -580,116 +594,14 @@ export function createToolHandler(
         progress?.stop();
       }
     } catch (err) {
-      const rawErr = err as Error & {
-        runId?: string;
-        writeSummary?: WriteSummary;
-        steering?: SteerRecord[];
-      };
-      const msg = failureText(rawErr.message, cfg).text;
-      const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
-      const cause = err instanceof NotRepeatedError ? err.cause : err;
-      // An agy failure or quota error: the only causes with a reason, session and usage.
-      const agyCause =
-        cause instanceof AgyFailure || cause instanceof QuotaError ? cause : undefined;
-      const reason = agyCause instanceof QuotaError ? "quota" : agyCause?.kind;
-      const runTag = rawErr.runId ? ` | run: ${rawErr.runId}` : "";
-      const writeLines = rawErr.writeSummary
-        ? renderWriteSummaryLines(rawErr.writeSummary)
-            .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
-            .join("\n")
-        : "";
-      const steerLines = renderDroppedSteeringLines(rawErr.steering, nonce).join("\n");
-      const recovery =
-        agyCause && reason
-          ? recoveryFor(reason, {
-              ...(agyCause.conversationId ? { sessionId: agyCause.conversationId } : {}),
-              ...(agyCause.finishedReason ? { finishedReason: agyCause.finishedReason } : {}),
-              replayRefused: err instanceof NotRepeatedError,
-            })
-          : undefined;
-      const recoveryFields = recovery
-        ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
-        : {};
-      const nextLine = recovery ? `\n[${SERVER_NAME} ${nonce}] next: ${recovery.next}` : "";
-      if (
-        reason === "unauthenticated" ||
-        reason === "empty_response" ||
-        reason === "not_installed"
-      ) {
-        options.faultLog?.record({
-          category: reason,
-          component: "runner",
-          version: VERSION,
-          summary: msg.split(/\r?\n/)[0] || reason,
-          code: reason,
-        });
-      }
-      const failedRec = rawErr.runId
-        ? delegator.recentRuns(15).find((r) => r.runId === rawErr.runId)
-        : undefined;
-      const errMeta = failedRec ? buildDelegationPluginMeta(failedRec, cfg.redact) : undefined;
-      if (agyCause && (agyCause.partialOutput || agyCause.conversationId || rawErr.writeSummary)) {
-        const cause = agyCause;
-        const partial = failureText(cause.partialOutput ?? "", cfg);
-        return {
-          ...failed(
-            `${msg}${nextLine}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
-              `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
-              `${writeLines ? `${writeLines}\n` : ""}` +
-              `${steerLines ? `${steerLines}\n` : ""}` +
-              `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
-              `[${SERVER_NAME} ${nonce}] --- untrusted partial output begins ---\n${partial.text}\n` +
-              `[${SERVER_NAME} ${nonce}] --- untrusted partial output ends ---`,
-            !invalid,
-          ),
-          ...(errMeta ? { _meta: errMeta } : {}),
-          structuredContent: {
-            complete: false,
-            // Why the run is incomplete; finished_reason keeps agy's own value.
-            reason,
-            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-            ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
-            ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
-            ...(partial.from !== undefined ? { partial_truncated_from: partial.from } : {}),
-            ...(cause.structuredOutput !== undefined
-              ? { partial_result: cause.structuredOutput }
-              : {}),
-            ...(cause.usage ? { reported_usage: cause.usage } : {}),
-            ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
-            ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
-            usage_known: cause.usageKnown !== false,
-            ...recoveryFields,
-          },
-        };
-      }
-      const extraLines = [writeLines, steerLines].filter(Boolean).join("\n");
-      const bare = failed(`${msg}${nextLine}${extraLines ? `\n${extraLines}` : ""}`, !invalid);
-      // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
-      if (agyCause) {
-        return {
-          ...bare,
-          ...(errMeta ? { _meta: errMeta } : {}),
-          structuredContent: {
-            complete: false,
-            reason,
-            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-            ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
-            ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
-            usage_known: agyCause.usageKnown !== false,
-            ...recoveryFields,
-          },
-        };
-      }
-      const extraStructured = rawErr.steering?.length
-        ? {
-            structuredContent: {
-              complete: false,
-              ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-              steering: rawErr.steering,
-            },
-          }
-        : {};
-      return { ...bare, ...(errMeta ? { _meta: errMeta } : {}), ...extraStructured };
+      return formatToolFailureResponse({
+        err,
+        cfg,
+        delegator,
+        nonce,
+        version: VERSION,
+        ...(options.faultLog ? { faultLog: options.faultLog } : {}),
+      });
     }
   };
 

@@ -5,3 +5,4 @@ if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
   exit 1
 fi
 npx lint-staged --hide-unstaged
+npm run check:lines
