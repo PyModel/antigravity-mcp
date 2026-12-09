@@ -383,13 +383,35 @@ export async function diffFileManifests(
     }
   }
 
-  const ignored = await findGitignored(
-    opts.cwd,
-    rawChanges.map((c) => c.entry.path),
+  // Ask each root's own repository: a change under an extra `dirs` root is
+  // reported by absolute path and is ignored, or not, by that root's rules.
+  const byRoot = new Map<string, { rel: string; entry: ChangedFile }[]>();
+  const rootsDeepestFirst = [...new Set([opts.cwd, ...before.roots])].sort(
+    (a, b) => b.length - a.length,
   );
   for (const c of rawChanges) {
-    if (ignored.has(c.entry.path.replaceAll("\\", "/"))) c.entry.gitignored = true;
+    const root = rootsDeepestFirst.find((r) => {
+      const rel = path.relative(r, c.absPath);
+      return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    });
+    if (!root) continue;
+    const list = byRoot.get(root) ?? [];
+    list.push({ rel: path.relative(root, c.absPath), entry: c.entry });
+    byRoot.set(root, list);
   }
+  await Promise.all(
+    [...byRoot].map(async ([root, list]) => {
+      const ignored = await findGitignored(
+        root,
+        list.map((c) => c.rel),
+      );
+      for (const c of list) if (ignored.has(c.rel.replaceAll("\\", "/"))) c.entry.gitignored = true;
+    }),
+  );
+  // The run's own edits are rarely gitignored; list them before build output and caches.
+  rawChanges.sort(
+    (a, b) => Number(a.entry.gitignored ?? false) - Number(b.entry.gitignored ?? false),
+  );
 
   const violations = opts.allowedWritePaths?.length
     ? findWriteScopeViolations(

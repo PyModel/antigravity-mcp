@@ -25,6 +25,7 @@ import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
+import { captureFileManifest, diffFileManifests } from "../src/write-tracker.js";
 import { buildStatusStructured } from "../src/status-view.js";
 import { renderRunRecord, renderWriteSummaryLines } from "../src/render.js";
 import { AGY_STATUS_OUTPUT_SCHEMA, LiveRunTracker, completedFromError } from "../src/live-runs.js";
@@ -578,5 +579,44 @@ describe("W5: an exhausted quota group is named in one plain line with its reset
     expect(await inventory.coolingFor("claude-opus-5-5-high")).toBe(
       'shared quota group "Claude and GPT" exhausted, 6d 4h 25m left (until 2026-12-15T04:25:52.000Z)',
     );
+  });
+});
+
+describe("W1: the write summary marks gitignored files under every root and lists them last", () => {
+  it("checks a dirs root against its own .gitignore and puts ignored output after real edits", async () => {
+    const make = (name: string) => {
+      const root = mkdtempSync(path.join(tmpdir(), `agy-w1-${name}-`));
+      fixtureGit(root, ["init", "-q"]);
+      writeFileSync(path.join(root, ".gitignore"), "build/\n__pycache__/\n");
+      mkdirSync(path.join(root, "pkg"));
+      return root;
+    };
+    const cwd = make("cwd");
+    const extra = make("extra");
+    try {
+      const before = await captureFileManifest([cwd, extra]);
+      mkdirSync(path.join(cwd, "pkg", "__pycache__"));
+      writeFileSync(path.join(cwd, "pkg", "__pycache__", "m.pyc"), "x");
+      writeFileSync(path.join(cwd, "edit.ts"), "x");
+      mkdirSync(path.join(extra, "build"));
+      writeFileSync(path.join(extra, "build", "app.bin"), "x");
+      writeFileSync(path.join(extra, "brief.md"), "x");
+      const after = await captureFileManifest([cwd, extra]);
+      const summary = await diffFileManifests(before, after, { cwd });
+      const flags = summary.changedFiles.map((f) => [path.basename(f.path), f.gitignored === true]);
+      expect(flags.slice(0, 2).every(([, ignored]) => !ignored)).toBe(true);
+      expect(Object.fromEntries(flags)).toEqual({
+        "edit.ts": false,
+        "brief.md": false,
+        "m.pyc": true,
+        "app.bin": true,
+      });
+      expect(renderWriteSummaryLines(summary)[0]).toMatch(
+        /not attributed to the run.*2 gitignored listed last/,
+      );
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(extra, { recursive: true, force: true });
+    }
   });
 });

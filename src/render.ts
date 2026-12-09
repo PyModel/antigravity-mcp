@@ -58,7 +58,10 @@ export function renderWriteSummaryLines(
     );
     return lines;
   }
+  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
   lines.push(
+    "write summary: every file changed under the run's roots while it ran, by any process " +
+      `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
     `changed files (${summary.totalChanged}${summary.truncated ? ", list truncated" : ""}):`,
     ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
   );
