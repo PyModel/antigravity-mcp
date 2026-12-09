@@ -272,12 +272,23 @@ export function renderDetachedRun(
   nonce: string,
   opts: {
     queuePosition?: number;
+    queueLoad?: { waiting: number; limit: number; writeLimit: number };
     deduplicated?: boolean;
     updateNotice?: string;
     redact?: boolean;
   } = {},
 ): string {
   const now = Date.now();
+  const load = opts.queueLoad;
+  const limits = load ? ` (limit ${load.limit}, write ${load.writeLimit})` : "";
+  const queueLine =
+    rec.state !== "queued"
+      ? undefined
+      : opts.queuePosition !== undefined
+        ? `queue position: #${opts.queuePosition}${load ? ` of ${load.waiting}` : ""}${limits}`
+        : load
+          ? `queue: ${load.waiting} waiting${limits}`
+          : undefined;
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -286,7 +297,7 @@ export function renderDetachedRun(
     `priority: ${rec.priority}`,
     ...(rec.model ? [`model: ${rec.model}`] : []),
     ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
-    ...(opts.queuePosition !== undefined ? [`queue position: #${opts.queuePosition}`] : []),
+    ...(queueLine ? [queueLine] : []),
     `cwd: ${rec.cwd}`,
     rec.startedAt
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`

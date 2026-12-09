@@ -355,9 +355,22 @@ export async function startWriteTracking(opts: {
   };
 }
 
+/** Admission load when a run was handed back queued: waiting runs and the slot limits. */
+export interface QueueLoad {
+  waiting: number;
+  limit: number;
+  writeLimit: number;
+}
+
 export type DispatchOutcome =
   | { kind: "completed"; delegation: Delegation; deduplicated?: boolean }
-  | { kind: "detached"; record: RunRecord; queuePosition?: number; deduplicated?: boolean }
+  | {
+      kind: "detached";
+      record: RunRecord;
+      queuePosition?: number;
+      queueLoad?: QueueLoad;
+      deduplicated?: boolean;
+    }
   | { kind: "saved"; record: RunRecord; deduplicated: true };
 
 /** Builds the complete `agy_status` snapshot from the delegator's live subsystems. */
@@ -452,11 +465,17 @@ export async function awaitDispatchHandle(params: {
 }): Promise<DispatchOutcome> {
   const { handle, runs, admission, signal, opts, deduplicated, abortHandleOnSignal } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
+  const queueLoad = (): QueueLoad => ({
+    waiting: admission.queued,
+    limit: admission.maxConcurrency,
+    writeLimit: admission.maxWriteConcurrency,
+  });
   if (opts.background || opts.waitSec === 0) {
     return {
       kind: "detached",
       record: { ...handle.record },
       queuePosition: admission.queuePosition(handle.runId),
+      queueLoad: queueLoad(),
       ...dupTag,
     };
   }
@@ -467,6 +486,7 @@ export async function awaitDispatchHandle(params: {
         kind: "detached",
         record: waited.record,
         queuePosition: admission.queuePosition(handle.runId),
+        queueLoad: queueLoad(),
         ...dupTag,
       };
     }

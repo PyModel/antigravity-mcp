@@ -348,6 +348,16 @@ export class Delegator {
       writePaths: req.writePaths,
     });
 
+    // Resolved before the run starts, so a queued write run is already parked in
+    // admission when a background dispatch reads its queue position. A failure is
+    // kept and thrown inside the run, where it is recorded like any other.
+    const writeLockKeys: { keys?: string[]; error?: unknown } = plan
+      ? {}
+      : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock).then(
+          (keys) => ({ keys }),
+          (error: unknown) => ({ error }),
+        );
+
     const dup = this.runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
       fingerprint,
@@ -413,9 +423,7 @@ export class Delegator {
           ctx.onSessionId(id);
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
-        const writeLockKeys = plan
-          ? undefined
-          : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock);
+        if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
         try {
           const finished = await this.admission.run(
             req.conversationId,
@@ -505,7 +513,7 @@ export class Delegator {
               priority,
               signal: ctx.signal,
               id: ctx.runId,
-              ...(writeLockKeys?.length ? { writeLockKeys } : {}),
+              ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
               ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
             },
           );

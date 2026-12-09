@@ -528,6 +528,7 @@ export function createToolHandler(
                 type: "text",
                 text: renderDetachedRun(dispatch.record, nonce, {
                   queuePosition: dispatch.queuePosition,
+                  queueLoad: dispatch.queueLoad,
                   deduplicated: dispatch.deduplicated,
                   updateNotice,
                   redact: cfg.redact,
