@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +11,7 @@ import { ConfigError, loadConfig, type Config } from "../src/config.js";
 import type { Delegator } from "../src/delegation.js";
 import { canonical } from "../src/egress.js";
 import { resolveWriteLockKeys } from "../src/write-lock.js";
-import { fakeAgy, FAST_TIMING, makeDelegator, toolNamed } from "./support.js";
+import { fakeAgy, FAST_TIMING, fixtureGit, makeDelegator, toolNamed } from "./support.js";
 
 const temps: string[] = [];
 function tempDir(prefix = "agy-write-lock-"): string {
@@ -23,7 +22,7 @@ function tempDir(prefix = "agy-write-lock-"): string {
 
 function initGitRepo(prefix = "agy-write-lock-repo-"): string {
   const repo = tempDir(prefix);
-  execFileSync("git", ["init", "-q", repo]);
+  fixtureGit(repo, ["init", "-q"]);
   return repo;
 }
 

@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
+import { type ChildProcess, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   existsSync,
@@ -35,7 +35,7 @@ import {
   safeBackupRelPath,
   type FileManifest,
 } from "../src/write-tracker.js";
-import { fakeAgy, FAST_TIMING, fullCaps, testConfig } from "./support.js";
+import { fakeAgy, FAST_TIMING, fixtureGit, fullCaps, testConfig } from "./support.js";
 
 const temps: string[] = [];
 
@@ -48,10 +48,7 @@ function tempDir(prefix = "agy-coderabbit-"): string {
 function initGitRepo(prefix = "agy-h3-git-"): string {
   const dir = realpathSync(tempDir(prefix));
   const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-      cwd: dir,
-      stdio: "ignore",
-    });
+    fixtureGit(dir, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   git("init", "-q");
   writeFileSync(path.join(dir, "tracked.txt"), "initial\n");
   git("add", "tracked.txt");

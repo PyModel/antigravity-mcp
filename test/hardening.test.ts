@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -33,6 +33,7 @@ import {
   envelopeJson,
   FAST_TIMING,
   fakeAgy,
+  fixtureGit,
   fullCaps,
   LOG_429,
   makeDelegator,
@@ -180,8 +181,7 @@ describe("containment and redaction", () => {
 });
 
 describe("working-tree fingerprint", () => {
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", args, { cwd, stdio: "ignore" });
+  const git = (cwd: string, ...args: string[]) => fixtureGit(cwd, args);
   const repo = () => {
     const dir = tmp("agy-git-");
     git(dir, "init", "-q");

@@ -15,6 +15,7 @@ import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fixtureGit } from "./support.js";
 import {
   checkConfigEnvParity,
   checkPluginManifests,
@@ -41,10 +42,7 @@ async function importScript<T>(relPath: string): Promise<T> {
 }
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  return fixtureGit(cwd, args);
 }
 
 describe("E1: relay Windows process-tree kill and windowsHide", () => {

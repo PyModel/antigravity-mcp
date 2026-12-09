@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fixtureGit } from "./support.js";
 import { sandboxConfinement } from "../src/confine.js";
 import { cacheDir } from "../src/cooldown-store.js";
 import { redact } from "../src/egress.js";
@@ -64,10 +65,7 @@ const runCmd = (file: string, args: string[]) =>
 function initGitRepo(prefix = "agy-d9-"): string {
   const dir = realpathSync(tempDir(prefix));
   const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-      cwd: dir,
-      stdio: "ignore",
-    });
+    fixtureGit(dir, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   git("init", "-q");
   writeFileSync(path.join(dir, "tracked.txt"), "initial\n");
   git("add", "tracked.txt");

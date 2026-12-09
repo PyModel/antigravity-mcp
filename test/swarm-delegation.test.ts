@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -40,6 +39,7 @@ import {
   testConfig,
   toolNamed,
   valueOf,
+  fixtureGit,
 } from "./support.js";
 
 const temps: string[] = [];
@@ -552,7 +552,7 @@ describe("B9: write lock serializes overlapping git subdirs, parent/child dirs, 
 
   it("serializes writes in sibling subdirectories of the same git repo", async () => {
     const repo = tempDir("agy-b9-git-");
-    execFileSync("git", ["init", "-q", repo]);
+    fixtureGit(repo, ["init", "-q"]);
     const subA = path.join(repo, "pkg-a");
     const subB = path.join(repo, "pkg-b");
     mkdirSync(subA);

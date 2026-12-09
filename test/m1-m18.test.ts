@@ -19,6 +19,7 @@ import {
   envelopeJson,
   fakeAgy,
   FAST_TIMING,
+  fixtureGit,
   fullCaps,
   makeDelegator,
   testConfig,
@@ -482,7 +483,7 @@ except PermissionError:
     const prevXdgCache = process.env.XDG_CACHE_HOME;
     process.env.XDG_CACHE_HOME = tempDir("agy-cache-");
     try {
-      await runCmd("git", ["init", "-q", repo]);
+      fixtureGit(repo, ["init", "-q"]);
       writeFileSync(path.join(repo, ".gitignore"), "blackbox/\n");
       mkdirSync(path.join(repo, "blackbox"));
       writeFileSync(path.join(repo, "spec.md"), "before-spec\n");

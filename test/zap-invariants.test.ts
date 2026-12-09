@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +23,7 @@ import {
 } from "../src/write-tracker.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
-import { testConfig } from "./support.js";
+import { fixtureGit, testConfig } from "./support.js";
 
 /**
  * Zap Track 1 & Track 2: Deterministic seeded property tests and invariant
@@ -509,10 +508,7 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
   it("Track 1 Historical Property (5838e36): optimized parallel snapshotTree catches ignored-dir writes & excludes scratch dirs", async () => {
     const root = tempDir("agy-hist-");
     const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-        cwd: root,
-        stdio: "ignore",
-      });
+      fixtureGit(root, ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
     git("init", "-q");
     writeFileSync(path.join(root, ".gitignore"), "ignored-dir/\nscratch/\n");
     writeFileSync(path.join(root, "tracked.txt"), "base\n");
