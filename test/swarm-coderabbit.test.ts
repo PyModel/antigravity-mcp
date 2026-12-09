@@ -172,8 +172,9 @@ describe("H1: Windows serialized command-line length validation", () => {
     expect(res.output).toBe("accepted");
 
     // Non-prompt argv entries (e.g. many --add-dir roots) also count toward the serialized cap.
+    // 400 roots add ~19k characters, so the total clears the cap whatever the host's log path length.
     const manyDirs = Array.from(
-      { length: 200 },
+      { length: 400 },
       (_, i) => `C:\\Program Files\\workspace-${i}\\sub`,
     );
     const agyDirs = fakeAgy({ answer: "never" });
