@@ -69,6 +69,7 @@ import {
   DelegationDepthError,
   type Delegation,
   type DelegationRequest,
+  type DrainState,
   type ReadOnlyState,
 } from "./delegation-types.js";
 
@@ -538,6 +539,8 @@ export function buildDelegatorStatus(parts: {
   depth: number;
   /** The upstream breaker's state, when it is holding or probing. */
   upstream?: UpstreamState | undefined;
+  /** Drain-mode state when draining for upgrade/restart (`AG-21`). */
+  drain?: DrainState;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -597,6 +600,7 @@ export function buildDelegatorStatus(parts: {
           ),
     warm: warm.stats(),
     upstream: parts.upstream,
+    ...(parts.drain?.draining ? { drain: parts.drain } : {}),
     depth,
     perToolEfforts: cfg.perToolEfforts,
     perToolModels: cfg.perToolModels,

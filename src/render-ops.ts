@@ -1,3 +1,4 @@
+import type { DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
@@ -240,8 +241,17 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
   return lines.join("\n");
 }
 
-export function renderCancelResult(res: CancelResult, nonce: string): string {
+export function renderCancelResult(res: CancelResult, nonce: string, drain?: DrainState): string {
   const lines: string[] = [];
+  if (drain) {
+    lines.push(
+      drain.draining
+        ? drain.safeToUpdate
+          ? "drain mode: ON - SAFE TO UPDATE (0 in-flight, 0 queued)"
+          : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update`
+        : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
+    );
+  }
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {

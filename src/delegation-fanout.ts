@@ -353,6 +353,7 @@ export async function executeFanout(params: {
   liveRuns: LiveRunTracker;
   runs?: RunManager;
   now: () => number;
+  assertNotDraining?: () => void;
   dispatchLeg?: (legReq: DelegationRequest) => Promise<DispatchOutcome>;
   runLeg?: (legReq: DelegationRequest) => Promise<Delegation>;
   maxOutputChars?: number;
@@ -434,6 +435,7 @@ export async function executeFanout(params: {
       priorAttemptRunId = dup.priorRunId;
     }
   }
+  params.assertNotDraining?.();
   const prepared = await prepareFanoutLegs(legs, req.effort, models);
 
   const runPreparedLegs = async (

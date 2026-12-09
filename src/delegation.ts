@@ -67,11 +67,13 @@ import {
   type SetPreferenceOptions,
 } from "./delegation-policy.js";
 import {
+  drainingError,
   ModelNotChosenError,
   treeMovedWarning,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
+  type DrainState,
 } from "./delegation-types.js";
 import { UpstreamBreaker } from "./upstream-breaker.js";
 
@@ -94,6 +96,7 @@ export class Delegator {
   private readonly inventory: QuotaInventory;
   private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
+  private drainingSince: number | undefined;
   private lastReprobeAt = 0;
   readonly liveRuns: LiveRunTracker;
 
@@ -149,6 +152,7 @@ export class Delegator {
       warm: this.warm,
       depth: this.depth,
       upstream: this.upstream.state(),
+      drain: this.drainState(),
     });
   }
 
@@ -232,6 +236,27 @@ export class Delegator {
 
   cancelRun(opts: { runId?: string; allQueued?: boolean; all?: boolean }): Promise<CancelResult> {
     return this.runs.cancel(opts);
+  }
+
+  /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
+  setDraining(enabled: boolean): DrainState {
+    if (enabled) this.drainingSince ??= this.deps.now?.() ?? Date.now();
+    else this.drainingSince = undefined;
+    return this.drainState();
+  }
+
+  /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
+  drainState(): DrainState {
+    const inFlight = this.admission.inFlight;
+    const queued = this.admission.queued;
+    const draining = this.drainingSince !== undefined;
+    return {
+      draining,
+      ...(this.drainingSince !== undefined ? { since: this.drainingSince } : {}),
+      inFlight,
+      queued,
+      safeToUpdate: draining && inFlight === 0 && queued === 0,
+    };
   }
 
   /**
@@ -457,6 +482,9 @@ export class Delegator {
     }
     const attempt = dup?.kind === "next-attempt" ? dup.attempt : req.idempotencyKey ? 1 : undefined;
     const priorAttemptRunId = dup?.kind === "next-attempt" ? dup.priorRunId : undefined;
+    if (!parent && this.drainingSince !== undefined) {
+      throw drainingError(this.drainState());
+    }
 
     // Refuse before a run exists, so even a background caller learns it at once.
     const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
@@ -942,6 +970,9 @@ export class Delegator {
       liveRuns: this.liveRuns,
       runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
+      assertNotDraining: () => {
+        if (this.drainingSince !== undefined) throw drainingError(this.drainState());
+      },
       dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
       maxOutputChars: this.cfg.maxOutputChars,
       redact: this.cfg.redact,

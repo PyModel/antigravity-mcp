@@ -444,10 +444,20 @@ export const CANCEL_RUN_SCHEMA = z
       .optional()
       .describe("Dequeue every waiting run without interrupting currently running runs."),
     all: z.boolean().optional().describe("Cancel every queued and currently running run."),
+    drain: z
+      .boolean()
+      .optional()
+      .describe(
+        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0.",
+      ),
   })
-  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
-    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
-  });
+  .refine(
+    (a) =>
+      Boolean(a.run_id) || a.all_queued === true || a.all === true || typeof a.drain === "boolean",
+    {
+      message: "cancel_run requires `run_id`, `all_queued: true`, `all: true`, or `drain`.",
+    },
+  );
 
 export const STEER_RUN_SCHEMA = z
   .object({
@@ -851,9 +861,10 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "cancel_run",
     description:
-      "Deterministically cancel an in-flight run or dequeue a waiting run (confirming state " +
-      "transition, session_id, and whether any write side effects could have occurred). " +
-      "Pass `run_id`, `all_queued: true`, or `all: true`.",
+      "Deterministically cancel an in-flight run, dequeue a waiting run (confirming state " +
+      "transition, session_id, write summary, and whether any write side effects occurred), or " +
+      "toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active " +
+      "runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
     annotations: {
       title: "Cancel Run",
       readOnlyHint: false,

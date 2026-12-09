@@ -1,3 +1,4 @@
+import { AgyFailure, markNotStarted } from "./failure.js";
 import type { Capabilities } from "./capabilities.js";
 import type { FaultLog } from "./fault-log.js";
 import type { SteerRecord } from "./steering.js";
@@ -17,6 +18,27 @@ import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
 
 export type WriteScope = "unrestricted" | "workspace" | "paths";
+
+export interface DrainState {
+  draining: boolean;
+  since?: number;
+  inFlight: number;
+  queued: number;
+  safeToUpdate: boolean;
+}
+
+/** Builds a `not_started` failure when the bridge is draining for upgrade/restart (`AG-21`). */
+export function drainingError(state: DrainState): AgyFailure {
+  const remaining = `${state.inFlight} running, ${state.queued} queued`;
+  return markNotStarted(
+    new AgyFailure(
+      "agy_error",
+      `Bridge is draining for upgrade/restart (${remaining}); refusing new dispatches. ` +
+        `Existing runs will finish normally. Call cancel_run({ drain: false }) to resume intake, ` +
+        `or check agy_status for safe_to_update.`,
+    ),
+  );
+}
 
 export interface DelegationRequest {
   tool: ToolDef;

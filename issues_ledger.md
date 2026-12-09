@@ -111,7 +111,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 | AR10 Shared cached context pack + slice read   | OP6, E29                                         | **Greenfield**: content-addressed wave context packs and large-file symbol/slice tooling sit in the coordinator/workspace layer (cached reads were 4.03 B tokens).                                                                                                                                                                                                                                         |
 | AR11 Live counters, budgets & runway           | I21, E30, E41, E43, OP13                         | **Partial**: live token/step/cache-read counters, `max_tokens`, and `max_cache_read_tokens` (`I21`, `E30`, `E43`) resolved; quota runway forecast (`E41`) in `AG-25`.                                                                                                                                                                                                                                      |
 | AR12 Steering channel (next-tool, edit, bcast) | I3, FR10, E4, E22, E27                           | **Partial**: turn-boundary steering + delivery/drop receipts (`E4`), queued in-place prompt replacement (`E22`), and multi-run broadcast with per-run receipts (`FR10`) resolved; mid-turn/next-tool-call (`E27`) in `AG-11`.                                                                                                                                                                              |
-| AR13 Drain and upgrade protocol                | FR15, E33, E34                                   | **Open** -> `AG-21`.                                                                                                                                                                                                                                                                                                                                                                                       |
+| AR13 Drain and upgrade protocol                | FR15, E33, E34                                   | **Partial**: drain mode (`cancel_run({ drain: true/false })`, refusing new dispatches while active runs finish and reporting `safe_to_update` in `agy_status`, `E33`/`FR15`) resolved (`test/ag21a-drain-mode.test.ts`); hot daemon handoff (`E34`) remains in `AG-21`.                                                                                                                                    |
 | AR14 Failure taxonomy & checkpoint failover    | I9, I10, I19                                     | **Partial**: structured `reason`/`retryable`/`started`/`next_action` and zero-turn safe retry exist (`src/failure.ts`, `src/delegation-attempt.ts`); disk healing resolved (I19), paused checkpoint failover in `AG-22`.                                                                                                                                                                                   |
 | AR15 Append-only run ledger & monitor          | FR5, FR6, E40                                    | **Partial / Greenfield**: per-run JSON store (`FileRunStore`), `output_path` (`AG-13`), and Claude Code monitor (`hooks/ui/`) exist; unified append-only JSONL ledger (`E40`) is greenfield scope.                                                                                                                                                                                                         |
 | AR16 Protected paths, redaction & audit log    | FR12, E42                                        | **Partial**: persisted output redaction (`E42`) **Resolved** (`src/run-manager.ts:177-202`, `src/file-io.ts:277`); protected-path enforcement & command audit log tie into `AG-15`/`AG-16` and upstream CLI telemetry.                                                                                                                                                                                     |
@@ -182,23 +182,26 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
   marketplace bundle while keeping `main` free of generated bundle diffs.
 - Evidence: confirmed in code (`scripts/launch-mcp.mjs:5-9,154-179,317`, `package.json:13-29`).
 
-### AG-21 Runs and queue die with the host stdio MCP process; no drain mode or upgrade handoff (L1 / FR15 / E13 / E33 / E34 / AR1 / AR13)
+### AG-21 Runs and queue die with the host stdio MCP process; no persistent local daemon handoff (L1 / E13 / E34 / AR1 / AR13)
 
 - Read at: `b5808cf`
-- Where: `src/index.ts:28-48`, `src/server.ts:621-715`, `src/delegation.ts:305-313`, `src/run-manager.ts:869-886`
-- Trigger: the host MCP client restarts, compacts/reloads its MCP connection, crashes, or the
-  operator needs to upgrade the bridge while multi-minute lanes are queued or running.
+- Where: `src/index.ts:28-48`, `src/server.ts:621-715`, `src/delegation.ts:339-347`, `src/run-manager.ts:869-886`
+- Trigger: the host MCP client restarts, compacts/reloads its MCP connection, or crashes while
+  multi-minute lanes are queued or running.
 - Seen: `src/index.ts:41-47` binds `runtime.shutdown()` directly to `process.stdin` `end`/`close`,
   which immediately cancels all live and queued runs (`src/run-manager.ts:869-886`) and kills every
-  `agy` child (`src/delegation.ts:305-313`). There is no drain mode to halt new intake while active
-  runs finish and report safe-to-update (FR15), and no persistent local daemon decoupled from stdio.
-- Consequence: host restarts or bridge upgrades destroy active multi-lane work (50-145 min runs),
-  requiring manual cancellation and re-dispatch.
-- Proposed fix: first add an explicit drain mode (stop accepting new runs, surface draining status
-  and "safe to update" when active count hits 0; E33); longer term, separate a durable local daemon
-  control plane from thin stdio MCP clients so runs and queues survive client restarts and hot
-  upgrades (AR1 / AR13 / E13 / E34).
-- Evidence: confirmed (`src/index.ts:28-48`, `src/server.ts:621-715`, `src/delegation.ts:305-313`, `src/run-manager.ts:869-886`).
+  `agy` child (`src/delegation.ts:339-347`). There is no persistent local daemon decoupled from
+  stdio.
+- Consequence: unexpected host restarts or crashes destroy active multi-lane work (50-145 min runs),
+  requiring manual re-dispatch.
+- Proposed fix: separate a durable local daemon control plane from thin stdio MCP clients so runs
+  and queues survive client restarts and hot upgrades (AR1 / AR13 / E13 / E34).
+- Evidence: confirmed (`src/index.ts:28-48`, `src/server.ts:621-715`, `src/delegation.ts:339-347`, `src/run-manager.ts:869-886`).
+- Resolved part (E33 / FR15): explicit drain mode is now supported via `cancel_run({ drain: true })`
+  / `cancel_run({ drain: false })` (combinable with `all_queued: true`), refusing brand-new
+  dispatches cleanly (`not_started`) while existing running/queued runs finish and surfacing
+  `drain` / `safe_to_update` in `agy_status` and `cancel_run` (`src/delegation.ts`, `src/tools.ts`,
+  `src/server.ts`, `src/status-view.ts`, `src/render-status.ts`; `test/ag21a-drain-mode.test.ts`).
 
 ### AG-22 No checkpointed pause/resume lifecycle, per-turn progress state, or bulk interrupted-run recovery (L2 / E12 / E14 / E15 / E17 / E18 / E20 / AR2 / AR14)
 

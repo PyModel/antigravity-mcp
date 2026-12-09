@@ -386,12 +386,31 @@ export function createToolHandler(
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
-        const result = await delegator.cancelRun({
-          runId: parsed.run_id,
-          allQueued: parsed.all_queued,
-          all: parsed.all,
-        });
-        return { content: [{ type: "text", text: renderCancelResult(result, nonce) }] };
+        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain);
+        const wantsCancel = Boolean(parsed.run_id || parsed.all_queued || parsed.all);
+        const result = wantsCancel
+          ? await delegator.cancelRun({
+              runId: parsed.run_id,
+              allQueued: parsed.all_queued,
+              all: parsed.all,
+            })
+          : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
+        const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : undefined;
+        return {
+          content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
+          ...(drain
+            ? {
+                structuredContent: {
+                  draining: drain.draining,
+                  safe_to_update: drain.safeToUpdate,
+                  in_flight: drain.inFlight,
+                  queued: drain.queued,
+                  ...(drain.since !== undefined ? { since: drain.since } : {}),
+                  cancelled_count: result.cancelled.length,
+                },
+              }
+            : {}),
+        };
       }
 
       const routing = ROUTING_ARGS.parse(args);

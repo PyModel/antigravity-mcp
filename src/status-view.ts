@@ -106,6 +106,13 @@ export function renderLiveStatus(
   const lines = [
     `server: ${SERVER_NAME} ${version} | agy ${status.agyVersion}`,
     ...extraLines,
+    ...(status.drain?.draining
+      ? [
+          status.drain.safeToUpdate
+            ? "drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued)"
+            : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`,
+        ]
+      : []),
     `runs: ${status.inFlight} in flight, ${status.queued} queued | tokens: ${status.spent}${status.budget !== undefined ? `/${status.budget}` : ""} | warm: ${status.warm.resident}`,
   ];
   const now = Date.now();
@@ -298,6 +305,7 @@ export function buildStatusStructured(input: {
       depth: input.status.depth,
     },
     ...(input.status.upstream ? { upstream: { ...input.status.upstream } } : {}),
+    ...(input.status.drain?.draining ? { drain: { ...input.status.drain } } : {}),
     spend: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,

@@ -472,6 +472,16 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
       holdSec: z.number(),
     })
     .optional(),
+  /** Present while drain mode is active for graceful upgrade/restart (`AG-21`). */
+  drain: z
+    .object({
+      draining: z.boolean(),
+      since: z.number().optional(),
+      inFlight: z.number(),
+      queued: z.number(),
+      safeToUpdate: z.boolean(),
+    })
+    .optional(),
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),

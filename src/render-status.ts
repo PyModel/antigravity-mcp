@@ -100,6 +100,13 @@ export function renderStatus(
         ? ` | per-run cache-read limit: ${status.maxCacheReadTokensPerRun} (AGY_MAX_CACHE_READ_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
+    ...(status.drain?.draining
+      ? [
+          status.drain.safeToUpdate
+            ? `drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued${status.drain.since ? `; draining ${formatAgeSec(status.drain.since, now)}` : ""})`
+            : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`,
+        ]
+      : []),
     ...(status.upstream ? [upstreamLine(status.upstream)] : []),
     ...(diagnostics?.login?.status === "unauthenticated"
       ? [
