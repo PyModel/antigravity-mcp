@@ -752,7 +752,7 @@ describe("bounded buffers and leftover logs", () => {
     );
   });
 
-  it("sweeps abandoned logs when process.getuid is unavailable (Windows)", () => {
+  it("keeps abandoned logs when ownership cannot be verified (no uid provider, e.g. Windows)", () => {
     const dir = tmp("agy-sweep-win-");
     const exited = spawnSync(process.execPath, ["-e", ""]).pid;
     const dead = path.join(dir, `antigravity-mcp-${exited}-abc`);
@@ -761,7 +761,7 @@ describe("bounded buffers and leftover logs", () => {
     mkdirSync(mine);
     writeFileSync(path.join(dead, "run.log"), "prompt text");
 
-    sweepStaleLogs(dir, undefined);
-    expect(readdirSync(dir)).toEqual([path.basename(mine)]);
+    sweepStaleLogs(dir, null);
+    expect(readdirSync(dir).sort()).toEqual([path.basename(dead), path.basename(mine)].sort());
   });
 });

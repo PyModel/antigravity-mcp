@@ -193,6 +193,7 @@ export const testConfig: Config = {
   warmIdleSec: 300,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
+  writeLock: "overlap",
   writeBackup: false,
   briefPrecedence: false,
   runStoreDir: undefined,

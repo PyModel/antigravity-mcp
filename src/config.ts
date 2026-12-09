@@ -90,7 +90,7 @@ export interface Config {
    * `"overlap"` locks only effective writable paths under enforced confinement (expanding to
    * the git toplevel otherwise); `"repo"` always expands to the git toplevel; `"off"` disables locking.
    */
-  writeLock?: WriteLockMode;
+  writeLock: WriteLockMode;
   /** Snapshot pre-run file backups automatically for write runs (`AGY_WRITE_BACKUP`). */
   writeBackup: boolean;
   /** Prepend explicit brief-precedence authority directive over AGENTS.md/global rules. */
@@ -373,7 +373,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
-    ...(unset(env.AGY_WRITE_LOCK) ? {} : { writeLock: writeLock(env.AGY_WRITE_LOCK) }),
+    writeLock: writeLock(env.AGY_WRITE_LOCK),
     writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
     briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),
     runStoreDir: optionalFlagValue("AGY_RUN_STORE_DIR", env.AGY_RUN_STORE_DIR),

@@ -41,6 +41,7 @@ describe("loadConfig", () => {
       warmIdleSec: 300,
       readOnlyEnforcement: "auto",
       writeConfinement: "off",
+      writeLock: "overlap",
       writeBackup: false,
       briefPrecedence: false,
       runStoreDir: undefined,

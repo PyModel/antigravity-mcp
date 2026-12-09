@@ -353,8 +353,8 @@ describe("write lock overlap and confinement scoping", () => {
 
 describe("resolveWriteLockKeys and AGY_WRITE_LOCK config parsing", () => {
   it("parses AGY_WRITE_LOCK case-insensitively and rejects invalid values", () => {
-    expect(loadConfig({}).writeLock).toBeUndefined();
-    expect(loadConfig({ AGY_WRITE_LOCK: "" }).writeLock).toBeUndefined();
+    expect(loadConfig({}).writeLock).toBe("overlap");
+    expect(loadConfig({ AGY_WRITE_LOCK: "" }).writeLock).toBe("overlap");
     expect(loadConfig({ AGY_WRITE_LOCK: "overlap" }).writeLock).toBe("overlap");
     expect(loadConfig({ AGY_WRITE_LOCK: " REPO " }).writeLock).toBe("repo");
     expect(loadConfig({ AGY_WRITE_LOCK: "OFF" }).writeLock).toBe("off");
