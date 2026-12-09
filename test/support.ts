@@ -7,7 +7,7 @@ import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
-import type { AgyProcess, SpawnAgy } from "../src/runner.js";
+import type { AgyProcess, RunTiming, SpawnAgy } from "../src/runner.js";
 import type { SpawnSession } from "../src/warm.js";
 import { TOOLS, type ToolDef } from "../src/tools.js";
 
@@ -233,7 +233,7 @@ export interface DelegatorOptions {
   env?: Record<string, string | undefined>;
   now?: () => number;
   confinement?: Confinement;
-  timing?: { pollMs?: number; graceMs?: number; killGraceMs?: number };
+  timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
   accountQuota?: () => Promise<AccountQuota>;
 }
@@ -249,10 +249,10 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawn: opts.spawn,
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
-      ...(opts.timing ? { timing: opts.timing } : {}),
+      ...(opts.now ? { now: opts.now } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       listAgents: async () => [],
-      timing: FAST_TIMING,
+      timing: { ...FAST_TIMING, ...opts.timing },
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has
       // its own tests with an explicit stub.

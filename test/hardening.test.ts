@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -40,7 +41,15 @@ import {
   valueOf,
 } from "./support.js";
 
-const tmp = (prefix: string) => realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+const temps: string[] = [];
+const tmp = (prefix: string) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  temps.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 const request = (tool: string, args: Record<string, unknown>, cwd = "/repo") => ({
   tool: toolNamed(tool),
   args,
@@ -66,7 +75,15 @@ describe("tool input validation", () => {
 
   it("rejects a session id that is empty, padded into a different id, or flag-shaped", () => {
     rejects("follow_up", { session_id: "", question: "q" });
+    rejects("follow_up", { session_id: "   ", question: "q" });
     rejects("follow_up", { session_id: "-rf", question: "q" });
+    rejects("follow_up", { session_id: "  -rf  ", question: "q" });
+    // Surrounding whitespace is stripped so padding never turns one id into a different id.
+    expect(
+      toolNamed("follow_up").schema.parse({ session_id: "  sess-1  ", question: "q" }),
+    ).toMatchObject({
+      session_id: "sess-1",
+    });
     rejects("delegate", { prompt: "p", model: "--help" });
     rejects("delegate", { prompt: "p", cwd: "" });
   });

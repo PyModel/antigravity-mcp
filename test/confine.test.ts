@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, mkdirSync, existsSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path, { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import {
   carveOuts,
   confinedRoots,
@@ -28,6 +28,16 @@ import {
   testConfig,
   toolNamed,
 } from "./support.js";
+
+const temps: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const request = (tool: string, args: Record<string, unknown>) => ({
   tool: toolNamed(tool),
@@ -88,7 +98,7 @@ describe("sandboxProfile", () => {
 
 describe("confinedRoots", () => {
   it("keeps both the given and the resolved spelling of a symlinked root", () => {
-    const base = mkdtempSync(join(tmpdir(), "confine-"));
+    const base = tempDir("confine-");
     const real = join(base, "real");
     mkdirSync(real);
     const link = join(base, "link");
@@ -103,7 +113,7 @@ describe("confinedRoots", () => {
   });
 
   it("resolves a root that does not exist yet through its nearest existing ancestor", () => {
-    const base = mkdtempSync(join(tmpdir(), "confine-"));
+    const base = tempDir("confine-");
     const real = join(base, "real");
     mkdirSync(real);
     const link = join(base, "link");
@@ -345,16 +355,18 @@ describe("WarmSessions confinement", () => {
 });
 
 const run = (file: string, args: string[]) =>
-  new Promise<{ code: number }>((resolve) =>
-    execFile(file, args, (err) => resolve({ code: err ? ((err.code as number) ?? 1) : 0 })),
+  new Promise<{ code: number; stdout: string }>((resolve) =>
+    execFile(file, args, (err, stdout) =>
+      resolve({ code: err ? ((err.code as number) ?? 1) : 0, stdout: String(stdout ?? "") }),
+    ),
   );
 
 describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
   it("blocks writes inside a root and allows them outside it", async () => {
     const c = await probeConfinement();
     expect(c.available).toBe(true);
-    const inside = mkdtempSync(join(tmpdir(), "confined-"));
-    const outside = mkdtempSync(join(tmpdir(), "free-"));
+    const inside = tempDir("confined-");
+    const outside = tempDir("free-");
     const script = `echo x > "${inside}/blocked"; mkdir "${inside}/dir"; echo y > "${outside}/allowed"`;
     const cmd = c.wrap("/bin/sh", ["-c", script], [inside]);
     await run(cmd.file, cmd.args);
@@ -365,30 +377,36 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
 
   it("blocks moving the tree out from under a root by renaming an ancestor", async () => {
     const c = await probeConfinement();
-    const base = realpathSync(mkdtempSync(join(tmpdir(), "confined-rename-")));
+    const base = realpathSync(tempDir("confined-rename-"));
     const root = join(base, "parent", "root");
     mkdirSync(root, { recursive: true });
-    const script = `mv "${base}/parent" "${base}/moved" && echo x > "${base}/moved/root/escaped"; mv "${base}/moved" "${base}/parent"`;
+    const script = `mv "${base}/parent" "${base}/moved" && echo x > "${base}/moved/root/escaped"; mv "${base}/moved" "${base}/parent"; echo RAN_OK`;
     const cmd = c.wrap("/bin/sh", ["-c", script], [root]);
-    await run(cmd.file, cmd.args);
+    const res = await run(cmd.file, cmd.args);
+    expect(res.stdout).toContain("RAN_OK");
     expect(existsSync(join(root, "escaped"))).toBe(false);
     expect(existsSync(join(base, "moved"))).toBe(false);
   });
 
   it("blocks a root that does not exist yet behind a symlinked parent", async () => {
     const c = await probeConfinement();
-    const base = mkdtempSync(join(tmpdir(), "confined-new-"));
+    const base = tempDir("confined-new-");
     const real = join(base, "real");
     mkdirSync(real);
     symlinkSync(real, join(base, "link"));
     const root = join(base, "link", "new");
-    const cmd = c.wrap("/bin/sh", ["-c", `mkdir -p "${root}" && echo x > "${root}/f"`], [root]);
-    await run(cmd.file, cmd.args);
+    const cmd = c.wrap(
+      "/bin/sh",
+      ["-c", `mkdir -p "${root}" && echo x > "${root}/f"; echo RAN_OK`],
+      [root],
+    );
+    const res = await run(cmd.file, cmd.args);
+    expect(res.stdout).toContain("RAN_OK");
     expect(existsSync(join(real, "new", "f"))).toBe(false);
   });
 
   it("keeps a state directory inside a root writable", async () => {
-    const root = mkdtempSync(join(tmpdir(), "confined-home-"));
+    const root = tempDir("confined-home-");
     const state = join(root, ".gemini");
     mkdirSync(state);
     const cmd = sandboxConfinement([state]).wrap(
@@ -402,7 +420,7 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
   });
 
   it("allows outside-workspace caches in default workspace mode and blocks them in strict mode", async () => {
-    const base = mkdtempSync(join(tmpdir(), "confined-strict-"));
+    const base = tempDir("confined-strict-");
     const root = join(base, "repo");
     const state = join(base, "state");
     const unallowed = join(base, "unallowed");
@@ -437,17 +455,18 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
 
   it("blocks a write that reaches the root through a symlinked spelling", async () => {
     const c = await probeConfinement();
-    const base = mkdtempSync(join(tmpdir(), "confined-link-"));
+    const base = tempDir("confined-link-");
     const real = join(base, "real");
     mkdirSync(real);
     const link = join(base, "link");
     symlinkSync(real, link);
     const cmd = c.wrap(
       "/bin/sh",
-      ["-c", `echo x > "${real}/viaReal"; echo x > "${link}/viaLink"`],
+      ["-c", `echo x > "${real}/viaReal"; echo x > "${link}/viaLink"; echo RAN_OK`],
       [link],
     );
-    await run(cmd.file, cmd.args);
+    const res = await run(cmd.file, cmd.args);
+    expect(res.stdout).toContain("RAN_OK");
     expect(existsSync(join(real, "viaReal"))).toBe(false);
     expect(existsSync(join(real, "viaLink"))).toBe(false);
   });

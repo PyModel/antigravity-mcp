@@ -277,7 +277,9 @@ describe("checkForUpdate and UpdateMonitor", () => {
 
     // 25 hours later, cache expired; ETag 304 avoids re-downloading body while now passing cooldown.
     const later = now + 25 * 3_600_000;
+    let calls304 = 0;
     const fetch304: typeof fetch = async (_input, init) => {
+      calls304++;
       const headers = init?.headers as Record<string, string>;
       expect(headers["If-None-Match"]).toBe('"e-latest"');
       return new Response(null, { status: 304 });
@@ -291,6 +293,7 @@ describe("checkForUpdate and UpdateMonitor", () => {
       installKind: "global",
       fetchFn: fetch304,
     });
+    expect(calls304).toBe(1);
     expect(ready.state).toBe("available");
     if (ready.state === "available") {
       expect(ready.latest).toBe("1.2.0");

@@ -221,16 +221,36 @@ describe("bounded raw output", () => {
 
   it("stops the native child when stderr exceeds its byte limit", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "agy-output-cap-"));
-    const script = path.join(dir, "fake-agy");
+    const pidFile = path.join(dir, "pid");
+    const script = path.join(dir, "fake-agy.mjs");
+    const nodeEnv = {
+      PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`,
+    };
+    let pid: number | undefined;
     writeFileSync(
       script,
-      `#!${process.execPath}\nprocess.stderr.write(Buffer.alloc(2*1024*1024,120));\nsetInterval(()=>{},1000);\n`,
+      [
+        "#!/usr/bin/env node",
+        'import { renameSync, writeFileSync } from "node:fs";',
+        `writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid));`,
+        `renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)});`,
+        "process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 120));",
+        "setInterval(() => {}, 1000);",
+      ].join("\n") + "\n",
       { mode: 0o755 },
     );
+    const isDead = (p: number): boolean => {
+      try {
+        process.kill(p, 0);
+        return false;
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    };
     try {
       await expect(
         runAgy(
-          { prompt: "q", cwd: dir, conversationId: "conv", timeoutSec: 1 },
+          { prompt: "q", cwd: dir, conversationId: "conv", timeoutSec: 1, env: nodeEnv },
           { ...testConfig, agyPath: script },
           fullCaps,
           { timing: { pollMs: 5, graceMs: 50, killGraceMs: 20 } },
@@ -241,7 +261,21 @@ describe("bounded raw output", () => {
         conversationId: "conv",
         usageKnown: false,
       });
+      expect(existsSync(pidFile)).toBe(true);
+      pid = Number(readFileSync(pidFile, "utf8"));
+      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      for (let n = 0; n < 200 && !isDead(pid); n++) await delay(10);
+      expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
     } finally {
+      const targetPid =
+        pid ?? (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : undefined);
+      if (targetPid && Number.isInteger(targetPid) && targetPid > 0) {
+        try {
+          process.kill(targetPid, "SIGKILL");
+        } catch {
+          /* already stopped */
+        }
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -389,40 +423,84 @@ it("does not certify an inaccessible or absent workspace as unchanged", async ()
 
 it("stops a SIGTERM-ignoring descendant when a canceled cold leader exits", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "agy-child-owner-"));
+  const leaderPidFile = path.join(dir, "leader-pid");
   const marker = path.join(dir, "pid");
   const heartbeat = path.join(dir, "heartbeat");
-  const script = path.join(dir, "fake-agy");
+  const script = path.join(dir, "fake-agy.mjs");
+  const nodeEnv = {
+    PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`,
+  };
   let pid: number | undefined;
-  const childCode = `const fs=require('node:fs');process.on('SIGTERM',()=>{});let n=0;fs.writeFileSync(${JSON.stringify(heartbeat)},'0');fs.writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>fs.writeFileSync(${JSON.stringify(heartbeat)},String(++n)),10);`;
+  let leaderPid: number | undefined;
+  const childCode = [
+    "const fs=require('node:fs');",
+    "process.on('SIGTERM',()=>{});",
+    "let n=0;",
+    `fs.writeFileSync(${JSON.stringify(heartbeat)},'0');`,
+    `fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)},String(process.pid));`,
+    `fs.renameSync(${JSON.stringify(`${marker}.tmp`)},${JSON.stringify(marker)});`,
+    `setInterval(()=>fs.writeFileSync(${JSON.stringify(heartbeat)},String(++n)),10);`,
+  ].join("");
   writeFileSync(
     script,
-    `#!${process.execPath}\nimport {spawn} from 'node:child_process';\nspawn(process.execPath,['-e',${JSON.stringify(childCode)}],{stdio:['ignore','inherit','inherit']});\nsetInterval(()=>{},1000);\n`,
+    [
+      "#!/usr/bin/env node",
+      'import { spawn } from "node:child_process";',
+      'import { renameSync, writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(`${leaderPidFile}.tmp`)}, String(process.pid));`,
+      `renameSync(${JSON.stringify(`${leaderPidFile}.tmp`)}, ${JSON.stringify(leaderPidFile)});`,
+      `spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: ["ignore", "inherit", "inherit"] });`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n") + "\n",
     { mode: 0o755 },
   );
+  const isDead = (p: number): boolean => {
+    try {
+      process.kill(p, 0);
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  };
   const ac = new AbortController();
   const pending = runAgy(
-    { prompt: "q", cwd: dir, timeoutSec: 5, signal: ac.signal },
+    { prompt: "q", cwd: dir, timeoutSec: 5, signal: ac.signal, env: nodeEnv },
     { ...testConfig, agyPath: script },
     fullCaps,
     { timing: { pollMs: 10, graceMs: 50, killGraceMs: 5000 } },
   ).catch((e) => e);
   try {
-    for (let n = 0; n < 200 && !existsSync(marker); n++) await delay(10);
+    for (let n = 0; n < 200 && (!existsSync(marker) || !existsSync(leaderPidFile)); n++) {
+      await delay(10);
+    }
     expect(existsSync(marker)).toBe(true);
+    expect(existsSync(leaderPidFile)).toBe(true);
     pid = Number(readFileSync(marker, "utf8"));
+    leaderPid = Number(readFileSync(leaderPidFile, "utf8"));
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    expect(Number.isInteger(leaderPid) && leaderPid > 0).toBe(true);
     ac.abort();
     expect((await pending).message).toMatch(/cancelled/);
-    await delay(30);
+    for (let n = 0; n < 200 && (!isDead(pid) || !isDead(leaderPid)); n++) await delay(10);
+    expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
+    expect(() => process.kill(leaderPid!, 0)).toThrow(/ESRCH/);
     const stoppedAt = readFileSync(heartbeat, "utf8");
     await delay(60);
     expect(readFileSync(heartbeat, "utf8")).toBe(stoppedAt);
   } finally {
     ac.abort();
-    if (pid) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* already stopped */
+    const pidsToKill = [
+      pid ?? (existsSync(marker) ? Number(readFileSync(marker, "utf8")) : undefined),
+      leaderPid ??
+        (existsSync(leaderPidFile) ? Number(readFileSync(leaderPidFile, "utf8")) : undefined),
+    ];
+    for (const p of pidsToKill) {
+      if (p && Number.isInteger(p) && p > 0) {
+        try {
+          process.kill(p, "SIGKILL");
+        } catch {
+          /* already stopped */
+        }
       }
     }
     await pending;

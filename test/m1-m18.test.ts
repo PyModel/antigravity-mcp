@@ -42,6 +42,14 @@ afterEach(() => {
 const textOf = (res: { content?: { text?: string }[] }) =>
   (res.content ?? []).map((c) => c.text ?? "").join("\n");
 
+async function waitUntil(cond: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for readiness condition");
+    await new Promise((r) => setTimeout(r, 2));
+  }
+}
+
 const runCmd = (file: string, args: string[]) =>
   new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
     execFile(file, args, (err, stdout, stderr) =>
@@ -58,17 +66,28 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
     const admission = new Admission(4, { maxWriteConcurrency: 3 });
     const started: string[] = [];
     const gates: Record<string, () => void> = {};
+    const enteredResolvers: Record<string, () => void> = {};
+    const entered: Record<string, Promise<void>> = {};
 
-    const startJob = (name: string, lane: "read" | "write", priority: "high" | "normal" | "low") =>
-      admission.run(
+    const startJob = (
+      name: string,
+      lane: "read" | "write",
+      priority: "high" | "normal" | "low",
+    ) => {
+      entered[name] = new Promise<void>((r) => {
+        enteredResolvers[name] = r;
+      });
+      return admission.run(
         undefined,
         async () => {
           started.push(name);
+          enteredResolvers[name]!();
           await new Promise<void>((r) => (gates[name] = r));
           return name;
         },
         { lane, priority, id: name },
       );
+    };
 
     // Saturate all 3 write slots and queue 2 more writes.
     const w1 = startJob("w1", "write", "normal");
@@ -76,7 +95,8 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
     const w3 = startJob("w3", "write", "normal");
     const w4 = startJob("w4", "write", "normal");
     const w5 = startJob("w5", "write", "low");
-    await new Promise((r) => setTimeout(r, 5));
+    await Promise.all([entered.w1, entered.w2, entered.w3]);
+    await waitUntil(() => admission.queued === 2);
 
     expect(started).toEqual(["w1", "w2", "w3"]);
     expect(admission.inFlightWrite).toBe(3);
@@ -84,14 +104,14 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
 
     // Read-only review arrives while writes are backed up: starts IMMEDIATELY in slot 4!
     const r1 = startJob("r1", "read", "high");
-    await new Promise((r) => setTimeout(r, 5));
+    await entered.r1;
     expect(started).toContain("r1");
     expect(admission.inFlightRead).toBe(1);
     expect(admission.inFlight).toBe(4);
 
     // Release everything cleanly.
     for (const k of ["r1", "w1", "w2", "w3"]) gates[k]?.();
-    await new Promise((r) => setTimeout(r, 5));
+    await Promise.all([entered.w4, entered.w5]);
     for (const k of ["w4", "w5"]) gates[k]?.();
     await Promise.all([w1, w2, w3, w4, w5, r1]);
     expect(admission.inFlight).toBe(0);
@@ -100,11 +120,18 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
 
   it("M2: fails fast with QueueFullError and QueueWaitTimeoutError without spawning agy", async () => {
     const gate = { release: () => {} };
-    const agy = fakeAgy(() => ({
-      answer: "done",
-      hold: new Promise<void>((r) => (gate.release = r)),
-    }));
-    const { cfg, delegator } = makeDelegator({
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((r) => {
+      markFirstStarted = r;
+    });
+    const agy = fakeAgy(() => {
+      markFirstStarted();
+      return {
+        answer: "done",
+        hold: new Promise<void>((r) => (gate.release = r)),
+      };
+    });
+    const { delegator } = makeDelegator({
       spawn: agy.spawn,
       cfg: { maxConcurrency: 1, maxQueueDepth: 1, maxQueueWaitSec: undefined },
     });
@@ -116,7 +143,7 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
       cwd: tempDir(),
       timeoutSec: 60,
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await firstStarted;
 
     // Second enters queue with a short queue-wait timeout (100ms via Admission directly, 1s via delegator).
     const p2 = delegator.run({
@@ -126,7 +153,7 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
       timeoutSec: 60,
       maxQueueWaitSec: 1,
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await waitUntil(() => delegator.status().queued === 1);
 
     // Third hits maxQueueDepth=1 immediately — refused up front!
     await expect(
@@ -144,14 +171,21 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
 
     gate.release();
     await p1;
-    expect(cfg.maxConcurrency).toBe(1);
+    expect(delegator.status().inFlight).toBe(0);
+    expect(delegator.status().queued).toBe(0);
+    expect(delegator.status().concurrency).toMatchObject({ max: 1, maxQueueDepth: 1 });
   });
 
   it("M3 + M4: agy_status lists active & queued runs in detail and cancel_run dequeues/kills deterministically", async () => {
     let releaseFirst!: () => void;
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((r) => {
+      markFirstStarted = r;
+    });
     const agy = fakeAgy((args) => {
       const p = valueOf(args, "--print") ?? "";
       if (p.includes("long-1") || args.some((a) => a.includes("long-1"))) {
+        markFirstStarted();
         return { answer: "first done", hold: new Promise<void>((r) => (releaseFirst = r)) };
       }
       return { answer: "second done" };
@@ -170,7 +204,8 @@ describe("M1–M5: dual-lane priority queueing, visibility, cancellation & queue
     // Dispatch two background runs (1 running, 1 queued).
     const d1 = await delegateHandler({ prompt: "long-1", cwd, background: true });
     const d2 = await delegateHandler({ prompt: "queued-2", cwd, background: true });
-    await new Promise((r) => setTimeout(r, 25));
+    await firstStarted;
+    await waitUntil(() => delegator.status().inFlight === 1 && delegator.status().queued === 1);
 
     const runId1 = /run:\s*(run_\S+)/.exec(textOf(d1 as { content?: { text?: string }[] }))![1]!;
     const runId2 = /run:\s*(run_\S+)/.exec(textOf(d2 as { content?: { text?: string }[] }))![1]!;
@@ -267,10 +302,17 @@ describe("M6–M8: persistent run store, restart recovery, partial output, idemp
   it("M8: idempotency_key deduplicates retries and active duplicate write runs are rejected", async () => {
     const cwd = tempDir("agy-dup-");
     let release!: () => void;
-    const agy = fakeAgy(() => ({
-      answer: "edited once",
-      hold: new Promise<void>((r) => (release = r)),
-    }));
+    let markStarted!: () => void;
+    const firstStarted = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    const agy = fakeAgy(() => {
+      markStarted();
+      return {
+        answer: "edited once",
+        hold: new Promise<void>((r) => (release = r)),
+      };
+    });
     const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { maxConcurrency: 4 } });
     liveDelegators.push(delegator);
 
@@ -285,7 +327,7 @@ describe("M6–M8: persistent run store, restart recovery, partial output, idemp
       idempotency_key: "key-1",
     });
     const runId = /run:\s*(run_\S+)/.exec(textOf(first as { content?: { text?: string }[] }))![1]!;
-    await new Promise((r) => setTimeout(r, 20));
+    await firstStarted;
 
     // Re-sending with same idempotency_key reuses the existing run without spawning a 2nd copy.
     const reuse = await handler({
@@ -437,49 +479,56 @@ except PermissionError:
 
   it("M12 + M13: write runs report changed files (including gitignored blackbox/) with SHA-256 hashes & backups", async () => {
     const repo = tempDir("agy-write-track-");
-    await runCmd("git", ["init", "-q", repo]);
-    writeFileSync(path.join(repo, ".gitignore"), "blackbox/\n");
-    mkdirSync(path.join(repo, "blackbox"));
-    writeFileSync(path.join(repo, "spec.md"), "before-spec\n");
-    writeFileSync(path.join(repo, "blackbox/notes.txt"), "before-blackbox\n");
-    writeFileSync(path.join(repo, "untouched.txt"), "stay\n");
+    const prevXdgCache = process.env.XDG_CACHE_HOME;
+    process.env.XDG_CACHE_HOME = tempDir("agy-cache-");
+    try {
+      await runCmd("git", ["init", "-q", repo]);
+      writeFileSync(path.join(repo, ".gitignore"), "blackbox/\n");
+      mkdirSync(path.join(repo, "blackbox"));
+      writeFileSync(path.join(repo, "spec.md"), "before-spec\n");
+      writeFileSync(path.join(repo, "blackbox/notes.txt"), "before-blackbox\n");
+      writeFileSync(path.join(repo, "untouched.txt"), "stay\n");
 
-    const beforeSpecHash = createHash("sha256").update("before-spec\n").digest("hex");
-    const afterSpecHash = createHash("sha256").update("after-spec\n").digest("hex");
-    const afterBlackboxHash = createHash("sha256").update("after-blackbox\n").digest("hex");
+      const beforeSpecHash = createHash("sha256").update("before-spec\n").digest("hex");
+      const afterSpecHash = createHash("sha256").update("after-spec\n").digest("hex");
+      const afterBlackboxHash = createHash("sha256").update("after-blackbox\n").digest("hex");
 
-    const agy = fakeAgy(() => {
-      writeFileSync(path.join(repo, "spec.md"), "after-spec\n");
-      writeFileSync(path.join(repo, "blackbox/notes.txt"), "after-blackbox\n");
-      writeFileSync(path.join(repo, "blackbox/new.txt"), "created\n");
-      return { answer: "updated files" };
-    });
-    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
-    liveDelegators.push(delegator);
+      const agy = fakeAgy(() => {
+        writeFileSync(path.join(repo, "spec.md"), "after-spec\n");
+        writeFileSync(path.join(repo, "blackbox/notes.txt"), "after-blackbox\n");
+        writeFileSync(path.join(repo, "blackbox/new.txt"), "created\n");
+        return { answer: "updated files" };
+      });
+      const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+      liveDelegators.push(delegator);
 
-    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator);
-    const res = await handler({ prompt: "update docs", cwd: repo, write: true, backup: true });
-    const text = textOf(res as { content?: { text?: string }[] });
+      const handler = createToolHandler(toolNamed("delegate"), cfg, delegator);
+      const res = await handler({ prompt: "update docs", cwd: repo, write: true, backup: true });
+      const text = textOf(res as { content?: { text?: string }[] });
 
-    expect(text).toContain("changed files (3):");
-    expect(text).toContain(
-      `M spec.md (sha256:${beforeSpecHash.slice(0, 12)} -> ${afterSpecHash.slice(0, 12)})`,
-    );
-    expect(text).toContain("blackbox/notes.txt [gitignored]");
-    expect(text).toContain(afterBlackboxHash.slice(0, 12));
-    expect(text).toContain("A blackbox/new.txt [gitignored]");
-    expect(text).toContain("backup:");
+      expect(text).toContain("changed files (3):");
+      expect(text).toContain(
+        `M spec.md (sha256:${beforeSpecHash.slice(0, 12)} -> ${afterSpecHash.slice(0, 12)})`,
+      );
+      expect(text).toContain("blackbox/notes.txt [gitignored]");
+      expect(text).toContain(afterBlackboxHash.slice(0, 12));
+      expect(text).toContain("A blackbox/new.txt [gitignored]");
+      expect(text).toContain("backup:");
 
-    const backupMatch = /backup:\s*([^\s|]+)/.exec(text);
-    expect(backupMatch).not.toBeNull();
-    const backupDir = backupMatch![1]!;
-    expect(readFileSync(path.join(backupDir, "files", "spec.md"), "utf8")).toBe("before-spec\n");
-    expect(readFileSync(path.join(backupDir, "files", "blackbox", "notes.txt"), "utf8")).toBe(
-      "before-blackbox\n",
-    );
-    // Untouched file backup is pruned to save disk space.
-    expect(existsSync(path.join(backupDir, "files", "untouched.txt"))).toBe(false);
-    rmSync(backupDir, { recursive: true, force: true });
+      const backupMatch = /backup:\s*([^\s|]+)/.exec(text);
+      expect(backupMatch).not.toBeNull();
+      const backupDir = backupMatch![1]!;
+      temps.push(backupDir);
+      expect(readFileSync(path.join(backupDir, "files", "spec.md"), "utf8")).toBe("before-spec\n");
+      expect(readFileSync(path.join(backupDir, "files", "blackbox", "notes.txt"), "utf8")).toBe(
+        "before-blackbox\n",
+      );
+      // Untouched file backup is pruned to save disk space.
+      expect(existsSync(path.join(backupDir, "files", "untouched.txt"))).toBe(false);
+    } finally {
+      if (prevXdgCache === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = prevXdgCache;
+    }
   });
 });
 

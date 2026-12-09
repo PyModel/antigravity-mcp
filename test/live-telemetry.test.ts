@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Delegator } from "../src/delegation.js";
 import { AGY_STATUS_OUTPUT_SCHEMA, SET_MODEL_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { buildStatusStructured } from "../src/status-view.js";
@@ -20,8 +20,14 @@ import { extractTextFromResult, parseAgyToolName, parseNonceHeader } from "../ho
 function makeFakeSessionProcess() {
   let onDataCb: ((chunk: string) => void) | undefined;
   let onExitCb: (() => void) | undefined;
+  let markWritten!: () => void;
+  const written = new Promise<void>((r) => {
+    markWritten = r;
+  });
   const proc: SessionProcess = {
-    write: () => {},
+    write: () => {
+      markWritten();
+    },
     onData: (cb) => {
       onDataCb = cb;
     },
@@ -34,9 +40,16 @@ function makeFakeSessionProcess() {
   };
   return {
     proc,
+    written,
     emit: (chunk: string) => onDataCb?.(chunk),
   };
 }
+
+const liveDelegators: Delegator[] = [];
+afterEach(() => {
+  for (const d of liveDelegators.splice(0)) d.shutdown();
+  vi.restoreAllMocks();
+});
 
 describe("live telemetry, fast agy_status, and progress hardening", () => {
   it("tracks active runs and recentRuns without _meta.progressToken and serves detail=live with zero subprocess spawns", async () => {
@@ -94,61 +107,84 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
       listAgents: agentsSpy,
       snapshot: async () => ({ method: "none" as const }),
     });
+    liveDelegators.push(delegator);
+
+    let markStepObserved!: () => void;
+    const stepObserved = new Promise<void>((r) => {
+      markStepObserved = r;
+    });
+    const origUpdate = delegator.liveRuns.update.bind(delegator.liveRuns);
+    vi.spyOn(delegator.liveRuns, "update").mockImplementation((runId, patch) => {
+      origUpdate(runId, patch);
+      if (patch.stepIndex === 2) markStepObserved();
+    });
 
     const delegateHandler = createToolHandler(toolNamed("delegate"), cfg, delegator);
     const statusHandler = createToolHandler(toolNamed("agy_status"), cfg, delegator);
 
     // Call delegate WITHOUT _meta.progressToken.
     const runPromise = delegateHandler({ prompt: "check live tracker", cwd: "/repo" });
-    await new Promise((r) => setTimeout(r, 25));
+    try {
+      await stepObserved;
 
-    // Reset spies right before detail="live" so we prove 0 probes run.
-    quotaSpy.mockClear();
-    agentsSpy.mockClear();
-    modelsSpy.mockClear();
+      // Reset spies right before detail="live" so we prove 0 probes run.
+      quotaSpy.mockClear();
+      agentsSpy.mockClear();
+      modelsSpy.mockClear();
 
-    const liveRes = await statusHandler({ detail: "live" });
-    const liveData = AGY_STATUS_OUTPUT_SCHEMA.parse(
-      (liveRes as { structuredContent?: unknown }).structuredContent,
-    );
-    expect(liveData.detail).toBe("live");
-    expect(liveData.activeRuns.length).toBe(1);
-    expect(liveData.activeRuns[0]?.tool).toBe("delegate");
-    expect(quotaSpy).not.toHaveBeenCalled();
-    expect(agentsSpy).not.toHaveBeenCalled();
-    expect(modelsSpy).not.toHaveBeenCalled();
+      const liveRes = await statusHandler({ detail: "live" });
+      const liveData = AGY_STATUS_OUTPUT_SCHEMA.parse(
+        (liveRes as { structuredContent?: unknown }).structuredContent,
+      );
+      expect(liveData.detail).toBe("live");
+      expect(liveData.activeRuns).toHaveLength(1);
+      expect(liveData.activeRuns[0]).toMatchObject({
+        tool: "delegate",
+        conversationId: "conv-live-1",
+        stepIndex: 2,
+        stepType: "tool_call",
+        tokens: 150,
+      });
+      expect(quotaSpy).not.toHaveBeenCalled();
+      expect(agentsSpy).not.toHaveBeenCalled();
+      expect(modelsSpy).not.toHaveBeenCalled();
 
-    release();
-    const doneRes = await runPromise;
-    expect("isError" in doneRes ? doneRes.isError : undefined).toBeFalsy();
-    // Opportunistic _meta["claude/plugins"] attached to delegation response.
-    const pluginMeta = (doneRes as { _meta?: Record<string, Record<string, unknown>> })._meta?.[
-      "claude/plugins"
-    ]?.["antigravity-mcp"] as Record<string, unknown> | undefined;
-    expect(pluginMeta?.tool).toBe("delegate");
-    expect(pluginMeta?.sessionId).toBe("conv-live-1");
+      release();
+      const doneRes = await runPromise;
+      expect("isError" in doneRes ? doneRes.isError : undefined).toBeFalsy();
+      // Opportunistic _meta["claude/plugins"] attached to delegation response.
+      const pluginMeta = (doneRes as { _meta?: Record<string, Record<string, unknown>> })._meta?.[
+        "claude/plugins"
+      ]?.["antigravity-mcp"] as Record<string, unknown> | undefined;
+      expect(pluginMeta?.tool).toBe("delegate");
+      expect(pluginMeta?.sessionId).toBe("conv-live-1");
 
-    const afterLive = AGY_STATUS_OUTPUT_SCHEMA.parse(
-      ((await statusHandler({ detail: "live" })) as { structuredContent: unknown })
-        .structuredContent,
-    );
-    expect(afterLive.activeRuns).toHaveLength(0);
-    expect(afterLive.recentRuns[0]).toMatchObject({
-      tool: "delegate",
-      status: "ok",
-      sessionId: "conv-live-1",
-      usage: { totalTokens: 320 },
-    });
+      const afterLive = AGY_STATUS_OUTPUT_SCHEMA.parse(
+        ((await statusHandler({ detail: "live" })) as { structuredContent: unknown })
+          .structuredContent,
+      );
+      expect(afterLive.activeRuns).toHaveLength(0);
+      expect(afterLive.recentRuns[0]).toMatchObject({
+        tool: "delegate",
+        status: "ok",
+        sessionId: "conv-live-1",
+        usage: { totalTokens: 320 },
+      });
 
-    // Full status returns schema-valid structuredContent including quota, models, and agents.
-    const fullRes = await statusHandler({});
-    const fullData = AGY_STATUS_OUTPUT_SCHEMA.parse(
-      (fullRes as { structuredContent: unknown }).structuredContent,
-    );
-    expect(fullData.detail).toBe("full");
-    expect(fullData.quota?.available).toBe(true);
-    expect(fullData.models?.length).toBeGreaterThan(0);
-    expect(fullData.agents).toEqual(["research-agent"]);
+      // Full status returns schema-valid structuredContent including quota, models, and agents.
+      const fullRes = await statusHandler({});
+      const fullData = AGY_STATUS_OUTPUT_SCHEMA.parse(
+        (fullRes as { structuredContent: unknown }).structuredContent,
+      );
+      expect(fullData.detail).toBe("full");
+      expect(fullData.quota?.available).toBe(true);
+      expect(fullData.models?.length).toBeGreaterThan(0);
+      expect(fullData.agents).toEqual(["research-agent"]);
+    } finally {
+      release();
+      await runPromise.catch(() => {});
+      delegator.shutdown();
+    }
   });
 
   it("forwards real stepIndex, stepType, and tokens from warm sessions", async () => {
@@ -159,6 +195,7 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
       timing: FAST_TIMING,
       snapshot: async () => ({ method: "none" as const }),
     });
+    liveDelegators.push(delegator);
     const seen: Array<{ stepIndex: number; stepType: string; tokens: number }> = [];
     const runPromise = delegator.run({
       tool: toolNamed("follow_up"),
@@ -169,33 +206,37 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
       onProgress: (p) =>
         seen.push({ stepIndex: p.stepIndex, stepType: p.stepType, tokens: p.tokens }),
     });
-    await new Promise((r) => setTimeout(r, 15));
-    sess.emit(
-      JSON.stringify({
-        event: "step_update",
-        step_update: {
-          step_index: 4,
-          state: "running",
-          step_type: "command",
-          text_delta: "running tests",
-          usage: {
-            input_tokens: 200,
-            output_tokens: 50,
-            thinking_tokens: 20,
-            cache_read_tokens: 0,
-            total_tokens: 270,
+    try {
+      await sess.written;
+      sess.emit(
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            step_index: 4,
+            state: "running",
+            step_type: "command",
+            text_delta: "running tests",
+            usage: {
+              input_tokens: 200,
+              output_tokens: 50,
+              thinking_tokens: 20,
+              cache_read_tokens: 0,
+              total_tokens: 270,
+            },
           },
-        },
-      }) + "\n",
-    );
-    sess.emit(
-      JSON.stringify({
-        event: "result",
-        result: JSON.parse(envelopeJson({ response: "warm ok", conversationId: "conv-warm-1" })),
-      }) + "\n",
-    );
-    await runPromise;
-    expect(seen).toContainEqual({ stepIndex: 4, stepType: "command", tokens: 270 });
+        }) + "\n",
+      );
+      sess.emit(
+        JSON.stringify({
+          event: "result",
+          result: JSON.parse(envelopeJson({ response: "warm ok", conversationId: "conv-warm-1" })),
+        }) + "\n",
+      );
+      await runPromise;
+      expect(seen).toContainEqual({ stepIndex: 4, stepType: "command", tokens: 270 });
+    } finally {
+      delegator.shutdown();
+    }
   });
 
   it("returns structuredContent from set_model", async () => {
@@ -221,9 +262,11 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
       true,
       0,
     )!;
-    // Place an OpenAI-shaped secret right across the old -1024 slice boundary.
+    // Place a whitespace-delimited OpenAI-shaped secret directly across the tail
+    // slice boundary (~136 chars from the end) so slicing before redacting would
+    // sever the `sk-` prefix and leak the suffix unredacted.
     const secret = "sk-boundarySecret0123456789abcdefghij";
-    const text = "A".repeat(1000) + secret + "B".repeat(1008);
+    const text = `${"A".repeat(300)} ${secret} ${"B".repeat(110)}`;
     reporter.onProgress({
       text,
       stepIndex: 1,
@@ -233,7 +276,9 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
     });
     reporter.stop();
     expect(sent.length).toBe(1);
+    expect(sent[0]?.message).toContain("[redacted openai key]");
     expect(sent[0]?.message).not.toContain("boundarySecret");
+    expect(sent[0]?.message).not.toContain("0123456789abcdefghij");
     expect(sent[0]?.message).not.toContain("sk-");
   });
 
