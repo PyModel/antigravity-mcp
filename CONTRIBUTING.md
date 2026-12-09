@@ -87,12 +87,14 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 
 ### Release & Upstream Bot CI Setup (Maintainers)
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) and [`.github/workflows/sync-agy-upstream.yml`](.github/workflows/sync-agy-upstream.yml) fall back to `GITHUB_TOKEN` by default, which causes GitHub Actions to hold bot-opened PRs in `action_required` until a maintainer approves them. To trigger CI automatically on bot PRs without personal access tokens:
+[`.github/workflows/release.yml`](.github/workflows/release.yml) and [`.github/workflows/sync-agy-upstream.yml`](.github/workflows/sync-agy-upstream.yml) act as the PyModel organization's `pymodel-release-bot` GitHub App (`Contents`, `Pull requests` and `Issues`: read & write; webhooks disabled), so release and upstream-sync PRs start CI without a maintainer approving the runs. The App's credentials live at the organization level, shared only with selected repositories:
 
-1. Create a minimal GitHub App (webhooks disabled) with repository permissions `Contents: Read & write`, `Pull requests: Read & write`, and `Issues: Read & write`, and install it on this repository.
-2. Save the App Client ID as repository variable `RELEASE_BOT_CLIENT_ID` and its PEM key as repository secret `RELEASE_BOT_PRIVATE_KEY`.
+- Organization variable `RELEASE_BOT_CLIENT_ID`: the App's Client ID.
+- Organization secret `RELEASE_BOT_PRIVATE_KEY`: the App's private key.
 
-Each workflow mints a short-lived, job-downscoped installation token via `actions/create-github-app-token` when `RELEASE_BOT_CLIENT_ID` is set.
+To use the bot in another PyModel repository, add the repository to the App installation's selected repositories, and to the selected repositories of both the organization variable and the secret. Do not create repository-level copies: a repository variable or secret with the same name overrides the organization value.
+
+Each job mints a short-lived, job-downscoped installation token via `actions/create-github-app-token` only when both values are set. If either is missing, the job falls back to `GITHUB_TOKEN`, warns which one is missing, and GitHub Actions holds the bot-opened PRs in `action_required` until a maintainer approves them.
 
 ## Security Vulnerabilities
 

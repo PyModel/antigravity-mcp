@@ -292,9 +292,19 @@ describe("release bot enhancements: new contributors, reviewers, reporters, and 
       expect(wf, `${name} must use SHA-pinned create-github-app-token`).toMatch(
         /actions\/create-github-app-token@[0-9a-f]{40}/,
       );
-      expect(wf, `${name} must guard on vars.RELEASE_BOT_CLIENT_ID`).toContain(
+      const mintSteps = wf.split("- name: Mint release bot token").length - 1;
+      expect(mintSteps, `${name} must mint the bot token`).toBeGreaterThan(0);
+      expect(wf, `${name} must not mint on the client ID alone`).not.toContain(
         "if: vars.RELEASE_BOT_CLIENT_ID != ''",
       );
+      expect(
+        wf.split("if: steps.bot_creds.outputs.ready == 'true'").length - 1,
+        `${name} must mint only after checking both bot credentials`,
+      ).toBe(mintSteps);
+      expect(
+        wf.split('if [[ -n "$CLIENT_ID" && -n "$PRIVATE_KEY" ]]; then').length - 1,
+        `${name} must require both RELEASE_BOT_CLIENT_ID and RELEASE_BOT_PRIVATE_KEY`,
+      ).toBe(mintSteps);
       expect(wf, `${name} must fall back to secrets.GITHUB_TOKEN`).toContain(
         "steps.bot_token.outputs.token || secrets.GITHUB_TOKEN",
       );

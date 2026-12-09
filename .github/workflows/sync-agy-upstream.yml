@@ -19,9 +19,25 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Check release bot credentials
+        id: bot_creds
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$CLIENT_ID" && -n "$PRIVATE_KEY" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$CLIENT_ID" ]]; then
+            echo "::warning::RELEASE_BOT_PRIVATE_KEY is not set, so this job uses GITHUB_TOKEN"
+          elif [[ -n "$PRIVATE_KEY" ]]; then
+            echo "::warning::RELEASE_BOT_CLIENT_ID is not set, so this job uses GITHUB_TOKEN"
+          fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
       - name: Mint release bot token (optional GitHub App)
         id: bot_token
-        if: vars.RELEASE_BOT_CLIENT_ID != ''
+        if: steps.bot_creds.outputs.ready == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
