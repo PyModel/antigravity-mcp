@@ -356,6 +356,20 @@ export const LIST_RUNS_SCHEMA = z.object({
     .describe("Filter runs by state (default `all`)."),
   limit: z.number().int().min(1).max(200).optional().describe("Max runs to return (default 30)."),
   cwd: safePath().optional().describe("Optional working directory filter."),
+  failure_kind: z
+    .enum([
+      "quota",
+      "billing",
+      "session_not_found",
+      "invalid_model",
+      "unauthenticated",
+      "network",
+      "empty_response",
+      "agy_error",
+      "not_installed",
+    ])
+    .optional()
+    .describe("Optional failure-cause filter for failed runs."),
 });
 
 export const CANCEL_RUN_SCHEMA = z
@@ -388,10 +402,11 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "analyze_files",
     description:
-      "Delegate file analysis to the Antigravity CLI (Gemini) instead of reading files yourself. " +
-      "USE THIS whenever a file is large (>200 lines) or the task spans more than 3 files: " +
-      "logs, database dumps, generated code, cross-file reviews, comparisons. " +
-      "The files never enter your context — only the answer does.",
+      "Delegate file analysis to the Antigravity CLI (Gemini): logs, database dumps, generated " +
+      "code, cross-file reviews and comparisons. The files stay out of your context; only the " +
+      "answer comes back. Use this when the material would crowd your context and you need an " +
+      "answer about it, not its exact text. Read a file yourself when you will edit it or must " +
+      "quote it: each call is a separate model run that re-reads the files and spends quota.",
     annotations: {
       title: "Analyze Files",
       readOnlyHint: true,
@@ -421,7 +436,8 @@ export const TOOLS: ToolDef[] = [
     description:
       "Delegate codebase archaeology to the Antigravity CLI: git log/diff/blame spelunking, " +
       "wide greps across a repo, 'when/why did X change', 'where is Y used'. " +
-      "USE THIS instead of running many search commands yourself — it saves your context.",
+      "Use this when answering would take many search commands; their output stays out of your " +
+      "context. Run a single grep, or a lookup whose location you know, yourself.",
     annotations: {
       title: "Deep Search",
       readOnlyHint: true,
@@ -451,7 +467,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "Delegate a web/documentation lookup to the Antigravity CLI (Gemini with web access): " +
       "library docs, API references, error messages, current versions, external knowledge. " +
-      "USE THIS when you need information you don't have or that may be newer than your training data.",
+      "Use this when you need information you don't have or that may be newer than your training data.",
     annotations: {
       title: "Web Lookup",
       readOnlyHint: true,
@@ -535,7 +551,7 @@ export const TOOLS: ToolDef[] = [
     name: "follow_up",
     description:
       "Continue a previous Antigravity session by session_id (returned by every other tool). " +
-      "USE THIS for follow-up questions about a prior delegation — the full prior context " +
+      "Use this for follow-up questions about a prior delegation: the full prior context " +
       "is already on agy's side, so you don't resend anything. Pass `model` to get a second " +
       "opinion on the same history from a different model without re-sending it. " +
       "Read-only by default; pass `write: true` (optionally with `write_paths`/`backup`) to rework edits.",
@@ -592,7 +608,8 @@ export const TOOLS: ToolDef[] = [
     description:
       "Fan one question out to several models at once (a council, with a disagreement report), " +
       "or fan several sub-tasks out to one model. Runs behind the same concurrency cap as " +
-      "everything else, so it queues rather than stampedes the shared quota.",
+      "everything else, so it queues rather than stampedes the shared quota. Read-only: no leg " +
+      "can edit files, so make changes with separate `delegate` calls that pass `write: true`.",
     annotations: {
       title: "Delegate Many",
       readOnlyHint: true,

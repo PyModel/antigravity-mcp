@@ -1,3 +1,5 @@
+import type { Capabilities } from "./capabilities.js";
+import type { FaultLog } from "./fault-log.js";
 import type { SteerRecord } from "./steering.js";
 import type { AccountQuota } from "./account-quota.js";
 import type { Priority } from "./concurrency.js";
@@ -179,6 +181,10 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   accountQuota?: () => Promise<AccountQuota>;
   /** Reads `agy agents`; injected so tests need no real agy. */
   listAgents?: () => Promise<string[]>;
+  /** Re-probes `agy` capabilities when startup fell back to degraded or notInstalled. */
+  reprobeCapabilities?: () => Promise<Capabilities>;
+  /** Automatic bridge diagnostic fault log surfaced in `agy_status`. */
+  faultLog?: FaultLog;
 }
 
 /**

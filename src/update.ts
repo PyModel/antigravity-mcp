@@ -611,6 +611,7 @@ export function formatUpdateStatusLine(status: UpdateStatus, now: number = Date.
 
 export interface UpdateMonitorOptions extends Omit<CheckUpdateOptions, "signal" | "force" | "now"> {
   now?: number | (() => number);
+  onError?: (reason: string) => void;
 }
 
 /** Background update monitor: never blocks startup, never throws, never writes stdout. */
@@ -696,9 +697,28 @@ export class UpdateMonitor {
           log(
             `${SERVER_NAME}: update available ${next.current} -> ${next.latest}${next.major ? " (major)" : ""}; run \`${next.upgradeCommand}\``,
           );
+        } else if (next.state === "error") {
+          try {
+            this.opts.onError?.(next.reason);
+          } catch {
+            // Advisory callback.
+          }
         }
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        if (this.controller.signal.aborted) return;
+        const reason = err instanceof Error && err.message ? err.message : "update check failed";
+        this.currentStatus = {
+          state: "error",
+          current: this.opts.currentVersion,
+          reason,
+        };
+        try {
+          this.opts.onError?.(reason);
+        } catch {
+          // Advisory callback.
+        }
+      });
   }
 
   consumeHeaderNotice(): string | undefined {

@@ -37,16 +37,19 @@ import {
   stopPoller,
 } from "./poller.js";
 import {
+  hydrateFaultsFromStore,
   hydratePrefsFromStore,
   normalizeTab,
   readActiveCalls,
   readCompletedCalls,
   readConnection,
   readFreshness,
+  readHookFaults,
   readPaneOpen,
   readSnapshot,
   recordCallFinish,
   recordCallStart,
+  recordHookFault,
   writeOutputRunId,
   writePaneOpen,
   writePaneView,
@@ -74,17 +77,27 @@ function swallow(p) {
 }
 
 /** What `/agy` answers when opening the monitor itself failed. */
-function commandFailed() {
+function commandFailed($, _e, _next, err) {
+  swallow(
+    recordHookFault($, {
+      kind: "command_error",
+      message: err?.message ?? "monitor command failed",
+    }),
+  );
   return {
     text: "The AGY monitor could not open. Your conversation and any AGY runs are unaffected.",
   };
+}
+
+function logHookError($, kind, err) {
+  swallow(recordHookFault($, { kind, message: err?.message ?? `${kind} failed` }));
 }
 
 const COMMAND_HINT = "[live|history|files|models|refresh]";
 
 async function runMonitorCommand($, e) {
   clearStopPause();
-  await hydratePrefsFromStore($);
+  await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
   const arg = typeof e.args === "string" ? e.args.trim().toLowerCase() : "";
   const tab = normalizeTab(arg);
   if (tab) await writePaneTab($, tab);
@@ -101,16 +114,26 @@ async function runMonitorCommand($, e) {
     userAsked: true,
     ...(forceRefresh ? { forceRefresh: true } : {}),
   });
-  const [snapshot, activeCalls, completedCalls, connection, fresh, now] = await Promise.all([
-    readSnapshot($),
-    readActiveCalls($),
-    readCompletedCalls($),
-    readConnection($),
-    readFreshness($),
-    $.clock.now(),
-  ]);
+  const [snapshot, activeCalls, completedCalls, connection, fresh, hookFaults, now] =
+    await Promise.all([
+      readSnapshot($),
+      readActiveCalls($),
+      readCompletedCalls($),
+      readConnection($),
+      readFreshness($),
+      readHookFaults($),
+      $.clock.now(),
+    ]);
   return {
-    text: renderPlainStatusText({ snapshot, activeCalls, completedCalls, connection, fresh, now }),
+    text: renderPlainStatusText({
+      snapshot,
+      activeCalls,
+      completedCalls,
+      connection,
+      fresh,
+      hookFaults,
+      now,
+    }),
   };
 }
 
@@ -136,7 +159,7 @@ export function register(on, rawOptions) {
         // Command registration can be unavailable in a restricted host.
       }
     }
-    await hydratePrefsFromStore($);
+    await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
     try {
       // A reload can find the monitor still open: take the engine's word for it.
       const panes = await $.ui.panes();
@@ -149,7 +172,10 @@ export function register(on, rawOptions) {
     }
     await resolveServer($);
     return next(e);
-  }).catch(($, e, next) => next(e));
+  }).catch(($, e, next, err) => {
+    logHookError($, "session_start_error", err);
+    return next(e);
+  });
 
   // `/clear`, `/resume`, `/branch`, `/rewind`: drop replies to requests sent
   // before the switch and restore the saved tab.
@@ -160,7 +186,7 @@ export function register(on, rawOptions) {
       await writePaneView($, "list");
       await writeOutputRunId($, null);
       await writeRunDetail($, null);
-      await hydratePrefsFromStore($);
+      await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
       // bumpEpoch cancelled the pending poll: an open monitor needs its loop back,
       // as session.start gives it, unless the user stopped polling (PR #102 review).
       // Read the stop flag after the await: a session.stop that lands while the
@@ -168,7 +194,10 @@ export function register(on, rawOptions) {
       if ((await readPaneOpen($)) && !isStoppedByUser()) startPoller($);
     }
     return settled;
-  }).catch(($, e, next) => next(e));
+  }).catch(($, e, next, err) => {
+    logHookError($, "session_load_error", err);
+    return next(e);
+  });
 
   on("session.stop", async ($, e, next) => {
     pauseForStop($);
@@ -267,7 +296,10 @@ export function register(on, rawOptions) {
           : "";
         const header = parseNonceHeader(rawText);
         const pluginMeta = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"];
-        const metaRunId = pluginMeta?.runId;
+        const metaRunId =
+          pluginMeta?.runId ??
+          outcome?.structuredContent?.run_id ??
+          outcome?.result?.structuredContent?.run_id;
         const trustedMetaRunId =
           typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
             ? metaRunId
@@ -304,6 +336,7 @@ export function register(on, rawOptions) {
           ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
           ...(call.runId ? { runId: call.runId } : {}),
           ...(call.runState ? { runState: call.runState } : {}),
+          ...(clientRef ? { clientRef } : {}),
           outcome: call.outcome,
           ...(errorText ? { error: errorText } : {}),
           startedAt,
@@ -339,7 +372,10 @@ export function register(on, rawOptions) {
         }
       }
     },
-  ).catch(($, e, next) => next(e));
+  ).catch(($, e, next, err) => {
+    logHookError($, "tool_hook_error", err);
+    return next(e);
+  });
 
   on("ui.render", { component: "Spinner" }, ($, e, next) => renderSpinner($, e, next, opts)).catch(
     ($, e, next) => next(e),

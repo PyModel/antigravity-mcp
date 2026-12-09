@@ -1,8 +1,12 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { InvalidRequestError } from "./failure.js";
-
-const execFileAsync = promisify(execFile);
+import { runWithTreeTimeout } from "./agy-process.js";
+import {
+  AgyFailure,
+  classifyMessage,
+  InvalidRequestError,
+  markNotStarted,
+  SIGN_IN_ADVICE,
+  type FailureKind,
+} from "./failure.js";
 
 /** Vocabulary is shared; an effort is usable only when the account lists it. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -13,18 +17,16 @@ export function isEffort(value: unknown): value is Effort {
 
 /**
  * `agy models`, with stdin closed: agy reads stdin until EOF even in print mode,
- * so an open stdin pipe hangs it forever.
+ * so an open stdin pipe hangs it forever. Uses tree-timeout teardown so a
+ * stalled probe also reaps agy's internal language-server child.
  */
 export function listModels(agyPath: string): Promise<string> {
-  const promise = execFileAsync(agyPath, ["models"], {
+  return runWithTreeTimeout(agyPath, ["models"], {
     cwd: process.cwd(),
-    timeout: 30_000,
+    timeoutMs: 30_000,
     maxBuffer: 1024 * 1024,
-    windowsHide: true,
-  });
-  promise.child.stdin?.on("error", () => {});
-  promise.child.stdin?.end();
-  return promise.then(({ stdout }) => stdout);
+    label: "agy models",
+  }).then(({ stdout }) => stdout);
 }
 
 /** One row of `agy models`: the id agy prints and the display name it also accepts. */
@@ -226,9 +228,38 @@ export class ModelSkewError extends Error {
   }
 }
 
+export interface ModelListError {
+  message: string;
+  kind?: FailureKind;
+  at: number;
+}
+
+function summarizeListError(err: unknown): { message: string; kind?: FailureKind } {
+  const e = err as { stderr?: string; stdout?: string; message?: string; code?: unknown } | null;
+  const stderr = typeof e?.stderr === "string" ? e.stderr : "";
+  const rawMessage = typeof e?.message === "string" ? e.message : String(err);
+  const meaningfulLine = stderr
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\r+/, "").trim())
+    .find((l) => l.length > 0 && !/^fetching available models/i.test(l));
+  const raw = (meaningfulLine || rawMessage || "agy models failed")
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const message = raw.length > 200 ? `${raw.slice(0, 197)}...` : raw;
+  const kind =
+    e?.code === "ENOENT"
+      ? ("not_installed" as const)
+      : (classifyMessage(`${stderr}\n${rawMessage}`) ?? undefined);
+  return { message, ...(kind ? { kind } : {}) };
+}
+
 export class ModelRegistry {
   private listing: ModelInfo[] | null = null;
-  private pending: Promise<ModelInfo[] | null> | null = null;
+  private pending: Promise<
+    { ok: true; models: ModelInfo[] } | { ok: false; error: ModelListError }
+  > | null = null;
+  private lastListError: ModelListError | undefined;
   private generation = 0;
   private freshUntil = 0;
 
@@ -236,6 +267,11 @@ export class ModelRegistry {
     private fetchListing: () => Promise<string>,
     private readonly cache: { ttlMs?: number; now?: () => number } = {},
   ) {}
+
+  /** Most recent `agy models` failure, or undefined when the last listing succeeded. */
+  lastError(): ModelListError | undefined {
+    return this.lastListError ? { ...this.lastListError } : undefined;
+  }
 
   /**
    * Discards the cached listing so the next call re-reads `agy models`.
@@ -254,22 +290,40 @@ export class ModelRegistry {
     const now = this.cache.now ?? Date.now;
     if (this.listing && now() < this.freshUntil) return this.listing;
     // Cache the promise so concurrent first calls share one fetch.
-    this.pending ??= this.fetchListing()
-      .then(parseListing)
-      .catch(() => null);
+    this.pending ??= this.fetchListing().then(
+      (raw) => {
+        const parsed = parseListing(raw);
+        if (parsed.length > 0) return { ok: true as const, models: parsed };
+        const kind = classifyMessage(raw);
+        return {
+          ok: false as const,
+          error: {
+            message: "agy models returned no parseable models",
+            ...(kind ? { kind } : {}),
+            at: now(),
+          },
+        };
+      },
+      (err) => ({
+        ok: false as const,
+        error: { ...summarizeListError(err), at: now() },
+      }),
+    );
     const pending = this.pending;
     const generation = this.generation;
-    const result = await pending;
+    const outcome = await pending;
     // A listing requested before invalidation must not overwrite the fresh one.
     if (generation !== this.generation) return this.available();
     if (this.pending === pending) this.pending = null;
-    if (result && result.length) {
-      this.listing = result;
+    if (outcome.ok) {
+      this.listing = outcome.models;
+      this.lastListError = undefined;
       this.freshUntil = now() + (this.cache.ttlMs ?? 300_000);
-    } else {
-      this.listing = null;
+      return outcome.models;
     }
-    return result && result.length ? result : null;
+    this.listing = null;
+    this.lastListError = outcome.error;
+    return null;
   }
 
   /** Verify effort against the inventory; never invent a tier during an outage. */
@@ -281,8 +335,9 @@ export class ModelRegistry {
     const available = await this.available();
     if (available === null) {
       if (effort) {
+        const why = this.lastListError ? ` (${this.lastListError.message})` : "";
         throw new InvalidRequestError(
-          "Cannot verify the requested effort because `agy models` is unavailable.",
+          `Cannot verify the requested effort because \`agy models\` is unavailable${why}.`,
         );
       }
       return { model: name };
@@ -295,15 +350,30 @@ export class ModelRegistry {
    * `[undefined]` means "let agy pick", and is only returned when the listing
    * itself could not be read — an unreadable listing is a degraded environment,
    * whereas an empty resolved chain is stale configuration and throws.
+   *
+   * When `agy models` explicitly reports an unauthenticated account, fail fast
+   * before spawning a headless `agy -p` turn that would otherwise stall on an
+   * interactive OAuth prompt.
    */
   async resolveChain(opts: ResolveOptions): Promise<ChainResolution> {
     const available = await this.available();
+
+    if (available === null && this.lastListError?.kind === "unauthenticated") {
+      throw markNotStarted(
+        new AgyFailure(
+          "unauthenticated",
+          `agy is not signed in (${this.lastListError.message}). ${SIGN_IN_ADVICE}`,
+        ),
+      );
+    }
+
+    const causeSuffix = this.lastListError ? ` (${this.lastListError.message})` : "";
 
     if (opts.explicit) {
       if (available === null) {
         return {
           models: [opts.explicit],
-          note: "could not list agy models; passing model through unvalidated",
+          note: `could not list agy models${causeSuffix}; passing model through unvalidated`,
         };
       }
       const resolved = resolveEntry(opts.explicit, available);
@@ -317,7 +387,7 @@ export class ModelRegistry {
     if (available === null) {
       return {
         models: [undefined],
-        note: "could not list agy models; using agy's own default model",
+        note: `could not list agy models${causeSuffix}; using agy's own default model`,
       };
     }
 

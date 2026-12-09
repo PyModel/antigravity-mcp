@@ -8,8 +8,19 @@
  *   3. `npx -y @pymodel/antigravity-mcp@<version>` pinned to this plugin's version.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -204,14 +215,117 @@ export function forwardSignalToChild(child, signal, deps = {}) {
   }
 }
 
-function runSpawned(command, args) {
+const MAX_FAULT_ENTRIES = 50;
+const MAX_FAULT_FILE_BYTES = 32 * 1024;
+
+function launcherFaultsFile(env = process.env) {
+  const base = env.XDG_CACHE_HOME || path.join(homedir(), ".cache");
+  return path.join(base, DEFAULT_BIN, "faults.jsonl");
+}
+
+function recordLauncherFault(summary, { version = "unknown", code, env = process.env } = {}) {
+  try {
+    const file = launcherFaultsFile(env);
+    const dir = path.dirname(file);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Best-effort POSIX permission hardening.
+    }
+    const now = Date.now();
+    const cleanSummary = String(summary)
+      .replace(/[\x00-\x1f\x7f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+    const cleanCode = code ? String(code).slice(0, 40) : undefined;
+    let existing = [];
+    try {
+      const raw = readFileSync(file, "utf8");
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed && typeof parsed === "object") existing.push(parsed);
+        } catch {
+          // Ignore malformed lines.
+        }
+      }
+    } catch {
+      // File may not exist yet.
+    }
+    const idx = existing.findIndex(
+      (e) =>
+        e.category === "launcher_exit" &&
+        e.component === "launcher" &&
+        e.summary === cleanSummary &&
+        (e.code ?? "") === (cleanCode ?? ""),
+    );
+    if (idx >= 0) {
+      const prev = existing[idx];
+      existing.splice(idx, 1);
+      existing.push({
+        ...prev,
+        lastAt: now,
+        count: (Number.isInteger(prev.count) && prev.count > 0 ? prev.count : 1) + 1,
+        version: String(version).slice(0, 32),
+      });
+    } else {
+      existing.push({
+        at: now,
+        lastAt: now,
+        count: 1,
+        category: "launcher_exit",
+        component: "launcher",
+        version: String(version).slice(0, 32),
+        summary: cleanSummary,
+        ...(cleanCode ? { code: cleanCode } : {}),
+      });
+    }
+    while (existing.length > MAX_FAULT_ENTRIES) existing.shift();
+    let body = "";
+    while (existing.length > 0) {
+      const candidate = `${existing.map((e) => JSON.stringify(e)).join("\n")}\n`;
+      if (Buffer.byteLength(candidate, "utf8") <= MAX_FAULT_FILE_BYTES) {
+        body = candidate;
+        break;
+      }
+      existing.shift();
+    }
+    const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });
+      renameSync(tmp, file);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
+    }
+  } catch {
+    // Fault recording must never mask the launcher's exit code.
+  }
+}
+
+function describeFallbackFailure(command, args, code, meta) {
+  const spec = meta?.version ? `${meta.name}@${meta.version}` : DEFAULT_PACKAGE;
+  const isNpx = /^npx(?:\.cmd)?$/i.test(path.basename(command));
+  const detail = isNpx
+    ? `local dist/ is missing and no version-matched global "${DEFAULT_BIN}" was found, so fallback "${command} ${args.join(" ")}" exited with code ${code}`
+    : `spawned "${command}" exited with code ${code}`;
+  return (
+    `antigravity-mcp plugin launcher: ${detail}. ` +
+    `Restore it with \`npm install -g ${spec}\` (or run \`npm ci && npm run build\` in the plugin checkout).`
+  );
+}
+
+function runSpawned(command, args, meta) {
   let resolved;
   try {
     resolved = resolveSpawnInvocation(command, args);
   } catch (err) {
-    console.error(
-      `antigravity-mcp plugin launcher failed (${command}): ${err instanceof Error ? err.message : String(err)}`,
-    );
+    const msg = `antigravity-mcp plugin launcher failed (${command}): ${err instanceof Error ? err.message : String(err)}`;
+    console.error(msg);
+    recordLauncherFault(msg, { version: meta?.version, code: "RESOLVE_ERR" });
     process.exit(1);
   }
   const child = spawn(resolved.command, resolved.args, {
@@ -228,7 +342,9 @@ function runSpawned(command, args) {
   for (const sig of signals) process.on(sig, forward);
   child.on("error", (err) => {
     detachSignals();
-    console.error(`antigravity-mcp plugin launcher failed (${command}): ${err.message}`);
+    const msg = `antigravity-mcp plugin launcher failed (${command}): ${err.message}`;
+    console.error(msg);
+    recordLauncherFault(msg, { version: meta?.version, code: err.code ?? "SPAWN_ERR" });
     process.exit(1);
   });
   child.on("exit", (code, signal) => {
@@ -240,6 +356,11 @@ function runSpawned(command, args) {
         process.exit(1);
       }
       return;
+    }
+    if (code !== null && code !== 0) {
+      const msg = describeFallbackFailure(command, args, code, meta);
+      console.error(msg);
+      recordLauncherFault(msg, { version: meta?.version, code: `EXIT_${code}` });
     }
     process.exit(code ?? 0);
   });
@@ -262,12 +383,14 @@ if (isMain) {
   try {
     plan = resolveLaunchPlan({ pluginRoot });
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(msg);
+    recordLauncherFault(msg, { code: "PLAN_ERR" });
     process.exit(1);
   }
   if (plan.kind === "local") {
     await import(pathToFileURL(plan.entry).href);
   } else {
-    runSpawned(plan.command, plan.args);
+    runSpawned(plan.command, plan.args, readPluginPackageMeta(pluginRoot));
   }
 }

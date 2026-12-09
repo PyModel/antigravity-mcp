@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { runWithTreeTimeout } from "./agy-process.js";
 import type { ModelInfo } from "./models.js";
 /**
  * The account-wide quota `agy usage` reports (agy >= 1.5.22): the same check as
@@ -173,23 +173,18 @@ export type UsageExec = (
 const realExec =
   (agyPath: string): UsageExec =>
   (args) =>
-    new Promise((resolve) => {
-      const child = execFile(
-        agyPath,
-        args,
-        { timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true },
-        (err, stdout, stderr) => {
-          const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
-          resolve({
-            stdout: String(stdout ?? ""),
-            stderr: String(stderr || err?.message || ""),
-            code,
-          });
-        },
-      );
-      child.stdin?.on("error", () => {});
-      child.stdin?.end();
-    });
+    runWithTreeTimeout(agyPath, args, {
+      timeoutMs: 15_000,
+      maxBuffer: 1024 * 1024,
+      label: `agy ${args[0] ?? "usage"}`,
+    }).then(
+      ({ stdout, stderr }) => ({ stdout, stderr, code: 0 }),
+      (err: { code?: unknown; stdout?: string; stderr?: string; message?: string }) => ({
+        stdout: String(err.stdout ?? ""),
+        stderr: String(err.stderr || err.message || ""),
+        code: typeof err.code === "number" ? err.code : null,
+      }),
+    );
 
 /**
  * Runs `agy usage --json`. Never throws: the status tool reports why the quota

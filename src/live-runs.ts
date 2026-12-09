@@ -214,6 +214,9 @@ export class LiveRunTracker {
     const neverStarted = existing !== undefined && ranFrom === undefined;
     const raw: CompletedRunRecord = {
       ...(existing?.effort && record.effort === undefined ? { effort: existing.effort } : {}),
+      ...(existing?.clientRef && record.clientRef === undefined
+        ? { clientRef: existing.clientRef }
+        : {}),
       ...record,
       ...(neverStarted && record.status !== "ok" && !record.finishedReason
         ? { finishedReason: "not_started" }
@@ -362,6 +365,10 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   wroteInReadOnlyMode: z.boolean().optional(),
   attempts: z.array(z.string()),
   note: z.string().optional(),
+  /** The `client_ref` of the call that started this run, when it sent one. */
+  clientRef: z.string().optional(),
+  /** Structured failure cause when the run failed (e.g. `unauthenticated`, `quota`, `network`). */
+  failureKind: z.string().optional(),
   finishedReason: z.string().optional(),
   error: z.string().optional(),
   fanout: z
@@ -506,6 +513,38 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     )
     .nullable()
     .optional(),
+  /** Reason `agy models` could not be listed, when `models` is null. */
+  modelsError: z.string().optional(),
+  /** Account sign-in state derived from models, quota, and upstream failures. */
+  login: z
+    .object({
+      status: z.enum(["authenticated", "unauthenticated", "unknown"]),
+      reason: z.string().optional(),
+    })
+    .optional(),
+  /** Present when run-store writes have failed on disk. */
+  runStore: z
+    .object({
+      failedWrites: z.number().int().nonnegative(),
+      lastError: z.string().optional(),
+      lastFailedAt: z.number().optional(),
+    })
+    .optional(),
+  /** Recent automatic bridge/launcher faults recorded in the local diagnostics log. */
+  faults: z
+    .array(
+      z.object({
+        at: z.number(),
+        lastAt: z.number(),
+        count: z.number().int().positive(),
+        category: z.string(),
+        component: z.string(),
+        version: z.string(),
+        summary: z.string(),
+        code: z.string().optional(),
+      }),
+    )
+    .optional(),
   agents: z.array(z.string()).optional(),
   updateLine: z.string().optional(),
   skillsLine: z.string().optional(),
@@ -577,6 +616,8 @@ export function completedFromError(
   opts: { model?: string; effort?: string; warm?: boolean; readOnly?: ReadOnlyState } = {},
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
   const e = err as {
+    name?: string;
+    kind?: string;
     message?: string;
     usage?: AgyUsage;
     usageKnown?: boolean;
@@ -589,6 +630,14 @@ export function completedFromError(
   const cause = (e?.cause ?? e) as typeof e;
   const usage: AgyUsage = cause?.usage ?? e?.usage ?? { ...EMPTY_USAGE };
   const denied = cause?.deniedActions ?? e?.deniedActions ?? [];
+  const failureKind =
+    cause?.name === "QuotaError" || e?.name === "QuotaError"
+      ? "quota"
+      : typeof cause?.kind === "string"
+        ? cause.kind
+        : typeof e?.kind === "string"
+          ? e.kind
+          : undefined;
   return {
     tool,
     ...(opts.model ? { model: opts.model } : {}),
@@ -608,6 +657,7 @@ export function completedFromError(
     redactions: 0,
     ...(opts.readOnly ? { readOnly: { ...opts.readOnly } } : {}),
     attempts: [],
+    ...(failureKind ? { failureKind } : {}),
     ...((cause?.finishedReason ?? e?.finishedReason)
       ? { finishedReason: cause?.finishedReason ?? e?.finishedReason }
       : {}),
@@ -711,6 +761,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
       : {}),
     attempts: [...(rec.attempts ?? [])],
     ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.failureKind ? { failureKind: rec.failureKind } : {}),
     ...(rec.finishedReason
       ? { finishedReason: rec.finishedReason }
       : rec.startedAt === undefined && status !== "ok"

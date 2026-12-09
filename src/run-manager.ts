@@ -2,9 +2,11 @@ import type { SteerRecord } from "./steering.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { redact, redactDeep } from "./egress.js";
-import { InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
-import type { Delegation } from "./delegation-types.js";
+import { NotRepeatedError, type Delegation } from "./delegation-types.js";
+import { currentProcessStartToken } from "./process-identity.js";
+import { QuotaError } from "./quota.js";
 import {
   isTerminalState,
   isValidRunId,
@@ -13,6 +15,7 @@ import {
   PROCESS_BOOT_ID,
   type FanoutSummary,
   type RunRecord,
+  type RunStoreHealth,
   dropPendingSteers,
   sameRunRole,
   settleLegs,
@@ -20,6 +23,9 @@ import {
   type RunStore,
   type WriteSummary,
 } from "./run-store.js";
+
+/** Maximum unsaved terminal records kept in memory when the disk run store fails. */
+const MAX_UNSAVED_FALLBACK = 50;
 
 /** Maximum tail characters kept for streaming `partialOutput` in memory, on disk, and in `get_run`. */
 export const MAX_PARTIAL_OUTPUT_CHARS = 16_000;
@@ -144,6 +150,8 @@ export function computeRunFingerprint(parts: {
  */
 export class RunManager {
   private readonly live = new Map<string, LiveRunHandle>();
+  /** Bounded fallback when FileRunStore.save() fails so finished runs stay fetchable via get_run. */
+  private readonly unsavedFallback = new Map<string, RunRecord>();
 
   constructor(
     private readonly store: RunStore = new MemoryRunStore(),
@@ -182,7 +190,27 @@ export class RunManager {
           }
         : {}),
     };
-    this.store.save(safe);
+    const saved = this.store.save(safe);
+    if (saved === false) {
+      this.unsavedFallback.delete(safe.runId);
+      this.unsavedFallback.set(safe.runId, safe);
+      while (this.unsavedFallback.size > MAX_UNSAVED_FALLBACK) {
+        const oldest = this.unsavedFallback.keys().next().value;
+        if (oldest !== undefined) this.unsavedFallback.delete(oldest);
+      }
+    } else {
+      this.unsavedFallback.delete(safe.runId);
+    }
+  }
+
+  /** Disk store write-health counters when backed by FileRunStore. */
+  storeHealth(): RunStoreHealth | undefined {
+    return this.store.health?.();
+  }
+
+  /** True when `runId` is only held in the in-memory fallback because disk persistence failed. */
+  isUnsaved(runId: string): boolean {
+    return this.unsavedFallback.has(runId);
   }
 
   /**
@@ -212,6 +240,15 @@ export class RunManager {
           return { kind: "reuse-live", handle: h };
         }
       }
+      for (const rec of this.unsavedFallback.values()) {
+        if (
+          rec.idempotencyKey === opts.idempotencyKey &&
+          rec.state !== "cancelled" &&
+          sameRunRole(rec, role)
+        ) {
+          return { kind: "reuse-saved", record: { ...rec } };
+        }
+      }
       const saved = this.store.findByIdempotencyKey(opts.idempotencyKey, role);
       if (saved) return { kind: "reuse-saved", record: saved };
     }
@@ -237,14 +274,17 @@ export class RunManager {
       onWriteSummary: (summary: WriteSummary) => void;
       onFanout: (summary: FanoutSummary) => void;
       onSteering: (log: SteerRecord[]) => void;
+      onChildSpawn: (info: { pid: number; pgid?: number; logPath: string }) => void;
     }) => Promise<Delegation>,
   ): LiveRunHandle {
     const runId = makeRunId(this.now());
     const controller = new AbortController();
+    const pidStart = currentProcessStartToken();
     const record: RunRecord = {
       runId,
       pid: process.pid,
       bootId: PROCESS_BOOT_ID,
+      ...(pidStart ? { pidStart } : {}),
       state: "queued",
       tool: meta.tool,
       lane: meta.lane,
@@ -312,6 +352,13 @@ export class RunManager {
       record.steering = log;
       this.persist(record);
     };
+    const onChildSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
+      if (isTerminalState(record.state)) return;
+      record.childPid = info.pid;
+      if (info.pgid !== undefined) record.childPgid = info.pgid;
+      record.childLogPath = info.logPath;
+      this.persist(record);
+    };
 
     const promise = execute({
       runId,
@@ -322,6 +369,7 @@ export class RunManager {
       onWriteSummary,
       onFanout,
       onSteering,
+      onChildSpawn,
     }).then(
       (delegation) => {
         const tagged: Delegation = { ...delegation, runId };
@@ -342,6 +390,9 @@ export class RunManager {
         record.finishedAt = this.now();
         record.output = tagged.output;
         delete record.partialOutput;
+        delete record.childPid;
+        delete record.childPgid;
+        delete record.childLogPath;
         if (tagged.model) record.model = tagged.model;
         if (tagged.sessionId) record.sessionId = tagged.sessionId;
         record.timedOut = tagged.timedOut;
@@ -393,6 +444,18 @@ export class RunManager {
         record.state = wasCancelled ? "cancelled" : "failed";
         record.finishedAt = this.now();
         record.error = e.message || String(err);
+        delete record.childPid;
+        delete record.childPgid;
+        delete record.childLogPath;
+        const typedCause = e instanceof NotRepeatedError ? e.cause : e;
+        const failureKind: FailureKind | undefined =
+          typedCause instanceof QuotaError
+            ? "quota"
+            : typedCause instanceof AgyFailure
+              ? typedCause.kind
+              : undefined;
+        if (failureKind) record.failureKind = failureKind;
+        if (e instanceof NotRepeatedError) record.replayRefused = true;
         if (typeof cause.conversationId === "string" && cause.conversationId) {
           record.sessionId = cause.conversationId;
         } else if (e.conversationId) {
@@ -530,6 +593,8 @@ export class RunManager {
     if (!isValidRunId(runId)) return null;
     const live = this.live.get(runId);
     if (live) return { ...live.record };
+    const unsaved = this.unsavedFallback.get(runId);
+    if (unsaved) return { ...unsaved };
     return this.store.get(runId);
   }
 
@@ -545,15 +610,21 @@ export class RunManager {
     return { running, queued };
   }
 
-  list(opts: { state?: string; limit?: number; cwd?: string } = {}): RunRecord[] {
+  list(
+    opts: { state?: string; limit?: number; cwd?: string; failureKind?: FailureKind } = {},
+  ): RunRecord[] {
     const limit = opts.limit ?? 30;
     const merged = new Map<string, RunRecord>();
     for (const r of this.store.list(Number.MAX_SAFE_INTEGER)) merged.set(r.runId, r);
+    for (const r of this.unsavedFallback.values()) merged.set(r.runId, { ...r });
     for (const h of this.live.values()) merged.set(h.runId, { ...h.record });
     let rows = [...merged.values()].sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     if (opts.state && opts.state !== "all") {
       if (opts.state === "active") rows = rows.filter((r) => !isTerminalState(r.state));
       else rows = rows.filter((r) => r.state === opts.state);
+    }
+    if (opts.failureKind) {
+      rows = rows.filter((r) => r.failureKind === opts.failureKind);
     }
     if (opts.cwd) {
       const targetCwd = normalizeCwdKey(opts.cwd);
@@ -565,6 +636,9 @@ export class RunManager {
   findModelBySession(sessionId: string): string | undefined {
     for (const h of this.live.values()) {
       if (h.record.sessionId === sessionId && h.record.model) return h.record.model;
+    }
+    for (const rec of this.unsavedFallback.values()) {
+      if (rec.sessionId === sessionId && rec.model) return rec.model;
     }
     return this.store.findModelBySession(sessionId);
   }

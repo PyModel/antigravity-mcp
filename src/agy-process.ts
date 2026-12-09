@@ -69,7 +69,7 @@ export function runWithTreeTimeout(
       cwd: opts.cwd,
       env: opts.env,
       stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
+      ...agyProcessOptionsFor(platform),
       ...(opts.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const out: Buffer[] = [];

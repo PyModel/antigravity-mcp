@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Confinement } from "./confine.js";
 import { EMPTY_USAGE } from "./envelope.js";
-import { AgyFailure, classifyRun, parseAgyError } from "./failure.js";
+import { AgyFailure, classifyRun, classifyTimedOutCause, parseAgyError } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
@@ -87,8 +87,11 @@ export async function runWarmAttempt(
     });
     usageRecorded = true;
     const warmStderr = envelope.stderr ?? "";
-    const classified = classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
-    if (envelope.finishedReason === "print_timeout" || !classified) {
+    const isPrintTimeout = envelope.finishedReason === "print_timeout";
+    const classified = isPrintTimeout
+      ? classifyTimedOutCause({ envelope, stderr: warmStderr, trailingLog: envelope.quotaLog })
+      : classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
+    if (!classified) {
       const sid = envelope.conversationId ?? conversationId;
       ctx.onSessionId(sid);
       return ctx.finish({
@@ -156,6 +159,34 @@ export async function runWarmAttempt(
         tool: req.tool.name,
         reason: "warm session turn timed out before complete usage",
       });
+      const cause = classifyTimedOutCause({
+        envelope: null,
+        stderr: err.stderr ?? "",
+        trailingLog: err.log,
+      });
+      if (cause) {
+        const quotaInfo =
+          cause.kind === "quota" ? detectQuota(`${err.log ?? ""}\n${err.stderr ?? ""}`) : null;
+        const failure = quotaInfo
+          ? new QuotaError(knownModel, quotaInfo)
+          : new AgyFailure(cause.kind, cause.message, knownModel);
+        Object.assign(failure, {
+          ...(err.usage ? { usage: err.usage } : {}),
+          usageKnown: false,
+          ...(err.text ? { partialOutput: clipPartialOutput(err.text, ctx.cfg.redact) } : {}),
+          conversationId: err.conversationId ?? conversationId,
+          finishedReason: err.finishedReason ?? "print_timeout",
+          ...(err.numTurns !== undefined ? { numTurns: err.numTurns } : {}),
+          ...(err.deniedActions ? { deniedActions: err.deniedActions } : {}),
+        });
+        if (cause.kind === "quota" && knownModel) {
+          await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
+        }
+        throw new NotRepeatedError(
+          failure,
+          cause.kind === "quota" ? "failed over to the next model" : "retried",
+        );
+      }
       return ctx.finish({
         output: err.text.trim(),
         ...(knownModel ? { model: knownModel } : {}),

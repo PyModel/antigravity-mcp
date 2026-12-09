@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { AccountQuota } from "./account-quota.js";
-import type { DelegatorStatus } from "./delegation.js";
+import type { Delegator, DelegatorStatus } from "./delegation.js";
 import { redactDeep } from "./egress.js";
+import { classifyMessage } from "./failure.js";
+import type { FaultEntry, FaultLog } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import type {
   AgyStatusStructured,
@@ -9,10 +12,48 @@ import type {
   LiveRunSnapshot,
   SetModelStructured,
 } from "./live-runs.js";
-import type { ModelInfo } from "./models.js";
+import type { ModelInfo, ModelListError } from "./models.js";
 import type { ModelPreference } from "./preferences.js";
+import { renderStatus } from "./render.js";
 import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
+
+export type LoginStatus = NonNullable<AgyStatusStructured["login"]>;
+
+/** Derives sign-in status from signals already gathered by status/delegation (zero extra spawns). */
+export function deriveLoginStatus(input: {
+  status: DelegatorStatus;
+  models?: ModelInfo[] | null;
+  modelsError?: ModelListError;
+  quota?: AccountQuota | null;
+}): LoginStatus | undefined {
+  if ((input.models && input.models.length > 0) || input.quota?.available === true) {
+    return { status: "authenticated" };
+  }
+  if (input.modelsError?.kind === "unauthenticated") {
+    return { status: "unauthenticated", reason: input.modelsError.message };
+  }
+  if (
+    input.quota &&
+    !input.quota.available &&
+    classifyMessage(input.quota.reason) === "unauthenticated"
+  ) {
+    return { status: "unauthenticated", reason: input.quota.reason };
+  }
+  if (input.status.upstream?.kind === "unauthenticated") {
+    return {
+      status: "unauthenticated",
+      reason: `${input.status.upstream.failures} run(s) failed authentication`,
+    };
+  }
+  if (input.status.notInstalled) {
+    return { status: "unknown", reason: "agy is not installed" };
+  }
+  if (input.modelsError) {
+    return { status: "unknown", reason: input.modelsError.message };
+  }
+  return undefined;
+}
 
 /** A per-call fence so a delegated payload cannot forge this server's own metadata. */
 export function makeNonce(): string {
@@ -132,6 +173,9 @@ function capStatusStructured(payload: AgyStatusStructured): AgyStatusStructured 
   if (out.updateLine !== undefined && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
     delete out.updateLine;
   }
+  if (out.faults !== undefined && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    delete out.faults;
+  }
   if (out.spend.byModel.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
     let byModel = [...out.spend.byModel].sort((a, b) => b.totalTokens - a.totalTokens);
     while (byModel.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
@@ -201,6 +245,9 @@ export function buildStatusStructured(input: {
   quota: AccountQuota | null;
   routes?: { tool: string; models: string[]; error?: string }[];
   models?: ModelInfo[] | null;
+  modelsError?: string;
+  login?: LoginStatus;
+  faults?: FaultEntry[];
   agents?: string[];
   updateLine?: string;
   skillsLine?: string;
@@ -277,6 +324,22 @@ export function buildStatusStructured(input: {
             : null,
         }
       : {}),
+    ...(input.modelsError ? { modelsError: input.modelsError } : {}),
+    ...(input.login ? { login: input.login } : {}),
+    ...(input.status.runStore && input.status.runStore.failedWrites > 0
+      ? {
+          runStore: {
+            failedWrites: input.status.runStore.failedWrites,
+            ...(input.status.runStore.lastError
+              ? { lastError: input.status.runStore.lastError }
+              : {}),
+            ...(input.status.runStore.lastFailedAt !== undefined
+              ? { lastFailedAt: input.status.runStore.lastFailedAt }
+              : {}),
+          },
+        }
+      : {}),
+    ...(input.faults && input.faults.length > 0 ? { faults: input.faults } : {}),
     ...(input.agents !== undefined ? { agents: [...input.agents] } : {}),
     ...(input.updateLine ? { updateLine: input.updateLine } : {}),
     ...(input.skillsLine ? { skillsLine: input.skillsLine } : {}),
@@ -292,5 +355,115 @@ export function buildSetModelStructured(pref: ModelPreference): SetModelStructur
     ...(pref.reviewerEffort ? { reviewerEffort: pref.reviewerEffort } : {}),
     ...(pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {}),
     ...(pref.setAt ? { setAt: pref.setAt } : {}),
+  };
+}
+
+/** Handles `agy_status` for both zero-spawn `live` polling and full diagnostics probes. */
+export async function handleStatusTool(input: {
+  delegator: Delegator;
+  detail: "live" | "full";
+  forceRefresh: boolean;
+  recentRunsLimit: number;
+  nonce: string;
+  version: string;
+  protocolLabel: string;
+  updateLine?: string;
+  skillsLine?: string;
+  faultLog?: FaultLog;
+}): Promise<CallToolResult> {
+  const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version, protocolLabel } = input;
+  const observedAt = Date.now();
+  const activeRuns = delegator.activeRuns();
+  const recentRuns = delegator.recentRuns(recentRunsLimit);
+  if (detail === "live") {
+    const status = delegator.status({ includeRecent: false });
+    const lastQuota = delegator.lastAccountQuota();
+    const liveModelsErr = delegator.modelsLastError();
+    const login = deriveLoginStatus({ status, modelsError: liveModelsErr, quota: lastQuota });
+    const structured = buildStatusStructured({
+      detail: "live",
+      version,
+      protocolLabel,
+      status,
+      activeRuns,
+      recentRuns,
+      quota: lastQuota,
+      ...(liveModelsErr ? { modelsError: liveModelsErr.message } : {}),
+      ...(login ? { login } : {}),
+      now: observedAt,
+      ...(input.updateLine ? { updateLine: input.updateLine } : {}),
+    });
+    return {
+      content: [{ type: "text", text: renderLiveStatus(version, status, activeRuns, nonce) }],
+      structuredContent: structured,
+    };
+  }
+  if (forceRefresh) await delegator.maybeReprobeCapabilities(true);
+  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
+  const [available, account, agents, effective] = await Promise.all([
+    delegator.availableModels(),
+    delegator.accountQuota(forceRefresh),
+    delegator.availableAgents(forceRefresh),
+    delegator.effectiveRoutes(),
+  ]);
+  const modelsErr = available === null ? delegator.modelsLastError() : undefined;
+  if (modelsErr) {
+    input.faultLog?.record({
+      category: "model_list_error",
+      component: "models",
+      version,
+      summary: modelsErr.message,
+      ...(modelsErr.kind ? { code: modelsErr.kind } : {}),
+    });
+  }
+  const login = deriveLoginStatus({
+    status: fullStatus,
+    models: available,
+    modelsError: modelsErr,
+    quota: account,
+  });
+  const delegatorFaults = delegator.recentFaults(10);
+  const faults = delegatorFaults.length ? delegatorFaults : (input.faultLog?.recent(10) ?? []);
+  const extraLines = [input.updateLine, input.skillsLine].filter(Boolean) as string[];
+  const diag = {
+    ...(modelsErr ? { modelsError: modelsErr.message } : {}),
+    ...(login ? { login } : {}),
+    ...(faults.length ? { faults } : {}),
+  };
+  const structured = buildStatusStructured({
+    detail: "full",
+    version,
+    protocolLabel,
+    status: fullStatus,
+    activeRuns,
+    recentRuns,
+    quota: account,
+    routes: effective,
+    models: available,
+    ...diag,
+    agents,
+    now: observedAt,
+    ...(input.updateLine ? { updateLine: input.updateLine } : {}),
+    ...(input.skillsLine ? { skillsLine: input.skillsLine } : {}),
+  });
+  return {
+    content: [
+      {
+        type: "text",
+        text: renderStatus(
+          fullStatus,
+          available,
+          nonce,
+          version,
+          protocolLabel,
+          effective,
+          account,
+          agents,
+          extraLines,
+          diag,
+        ),
+      },
+    ],
+    structuredContent: structured,
   };
 }

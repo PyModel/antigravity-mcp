@@ -57,7 +57,7 @@ const PATTERNS: [FailureKind, RegExp][] = [
   ["quota", QUOTA_RE],
   [
     "unauthenticated",
-    /unauthenticated|not logged in|authentication failed|please (re-?)?login|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i,
+    /unauthenticated|not logged in|authentication (?:failed|required)|please (?:re-?)?(?:log\s*in|sign\s*in)|visit the URL to (?:log|sign) in|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i,
   ],
   [
     "network",
@@ -85,6 +85,14 @@ function withGuidance(kind: FailureKind, message: string): string {
   return hint && !message.includes(hint) ? `${message}\n\n${hint}` : message;
 }
 
+/**
+ * Headless agy prints an interactive OAuth URL and waits 60s even when stdin is
+ * closed and `--print-timeout` is shorter. Matching this on stderr lets the
+ * bridge abort immediately as `unauthenticated` instead of stalling the turn.
+ */
+export const INTERACTIVE_AUTH_PROMPT_RE =
+  /Authentication required\.\s*Please visit the URL to (?:log|sign) in|Waiting for authentication\b|paste the authorization code here/i;
+
 /** The kind implied by a message, or undefined when nothing matches. */
 export function classifyMessage(text: string): FailureKind | undefined {
   for (const [kind, re] of PATTERNS) if (re.test(text)) return kind;
@@ -95,6 +103,8 @@ export interface ClassifyInput {
   envelope: AgyEnvelope | null;
   exitCode: number | null;
   stderr: string;
+  /** Raw text output when no JSON envelope was requested (degraded mode). */
+  stdout?: string;
 }
 
 /** Machine-readable terminal failure, available in agy >= 1.2.6. */
@@ -230,6 +240,57 @@ export function classifyRun(input: ClassifyInput): { kind: FailureKind; message:
   if (exitCode !== 0) {
     const kind = kindOf(text, structuredKind);
     return { kind, message: withGuidance(kind, text || `agy exited with code ${exitCode}.`) };
+  }
+  if (input.stdout !== undefined && !input.stdout.trim()) {
+    return {
+      kind: "empty_response",
+      message: emptyResponseMessage(undefined, stderr),
+    };
+  }
+  return null;
+}
+
+/** Failure kinds that identify a specific root cause even when a run also hit its timeout. */
+const SPECIFIC_TIMEOUT_CAUSES: ReadonlySet<FailureKind> = new Set([
+  "unauthenticated",
+  "quota",
+  "billing",
+  "network",
+  "invalid_model",
+  "session_not_found",
+]);
+
+/**
+ * Inspects a timed-out run's envelope and stderr for an underlying cause
+ * (auth, quota, billing, network, invalid model, or missing session). Generic
+ * non-zero exit codes from the timeout kill itself return null so clean
+ * timeouts stay `timed_out` with partial output intact.
+ */
+export function classifyTimedOutCause(input: {
+  envelope: AgyEnvelope | null;
+  stderr: string;
+  trailingLog?: string;
+}): { kind: FailureKind; message: string } | null {
+  const { envelope, stderr, trailingLog } = input;
+  const structuredKind = kindOfDetails(parseAgyError(stderr));
+  const envError = envelope?.error?.trim() ?? "";
+  const stderrText = stderr.trim();
+  const candidates = [envError, stderrText, trailingLog?.trim() ?? ""].filter(Boolean);
+  for (const text of candidates) {
+    const fromText = classifyMessage(text);
+    const kind = fromText && SPECIFIC_KINDS.has(fromText) ? fromText : (structuredKind ?? fromText);
+    if (kind && SPECIFIC_TIMEOUT_CAUSES.has(kind)) {
+      const msg =
+        envError ||
+        stderrText ||
+        text.split(/\r?\n/).find((l) => classifyMessage(l) === kind) ||
+        text;
+      return { kind, message: withGuidance(kind, msg.trim()) };
+    }
+  }
+  if (structuredKind && SPECIFIC_TIMEOUT_CAUSES.has(structuredKind)) {
+    const msg = envError || stderrText || `agy timed out after reporting ${structuredKind}.`;
+    return { kind: structuredKind, message: withGuidance(structuredKind, msg) };
   }
   return null;
 }
