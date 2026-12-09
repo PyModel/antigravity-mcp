@@ -57,7 +57,8 @@ export function sharedHoldUntil(entries: Record<string, number>): number {
   for (const [key, value] of Object.entries(entries)) {
     if (!key.startsWith(UPSTREAM_HOLD_PREFIX)) continue;
     const setAt = Number(key.slice(UPSTREAM_HOLD_PREFIX.length)) || 0;
-    if (setAt > healthyAt && Number.isFinite(value)) until = Math.max(until, value);
+    // A tie goes to the hold: two bridges' clocks cannot order the same millisecond.
+    if (setAt >= healthyAt && Number.isFinite(value)) until = Math.max(until, value);
   }
   return until;
 }
@@ -86,6 +87,8 @@ export class UpstreamBreaker {
   private probe: Deferred | undefined;
   /** Resolved on every recovery, so runs sleeping out a hold start at once. */
   private wake = deferred();
+  /** Last store stamp written, so this bridge's own records are strictly ordered. */
+  private lastStamp = 0;
   private readonly now: () => number;
 
   constructor(
@@ -184,7 +187,7 @@ export class UpstreamBreaker {
     // Lift the shared hold too: a healthy record newer than every hold outvotes them.
     // It lives as long as the longest hold written before it could.
     this.saveShared(
-      `${UPSTREAM_HEALTHY_PREFIX}${now}`,
+      `${UPSTREAM_HEALTHY_PREFIX}${this.stamp(now)}`,
       now + (this.opts.maxHoldMs ?? MAX_HOLD_MS),
       now,
     );
@@ -224,11 +227,16 @@ export class UpstreamBreaker {
         this.opts.maxHoldMs ?? MAX_HOLD_MS,
       );
       this.ownHoldUntil = Math.max(this.ownHoldUntil, now + span);
-      this.saveShared(`${UPSTREAM_HOLD_PREFIX}${now}`, this.ownHoldUntil, now);
+      this.saveShared(`${UPSTREAM_HOLD_PREFIX}${this.stamp(now)}`, this.ownHoldUntil, now);
       return;
     }
     this.outageFailures = 0;
     this.authFailures++;
+  }
+
+  private stamp(now: number): number {
+    this.lastStamp = Math.max(now, this.lastStamp + 1);
+    return this.lastStamp;
   }
 
   /**

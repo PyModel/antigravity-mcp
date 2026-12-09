@@ -619,8 +619,10 @@ export async function runAgy(
         }
         drainProgress(true);
         if (error) {
-          // spawn() itself failed: agy never ran.
-          const failure = markNotStarted(await spawnFailure(error, req.cwd, cfg.agyPath));
+          const failure = await spawnFailure(error, req.cwd, cfg.agyPath);
+          // Only a failed spawn proves agy never ran; the child also emits
+          // "error" when a kill fails after it started.
+          if (error.syscall?.startsWith("spawn")) markNotStarted(failure);
           finish(() => reject(failure));
           return;
         }

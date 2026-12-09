@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FileCooldownStore } from "../src/cooldown-store.js";
 import { sharedHoldUntil, UpstreamBreaker } from "../src/upstream-breaker.js";
 import { AgyFailure } from "../src/failure.js";
 import { MemoryCooldownStore, QuotaError } from "../src/quota.js";
@@ -460,5 +463,89 @@ describe("C17: a quota reset past the run's deadline fails the run at once", () 
     expect((r as QuotaError).finishedReason).toBe("quota_reset_after_deadline");
     expect((r as QuotaError).resetSeconds).toBe(4 * 3600 + 24 * 60);
     expect(Date.now() - t0).toBeLessThan(2_000);
+  });
+});
+
+describe("C13 across processes: bridges sharing the file store", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const shared = () => {
+    const dir = mkdtempSync(join(tmpdir(), "agy-upstream-"));
+    dirs.push(dir);
+    return dir;
+  };
+
+  it("one bridge's hold blocks another, and its recovery lifts it", () => {
+    const dir = shared();
+    let t = 10_000;
+    const opts = { maxWaitMs: 5_000, baseHoldMs: 1_500, now: () => t };
+    const a = new UpstreamBreaker(new FileCooldownStore(dir), opts);
+    const b = new UpstreamBreaker(new FileCooldownStore(dir), opts);
+    a.recordOutcome(network());
+    expect(b.holdUntil()).toBe(11_500);
+    t = 10_100;
+    a.recordHealthy();
+    expect(b.holdUntil()).toBe(0);
+    t = 10_200;
+    b.recordOutcome(network());
+    expect(a.holdUntil()).toBe(11_700);
+  });
+
+  it("gives a hold and a recovery in the same millisecond to the hold", () => {
+    const dir = shared();
+    let t = 9_000;
+    const opts = { maxWaitMs: 5_000, baseHoldMs: 1_500, now: () => t };
+    const a = new UpstreamBreaker(new FileCooldownStore(dir), opts);
+    const b = new UpstreamBreaker(new FileCooldownStore(dir), opts);
+    a.recordOutcome(network());
+    t = 10_000;
+    b.recordOutcome(network());
+    a.recordHealthy();
+    expect(sharedHoldUntil(new FileCooldownStore(dir).load())).toBe(11_500);
+  });
+
+  it("removes expired records on the next write", () => {
+    const dir = shared();
+    let t = 10_000;
+    const a = new UpstreamBreaker(new FileCooldownStore(dir), {
+      maxWaitMs: 5_000,
+      baseHoldMs: 1_000,
+      maxHoldMs: 1_000,
+      now: () => t,
+    });
+    for (let i = 0; i < 5; i++) {
+      a.recordOutcome(network());
+      t += 10;
+      a.recordHealthy();
+      t += 10;
+    }
+    const files = () => readdirSync(join(dir, "cooldowns.d")).length;
+    expect(files()).toBeGreaterThan(1);
+    t += 5_000;
+    a.recordOutcome(network());
+    expect(files()).toBe(1);
+  });
+});
+
+describe("C10/C14: only a failed spawn is marked not started", () => {
+  const failing = (syscall: string) => {
+    const e = new Error(`${syscall} EPERM`) as NodeJS.ErrnoException;
+    e.code = "EPERM";
+    e.syscall = syscall;
+    return fakeAgy({ spawnError: e, exitCode: null });
+  };
+  const run = (agy: ReturnType<typeof fakeAgy>) =>
+    runAgy({ prompt: "q", cwd: "/repo", timeoutSec: 30 }, testConfig, fullCaps, {
+      spawn: agy.spawn,
+    }).catch((e: unknown) => e) as Promise<AgyFailure>;
+
+  it("marks a spawn error", async () => {
+    expect((await run(failing("spawn agy"))).finishedReason).toBe("not_started");
+  });
+
+  it("does not mark an error from a process that started", async () => {
+    expect((await run(failing("kill"))).finishedReason).not.toBe("not_started");
   });
 });
