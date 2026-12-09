@@ -7,6 +7,7 @@ import { redactDeep } from "./egress.js";
 import { classifyMessage } from "./failure.js";
 import type { FaultEntry, FaultLog } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { bridgeMeta, bridgeStatusLine } from "./bridge-identity.js";
 import type {
   AgyStatusStructured,
   CompletedRunRecord,
@@ -74,7 +75,7 @@ export function buildDelegationPluginMeta(
   const payload = redactEnabled ? redactDeep(record).value : record;
   return {
     "claude/plugins": {
-      [SERVER_NAME]: payload,
+      [SERVER_NAME]: { ...(payload as Record<string, unknown>), bridge: bridgeMeta() },
     },
   };
 }
@@ -99,9 +100,11 @@ export function renderLiveStatus(
   status: DelegatorStatus,
   activeRuns: LiveRunSnapshot[],
   nonce: string,
+  extraLines: readonly string[] = [],
 ): string {
   const lines = [
     `server: ${SERVER_NAME} ${version} | agy ${status.agyVersion}`,
+    ...extraLines,
     `runs: ${status.inFlight} in flight, ${status.queued} queued | tokens: ${status.spent}${status.budget !== undefined ? `/${status.budget}` : ""} | warm: ${status.warm.resident}`,
   ];
   const now = Date.now();
@@ -379,11 +382,14 @@ export async function handleStatusTool(input: {
   version: string;
   protocolLabel: string;
   updateLine?: string;
+  /** A different bridge version installed on disk (`AG-20`). */
+  driftLine?: string;
   skillsLine?: string;
   faultLog?: FaultLog;
 }): Promise<CallToolResult> {
   const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version, protocolLabel } = input;
   const observedAt = Date.now();
+  const identityLines = [bridgeStatusLine(), ...(input.driftLine ? [input.driftLine] : [])];
   const activeRuns = delegator.activeRuns();
   const recentRuns = delegator.recentRuns(recentRunsLimit);
   if (detail === "live") {
@@ -405,7 +411,9 @@ export async function handleStatusTool(input: {
       ...(input.updateLine ? { updateLine: input.updateLine } : {}),
     });
     return {
-      content: [{ type: "text", text: renderLiveStatus(version, status, activeRuns, nonce) }],
+      content: [
+        { type: "text", text: renderLiveStatus(version, status, activeRuns, nonce, identityLines) },
+      ],
       structuredContent: structured,
     };
   }
@@ -436,7 +444,9 @@ export async function handleStatusTool(input: {
   });
   const delegatorFaults = delegator.recentFaults(10);
   const faults = delegatorFaults.length ? delegatorFaults : (input.faultLog?.recent(10) ?? []);
-  const extraLines = [input.updateLine, input.skillsLine].filter(Boolean) as string[];
+  const extraLines = [...identityLines, input.updateLine, input.skillsLine].filter(
+    Boolean,
+  ) as string[];
   const diag = {
     ...(modelsErr ? { modelsError: modelsErr.message } : {}),
     ...(login ? { login } : {}),

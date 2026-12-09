@@ -6,6 +6,7 @@ import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { recoveryFor } from "./failure.js";
 import { SERVER_NAME } from "./identity.js";
+import { bridgeField } from "./bridge-identity.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import {
@@ -221,7 +222,7 @@ export function renderDelegation(
   }
 
   const header = [
-    `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    `[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`,
     ...warnings.map((w) => `[${SERVER_NAME} ${nonce}] ${w}`),
   ];
   return (
@@ -471,7 +472,7 @@ export function renderDetachedRun(
   ];
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
-    `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    `[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`,
     ...(blockerText && opts.queueBlocker?.kind !== "slots"
       ? [
           `[${SERVER_NAME} ${nonce}] WARNING: ${blockerText} (queued even if concurrency slots are free).`,
@@ -552,7 +553,7 @@ export function renderRunRecord(
       `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; state is ${safeField(rec.state, 30, false)}, NOT finished) - call get_run again with run_id="${safeField(rec.runId, 80, false)}" to continue waiting.`,
     );
   }
-  header.push(`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`);
+  header.push(`[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`);
   if (rec.steering?.some((s) => s.status === "dropped")) {
     header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
     for (const line of droppedSteerLines(rec.steering)) {

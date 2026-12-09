@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -39,6 +38,7 @@ import {
   type ToolDef,
 } from "./tools.js";
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { BRIDGE_VERSION, VersionDriftMonitor } from "./bridge-identity.js";
 import {
   defaultSkillTargets,
   formatSkillsStatusLine,
@@ -68,17 +68,8 @@ import {
   makeNonce,
 } from "./status-view.js";
 
-/**
- * Read from package.json rather than restated here, so the handshake cannot
- * advertise a version the package does not have. `../package.json` resolves to
- * the package root from both `src/` and the bundled `dist/`, and npm always
- * ships package.json regardless of the `files` array.
- */
-export const VERSION: string = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
+/** The version this process loaded at startup, read from package.json. */
+export const VERSION: string = BRIDGE_VERSION;
 
 export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
 
@@ -189,6 +180,8 @@ async function applyModelElicitationResponse(
 export interface ToolHandlerOptions {
   canElicit?: (ctx?: HandlerContext) => boolean;
   updateMonitor?: UpdateMonitor;
+  /** Announces a different bridge version installed on disk (`AG-20`). */
+  versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   heartbeatMs?: number;
@@ -207,6 +200,11 @@ export function createToolHandler(
     isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text: string, delegationFailed = true): CallToolResult =>
     makeFailedToolResult(cfg, text, delegationFailed);
+  /** One-time header notices: a different version on disk first, then an npm update. */
+  const headerNotice = (): string | undefined =>
+    [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
+      .filter(Boolean)
+      .join("; ") || undefined;
 
   const handle = async (
     args: Record<string, unknown>,
@@ -236,6 +234,7 @@ export function createToolHandler(
     try {
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
+        const driftLine = options.versionDrift?.statusLine();
         const updateLine = options.updateMonitor
           ? formatUpdateStatusLine(options.updateMonitor.status)
           : undefined;
@@ -248,6 +247,7 @@ export function createToolHandler(
           version: VERSION,
           protocolLabel: SUPPORTED_PROTOCOL_LABEL,
           ...(updateLine ? { updateLine } : {}),
+          ...(driftLine ? { driftLine } : {}),
           ...(parsed.detail !== "live" && options.inspectSkills
             ? { skillsLine: options.inspectSkills() }
             : {}),
@@ -464,7 +464,7 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const fanout = outcome.value;
-          const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+          const updateNotice = headerNotice();
           if (fanout.kind === "detached") {
             return {
               content: [
@@ -529,7 +529,7 @@ export function createToolHandler(
         );
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
-        const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+        const updateNotice = headerNotice();
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -716,6 +716,7 @@ export function createServerRuntime(
   };
   unregisterShutdown = installShutdown(shutdown);
 
+  const versionDrift = new VersionDriftMonitor();
   const inspectSkills = () =>
     formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
 
@@ -725,6 +726,7 @@ export function createServerRuntime(
     createMcpServer: (era?: "modern" | "legacy") => {
       const server = createMcpServerWithTools(cfg, ready, {
         updateMonitor,
+        versionDrift,
         inspectSkills,
         faultLog,
       });
@@ -786,6 +788,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
 
 export interface BuildServerOptions {
   updateMonitor?: UpdateMonitor;
+  versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
   env?: Record<string, string | undefined>;
   faultLog?: FaultLog;
@@ -844,6 +847,7 @@ function createMcpServerWithTools(
   const handlerOpts: ToolHandlerOptions = {
     canElicit,
     updateMonitor: options.updateMonitor,
+    ...(options.versionDrift ? { versionDrift: options.versionDrift } : {}),
     inspectSkills: options.inspectSkills,
     defaultCwd,
     faultLog: options.faultLog,
