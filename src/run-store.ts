@@ -69,6 +69,8 @@ export interface RunRecord {
   priority: Priority;
   cwd: string;
   dirs?: string[];
+  /** Read-only context dirs (`reference_dirs`), not write-locked on write runs (`AG-24`). */
+  referenceDirs?: string[];
   model?: string;
   effort?: string;
   sessionId?: string;

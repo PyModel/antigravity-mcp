@@ -1,5 +1,5 @@
 import type { Capabilities } from "./capabilities.js";
-import { AbortError, Admission, type QueueBlocker } from "./concurrency.js";
+import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
 import { redact } from "./egress.js";
@@ -421,6 +421,13 @@ export class Delegator {
       });
     }
 
+    // Refuse before a run exists, so even a background caller learns it at once.
+    const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
+    if (refuseOnWriteConflict && writeLockKeys.keys?.length) {
+      const blocker = this.admission.writeConflict(writeLockKeys.keys);
+      if (blocker) throw new WriteConflictError(blocker);
+    }
+
     const snap = this.deps.snapshot ?? snapshotTree;
     const snapOpts = req.writableDirs?.length ? { excludeDirs: req.writableDirs } : undefined;
     const fingerprintTree = async () =>
@@ -437,6 +444,7 @@ export class Delegator {
         priority,
         cwd: req.cwd,
         dirs: dirsForRequest(req),
+        ...(req.referenceDirs?.length ? { referenceDirs: req.referenceDirs } : {}),
         model: initialModel,
         effort: initialEffort,
         sessionId: req.conversationId,
@@ -711,6 +719,7 @@ export class Delegator {
               signal: ctx.signal,
               id: ctx.runId,
               ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
+              ...(refuseOnWriteConflict ? { refuseOnWriteConflict: true } : {}),
               ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
             },
           );

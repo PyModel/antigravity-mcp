@@ -36,20 +36,22 @@ delegate(prompt: "<the brief>", cwd: "/path/to/repo", write: true)
 
 Arguments that matter:
 
-| Argument         | Effect                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `prompt`         | The complete brief. Required.                                                                                                                                                  |
-| `cwd`            | Absolute path to the working root. Defaults to the server's cwd - always pass it explicitly.                                                                                   |
-| `write`          | **Off by default.** `true` adds `--mode accept-edits` and lets agy edit files and run commands. An implementation dispatch needs it.                                           |
-| `dirs`           | Extra workspace roots, for cross-repo work or worktree-vs-base comparison.                                                                                                     |
-| `sandbox`        | Enables agy's terminal restrictions. Not a permission boundary.                                                                                                                |
-| `model`          | An exact ID/label from the current inventory, or a configured family selector such as `gemini-neon@latest`. Exact variants remain fixed; an unavailable choice fails.          |
-| `effort`         | `low` / `medium` / `high` / `xhigh` / `max`, limited to the chosen model's advertised variants. Selectors can select a listed sibling; a conflict with an exact variant fails. |
-| `agent`          | Optional named agent from `agy agents` / `agy_status` (passed as `--agent`).                                                                                                   |
-| `project`        | Optional project ID or name for new sessions (passed as `--project`).                                                                                                          |
-| `remote_agent`   | Run the conversation in a cloud sandbox via `agy --remote-agent` (`false` by default).                                                                                         |
-| `schema`         | A JSON Schema **string** constraining the answer; returns `structuredContent` too. Use it when the caller will parse the result.                                               |
-| `slash_commands` | Off by default, so a hostile file in the workspace cannot steer the implementer through your own skills. Leave it off.                                                         |
+| Argument            | Effect                                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prompt`            | The complete brief. Required.                                                                                                                                                           |
+| `cwd`               | Absolute path to the working root. Defaults to the server's cwd - always pass it explicitly.                                                                                            |
+| `write`             | **Off by default.** `true` adds `--mode accept-edits` and lets agy edit files and run commands. An implementation dispatch needs it.                                                    |
+| `dirs`              | Extra workspace roots, for cross-repo work or worktree-vs-base comparison. On write runs they are writable and write-locked.                                                            |
+| `reference_dirs`    | Read-only context (shared briefs, a base checkout). A write run neither locks nor may write them, so parallel lanes in separate worktrees that read the same material do not serialize. |
+| `on_write_conflict` | `queue` (default) waits for a busy worktree's write lock; `refuse` fails at dispatch, naming the run that holds it, and starts nothing.                                                 |
+| `sandbox`           | Enables agy's terminal restrictions. Not a permission boundary.                                                                                                                         |
+| `model`             | An exact ID/label from the current inventory, or a configured family selector such as `gemini-neon@latest`. Exact variants remain fixed; an unavailable choice fails.                   |
+| `effort`            | `low` / `medium` / `high` / `xhigh` / `max`, limited to the chosen model's advertised variants. Selectors can select a listed sibling; a conflict with an exact variant fails.          |
+| `agent`             | Optional named agent from `agy agents` / `agy_status` (passed as `--agent`).                                                                                                            |
+| `project`           | Optional project ID or name for new sessions (passed as `--project`).                                                                                                                   |
+| `remote_agent`      | Run the conversation in a cloud sandbox via `agy --remote-agent` (`false` by default).                                                                                                  |
+| `schema`            | A JSON Schema **string** constraining the answer; returns `structuredContent` too. Use it when the caller will parse the result.                                                        |
+| `slash_commands`    | Off by default, so a hostile file in the workspace cannot steer the implementer through your own skills. Leave it off.                                                                  |
 
 Sibling tools worth reaching for instead of a raw `delegate`:
 

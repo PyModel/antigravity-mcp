@@ -38,7 +38,12 @@ const commonShape = {
   dirs: paths()
     .optional()
     .describe(
-      "Extra directories to add to agy's workspace, for cross-repo or worktree-vs-base analysis.",
+      "Extra directories to add to agy's workspace, for cross-repo or worktree-vs-base analysis. On write runs they are writable and write-locked like `cwd`.",
+    ),
+  reference_dirs: paths()
+    .optional()
+    .describe(
+      "Read-only context directories (shared briefs, a base checkout, another repo). Added to agy's workspace like `dirs`, but a write run never write-locks them and cannot write to them under `write_scope`, so lanes in separate worktrees that read the same material run in parallel.",
     ),
   scratch_dir: safePath()
     .optional()
@@ -186,6 +191,12 @@ const writeControlShape = {
     .optional()
     .describe(
       "Save pre-run backup copies of modified/deleted files (including gitignored files) before executing a write run.",
+    ),
+  on_write_conflict: z
+    .enum(["queue", "refuse"])
+    .optional()
+    .describe(
+      "What a write run does when another run holds the write lock on its worktree: `queue` (default) waits its turn; `refuse` fails at dispatch with the holder's run id, starting nothing.",
     ),
 };
 

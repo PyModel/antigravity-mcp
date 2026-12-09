@@ -90,6 +90,8 @@ export interface ManagedRunMeta {
   priority: Priority;
   cwd: string;
   dirs?: string[];
+  /** Read-only context dirs (`reference_dirs`): neither write-locked nor writable on write runs. */
+  referenceDirs?: string[];
   model?: string;
   effort?: string;
   sessionId?: string;
@@ -315,6 +317,7 @@ export class RunManager {
       priority: meta.priority,
       cwd: meta.cwd,
       ...(meta.dirs?.length ? { dirs: meta.dirs } : {}),
+      ...(meta.referenceDirs?.length ? { referenceDirs: meta.referenceDirs } : {}),
       ...(meta.model ? { model: meta.model } : {}),
       ...(meta.effort ? { effort: meta.effort } : {}),
       ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),

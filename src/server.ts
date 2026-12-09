@@ -400,6 +400,7 @@ export function createToolHandler(
         args,
         cwd,
         ...(routing.dirs?.length ? { dirs: routing.dirs } : {}),
+        ...(routing.reference_dirs?.length ? { referenceDirs: routing.reference_dirs } : {}),
         ...(writableDirs.length ? { writableDirs } : {}),
         ...(routing.session_id ? { conversationId: routing.session_id } : {}),
         ...(routing.model ? { model: routing.model } : {}),
@@ -419,6 +420,7 @@ export function createToolHandler(
         ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
         ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
         ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
+        ...(routing.on_write_conflict ? { onWriteConflict: routing.on_write_conflict } : {}),
         ...(routing.brief_precedence !== undefined
           ? { briefPrecedence: routing.brief_precedence }
           : {}),

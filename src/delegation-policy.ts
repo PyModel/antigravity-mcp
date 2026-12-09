@@ -82,13 +82,17 @@ export interface SetPreferenceOptions {
 
 export function dirsForRequest(req: DelegationRequest): string[] {
   const cwd = path.resolve(req.cwd);
-  const raw = [...(req.dirs ?? []), ...req.tool.extraDirs(req.args, cwd)];
+  // Reference dirs are workspace roots only on read-only runs: a write run reads
+  // them but neither locks nor may write them (`AG-24`).
+  const reference = modeFor(req.tool, req.write) === "plan" ? (req.referenceDirs ?? []) : [];
+  const raw = [...(req.dirs ?? []), ...reference, ...req.tool.extraDirs(req.args, cwd)];
   return [...new Set(raw.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d))))];
 }
 
 export function normalizeDelegationRequest(req: DelegationRequest): DelegationRequest {
   assertSafePathArg("cwd", req.cwd);
   for (const dir of req.dirs ?? []) assertSafePathArg("dirs entry", dir);
+  for (const dir of req.referenceDirs ?? []) assertSafePathArg("reference_dirs entry", dir);
   for (const dir of req.writableDirs ?? []) assertSafePathArg("writable_dirs entry", dir);
   for (const p of req.writePaths ?? []) assertSafePathArg("write_paths entry", p);
   if (req.agent) assertSafePathArg("agent", req.agent);
@@ -112,12 +116,14 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
         : resolved;
     });
   const dirs = resolveRel(req.dirs);
+  const referenceDirs = resolveRel(req.referenceDirs);
   const writableDirs = resolveRel(req.writableDirs);
   const writePaths = resolveWritePaths(req.writePaths);
   return {
     ...req,
     cwd,
     ...(dirs ? { dirs } : {}),
+    ...(referenceDirs ? { referenceDirs: [...new Set(referenceDirs)] } : {}),
     ...(writableDirs ? { writableDirs: [...new Set(writableDirs)] } : {}),
     ...(writePaths ? { writePaths: [...new Set(writePaths)] } : {}),
   };
@@ -778,6 +784,7 @@ export function assertDelegationAllowed(
     [
       req.cwd,
       ...dirsForRequest(req),
+      ...(req.referenceDirs ?? []),
       ...(req.writableDirs ?? []),
       ...(req.writePaths ?? []),
       ...req.tool.touchedPaths(req.args, req.cwd),
@@ -842,7 +849,9 @@ export function buildRunAgyRequest(params: {
   onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void;
 }): RunRequest {
   const { req, prompt, model, effort, cfg, confinement, env, onSessionId } = params;
-  const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
+  const dirs = [
+    ...new Set([...dirsForRequest(req), ...(req.referenceDirs ?? []), ...(req.writableDirs ?? [])]),
+  ];
   const { confineTo, confineOpts } = confineTargetsFor(req, cfg, confinement);
   return {
     prompt,

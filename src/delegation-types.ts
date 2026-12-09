@@ -23,6 +23,15 @@ export interface DelegationRequest {
   args: unknown;
   cwd: string;
   dirs?: string[];
+  /**
+   * Read-only context directories (`reference_dirs`). Passed to agy like `dirs`,
+   * but on write runs never write-locked and never writable under confinement,
+   * so lanes that read the same shared material run in parallel (`AG-24`).
+   * On read-only runs they are workspace roots, exactly like `dirs`.
+   */
+  referenceDirs?: string[];
+  /** `refuse` fails a write run at dispatch when its worktree's write lock is busy. */
+  onWriteConflict?: "queue" | "refuse";
   /** Caller-approved writable scratch folders (carved out even under read-only mode). */
   writableDirs?: string[];
   /** Continue this agy conversation instead of routing to a model. */

@@ -384,6 +384,28 @@ export interface KeyedMutexRunOptions {
   seq?: number;
   onBeforeQueue?: () => void;
   timeoutContext?: () => { waitedSec: number; inFlight: number; queued: number };
+  /** Throw `WriteConflictError` instead of queueing behind a conflicting holder or waiter. */
+  refuseIfBusy?: boolean;
+}
+
+/**
+ * A write run asked to be refused (`on_write_conflict: "refuse"`) found its
+ * worktree's write lock busy. Nothing was spawned and no file was touched.
+ */
+export class WriteConflictError extends Error {
+  readonly finishedReason = "not_started";
+  readonly numTurns = 0;
+  constructor(readonly blocker: LockBlocker) {
+    const who = blocker.holderId
+      ? ` by ${blocker.holderId}${blocker.queuedBehind ? " (queued ahead of this run)" : ""}`
+      : "";
+    super(
+      `Refused: the write lock on ${safeBlockerField(blocker.key)} is held${safeBlockerField(who, 160)}, ` +
+        `and this run asked for on_write_conflict: "refuse". No process was spawned and no files were touched. ` +
+        `Wait for that run (get_run), cancel it (cancel_run), or dispatch with on_write_conflict: "queue".`,
+    );
+    this.name = "WriteConflictError";
+  }
 }
 
 /** One mutex per key: an overlap mutex whose keys conflict only when equal. */
@@ -496,6 +518,20 @@ export class OverlapMutex {
     return { key: waiter.roots[0] ?? "" };
   }
 
+  /** What would block a new acquire of `roots` right now: a holder first, else a waiter. */
+  conflictWith(roots: readonly string[]): LockBlocker | undefined {
+    for (const held of this.active) {
+      const key = this.conflictKey(roots, held.roots);
+      if (key !== undefined) return { key, ...(held.id ? { holderId: held.id } : {}) };
+    }
+    for (const w of this.waiting) {
+      const key = this.conflictKey(roots, w.roots);
+      if (key !== undefined)
+        return { key, ...(w.id ? { holderId: w.id, queuedBehind: true } : {}) };
+    }
+    return undefined;
+  }
+
   private canStart(roots: readonly string[]): boolean {
     for (const held of this.active) {
       if (this.conflict(roots, held.roots)) return false;
@@ -558,6 +594,9 @@ export class OverlapMutex {
       return this.releaseOnce(hold);
     }
     rejectZeroWait(opts);
+    if (opts.refuseIfBusy) {
+      throw new WriteConflictError(this.conflictWith(keySet) ?? { key: keySet[0] ?? "" });
+    }
     opts.onBeforeQueue?.();
 
     await park(
@@ -603,6 +642,8 @@ export interface AdmissionRunOptions {
   writeLockKey?: string;
   /** Serializes concurrent write runs whose canonical root sets overlap. */
   writeLockKeys?: string[];
+  /** Fail with `WriteConflictError` instead of queueing behind a conflicting write lock. */
+  refuseOnWriteConflict?: boolean;
 }
 
 /**
@@ -673,6 +714,11 @@ export class Admission {
     const lane = this.semaphore.waiterLane(id);
     if (lane) return { kind: "slots", lane };
     return undefined;
+  }
+
+  /** What would block a write run on `keys` from taking its write lock now, if anything. */
+  writeConflict(keys: readonly string[]): LockBlocker | undefined {
+    return keys.length ? this.writeWorkspaceMutex.conflictWith(keys) : undefined;
   }
 
   run<T>(
@@ -750,7 +796,12 @@ export class Admission {
       });
     };
     const runWithWriteLock = () =>
-      writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, nextStageOpts()) : runInSem();
+      writeKeys
+        ? this.writeWorkspaceMutex.run(writeKeys, runInSem, {
+            ...nextStageOpts(),
+            ...(opts.refuseOnWriteConflict ? { refuseIfBusy: true } : {}),
+          })
+        : runInSem();
     const admitted = conversationId
       ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts())
       : runWithWriteLock();

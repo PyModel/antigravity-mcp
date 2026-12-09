@@ -164,6 +164,7 @@ describe("the server over MCP", () => {
       "priority",
       "project",
       "prompt_file",
+      "reference_dirs",
       "remote_agent",
       "schema",
       "scratch_dir",
