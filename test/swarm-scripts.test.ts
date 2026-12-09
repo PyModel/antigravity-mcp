@@ -476,6 +476,17 @@ describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows j
     expect((await detectActivePlugins(h3, { CODEX_HOME: path.join(h3, ".codex") })).codex).toBe(
       null,
     );
+
+    // An [[array]] header ends the plugin section: its `enabled` is another table's.
+    const h4 = tempDir("agy-e11-toml4-");
+    mkdirSync(path.join(h4, ".codex"), { recursive: true });
+    writeFileSync(
+      path.join(h4, ".codex", "config.toml"),
+      '[plugins."antigravity-mcp@market"]\nenabled = true\n\n[[profiles]]\nenabled = false\n',
+    );
+    expect((await detectActivePlugins(h4, { CODEX_HOME: path.join(h4, ".codex") })).codex).toBe(
+      "antigravity-mcp@market",
+    );
   });
 
   it("parses frontmatter block scalars (|, |-, >) and stops at hyphenated YAML keys", () => {

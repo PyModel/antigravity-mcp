@@ -280,6 +280,13 @@ export async function detectActivePlugins(home = homedir(), env = process.env) {
     for (const rawLine of toml.split(/\r?\n/)) {
       const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
+      if (line.startsWith("[[") && line.endsWith("]]")) {
+        // An array-of-tables entry ([[...]]) starts a new table: a key after it
+        // belongs to that entry, never to the plugin section above it.
+        sectionKind = "other";
+        currentPlugin = null;
+        continue;
+      }
       if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
         const inner = line.slice(1, -1).trim();
         currentPlugin = null;
