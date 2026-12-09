@@ -1,3 +1,4 @@
+import type { SteerRecord } from "./steering.js";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -102,6 +103,8 @@ export interface RunRecord {
    * can share the key and tool name but is not the parent (PR #102 review).
    */
   fanoutParent?: true;
+  /** Steering messages sent with `steer_run`: scrubbed text and whether each reached agy. */
+  steering?: SteerRecord[];
 }
 
 /** True when `rec` plays the role a lookup asked for. */
@@ -182,6 +185,15 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+/** A run that ends without running its turn out drops every steer still pending. */
+export function dropPendingSteers(
+  log: SteerRecord[] | undefined,
+  reason: string,
+): SteerRecord[] | undefined {
+  if (!log?.some((s) => s.status === "pending")) return log;
+  return log.map((s) => (s.status === "pending" ? { ...s, status: "dropped", reason } : s));
+}
+
 /** Normalizes active records left behind by a dead MCP server process. */
 function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID): RunRecord {
   if (isTerminalState(rec.state)) return rec;
@@ -191,6 +203,9 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
     return {
       ...rec,
       ...(rec.fanout ? { fanout: interruptLegs(rec.fanout) } : {}),
+      ...(rec.steering
+        ? { steering: dropPendingSteers(rec.steering, "the bridge process running it exited")! }
+        : {}),
       state: "interrupted",
       error:
         rec.error ??

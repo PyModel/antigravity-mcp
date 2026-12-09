@@ -33,14 +33,15 @@ export const AGY_TOOL_NAMES = [
   "get_run",
   "list_runs",
   "cancel_run",
+  "steer_run",
 ];
 
 /**
  * Matches plugin-bundled (`mcp__plugin_antigravity-mcp_antigravity__*`) and
- * standalone (`mcp__antigravity__*`) names of the 12 Antigravity tools only.
+ * standalone (`mcp__antigravity__*`) names of the 13 Antigravity tools only.
  */
 export const AGY_TOOL_RE =
-  /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/;
+  /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/;
 
 // CSI, OSC (BEL or ST terminated), DCS/SOS/PM/APC strings, and lone ESC pairs.
 const ESCAPE_SEQ_RE =

@@ -1,3 +1,4 @@
+import type { SteerRecord } from "./steering.js";
 import type { AccountQuota } from "./account-quota.js";
 import type { Priority } from "./concurrency.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
@@ -133,6 +134,8 @@ export interface Delegation {
   continuation?: { requested: string; resumed: boolean };
   /** Wall-clock delegation duration in milliseconds. */
   durationMs?: number;
+  /** Steering messages sent to this run with `steer_run`, and what became of each. */
+  steering?: SteerRecord[];
 }
 
 /** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */

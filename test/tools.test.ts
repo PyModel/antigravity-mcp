@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, modeFor, resolveFiles } from "../src/tools.js";
 
 describe("TOOLS", () => {
-  it("defines the twelve tools", () => {
+  it("defines the thirteen tools", () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual([
       "adversarial_review",
       "agy_status",
@@ -15,6 +15,7 @@ describe("TOOLS", () => {
       "get_run",
       "list_runs",
       "set_model",
+      "steer_run",
       "web_lookup",
     ]);
   });
@@ -45,9 +46,15 @@ describe("TOOLS", () => {
       // follow_up reuses the model of the session it continues; control/status
       // tools never reach agy at all, so none of them declares a chain.
       if (
-        ["follow_up", "agy_status", "set_model", "get_run", "list_runs", "cancel_run"].includes(
-          t.name,
-        )
+        [
+          "follow_up",
+          "agy_status",
+          "set_model",
+          "get_run",
+          "list_runs",
+          "cancel_run",
+          "steer_run",
+        ].includes(t.name)
       )
         expect(t.chain).toBeUndefined();
       else expect(t.chain?.length).toBeGreaterThan(0);

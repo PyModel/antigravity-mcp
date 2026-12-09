@@ -1,3 +1,4 @@
+import type { SteerRecord } from "./steering.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { redact, redactDeep } from "./egress.js";
@@ -12,6 +13,7 @@ import {
   PROCESS_BOOT_ID,
   type FanoutSummary,
   type RunRecord,
+  dropPendingSteers,
   sameRunRole,
   type RunState,
   type RunStore,
@@ -229,6 +231,7 @@ export class RunManager {
       onPartialText: (text: string) => void;
       onWriteSummary: (summary: WriteSummary) => void;
       onFanout: (summary: FanoutSummary) => void;
+      onSteering: (log: SteerRecord[]) => void;
     }) => Promise<Delegation>,
   ): LiveRunHandle {
     const runId = makeRunId(this.now());
@@ -298,6 +301,12 @@ export class RunManager {
       record.fanout = summary;
       this.persist(record);
     };
+    // Unlike the callbacks above, this one also lands after a failure: the
+    // record must say which steers were dropped, and why.
+    const onSteering = (log: SteerRecord[]) => {
+      record.steering = log;
+      this.persist(record);
+    };
 
     const promise = execute({
       runId,
@@ -307,6 +316,7 @@ export class RunManager {
       onPartialText,
       onWriteSummary,
       onFanout,
+      onSteering,
     }).then(
       (delegation) => {
         const tagged: Delegation = { ...delegation, runId };
@@ -348,6 +358,7 @@ export class RunManager {
         }
         if (tagged.writeSummary) record.writeSummary = tagged.writeSummary;
         if (tagged.continuation) record.continuation = tagged.continuation;
+        if (tagged.steering) record.steering = tagged.steering;
         this.persist(record);
         this.live.delete(runId);
         return tagged;
@@ -469,6 +480,14 @@ export class RunManager {
 
   liveHandle(runId: string): LiveRunHandle | undefined {
     return this.live.get(runId);
+  }
+
+  /** Records a live run's steer log (a steer was just queued). */
+  noteSteering(runId: string, log: SteerRecord[]): void {
+    const live = this.live.get(runId);
+    if (!live || isTerminalState(live.record.state)) return;
+    live.record.steering = log;
+    this.persist(live.record);
   }
 
   get(runId: string): RunRecord | null {
@@ -593,6 +612,8 @@ export class RunManager {
         handle.record.state = "cancelled";
         handle.record.finishedAt = this.now();
         handle.record.error = "Cancelled on server shutdown.";
+        const steering = dropPendingSteers(handle.record.steering, "the server shut down");
+        if (steering) handle.record.steering = steering;
         this.persist(handle.record);
       }
     }
