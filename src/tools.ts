@@ -198,7 +198,7 @@ const fileIoShape = {
   output_path: safePath()
     .optional()
     .describe(
-      'Path (relative to cwd or absolute) where scrubbed full run output is written atomically on completion or timeout (even if inline output is truncated; not written on early abort/max_tokens failures). On read-only runs, must sit inside an explicit `scratch_dir` or `writable_dirs`; under `write_scope: "paths"`, must sit inside `write_paths`/`writable_dirs`; never inside `.git`.',
+      'Path (relative to cwd or absolute) where scrubbed full run output is written atomically when the run ends (even if inline output is truncated). A run that failed, timed out, hit max_tokens or was cancelled writes whatever text it produced, headed by a partial-output line; a run that produced no text writes nothing. On read-only runs, must sit inside an explicit `scratch_dir` or `writable_dirs`; under `write_scope: "paths"`, must sit inside `write_paths`/`writable_dirs`; never inside `.git`.',
     ),
 };
 
