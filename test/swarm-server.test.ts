@@ -5,7 +5,8 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/server";
 import { Admission } from "../src/concurrency.js";
-import { Delegator, type Delegation } from "../src/delegation.js";
+import { Delegator } from "../src/delegation.js";
+import { type Delegation } from "../src/delegation-types.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { AgyFailure } from "../src/failure.js";
 import {
@@ -26,7 +27,6 @@ import { createServerRuntime, createToolHandler, type ToolResponse } from "../sr
 import {
   FAST_TIMING,
   LISTING,
-  envelopeJson,
   fakeAgy,
   fullCaps,
   makeDelegator,

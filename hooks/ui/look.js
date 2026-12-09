@@ -141,13 +141,6 @@ export function progressParts(task, now) {
   return parts;
 }
 
-/** Progress words that never pose as a percentage: step, fan-out legs, elapsed. */
-export function progressLine(task, now, sep = " | ") {
-  return progressParts(task, now)
-    .map((p) => p.text)
-    .join(sep);
-}
-
 const OUTCOME_WORDS = {
   running: "call in progress",
   answered: "call answered in the turn",

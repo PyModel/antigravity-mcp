@@ -6,9 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const AGY = process.env.AGY_PATH || "agy";
 const WANTED_FLAGS = [
@@ -111,16 +109,7 @@ export function verifyContract({ versionRes, helpRes, modelsRes, usageRes }) {
   return `Live agy contract passed: agy ${version}, ${flags.size} flags (${WANTED_FLAGS.length}/${WANTED_FLAGS.length} wanted), ${models.length} models, usage=${usageNote}`;
 }
 
-function isSameEntry(argvPath, moduleUrl) {
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(argvPath) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(argvPath) === path.resolve(modulePath);
-  }
-}
-
-if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+if (isMain(import.meta.url)) {
   let versionRes, helpRes, modelsRes, usageRes;
   try {
     [versionRes, helpRes, modelsRes, usageRes] = await Promise.all([

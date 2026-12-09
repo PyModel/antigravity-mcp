@@ -1,4 +1,4 @@
-import { listAgents, type Capabilities } from "./capabilities.js";
+import type { Capabilities } from "./capabilities.js";
 import { Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots } from "./egress.js";
@@ -13,25 +13,18 @@ import {
   type ModelPreference,
   type PreferenceStore,
 } from "./preferences.js";
-import {
-  exhaustedGroupFor,
-  groupSiblingsFor,
-  readAccountQuota,
-  USAGE_MIN_VERSION,
-  versionAtLeast,
-  type AccountQuota,
-} from "./account-quota.js";
+import type { AccountQuota } from "./account-quota.js";
+import { QuotaInventory } from "./delegation-quota.js";
 import { CooldownRegistry, formatDuration, QuotaError } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
 import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
+import { runAgy, type AgyProcess } from "./runner.js";
 import {
   applyBriefPrecedence,
   assertJsonSchemaIsSendable,
   assertPromptIsSendable,
-  runAgy,
   schemaFilePath,
-  type AgyProcess,
-} from "./runner.js";
+} from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
@@ -65,8 +58,6 @@ import {
   DelegationDepthError,
   ModelNotChosenError,
   NotRepeatedError,
-  READ_ONLY_TREE_MOVED,
-  READ_ONLY_VIOLATION,
   treeMovedWarning,
   waitRetryBackoff,
   type Delegation,
@@ -74,24 +65,7 @@ import {
   type DelegationRequest,
 } from "./delegation-types.js";
 
-export {
-  DelegationDepthError,
-  ModelNotChosenError,
-  NotRepeatedError,
-  READ_ONLY_TREE_MOVED,
-  READ_ONLY_VIOLATION,
-  treeMovedWarning,
-  type Delegation,
-  type DelegationDeps,
-  type DelegationRequest,
-  type ReadOnlyState,
-} from "./delegation-types.js";
-export type { DispatchOutcome, SetPreferenceOptions } from "./delegation-policy.js";
-
-const ACCOUNT_QUOTA_TTL_MS = 60_000;
-const AGENTS_TTL_MS = 60_000;
 const DEFAULT_RETRY_DELAY_MS = 500;
-const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
 
 export type DelegatorStatus = ReturnType<Delegator["status"]>;
 /**
@@ -109,9 +83,7 @@ export class Delegator {
   private readonly depth: number;
   private readonly live = new Set<AgyProcess>();
   private readonly conversationModels = new Map<string, string>();
-  private quotaCache?: { value: AccountQuota; freshUntil: number };
-  private quotaPending?: Promise<AccountQuota>;
-  private agentsCache?: { value: string[]; freshUntil: number };
+  private readonly inventory: QuotaInventory;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
@@ -133,6 +105,7 @@ export class Delegator {
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
     this.runs = new RunManager(deps.runStore ?? new MemoryRunStore(), cfg.redact, deps.now);
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
+    this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -172,38 +145,14 @@ export class Delegator {
     return this.runs.cancel(opts);
   }
 
-  /**
-   * The account-wide quota `agy usage` reports, for the status tool. Costs no
-   * model quota, and never throws: an unavailable quota carries its reason.
-   * Reuses a 60s TTL cache unless `forceRefresh` is set or an injected fake is used.
-   */
-  async accountQuota(forceRefresh = false): Promise<AccountQuota> {
-    if (this.deps.accountQuota) {
-      const value = await this.deps.accountQuota();
-      this.quotaCache = {
-        value,
-        freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
-      };
-      return value;
-    }
-    if (this.caps.notInstalled) {
-      return { available: false, reason: "agy is not installed" };
-    }
-    const now = this.deps.now?.() ?? Date.now();
-    if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
-      return this.quotaCache.value;
-    }
-    const value = await readAccountQuota(this.cfg.agyPath, this.caps.version);
-    this.quotaCache = {
-      value,
-      freshUntil: (this.deps.now?.() ?? Date.now()) + ACCOUNT_QUOTA_TTL_MS,
-    };
-    return value;
+  /** See {@link QuotaInventory.accountQuota}. */
+  accountQuota(forceRefresh = false): Promise<AccountQuota> {
+    return this.inventory.accountQuota(forceRefresh);
   }
 
   /** Zero-spawn read of the last cached account quota snapshot (for live UI polling). */
   lastAccountQuota(): AccountQuota | null {
-    return this.quotaCache?.value ?? null;
+    return this.inventory.lastAccountQuota();
   }
 
   /** Live in-flight runs tracked in memory (zero subprocess spawns). */
@@ -216,45 +165,13 @@ export class Delegator {
     return this.liveRuns.recentRuns(limit);
   }
 
-  private async cachedAccountQuota(forceRefresh = false): Promise<AccountQuota | undefined> {
-    if (!this.deps.accountQuota && !versionAtLeast(this.caps.version, USAGE_MIN_VERSION)) {
-      return undefined;
-    }
-    const now = this.deps.now?.() ?? Date.now();
-    if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
-      return this.quotaCache.value;
-    }
-    if (!this.quotaPending || forceRefresh) {
-      const pending = this.accountQuota(forceRefresh).catch(
-        () => undefined as unknown as AccountQuota,
-      );
-      this.quotaPending = pending;
-      void pending.finally(() => {
-        if (this.quotaPending === pending) this.quotaPending = undefined;
-      });
-    }
-    try {
-      return await this.quotaPending;
-    } catch {
-      return undefined;
-    }
-  }
-
   availableModels(): Promise<ModelInfo[] | null> {
     return this.models.available();
   }
 
   /** Configured `agy agents` names, or empty when unavailable/older CLI. */
-  async availableAgents(forceRefresh = false): Promise<string[]> {
-    if (this.deps.listAgents) return this.deps.listAgents();
-    if (this.caps.notInstalled || !this.caps.has("--agent")) return [];
-    const now = this.deps.now?.() ?? Date.now();
-    if (!forceRefresh && this.agentsCache && now < this.agentsCache.freshUntil) {
-      return this.agentsCache.value;
-    }
-    const value = await listAgents(this.cfg.agyPath);
-    this.agentsCache = { value, freshUntil: (this.deps.now?.() ?? Date.now()) + AGENTS_TTL_MS };
-    return value;
+  availableAgents(forceRefresh = false): Promise<string[]> {
+    return this.inventory.availableAgents(forceRefresh);
   }
 
   defaultChoice(): Promise<ModelPreference | null> {
@@ -414,6 +331,16 @@ export class Delegator {
       writePaths: req.writePaths,
     });
 
+    // Resolved before the run starts, so a queued write run is already parked in
+    // admission when a background dispatch reads its queue position. A failure is
+    // kept and thrown inside the run, where it is recorded like any other.
+    const writeLockKeys: { keys?: string[]; error?: unknown } = plan
+      ? {}
+      : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock).then(
+          (keys) => ({ keys }),
+          (error: unknown) => ({ error }),
+        );
+
     const dup = this.runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
       fingerprint,
@@ -479,9 +406,7 @@ export class Delegator {
           ctx.onSessionId(id);
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
-        const writeLockKeys = plan
-          ? undefined
-          : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock);
+        if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
         try {
           const finished = await this.admission.run(
             req.conversationId,
@@ -571,7 +496,7 @@ export class Delegator {
               priority,
               signal: ctx.signal,
               id: ctx.runId,
-              ...(writeLockKeys?.length ? { writeLockKeys } : {}),
+              ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
               ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
             },
           );
@@ -696,48 +621,6 @@ export class Delegator {
     }
   }
 
-  private async coolingFor(model: string): Promise<string | undefined> {
-    const available = await this.models.available();
-    const row = available?.find((item) => item.id === model);
-    const aliases = new Set([model]);
-    if (row && available?.filter((item) => item.name === row.name).length === 1) {
-      aliases.add(row.name);
-    }
-    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
-    if (longest) return `quota cooldown, ${this.cooldowns.describe(longest.model)} left`;
-    if (available) {
-      const quota = await this.cachedAccountQuota();
-      const now = this.deps.now?.() ?? Date.now();
-      const exhausted = quota ? exhaustedGroupFor(model, available, quota, now) : undefined;
-      if (exhausted) {
-        const when =
-          exhausted.resetSeconds !== undefined
-            ? `, ${formatDuration(exhausted.resetSeconds)} left`
-            : "";
-        return `shared quota group "${exhausted.groupName}" exhausted${when}`;
-      }
-    }
-    return undefined;
-  }
-
-  private async recordQuotaCooldown(
-    model: string,
-    resetSeconds: number | undefined,
-    errorMessage: string,
-  ): Promise<void> {
-    this.cooldowns.set(model, resetSeconds);
-    const available = await this.models.available();
-    if (!available) return;
-    const quota = await this.cachedAccountQuota(true);
-    if (!quota?.available) return;
-    const now = this.deps.now?.() ?? Date.now();
-    const group = groupSiblingsFor(model, available, quota, now);
-    if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
-      const duration = resetSeconds ?? group.resetSeconds;
-      for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
-    }
-  }
-
   private async attempt(
     req: DelegationRequest,
     prompt: string,
@@ -768,7 +651,7 @@ export class Delegator {
         attempts,
         onSessionId,
         finish: (partial) => this.finish(partial),
-        recordQuotaCooldown: (m, r, msg) => this.recordQuotaCooldown(m, r, msg),
+        recordQuotaCooldown: (m, r, msg) => this.inventory.recordQuotaCooldown(m, r, msg),
         recordFailedSpend: (m, e, id, t) => this.recordFailedSpend(m, e, id, t),
       });
       if (warmResult) return warmResult;
@@ -776,7 +659,7 @@ export class Delegator {
 
     for (const [i, { model, effort }] of route.candidates.entries()) {
       const pinned = i === 0 && req.model !== undefined && req.modelOrigin !== "automatic";
-      const cooling = model && !pinned ? await this.coolingFor(model) : undefined;
+      const cooling = model && !pinned ? await this.inventory.coolingFor(model) : undefined;
       if (cooling !== undefined) {
         attempts.push(`${model}: ${cooling}`);
         continue;
@@ -824,7 +707,7 @@ export class Delegator {
 
           if (quota && attributed) {
             const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-            await this.recordQuotaCooldown(attributed, reset, (err as Error).message);
+            await this.inventory.recordQuotaCooldown(attributed, reset, (err as Error).message);
             if (!repeatable) {
               throw new NotRepeatedError(err as Error, "failed over to the next model");
             }

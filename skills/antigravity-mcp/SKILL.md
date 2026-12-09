@@ -119,7 +119,7 @@ receive a durable `run_id` immediately. Every run is persisted under
 `$XDG_CACHE_HOME/antigravity-mcp/runs/` so `get_run(run_id, wait_sec)` and `list_runs` recover full
 output, partial streamed output, `session_id`, and write diffs even after a timeout or host restart.
 Use `cancel_run(run_id)` to dequeue a waiting run or terminate an in-flight one cleanly. The
-execution timeout starts when a run actually acquires a slot (not while queued); `queue_wait_sec`
+execution timeout starts when a run actually acquires a slot (not while queued); `max_queue_wait_sec`
 and `AGY_MAX_QUEUE_DEPTH` cap queueing separately. The default bridge ceiling is 3600 seconds, with
 a 15-second cold-run grace. Give the host at least 3660 seconds for a blocking single turn, using the
 [host-specific timeout fields and units](references/dispatch-and-poll.md) under "Waiting for completion".

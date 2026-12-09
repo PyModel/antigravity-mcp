@@ -20,63 +20,9 @@ import {
 } from "../parser.js";
 import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
 import { buildTasks, elapsedOf, lookOf } from "../store.js";
-import { progressLine, progressParts, shortRunId } from "./look.js";
+import { progressParts, shortRunId } from "./look.js";
 
 const SEP = " | ";
-
-export function formatCompletedTelemetry(record, fallbackHeader, sep = SEP) {
-  const parts = ["agy"];
-  const model = record?.model ?? fallbackHeader?.model;
-  if (model) {
-    const effort = record?.effort ? ` (${sanitizeText(record.effort, 16)})` : "";
-    parts.push(sanitizeText(model, 42) + effort);
-  }
-  if (record?.warm || fallbackHeader?.warm) parts.push("warm");
-  const fanout = record?.fanout ?? fallbackHeader?.fanout;
-  if (fanout) parts.push(`${fanout.answered}/${fanout.total} legs`);
-  const readOnly = record?.readOnly ?? fallbackHeader?.readOnly;
-  if (readOnly) parts.push(readOnly.enforced ? "read-only enforced" : "read-only watched");
-
-  const tokens = record?.tokens ?? fallbackHeader?.tokens;
-  const incomplete = record?.usageIncomplete || fallbackHeader?.usageIncomplete;
-  if (typeof tokens === "number" && tokens > 0) {
-    parts.push(`${formatTokens(tokens)} tok${incomplete ? " (lower bound)" : ""}`);
-  } else {
-    parts.push("tokens not reported");
-  }
-  if (typeof record?.durationMs === "number" && record.durationMs > 0) {
-    parts.push(formatElapsed(record.durationMs));
-  }
-  const sessionId = record?.sessionId ?? fallbackHeader?.sessionId;
-  if (sessionId) parts.push(`session ${sanitizeText(sessionId, 24)}`);
-
-  const warnings = [];
-  if (record?.timedOut || fallbackHeader?.timedOut) warnings.push("TIMED OUT");
-  if (record?.wroteInReadOnlyMode || fallbackHeader?.wroteInReadOnlyMode) {
-    warnings.push("TREE CHANGED IN READ-ONLY");
-  }
-  const denied = record?.deniedActions ?? fallbackHeader?.deniedActions ?? 0;
-  if (denied > 0) warnings.push(`${denied} denied`);
-  const redactions = record?.redactions ?? fallbackHeader?.redactions ?? 0;
-  if (redactions > 0) warnings.push(`${redactions} redacted`);
-  if (record?.truncatedFrom || fallbackHeader?.truncatedFrom) warnings.push("truncated");
-  if (record?.failover || fallbackHeader?.failover) warnings.push("failover");
-  if (warnings.length > 0) parts.push(`! ${warnings.join(", ")}`);
-  return parts.join(sep);
-}
-
-/** Line for a call that returned a run id while its run goes on. */
-export function formatDispatchedLine(record, task, now, sep = SEP) {
-  const id = shortRunId(record.runId);
-  if (task && task.runId === record.runId) {
-    const look = lookOf(task.state);
-    if (task.state === "running" || task.state === "queued") {
-      return `agy${sep}run ${id} dispatched${sep}${progressLine(task, now, sep)}${sep}/agy to watch`;
-    }
-    return `agy${sep}run ${id} dispatched${sep}now ${look.word}${sep}/agy for output`;
-  }
-  return `agy${sep}run ${id} dispatched${sep}${record.runState ?? "state unknown"}${sep}/agy to watch`;
-}
 
 async function loadTasks($) {
   const [activeCalls, completedCalls, snapshot, fresh, now, info] = await Promise.all([

@@ -22,26 +22,15 @@ export type FailureKind =
 export interface FailurePolicy {
   /** Quota can exclude this model on a later independent request. */
   failover: boolean;
-  /** Legacy policy field; whole-turn replay is disabled for every failure. */
-  retryOnce: boolean;
 }
 
-const POLICY: Record<FailureKind, FailurePolicy> = {
-  quota: { failover: true, retryOnce: false },
-  // The organisation's prepaid wallet pays for every model, so moving to the
-  // next model in the chain buys nothing; nor is it a per-model cooldown.
-  billing: { failover: false, retryOnce: false },
-  session_not_found: { failover: false, retryOnce: false },
-  invalid_model: { failover: false, retryOnce: false },
-  unauthenticated: { failover: false, retryOnce: false },
-  network: { failover: false, retryOnce: false },
-  empty_response: { failover: false, retryOnce: false },
-  agy_error: { failover: false, retryOnce: false },
-  not_installed: { failover: false, retryOnce: false },
-};
-
+/**
+ * Only quota fails over. Billing is excluded on purpose: the organisation's
+ * prepaid wallet pays for every model, so the next model in the chain buys
+ * nothing. No kind replays a whole turn; that rule lives in the retry path.
+ */
 export function policyFor(kind: FailureKind): FailurePolicy {
-  return POLICY[kind];
+  return { failover: kind === "quota" };
 }
 
 /**
@@ -72,7 +61,7 @@ const PATTERNS: [FailureKind, RegExp][] = [
   ],
   [
     "network",
-    /dial tcp|no such host|connection refused|connection reset|network is unreachable|i\/o timeout|TLS handshake|:\s*EOF\s*$|ENOTFOUND|ECONNRESET|ETIMEDOUT/im,
+    /network issue connecting to the server|dial tcp|no such host|connection refused|connection reset|network is unreachable|i\/o timeout|TLS handshake|:\s*EOF\s*$|ENOTFOUND|ECONNRESET|ETIMEDOUT/im,
   ],
 ];
 

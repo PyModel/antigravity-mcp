@@ -12,7 +12,6 @@ import { stampMissingDispatchedCalls } from "./store.js";
 
 const MAX_COMPLETED_CALLS = 40;
 const STORE_PREFS_KEY = "ui_prefs_v1";
-export const PANE_TABS = ["live", "history", "files", "models"];
 
 const activeCallsAtom = atom({ plugin: "antigravity-mcp", key: "activeCalls" }, {});
 const completedCallsAtom = atom({ plugin: "antigravity-mcp", key: "completedCalls" }, {});
@@ -69,11 +68,6 @@ export async function recordCallFinish($, toolUseId, completed) {
 
 export async function readCompletedCalls($) {
   return (await read($, completedCallsAtom)) ?? {};
-}
-
-export async function readCompletedCall($, toolUseId) {
-  const map = await readCompletedCalls($);
-  return map[toolUseId] ?? null;
 }
 
 export async function stampUnknownCalls($, snapshot, observedAt) {

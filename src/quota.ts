@@ -33,23 +33,35 @@ export const QUOTA_RE =
  * Requires at least one component, so an unparseable duration reports itself as
  * unknown instead of matching the empty string and being read as "no reset".
  * Days and optional spaces are included: agy emits both compact ("1d2h30m")
- * and spaced ("3d 4h 5m") reset durations.
+ * and spaced ("3d 4h 5m") reset durations. The trailing lookahead keeps a unit
+ * from being read off a longer word: "45ms" is not 45 minutes (QUO-1).
  */
-const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)/i;
+const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/i;
 
 export interface QuotaInfo {
   resetText?: string;
   resetSeconds?: number;
 }
 
+const UNIT_SECONDS: Record<string, number> = { d: 86_400, h: 3600, m: 60, s: 1 };
+
+/**
+ * Sums `<n><unit>` parts in any order ("2h30m", "30m 2h", "3d 4h 5m"). Text that
+ * is not made only of such parts, or that repeats a unit, is unknown. Any shape
+ * RESET_RE captures therefore parses, rather than silently falling back to the
+ * default cooldown (QUO-1).
+ */
 export function parseResetDuration(text: string): number | undefined {
-  const m = /^(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/i.exec(text.trim());
-  if (!m || !m.slice(1).some(Boolean)) return undefined;
-  const seconds =
-    Number(m[1] ?? 0) * 86_400 +
-    Number(m[2] ?? 0) * 3600 +
-    Number(m[3] ?? 0) * 60 +
-    Number(m[4] ?? 0);
+  const trimmed = text.trim();
+  if (!/^(?:\d+[dhms]\s*)+$/i.test(trimmed)) return undefined;
+  const seen = new Set<string>();
+  let seconds = 0;
+  for (const [, n, unit] of trimmed.matchAll(/(\d+)([dhms])/gi)) {
+    const u = unit!.toLowerCase();
+    if (seen.has(u)) return undefined;
+    seen.add(u);
+    seconds += Number(n) * UNIT_SECONDS[u]!;
+  }
   return Number.isFinite(seconds) ? seconds : undefined;
 }
 
@@ -143,12 +155,14 @@ export class CooldownRegistry {
     this.store.save(entries, t);
   }
 
+  // Own keys only: an inherited name such as "toString" is not a cooldown (QUO-5).
   cooling(model: string): boolean {
-    return this.live()[model] !== undefined;
+    return Object.hasOwn(this.live(), model);
   }
 
   describe(model: string): string {
-    const until = this.live()[model];
+    const live = this.live();
+    const until = Object.hasOwn(live, model) ? live[model] : undefined;
     return formatDuration(until === undefined ? 0 : (until - this.now()) / 1000);
   }
 

@@ -6,10 +6,11 @@
  * Also supports local git range checks via `--from <ref> --to <ref>`.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 
@@ -244,15 +245,6 @@ async function main() {
   console.log(`Commitlint passed (${commits.length} PR commit(s) verified).`);
 }
 
-function isSameEntry(argvPath, moduleUrl) {
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(argvPath) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(argvPath) === path.resolve(modulePath);
-  }
-}
-
-if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+if (isMain(import.meta.url)) {
   await main();
 }

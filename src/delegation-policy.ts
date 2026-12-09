@@ -22,9 +22,10 @@ import {
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
-import { truncate } from "./runner.js";
+import { truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
-import type { RunRecord, WriteSummary } from "./run-store.js";
+import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
+import { bridgeSpend } from "./bridge-spend.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
@@ -355,9 +356,22 @@ export async function startWriteTracking(opts: {
   };
 }
 
+/** Admission load when a run was handed back queued: waiting runs and the slot limits. */
+export interface QueueLoad {
+  waiting: number;
+  limit: number;
+  writeLimit: number;
+}
+
 export type DispatchOutcome =
   | { kind: "completed"; delegation: Delegation; deduplicated?: boolean }
-  | { kind: "detached"; record: RunRecord; queuePosition?: number; deduplicated?: boolean }
+  | {
+      kind: "detached";
+      record: RunRecord;
+      queuePosition?: number;
+      queueLoad?: QueueLoad;
+      deduplicated?: boolean;
+    }
   | { kind: "saved"; record: RunRecord; deduplicated: true };
 
 /** Builds the complete `agy_status` snapshot from the delegator's live subsystems. */
@@ -411,6 +425,14 @@ export function buildDelegatorStatus(parts: {
       parts.includeRecent === false
         ? []
         : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
+    bridgeSpend:
+      parts.includeRecent === false
+        ? []
+        : bridgeSpend(
+            runs.list({ limit: Number.MAX_SAFE_INTEGER }),
+            { pid: process.pid, bootId: PROCESS_BOOT_ID },
+            Date.now(),
+          ),
     warm: warm.stats(),
     depth,
     perToolEfforts: cfg.perToolEfforts,
@@ -452,11 +474,17 @@ export async function awaitDispatchHandle(params: {
 }): Promise<DispatchOutcome> {
   const { handle, runs, admission, signal, opts, deduplicated, abortHandleOnSignal } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
+  const queueLoad = (): QueueLoad => ({
+    waiting: admission.queued,
+    limit: admission.maxConcurrency,
+    writeLimit: admission.maxWriteConcurrency,
+  });
   if (opts.background || opts.waitSec === 0) {
     return {
       kind: "detached",
       record: { ...handle.record },
       queuePosition: admission.queuePosition(handle.runId),
+      queueLoad: queueLoad(),
       ...dupTag,
     };
   }
@@ -467,6 +495,7 @@ export async function awaitDispatchHandle(params: {
         kind: "detached",
         record: waited.record,
         queuePosition: admission.queuePosition(handle.runId),
+        queueLoad: queueLoad(),
         ...dupTag,
       };
     }

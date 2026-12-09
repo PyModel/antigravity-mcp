@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
-import type { AgyUsage } from "./envelope.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
 import type { RunRecord } from "./run-store.js";
 
@@ -9,88 +9,6 @@ const MAX_RECENT_RUNS = 50;
 const MAX_PREVIEW_CHARS = 200;
 const CONTROL_CHARS_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
-
-export type LiveRunState = "queued" | "running";
-export type LiveFanoutLegState = "queued" | "running" | "done" | "error" | "timed_out";
-
-export interface LiveRunFanoutLeg {
-  label: string;
-  model?: string;
-  state: LiveFanoutLegState;
-  stepIndex: number;
-  stepType: string;
-  tokens: number;
-  startedAt?: number;
-  finishedAt?: number;
-  durationMs?: number;
-  error?: string;
-}
-
-export interface LiveRunSnapshot {
-  runId: string;
-  tool: string;
-  model?: string;
-  effort?: string;
-  mode: "plan" | "accept-edits";
-  readOnly?: ReadOnlyState;
-  warm: boolean;
-  state: LiveRunState;
-  startedAt: number;
-  updatedAt: number;
-  stepIndex: number;
-  stepType: string;
-  tokens: number;
-  preview: string;
-  conversationId?: string;
-  fanout?: {
-    total: number;
-    completed: number;
-    legs: LiveRunFanoutLeg[];
-  };
-}
-
-export interface CompletedFanoutLeg {
-  label: string;
-  model?: string;
-  status: "ok" | "error" | "timed_out";
-  tokens: number;
-  durationMs?: number;
-  sessionId?: string;
-  error?: string;
-}
-
-export interface CompletedRunRecord {
-  runId: string;
-  tool: string;
-  model?: string;
-  effort?: string;
-  mode: "plan" | "accept-edits";
-  warm: boolean;
-  status: "ok" | "error" | "timed_out";
-  startedAt: number;
-  finishedAt: number;
-  durationMs: number;
-  numTurns: number;
-  sessionId?: string;
-  resumed?: boolean;
-  usage: AgyUsage;
-  usageKnown: boolean;
-  deniedActions: number;
-  deniedNames: string[];
-  redactions: number;
-  truncatedFrom?: number;
-  readOnly?: ReadOnlyState;
-  wroteInReadOnlyMode?: boolean;
-  attempts: string[];
-  note?: string;
-  finishedReason?: string;
-  error?: string;
-  fanout?: {
-    total: number;
-    answered: number;
-    legs: CompletedFanoutLeg[];
-  };
-}
 
 /** Strips ANSI escapes and ASCII control characters so terminal UI stays clean. */
 export function sanitizeUiText(text: string): string {
@@ -151,6 +69,14 @@ export interface UpdateRunPatch {
 export class LiveRunTracker {
   private readonly active = new Map<string, LiveRunSnapshot>();
   private readonly recent: CompletedRunRecord[] = [];
+  /**
+   * Latest raw preview text per run, scrubbed only when a snapshot is read.
+   * Scrubbing the whole accumulated answer on every stream event was
+   * O(events x length); reads (agy_status polls) are rare by comparison.
+   */
+  private readonly pendingPreview = new Map<string, string>();
+  /** When each active run left the queue, so finished runs split queue wait from run time. */
+  private readonly runningSince = new Map<string, number>();
 
   constructor(
     private readonly redactEnabled: boolean,
@@ -204,15 +130,16 @@ export class LiveRunTracker {
     if (patch.effort !== undefined) run.effort = patch.effort;
     if (patch.warm !== undefined) run.warm = patch.warm;
     if (patch.state !== undefined) run.state = patch.state;
+    if (patch.state === "running" && !this.runningSince.has(runId)) {
+      this.runningSince.set(runId, this.now());
+    }
     if (patch.stepIndex !== undefined) run.stepIndex = patch.stepIndex;
     if (patch.stepType !== undefined) {
       run.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
     }
     if (patch.tokens !== undefined && patch.tokens >= 0) run.tokens = patch.tokens;
     if (patch.conversationId !== undefined) run.conversationId = patch.conversationId;
-    if (patch.rawText !== undefined) {
-      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
-    }
+    if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
     run.updatedAt = this.now();
   }
 
@@ -236,6 +163,9 @@ export class LiveRunTracker {
     if (patch.model !== undefined) leg.model = patch.model;
     if (patch.state !== undefined) {
       if (patch.state === "running" && leg.startedAt === undefined) leg.startedAt = ts;
+      if (patch.state === "running" && !this.runningSince.has(runId)) {
+        this.runningSince.set(runId, ts);
+      }
       if (patch.state === "done" || patch.state === "error" || patch.state === "timed_out") {
         leg.finishedAt = ts;
         leg.durationMs = leg.startedAt !== undefined ? Math.max(0, ts - leg.startedAt) : 0;
@@ -256,9 +186,7 @@ export class LiveRunTracker {
     run.tokens = run.fanout.legs.reduce((sum, l) => sum + l.tokens, 0);
     run.stepIndex = Math.max(run.stepIndex, leg.stepIndex);
     run.stepType = `${leg.label}: ${leg.stepType}`;
-    if (patch.rawText !== undefined) {
-      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
-    }
+    if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
     run.state = "running";
     run.updatedAt = ts;
   }
@@ -271,16 +199,27 @@ export class LiveRunTracker {
     },
   ): CompletedRunRecord {
     const existing = this.active.get(runId);
+    const ranFrom = this.runningSince.get(runId);
     this.active.delete(runId);
+    this.pendingPreview.delete(runId);
+    this.runningSince.delete(runId);
     const finishedAt = record.finishedAt ?? this.now();
-    const startedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
+    const dispatchedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
+    // Run time counts from leaving the queue. A run that never left it (cancelled,
+    // refused or timed out while queued) ran for 0 ms and says so.
+    const startedAt = existing ? (ranFrom ?? finishedAt) : dispatchedAt;
+    const neverStarted = existing !== undefined && ranFrom === undefined;
     const raw: CompletedRunRecord = {
       ...(existing?.effort && record.effort === undefined ? { effort: existing.effort } : {}),
       ...record,
+      ...(neverStarted && record.status !== "ok" && !record.finishedReason
+        ? { finishedReason: "not_started" }
+        : {}),
       runId,
       startedAt,
       finishedAt,
       durationMs: Math.max(0, finishedAt - startedAt),
+      queuedMs: Math.max(0, startedAt - dispatchedAt),
     };
     const scrubbed = this.redactEnabled ? (redactDeep(raw).value as CompletedRunRecord) : raw;
     if (scrubbed.error) scrubbed.error = sanitizeUiText(scrubbed.error).slice(0, 300);
@@ -290,7 +229,22 @@ export class LiveRunTracker {
     return scrubbed;
   }
 
+  /** Applies any preview text received since the last read. */
+  private settlePreviews(): void {
+    for (const [runId, raw] of this.pendingPreview) {
+      const run = this.active.get(runId);
+      if (run) run.preview = scrubPreview(raw, this.redactEnabled);
+    }
+    this.pendingPreview.clear();
+  }
+
+  /** Completed fan-out legs of a live run, without copying every snapshot. */
+  fanoutCompleted(runId: string): number {
+    return this.active.get(runId)?.fanout?.completed ?? 0;
+  }
+
   activeRuns(): LiveRunSnapshot[] {
+    this.settlePreviews();
     return [...this.active.values()].map((r) => ({
       ...r,
       ...(r.readOnly ? { readOnly: { ...r.readOnly } } : {}),
@@ -386,7 +340,10 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   status: z.enum(["ok", "error", "timed_out"]),
   startedAt: z.number(),
   finishedAt: z.number(),
+  /** Run time, from leaving the queue to finishing. */
   durationMs: z.number(),
+  /** Time spent waiting in the admission queue before the run started. */
+  queuedMs: z.number().optional(),
   numTurns: z.number(),
   sessionId: z.string().optional(),
   resumed: z.boolean().optional(),
@@ -474,6 +431,18 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),
+    /** Reported tokens per bridge process over the last 24h, from the shared run store. */
+    byBridge: z
+      .array(
+        z.object({
+          pid: z.number(),
+          self: z.boolean(),
+          runs: z.number(),
+          unknownRuns: z.number(),
+          tokens: z.number(),
+        }),
+      )
+      .optional(),
     byModel: z.array(
       USAGE_SCHEMA.extend({
         model: z.string(),
@@ -499,6 +468,8 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     }),
   ),
   activeRuns: z.array(LIVE_RUN_SCHEMA),
+  /** Active runs left out of `activeRuns` to keep the payload under the size cap. */
+  activeRunsOmitted: z.number().int().nonnegative().optional(),
   recentRuns: z.array(COMPLETED_RUN_SCHEMA),
   quota: ACCOUNT_QUOTA_SCHEMA.nullable(),
   routes: z
@@ -535,6 +506,12 @@ export const SET_MODEL_OUTPUT_SCHEMA = z.object({
   setAt: z.string().optional(),
 });
 
+export type LiveRunSnapshot = z.infer<typeof LIVE_RUN_SCHEMA>;
+export type LiveRunState = LiveRunSnapshot["state"];
+export type LiveRunFanoutLeg = NonNullable<LiveRunSnapshot["fanout"]>["legs"][number];
+export type LiveFanoutLegState = LiveRunFanoutLeg["state"];
+export type CompletedRunRecord = z.infer<typeof COMPLETED_RUN_SCHEMA>;
+export type CompletedFanoutLeg = NonNullable<CompletedRunRecord["fanout"]>["legs"][number];
 export type AgyStatusStructured = z.infer<typeof AGY_STATUS_OUTPUT_SCHEMA>;
 export type SetModelStructured = z.infer<typeof SET_MODEL_OUTPUT_SCHEMA>;
 
@@ -595,14 +572,7 @@ export function completedFromError(
     cause?: unknown;
   };
   const cause = (e?.cause ?? e) as typeof e;
-  const usage: AgyUsage = cause?.usage ??
-    e?.usage ?? {
-      inputTokens: 0,
-      outputTokens: 0,
-      thinkingTokens: 0,
-      cacheReadTokens: 0,
-      totalTokens: 0,
-    };
+  const usage: AgyUsage = cause?.usage ?? e?.usage ?? { ...EMPTY_USAGE };
   const denied = cause?.deniedActions ?? e?.deniedActions ?? [];
   return {
     tool,
@@ -634,13 +604,7 @@ export function completedFromFanout(
   tool: string,
   results: { label: string; delegation?: Delegation; error?: string }[],
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
-  const usage: AgyUsage = {
-    inputTokens: 0,
-    outputTokens: 0,
-    thinkingTokens: 0,
-    cacheReadTokens: 0,
-    totalTokens: 0,
-  };
+  const usage: AgyUsage = { ...EMPTY_USAGE };
   let answered = 0;
   let usageKnown = true;
   let deniedActions = 0;
@@ -699,8 +663,8 @@ export function completedFromFanout(
 }
 
 export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
-  const startedAt = rec.startedAt ?? rec.enqueuedAt;
-  const finishedAt = rec.finishedAt ?? startedAt;
+  const finishedAt = rec.finishedAt ?? rec.startedAt ?? rec.enqueuedAt;
+  const startedAt = rec.startedAt ?? finishedAt;
   const status =
     rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
   const denied = rec.deniedActions ?? [];
@@ -716,18 +680,11 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     startedAt,
     finishedAt,
     durationMs: Math.max(0, finishedAt - startedAt),
+    queuedMs: Math.max(0, startedAt - rec.enqueuedAt),
     numTurns: rec.numTurns ?? 0,
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
-    usage: rec.usage
-      ? { ...rec.usage }
-      : {
-          inputTokens: 0,
-          outputTokens: 0,
-          thinkingTokens: 0,
-          cacheReadTokens: 0,
-          totalTokens: 0,
-        },
+    usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
     usageKnown: rec.usageKnown !== false,
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
@@ -739,7 +696,11 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
       : {}),
     attempts: [...(rec.attempts ?? [])],
     ...(rec.note ? { note: rec.note } : {}),
-    ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+    ...(rec.finishedReason
+      ? { finishedReason: rec.finishedReason }
+      : rec.startedAt === undefined && status !== "ok"
+        ? { finishedReason: "not_started" }
+        : {}),
     ...(rec.error ? { error: rec.error } : {}),
     ...(rec.fanout
       ? {

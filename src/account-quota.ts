@@ -229,6 +229,11 @@ function bucketLabel(b: QuotaBucket): string {
   return b.window ?? b.name.replace(/\s*Limit Remaining$/i, "").toLowerCase();
 }
 
+/** "3d 4h 5m left (until 2026-12-12T08:00:00.000Z)", for a wait `seconds` long from `now`. */
+export function formatUntil(seconds: number, now: number, span = formatSpan(seconds)): string {
+  return `${span} left (until ${new Date(now + seconds * 1000).toISOString()})`;
+}
+
 /** "3d 4h 5m", like agy's own `/usage`; minutes are the finest grain shown. */
 export function formatSpan(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds / 60));
@@ -313,6 +318,9 @@ export function groupSiblingsFor(
   if (!quota.available) return undefined;
   const target = available.find((m) => m.id === modelId);
   if (!target) return undefined;
+  // A model can sit in more than one group (e.g. a 5-hour and a weekly bucket).
+  // Any exhausted one blocks it, so judge every match, not just the first (AQ-2).
+  let first: SharedQuotaGroup | undefined;
   for (const group of quota.groups) {
     const members = parseGroupMembers(group.description);
     if (!members.some((label) => modelMatchesGroupMember(target, label))) continue;
@@ -320,14 +328,16 @@ export function groupSiblingsFor(
       .filter((m) => members.some((label) => modelMatchesGroupMember(m, label)))
       .map((m) => m.id);
     const state = exhaustedResetSeconds(group, now);
-    return {
+    const match: SharedQuotaGroup = {
       groupName: group.name,
       siblings,
       exhausted: state.exhausted,
       ...(state.resetSeconds !== undefined ? { resetSeconds: state.resetSeconds } : {}),
     };
+    if (match.exhausted) return match;
+    first ??= match;
   }
-  return undefined;
+  return first;
 }
 
 /**
@@ -354,6 +364,14 @@ export function renderAccountQuota(q: AccountQuota, now = Date.now()): string[] 
   if (!q.groups.length) return ["account quota (agy usage): agy reported no quota groups"];
   const lines = ["account quota (agy usage; models in a group share its limits):"];
   for (const g of q.groups) {
+    const state = exhaustedResetSeconds(g, now);
+    if (state.exhausted) {
+      // One plain line first: buckets alone (weekly 0%, 5-hour "not applying") are hard to read.
+      lines.push(
+        `  EXHAUSTED ${g.name}` +
+          (state.resetSeconds !== undefined ? `, ${formatUntil(state.resetSeconds, now)}` : ""),
+      );
+    }
     const parts = g.buckets.map((b) => {
       if (b.disabled) return `${bucketLabel(b)} not applying`;
       if (b.remainingFraction === undefined) return `${bucketLabel(b)} unknown`;

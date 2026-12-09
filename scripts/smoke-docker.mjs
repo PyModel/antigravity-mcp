@@ -4,11 +4,9 @@
  * clean MCP 2026-07-28 `server/discover` handshake over stdio.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { constants } from "node:os";
-import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const MAX_CAPTURE_BYTES = 1024 * 1024;
 
@@ -56,16 +54,7 @@ export function createBoundedDecoder(maxBytes = MAX_CAPTURE_BYTES) {
   };
 }
 
-function isSameEntry(argvPath, moduleUrl) {
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(argvPath) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(argvPath) === path.resolve(modulePath);
-  }
-}
-
-if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+if (isMain(import.meta.url)) {
   const image = process.argv[2] || "antigravity-mcp-smoke";
 
   const configuredUser = execFileSync(

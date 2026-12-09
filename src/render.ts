@@ -1,12 +1,14 @@
-import { renderAccountQuota, type AccountQuota } from "./account-quota.js";
+import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import type { Config } from "./config.js";
-import { Delegator, treeMovedWarning, type Delegation } from "./delegation.js";
+import { Delegator } from "./delegation.js";
+import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import { COUNCIL_SLOTS } from "./routing.js";
-import { truncate } from "./runner.js";
+import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import { renderBridgeSpend } from "./bridge-spend.js";
 import { TOOLS } from "./tools.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
@@ -36,7 +38,15 @@ function formatChangedFile(f: ChangedFile): string {
   return `  ${code} ${f.path}${tag} (${hashes})`;
 }
 
-export function renderWriteSummaryLines(summary: WriteSummary, maxShown = 40): string[] {
+/**
+ * `runView` is the get_run rendering: it lists every recorded file, so its
+ * overflow note must not send the caller back to get_run.
+ */
+export function renderWriteSummaryLines(
+  summary: WriteSummary,
+  maxShown = 40,
+  runView = false,
+): string[] {
   const lines: string[] = [];
   if (summary.scopeViolations?.length) {
     lines.push(
@@ -50,14 +60,22 @@ export function renderWriteSummaryLines(summary: WriteSummary, maxShown = 40): s
     );
     return lines;
   }
+  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
   lines.push(
+    "write summary: every file changed under the run's roots while it ran, by any process " +
+      `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
     `changed files (${summary.totalChanged}${summary.truncated ? ", list truncated" : ""}):`,
     ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
   );
   const shown = Math.min(summary.changedFiles.length, maxShown);
   const total = Math.max(summary.totalChanged, summary.changedFiles.length);
   if (total > shown) {
-    lines.push(`  … and ${total - shown} more (inspect via get_run)`);
+    lines.push(
+      runView
+        ? `  … and ${total - shown} more not recorded (a run keeps its first ${shown}; ` +
+            "with backup: true its backup manifest lists every file)"
+        : `  … and ${total - shown} more (inspect via get_run)`,
+    );
   }
   return lines;
 }
@@ -259,12 +277,23 @@ export function renderDetachedRun(
   nonce: string,
   opts: {
     queuePosition?: number;
+    queueLoad?: { waiting: number; limit: number; writeLimit: number };
     deduplicated?: boolean;
     updateNotice?: string;
     redact?: boolean;
   } = {},
 ): string {
   const now = Date.now();
+  const load = opts.queueLoad;
+  const limits = load ? ` (limit ${load.limit}, write ${load.writeLimit})` : "";
+  const queueLine =
+    rec.state !== "queued"
+      ? undefined
+      : opts.queuePosition !== undefined
+        ? `queue position: #${opts.queuePosition}${load ? ` of ${load.waiting}` : ""}${limits}`
+        : load
+          ? `queue: ${load.waiting} waiting${limits}`
+          : undefined;
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -273,7 +302,7 @@ export function renderDetachedRun(
     `priority: ${rec.priority}`,
     ...(rec.model ? [`model: ${rec.model}`] : []),
     ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
-    ...(opts.queuePosition !== undefined ? [`queue position: #${opts.queuePosition}`] : []),
+    ...(queueLine ? [queueLine] : []),
     `cwd: ${rec.cwd}`,
     rec.startedAt
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
@@ -333,8 +362,18 @@ export function renderRunRecord(
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
+  if (
+    rec.sessionId &&
+    (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
+  ) {
+    // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
+    header.push(
+      `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
+        `session_id ${rec.sessionId} to continue this conversation`,
+    );
+  }
   if (rec.writeSummary) {
-    for (const line of renderWriteSummaryLines(rec.writeSummary)) {
+    for (const line of renderWriteSummaryLines(rec.writeSummary, Number.POSITIVE_INFINITY, true)) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
@@ -466,6 +505,7 @@ export function renderStatus(
       (status.maxTokensPerRun !== undefined
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
         : ""),
+    ...renderBridgeSpend(status.bridgeSpend),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
@@ -522,7 +562,9 @@ export function renderStatus(
     }
   }
   lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
-  for (const c of status.cooldowns) lines.push(`  ${c.model}: ${c.secondsLeft}s left`);
+  for (const c of status.cooldowns) {
+    lines.push(`  ${c.model}: ${formatUntil(c.secondsLeft, now)}`);
+  }
   if (account) lines.push("", ...renderAccountQuota(account));
   lines.push("", "configured tool chains (selectors, not observed model use):");
   for (const tool of TOOLS) {

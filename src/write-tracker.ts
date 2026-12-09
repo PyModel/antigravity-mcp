@@ -8,11 +8,10 @@ import { agyStateRoots, confinedRoots } from "./confine.js";
 import { cacheDir } from "./cooldown-store.js";
 import { canonical } from "./egress.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
+import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
 
 const exec = promisify(execFile);
 
-const ALWAYS_SKIP = new Set([".git"]);
-const TOP_SKIP = new Set(["node_modules", ".venv", "venv", "__pycache__", ".next", "dist"]);
 const MAX_FILES = 15_000;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_BYTES = 50 * 1024 * 1024;
@@ -46,36 +45,6 @@ export interface ManifestOptions {
   excludeDirs?: string[];
   /** Previous manifest; skips re-hashing unchanged files when file count exceeds REHASH_ALWAYS_LIMIT. */
   previous?: FileManifest;
-}
-
-function normalizeDirPath(p: string, isWin: boolean): string {
-  const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
-  if (!isWin) return s.replace(/\/+/g, "/");
-  return s.startsWith("\\\\") ? `\\\\${s.slice(2).replace(/\\+/g, "\\")}` : s.replace(/\\+/g, "\\");
-}
-
-export function insideAny(
-  full: string,
-  dirs: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  const isWin = platform === "win32";
-  const sep = isWin ? "\\" : "/";
-  const target = normalizeDirPath(full, isWin);
-  for (const rawDir of dirs) {
-    const dir = normalizeDirPath(rawDir, isWin);
-    if (!dir) continue;
-    const isRoot =
-      dir === sep || (isWin && (/^[a-z]:\\$/.test(dir) || /^\\\\[^\\]+\\[^\\]+\\?$/.test(dir)));
-    if (isRoot) {
-      const rootPrefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
-      if (target === dir || target === rootPrefix || target.startsWith(rootPrefix)) return true;
-      continue;
-    }
-    const base = dir.endsWith(sep) ? dir.slice(0, -1) : dir;
-    if (target === base || target.startsWith(`${base}${sep}`)) return true;
-  }
-  return false;
 }
 
 /**
@@ -182,7 +151,7 @@ export async function captureFileManifest(
     for (const entry of entries) {
       if (ALWAYS_SKIP.has(entry.name) || (top && TOP_SKIP.has(entry.name))) continue;
       const full = path.join(dir, entry.name);
-      if (insideAny(full, excluded)) continue;
+      if (matchesAnyDir(full, excluded)) continue;
       if (entry.isDirectory()) {
         await walkDir(full, false);
         if (incompleteReason) return;
@@ -197,7 +166,7 @@ export async function captureFileManifest(
   };
 
   for (const root of roots) {
-    if (confinedRoots([root]).some((p) => insideAny(p, stateDirs))) continue;
+    if (confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))) continue;
     await walkDir(root, true);
   }
 
@@ -383,13 +352,35 @@ export async function diffFileManifests(
     }
   }
 
-  const ignored = await findGitignored(
-    opts.cwd,
-    rawChanges.map((c) => c.entry.path),
+  // Ask each root's own repository: a change under an extra `dirs` root is
+  // reported by absolute path and is ignored, or not, by that root's rules.
+  const byRoot = new Map<string, { rel: string; entry: ChangedFile }[]>();
+  const rootsDeepestFirst = [...new Set([opts.cwd, ...before.roots])].sort(
+    (a, b) => b.length - a.length,
   );
   for (const c of rawChanges) {
-    if (ignored.has(c.entry.path.replaceAll("\\", "/"))) c.entry.gitignored = true;
+    const root = rootsDeepestFirst.find((r) => {
+      const rel = path.relative(r, c.absPath);
+      return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    });
+    if (!root) continue;
+    const list = byRoot.get(root) ?? [];
+    list.push({ rel: path.relative(root, c.absPath), entry: c.entry });
+    byRoot.set(root, list);
   }
+  await Promise.all(
+    [...byRoot].map(async ([root, list]) => {
+      const ignored = await findGitignored(
+        root,
+        list.map((c) => c.rel),
+      );
+      for (const c of list) if (ignored.has(c.rel.replaceAll("\\", "/"))) c.entry.gitignored = true;
+    }),
+  );
+  // The run's own edits are rarely gitignored; list them before build output and caches.
+  rawChanges.sort(
+    (a, b) => Number(a.entry.gitignored ?? false) - Number(b.entry.gitignored ?? false),
+  );
 
   const violations = opts.allowedWritePaths?.length
     ? findWriteScopeViolations(

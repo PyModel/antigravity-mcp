@@ -30,6 +30,30 @@ export function clipPartialOutput(
   return safe.length > maxChars ? safe.slice(-maxChars) : safe;
 }
 
+/**
+ * Makes `record.partialOutput` an own enumerable accessor that returns
+ * `clipPartialOutput(raw)` computed at most once per raw value. Every reader
+ * (spread, JSON.stringify, structuredClone, property access) sees exactly the
+ * value an eager assignment would have stored; `delete` and plain assignment
+ * replace the accessor, as they would a data property.
+ */
+function setLazyPartial(record: RunRecord, raw: string, redactOutput: boolean): void {
+  let cached: string | undefined;
+  Object.defineProperty(record, "partialOutput", {
+    configurable: true,
+    enumerable: true,
+    get: () => (cached ??= clipPartialOutput(raw, redactOutput)),
+    set: (value: string | undefined) => {
+      Object.defineProperty(record, "partialOutput", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value,
+      });
+    },
+  });
+}
+
 /** Normalizes a working directory for equality checks (resolved, case-folded on Windows). */
 export function normalizeCwdKey(cwd: string, platform: NodeJS.Platform = process.platform): string {
   return platform === "win32" ? path.win32.resolve(cwd).toLowerCase() : path.resolve(cwd);
@@ -222,13 +246,20 @@ export class RunManager {
       this.persist(record);
       handle?.onRunning?.(model);
     };
+    // A callback that fires after the run settled (or after shutdown marked it
+    // cancelled) must not rewrite the terminal record (RUN-3).
     const onSessionId = (sessionId: string) => {
+      if (isTerminalState(record.state)) return;
       if (!sessionId || record.sessionId === sessionId) return;
       record.sessionId = sessionId;
       this.persist(record);
     };
     const onPartialText = (text: string) => {
-      record.partialOutput = clipPartialOutput(text, this.redactOutput);
+      if (isTerminalState(record.state)) return;
+      // Scrubbing the whole accumulated answer on every stream event made a
+      // long answer cost O(events x length). Keep the raw text and scrub once,
+      // at the first read (spread, JSON, get_run, persist) after it changed.
+      setLazyPartial(record, text, this.redactOutput);
       const t = this.now();
       if (t - lastPartialSave >= 5_000) {
         lastPartialSave = t;
@@ -236,10 +267,12 @@ export class RunManager {
       }
     };
     const onWriteSummary = (summary: WriteSummary) => {
+      if (isTerminalState(record.state)) return;
       record.writeSummary = summary;
       this.persist(record);
     };
     const onFanout = (summary: FanoutSummary) => {
+      if (isTerminalState(record.state)) return;
       record.fanout = summary;
       this.persist(record);
     };
@@ -255,6 +288,11 @@ export class RunManager {
     }).then(
       (delegation) => {
         const tagged: Delegation = { ...delegation, runId };
+        // shutdown() already persisted a terminal state; never overwrite it (RUN-2).
+        if (isTerminalState(record.state)) {
+          this.live.delete(runId);
+          return tagged;
+        }
         const allFanoutFailed =
           record.fanout !== undefined &&
           record.fanout.total > 0 &&
@@ -305,6 +343,10 @@ export class RunManager {
           structuredOutput?: unknown;
           writeSummary?: WriteSummary;
         };
+        if (isTerminalState(record.state)) {
+          this.live.delete(runId);
+          throw Object.assign(e, { runId });
+        }
         const cause = (e.cause ?? e) as Record<string, unknown>;
         const wasCancelled =
           controller.signal.aborted ||

@@ -751,4 +751,33 @@ describe("M14–M18: reviewer separation, follow_up model label, per-call budget
     expect(() => loadConfig({ AGY_EFFORT_DELEGATE: "turbo" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_WRITE_CONFINEMENT: "always" })).toThrow(ConfigError);
   });
+  it("R5: a queued background write run reports its queue position, load and limits", async () => {
+    let releaseFirst!: () => void;
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((r) => {
+      markFirstStarted = r;
+    });
+    const agy = fakeAgy((args) => {
+      if (args.some((a) => a.includes("write-1"))) {
+        markFirstStarted();
+        return { answer: "first done", hold: new Promise<void>((r) => (releaseFirst = r)) };
+      }
+      return { answer: "second done" };
+    });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { maxConcurrency: 2 } });
+    liveDelegators.push(delegator);
+    const cwd = tempDir();
+    const delegateHandler = createToolHandler(toolNamed("delegate"), cfg, delegator);
+
+    await delegateHandler({ prompt: "write-1", cwd, write: true, background: true });
+    await firstStarted;
+    const d2 = textOf(
+      (await delegateHandler({ prompt: "write-2", cwd, write: true, background: true })) as {
+        content?: { text?: string }[];
+      },
+    );
+    expect(d2).toContain("state: queued");
+    expect(d2).toMatch(/queue position: #1 of 1 \(limit 2, write \d+\)/);
+    releaseFirst();
+  });
 });

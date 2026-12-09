@@ -28,7 +28,7 @@ import {
 } from "../src/models.js";
 import { detectQuota } from "../src/quota.js";
 import { COUNCIL_SLOTS, prepareFanoutLegs, resolveRoute } from "../src/routing.js";
-import { MAX_PARTIAL_OUTPUT_CHARS } from "../src/runner.js";
+import { MAX_PARTIAL_OUTPUT_CHARS } from "../src/runner-args.js";
 import { createToolHandler } from "../src/server.js";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
 import {

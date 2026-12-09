@@ -453,7 +453,11 @@ describe("fan-out resolves only its requested mode", () => {
     live.push(delegator);
     const result = await delegator.run(request());
     expect(result.model).toBe("gemini-3.1-pro-low");
-    expect(result.attempts).toEqual(["gemini-3.8-flash-high: quota cooldown, 10m left"]);
+    expect(result.attempts).toEqual([
+      expect.stringMatching(
+        /^gemini-3\.8-flash-high: quota cooldown, 10m left \(until \d{4}-\d\d-\d\dT[\d:.]+Z\)$/,
+      ),
+    ]);
     await delegator.run(request({ model: "gemini-3.8-flash-high" }));
     expect(valueOf(agy.runs[1]!, "--model")).toBe("gemini-3.8-flash-high");
     const council = await createToolHandler(
@@ -518,6 +522,26 @@ describe("egress, failure accounting and replay safety", () => {
     expect((result.structuredContent as Record<string, unknown> | undefined)?.timed_out).toBe(
       false,
     );
+  });
+
+  it("agy_status totals this bridge's spend from the run records", async () => {
+    const agy = fakeAgy({ envelope: { response: "ok", totalTokens: 42 } });
+    const { delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    await delegator.run(request());
+    const self = delegator.status().bridgeSpend.find((row) => row.self);
+    expect(self).toMatchObject({ pid: process.pid, runs: 1, tokens: 42 });
+  });
+
+  it("tells the caller why a run failed even with no partial output", async () => {
+    const agy = fakeAgy({ stdout: "", stderr: "error: not logged in, please login", exitCode: 1 });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    const result = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ complete: false, reason: "unauthenticated" });
   });
 
   it("keeps quota partial context while redacting every response field", async () => {

@@ -9,9 +9,10 @@
  *   node scripts/sync-agy-changelog.mjs --check  # exit 1 if upstream has a newer release or drift
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const UPSTREAM_OWNER = "google-antigravity";
@@ -294,16 +295,7 @@ async function main() {
   );
 }
 
-function isSameEntry(argvPath, moduleUrl) {
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(argvPath) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(argvPath) === path.resolve(modulePath);
-  }
-}
-
-if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch((err) => {
     console.error(`sync-agy-changelog failed: ${err.message}`);
     process.exit(1);

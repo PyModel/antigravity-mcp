@@ -61,9 +61,10 @@ calls for them:
 ## Always ask for the report explicitly
 
 The dispatch returns agy's closing response as the payload of the fenced answer. If Antigravity finishes
-without a closing summary, there is nothing useful to review - and the bridge reports no touched-file
-list to fall back on. The `<structured_output_contract>` block is what guarantees a report you can read.
-Read that report as a claim; git and a gate re-run are the evidence.
+without a closing summary, there is nothing useful to review. The bridge write summary lists files that
+changed under the run's roots, but by any process, so it says what moved, not why. The
+`<structured_output_contract>` block is what guarantees a report you can read. Read that report as a
+claim; git and a gate re-run are the evidence.
 
 ## Discover the real gates
 
@@ -77,6 +78,20 @@ naming them gets you an implementer that guesses - or skips.
 If the project has house rules in `AGENTS.md`, `CLAUDE.md`, or a similar file, restate the load-bearing
 ones in the brief. Antigravity can inspect the workspace, but compliance is more reliable when the
 important rules are directly in front of it.
+
+## State the invariant, not the instance
+
+A brief that names one failing case gets a fix for that case. Name the rule the code must keep, the
+inputs it must hold for, and the proof you will accept:
+
+- **The invariant:** "every finished run reports run time from leaving the queue", not "run X showed
+  2530 s".
+- **A table-driven proof:** ask for one test over a table of cases (empty, boundary, repeated, mixed
+  order, the reported case), and for that test to fail on the current code before the fix.
+- **The class, not the instance:** ask the implementer to search for every other site with the same
+  shape (`grep` for the pattern) and fix or list each one.
+
+Without these three, a run tends to patch the reported line, add one example test, and report done.
 
 ## One task per brief
 

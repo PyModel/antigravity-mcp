@@ -16,6 +16,7 @@ import {
 } from "./envelope.js";
 import {
   AgyFailure,
+  classifyMessage,
   classifyRun,
   InvalidRequestError,
   MAX_RAW_OUTPUT_BYTES,
@@ -24,57 +25,16 @@ import {
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
 import { detectQuota, QuotaError } from "./quota.js";
+import { redact } from "./egress.js";
 import {
   appendTail,
-  applyBriefPrecedence,
   assertCommandLineIsSendable,
-  assertJsonSchemaIsSendable,
-  assertPromptIsNotFlagLike,
   assertPromptIsSendable,
   buildArgs,
   clipPartialOutput,
   commandFor,
   makeLogPath,
-  MAX_PARTIAL_OUTPUT_CHARS,
-  MAX_PROMPT_BYTES,
-  MAX_WINDOWS_COMMAND_LINE_CHARS,
-  MAX_WINDOWS_PROMPT_CHARS,
-  permissionArgs,
-  removeLogDir,
-  schemaFilePath,
-  sweepStaleLogs,
-  truncate,
-  windowsCommandLineLength,
-  windowsQuotedArgLength,
-  type BuildArgsOptions,
-  type Truncation,
 } from "./runner-args.js";
-
-export {
-  appendTail,
-  applyBriefPrecedence,
-  assertCommandLineIsSendable,
-  assertJsonSchemaIsSendable,
-  assertPromptIsNotFlagLike,
-  assertPromptIsSendable,
-  buildArgs,
-  clipPartialOutput,
-  commandFor,
-  makeLogPath,
-  MAX_PARTIAL_OUTPUT_CHARS,
-  MAX_PROMPT_BYTES,
-  MAX_WINDOWS_COMMAND_LINE_CHARS,
-  MAX_WINDOWS_PROMPT_CHARS,
-  permissionArgs,
-  removeLogDir,
-  schemaFilePath,
-  sweepStaleLogs,
-  truncate,
-  windowsCommandLineLength,
-  windowsQuotedArgLength,
-  type BuildArgsOptions,
-  type Truncation,
-};
 
 /** How much authority a single run is granted. */
 export type RunMode = "plan" | "accept-edits";
@@ -165,6 +125,8 @@ export interface RunTiming {
   killGraceMs?: number;
   /** Backoff before a single safe retry after a transient network error. */
   retryDelayMs?: number;
+  /** Overrides cfg.authStallSec, for tests. */
+  authStallMs?: number;
 }
 
 export interface RunnerDeps {
@@ -358,6 +320,10 @@ export async function runAgy(
   let streamedText = "";
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
+  /** An auth failure agy logged before its conversation started; agy may sit on it for minutes. */
+  let earlyAuthFailure: AgyFailure | undefined;
+  let authLineSeen: string | undefined;
+  const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
 
   const command = commandFor(
     req.confineTo,
@@ -440,7 +406,8 @@ export async function runAgy(
             text: streamedText,
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            tokens: ev.usage?.totalTokens ?? 0,
+            // A step without usage keeps the last count; most steps carry none.
+            tokens: streamedUsage?.totalTokens ?? 0,
           });
           if (
             req.maxTokens !== undefined &&
@@ -471,6 +438,7 @@ export async function runAgy(
         finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
       };
 
+      const spawnedAt = Date.now();
       const poller = setInterval(async () => {
         if (polling || settled) return;
         polling = true;
@@ -485,6 +453,33 @@ export async function runAgy(
           if (appended)
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           if (settled) return;
+          // agy can sit on a failed login for minutes before exiting. An auth error in
+          // its startup log, then no stream event for authStallMs, fails the run as
+          // unauthenticated. A stray 401 from a helper in a healthy run streams events
+          // well inside that window, so it is never stopped by this.
+          if (!authLineSeen && appended && !streamedConversationId) {
+            authLineSeen = appended
+              .split(/\r?\n/)
+              .find((l) => classifyMessage(l) === "unauthenticated");
+          }
+          if (
+            authLineSeen &&
+            !streamedConversationId &&
+            !earlyAuthFailure &&
+            Date.now() - spawnedAt >= authStallMs
+          ) {
+            const authLine = authLineSeen;
+            const shown = (cfg.redact ? redact(authLine).text : authLine).trim().slice(0, 300);
+            earlyAuthFailure = new AgyFailure(
+              "unauthenticated",
+              `agy reported an authentication failure before the run started: ${shown}`,
+              req.model,
+            );
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
         } catch (error) {
           if (error instanceof OutputLimitError) stopForOutputLimit(error);
         } finally {
@@ -602,6 +597,7 @@ export async function runAgy(
       },
     );
   }
+  if (earlyAuthFailure) throw earlyAuthFailure;
   if (outputFailure) {
     throw Object.assign(outputFailure, {
       ...(spent ? { usage: spent } : {}),
@@ -634,8 +630,9 @@ export async function runAgy(
           : null;
       const quotaErr = quota ? new QuotaError(req.model, quota) : null;
       if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
-        const detail =
-          failure.message.length > 500 ? `${failure.message.slice(0, 500)}…` : failure.message;
+        // Redact before slicing: a cut through a key leaves a fragment no rule matches (EGR-9).
+        const message = cfg.redact ? redact(failure.message).text : failure.message;
+        const detail = message.length > 500 ? `${message.slice(0, 500)}…` : message;
         quotaErr.message = `${quotaErr.message} (${detail})`;
       }
       const resumable = failure.kind === "session_not_found" ? undefined : conversationId;

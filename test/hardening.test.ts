@@ -18,7 +18,8 @@ import { FileCooldownStore } from "../src/cooldown-store.js";
 import { assertWithinRoots, redact } from "../src/egress.js";
 import { classifyMessage } from "../src/failure.js";
 import { CooldownRegistry, detectQuota, MemoryCooldownStore } from "../src/quota.js";
-import { appendTail, runAgy, sweepStaleLogs } from "../src/runner.js";
+import { runAgy } from "../src/runner.js";
+import { appendTail, sweepStaleLogs } from "../src/runner-args.js";
 import { createToolHandler, type ToolResponse } from "../src/server.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
@@ -459,12 +460,12 @@ describe("delegation safety", () => {
   it("does not gate a fan-out whose every leg names its model", async () => {
     const agy = fakeAgy({ answer: "ok" });
     const { delegator } = makeDelegator({ spawn: agy.spawn, cfg: { askModel: true } });
-    const results = await delegator.runMany(
+    const outcome = await delegator.runMany(
       request("delegate_many", { prompt: "p" }),
       [{ model: "Gemini 3.1 Pro (High)", label: "pro" }],
       { modelsChosen: true },
     );
-    expect(results[0]!.delegation?.output).toBe("ok");
+    expect(outcome.kind === "completed" && outcome.results[0]!.delegation?.output).toBe("ok");
   });
 });
 

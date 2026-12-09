@@ -77,6 +77,78 @@ interface Waiter {
   readonly wake: () => void;
 }
 
+type WaitOptions = Pick<AcquireOptions, "signal" | "queueWaitTimeoutMs" | "timeoutContext">;
+
+/** A caller that allowed no queue wait fails at once instead of queueing. */
+function rejectZeroWait(opts: WaitOptions): void {
+  if (
+    opts.queueWaitTimeoutMs !== undefined &&
+    opts.queueWaitTimeoutMs <= 0 &&
+    opts.timeoutContext
+  ) {
+    const ctx = opts.timeoutContext();
+    throw new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
+  }
+}
+
+/**
+ * Parks a waiter in a queue until it is woken. Abort or queue-wait timeout
+ * removes it (then runs afterRemove) and rejects; load supplies the counts a
+ * timeout reports when the caller gave no timeoutContext.
+ */
+function park<W>(
+  queue: W[],
+  build: (wake: () => void) => W,
+  opts: WaitOptions,
+  load: () => { inFlight: number; queued: number },
+  afterRemove?: () => void,
+): Promise<void> {
+  const { signal } = opts;
+  return new Promise<void>((resolve, reject) => {
+    let timer: NodeJS.Timeout | undefined;
+    let done = false;
+    const settle = (): boolean => {
+      if (done) return false;
+      done = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      return true;
+    };
+    const waiter = build(() => {
+      if (settle()) resolve();
+    });
+    const fail = (error: () => Error) => {
+      if (!settle()) return;
+      const idx = queue.indexOf(waiter);
+      if (idx >= 0) {
+        queue.splice(idx, 1);
+        afterRemove?.();
+      }
+      reject(error());
+    };
+    const onAbort = () => fail(() => new AbortError());
+    const waitMs = opts.queueWaitTimeoutMs;
+    if (waitMs !== undefined && waitMs > 0) {
+      timer = setTimeout(
+        () =>
+          fail(() => {
+            const ctx = opts.timeoutContext?.();
+            const now = load();
+            return new QueueWaitTimeoutError(
+              ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1000)),
+              ctx?.inFlight ?? now.inFlight,
+              ctx?.queued ?? now.queued,
+            );
+          }),
+        waitMs,
+      );
+      timer.unref?.();
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    queue.push(waiter);
+  });
+}
+
 export interface SemaphoreOptions {
   maxWriteConcurrency?: number;
   maxQueueDepth?: number;
@@ -175,71 +247,25 @@ export class Semaphore {
       else this.activeRead++;
       return this.releaseOnce(lane);
     }
-    if (
-      opts.queueWaitTimeoutMs !== undefined &&
-      opts.queueWaitTimeoutMs <= 0 &&
-      opts.timeoutContext
-    ) {
-      const ctx = opts.timeoutContext();
-      throw new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
-    }
+    rejectZeroWait(opts);
     if (opts.checkQueueCapacity) {
       opts.checkQueueCapacity();
     } else if (this.maxQueueDepth !== undefined && this.waiting.length >= this.maxQueueDepth) {
       throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.waiting.length);
     }
 
-    await new Promise<void>((resolve, reject) => {
-      let timer: NodeJS.Timeout | undefined;
-      let done = false;
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      };
-      const waiter: Waiter = {
+    await park(
+      this.waiting,
+      (wake): Waiter => ({
         ...(opts.id ? { id: opts.id } : {}),
         lane,
         priority,
         seq: ++this.seq,
-        wake: () => {
-          if (done) return;
-          done = true;
-          cleanup();
-          resolve();
-        },
-      };
-      const removeWaiter = () => {
-        const i = this.waiting.indexOf(waiter);
-        if (i >= 0) this.waiting.splice(i, 1);
-      };
-      const onAbort = () => {
-        if (done) return;
-        done = true;
-        cleanup();
-        removeWaiter();
-        reject(new AbortError());
-      };
-      if (opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0) {
-        const waitMs = opts.queueWaitTimeoutMs;
-        timer = setTimeout(() => {
-          if (done) return;
-          done = true;
-          cleanup();
-          removeWaiter();
-          const ctx = opts.timeoutContext?.();
-          reject(
-            new QueueWaitTimeoutError(
-              ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1000)),
-              ctx?.inFlight ?? this.inFlight,
-              ctx?.queued ?? this.waiting.length,
-            ),
-          );
-        }, waitMs);
-        timer.unref?.();
-      }
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.waiting.push(waiter);
-    });
+        wake,
+      }),
+      opts,
+      () => ({ inFlight: this.inFlight, queued: this.waiting.length }),
+    );
     return this.releaseOnce(lane);
   }
 
@@ -283,142 +309,28 @@ export interface KeyedMutexRunOptions {
   timeoutContext?: () => { waitedSec: number; inFlight: number; queued: number };
 }
 
-interface MutexWaiter {
-  readonly id?: string;
-  readonly seq: number;
-  readonly wake: () => void;
-}
-
-interface KeyedLockEntry {
-  held: boolean;
-  waiters: MutexWaiter[];
-}
-
-/** One mutex per key, created on demand and dropped when nothing holds it. */
+/** One mutex per key: an overlap mutex whose keys conflict only when equal. */
 export class KeyedMutex {
-  private readonly locks = new Map<string, KeyedLockEntry>();
-  private seq = 0;
+  private readonly inner = new OverlapMutex((a, b) => a === b);
 
   get held(): number {
-    return this.locks.size;
+    return this.inner.held;
   }
 
   get queued(): number {
-    let total = 0;
-    for (const entry of this.locks.values()) total += entry.waiters.length;
-    return total;
+    return this.inner.queued;
   }
 
   queuedWaiters(): { id?: string; seq: number }[] {
-    const out: { id?: string; seq: number }[] = [];
-    for (const entry of this.locks.values()) {
-      for (const w of entry.waiters) {
-        out.push({ ...(w.id ? { id: w.id } : {}), seq: w.seq });
-      }
-    }
-    return out;
+    return this.inner.queuedWaiters();
   }
 
-  private releaseOnce(key: string, entry: KeyedLockEntry): Release {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = entry.waiters.shift();
-      if (next) {
-        next.wake();
-      } else {
-        entry.held = false;
-        if (this.locks.get(key) === entry) this.locks.delete(key);
-      }
-    };
-  }
-
-  private async acquire(key: string, opts: KeyedMutexRunOptions = {}): Promise<Release> {
-    const { signal } = opts;
-    if (signal?.aborted) throw new AbortError();
-    const existing = this.locks.get(key);
-    if (!existing) {
-      const entry: KeyedLockEntry = { held: true, waiters: [] };
-      this.locks.set(key, entry);
-      return this.releaseOnce(key, entry);
-    }
-    if (
-      opts.queueWaitTimeoutMs !== undefined &&
-      opts.queueWaitTimeoutMs <= 0 &&
-      opts.timeoutContext
-    ) {
-      const ctx = opts.timeoutContext();
-      throw new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
-    }
-    opts.onBeforeQueue?.();
-
-    await new Promise<void>((resolve, reject) => {
-      let timer: NodeJS.Timeout | undefined;
-      let done = false;
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      };
-      const waiter: MutexWaiter = {
-        ...(opts.id ? { id: opts.id } : {}),
-        seq: opts.seq ?? ++this.seq,
-        wake: () => {
-          if (done) return;
-          done = true;
-          cleanup();
-          resolve();
-        },
-      };
-      const removeWaiter = () => {
-        const idx = existing.waiters.indexOf(waiter);
-        if (idx >= 0) existing.waiters.splice(idx, 1);
-      };
-      const onAbort = () => {
-        if (done) return;
-        done = true;
-        cleanup();
-        removeWaiter();
-        reject(new AbortError());
-      };
-      if (opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0) {
-        const waitMs = opts.queueWaitTimeoutMs;
-        timer = setTimeout(() => {
-          if (done) return;
-          done = true;
-          cleanup();
-          removeWaiter();
-          const ctx = opts.timeoutContext?.();
-          reject(
-            new QueueWaitTimeoutError(
-              ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1000)),
-              ctx?.inFlight ?? this.held,
-              ctx?.queued ?? this.queued,
-            ),
-          );
-        }, waitMs);
-        timer.unref?.();
-      }
-      signal?.addEventListener("abort", onAbort, { once: true });
-      existing.waiters.push(waiter);
-    });
-    return this.releaseOnce(key, existing);
-  }
-
-  async run<T>(
+  run<T>(
     key: string,
     fn: () => Promise<T>,
     signalOrOpts?: AbortSignal | KeyedMutexRunOptions,
   ): Promise<T> {
-    const opts: KeyedMutexRunOptions =
-      signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : (signalOrOpts ?? {});
-    const release = await this.acquire(key, opts);
-    try {
-      if (opts.signal?.aborted) throw new AbortError();
-      return await fn();
-    } finally {
-      release();
-    }
+    return this.inner.run([key], fn, signalOrOpts);
   }
 }
 
@@ -431,15 +343,6 @@ function isEqualOrInsidePath(child: string, parent: string): boolean {
 export function pathsOverlap(a: string, b: string): boolean {
   if (a === b) return true;
   return isEqualOrInsidePath(a, b) || isEqualOrInsidePath(b, a);
-}
-
-function rootSetsOverlap(a: readonly string[], b: readonly string[]): boolean {
-  for (const x of a) {
-    for (const y of b) {
-      if (pathsOverlap(x, y)) return true;
-    }
-  }
-  return false;
 }
 
 interface OverlapWaiter {
@@ -460,6 +363,12 @@ export class OverlapMutex {
   private readonly waiting: OverlapWaiter[] = [];
   private seq = 0;
 
+  constructor(private readonly overlaps: (a: string, b: string) => boolean = pathsOverlap) {}
+
+  private conflict(a: readonly string[], b: readonly string[]): boolean {
+    return a.some((x) => b.some((y) => this.overlaps(x, y)));
+  }
+
   get held(): number {
     return this.active.size;
   }
@@ -474,10 +383,10 @@ export class OverlapMutex {
 
   private canStart(roots: readonly string[]): boolean {
     for (const held of this.active) {
-      if (rootSetsOverlap(roots, held)) return false;
+      if (this.conflict(roots, held)) return false;
     }
     for (const w of this.waiting) {
-      if (rootSetsOverlap(roots, w.roots)) return false;
+      if (this.conflict(roots, w.roots)) return false;
     }
     return true;
   }
@@ -487,14 +396,14 @@ export class OverlapMutex {
       const w = this.waiting[i]!;
       let blocked = false;
       for (const held of this.active) {
-        if (rootSetsOverlap(w.roots, held)) {
+        if (this.conflict(w.roots, held)) {
           blocked = true;
           break;
         }
       }
       if (!blocked) {
         for (let j = 0; j < i; j++) {
-          if (rootSetsOverlap(w.roots, this.waiting[j]!.roots)) {
+          if (this.conflict(w.roots, this.waiting[j]!.roots)) {
             blocked = true;
             break;
           }
@@ -532,69 +441,21 @@ export class OverlapMutex {
       this.active.add(keySet);
       return this.releaseOnce(keySet);
     }
-    if (
-      opts.queueWaitTimeoutMs !== undefined &&
-      opts.queueWaitTimeoutMs <= 0 &&
-      opts.timeoutContext
-    ) {
-      const ctx = opts.timeoutContext();
-      throw new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
-    }
+    rejectZeroWait(opts);
     opts.onBeforeQueue?.();
 
-    await new Promise<void>((resolve, reject) => {
-      let timer: NodeJS.Timeout | undefined;
-      let done = false;
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      };
-      const waiter: OverlapWaiter = {
+    await park(
+      this.waiting,
+      (wake): OverlapWaiter => ({
         ...(opts.id ? { id: opts.id } : {}),
         seq: opts.seq ?? ++this.seq,
         roots: keySet,
-        wake: () => {
-          if (done) return;
-          done = true;
-          cleanup();
-          resolve();
-        },
-      };
-      const removeWaiter = () => {
-        const idx = this.waiting.indexOf(waiter);
-        if (idx >= 0) {
-          this.waiting.splice(idx, 1);
-          this.drainWaiting();
-        }
-      };
-      const onAbort = () => {
-        if (done) return;
-        done = true;
-        cleanup();
-        removeWaiter();
-        reject(new AbortError());
-      };
-      if (opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0) {
-        const waitMs = opts.queueWaitTimeoutMs;
-        timer = setTimeout(() => {
-          if (done) return;
-          done = true;
-          cleanup();
-          removeWaiter();
-          const ctx = opts.timeoutContext?.();
-          reject(
-            new QueueWaitTimeoutError(
-              ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1000)),
-              ctx?.inFlight ?? this.held,
-              ctx?.queued ?? this.queued,
-            ),
-          );
-        }, waitMs);
-        timer.unref?.();
-      }
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.waiting.push(waiter);
-    });
+        wake,
+      }),
+      opts,
+      () => ({ inFlight: this.held, queued: this.queued }),
+      () => this.drainWaiting(),
+    );
     return this.releaseOnce(keySet);
   }
 
@@ -636,6 +497,12 @@ export class Admission {
   private readonly conversationMutex = new KeyedMutex();
   private readonly writeWorkspaceMutex = new OverlapMutex();
   private waiterSeq = 0;
+  /**
+   * Runs admitted past the queue-depth check that have not started yet. A run
+   * moving from the conversation lock to the write lock to the semaphore sits in
+   * no queue for a moment, so `queued` alone let a newcomer past a full cap (CON-3).
+   */
+  private pendingAdmitted = 0;
 
   constructor(limit: number, opts: SemaphoreOptions = {}) {
     this.semaphore = new Semaphore(limit, opts);
@@ -698,12 +565,22 @@ export class Admission {
       ? Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000))
       : 0;
     let admittedToQueue = false;
+    let started = false;
+    const leaveQueue = () => {
+      if (admittedToQueue && !started) this.pendingAdmitted--;
+      started = true;
+    };
     const checkQueueCapacity = () => {
       if (admittedToQueue) return;
-      if (this.maxQueueDepth !== undefined && this.queued >= this.maxQueueDepth) {
-        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.queued);
+      if (this.maxQueueDepth !== undefined && this.pendingAdmitted >= this.maxQueueDepth) {
+        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.pendingAdmitted);
       }
       admittedToQueue = true;
+      this.pendingAdmitted++;
+    };
+    const start = () => {
+      leaveQueue();
+      return fn();
     };
     const remainingWaitMs = (): number | undefined =>
       deadline !== undefined ? Math.max(0, deadline - Date.now()) : undefined;
@@ -725,7 +602,7 @@ export class Admission {
     };
     const runInSem = () => {
       const waitMs = remainingWaitMs();
-      return this.semaphore.run(fn, {
+      return this.semaphore.run(start, {
         ...(opts.lane ? { lane: opts.lane } : {}),
         ...(opts.priority ? { priority: opts.priority } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
@@ -737,8 +614,10 @@ export class Admission {
     };
     const runWithWriteLock = () =>
       writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, nextStageOpts()) : runInSem();
-    return conversationId
+    const admitted = conversationId
       ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts())
       : runWithWriteLock();
+    // A waiter that times out, aborts or is refused leaves the count too.
+    return admitted.finally(leaveQueue);
   }
 }

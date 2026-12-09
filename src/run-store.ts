@@ -110,10 +110,40 @@ export interface RunStore {
 const SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
 const DEFAULT_RETENTION_HOURS = 168;
 const DEFAULT_MAX_RECORDS = 500;
+/**
+ * Bound on the file bytes of cached parsed records. At the record cap with
+ * 50,000-char outputs an unbounded cache held 25.7 MB of heap; this holds
+ * 16.8 MB. 500 records of 2-50 KB outputs (about 13 MB) still fit whole, and
+ * records past the budget are parsed on every read.
+ */
+export const CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
 const TMP_STALE_MS = 60_000;
 const TMP_PID_RE = /\.json\.(\d+)\.[a-f0-9]+\.tmp$/i;
 
-/** Per-process boot identifier so crashed records from a recycled PID still heal. */
+/** Freezes a parsed record so a returned alias cannot change the cached copy. */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v);
+  }
+  return value;
+}
+
+interface CachedRecord {
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  /** Parsed, validated, deep-frozen, before healing (pid liveness changes over time). */
+  rec: RunRecord;
+}
+
+/**
+ * Per-process boot identifier. It heals a crashed record whose PID was recycled
+ * by this very server. A PID recycled by another live process still reads as a
+ * live owner, so such a record stays `running` until pruned (RUN-4, open: telling
+ * them apart needs an owner lease or a cross-platform process start-time read).
+ */
 export const PROCESS_BOOT_ID = randomBytes(8).toString("hex");
 
 export function makeRunId(now = Date.now()): string {
@@ -175,6 +205,23 @@ export class FileRunStore implements RunStore {
   private readonly bootId: string;
   private readonly renameOpts: RenameAtomicOptions | undefined;
   private writesSincePrune = 0;
+  /**
+   * Parsed records keyed by file name, validated against the file's identity on
+   * every list. Writers replace a record by renaming a new temp file over it,
+   * so a rewrite always changes the inode; size and both times guard the rest.
+   * Other server processes share the directory, so nothing is trusted without
+   * that per-file check.
+   */
+  private readonly cache = new Map<string, CachedRecord>();
+  /** File bytes behind the cached records; parsing past the budget is not cached. */
+  private cachedBytes = 0;
+
+  private dropCached(name: string): void {
+    const hit = this.cache.get(name);
+    if (!hit) return;
+    this.cachedBytes -= hit.size;
+    this.cache.delete(name);
+  }
 
   constructor(
     dir: string = runsDir(),
@@ -236,22 +283,72 @@ export class FileRunStore implements RunStore {
     }
   }
 
+  /** Parsed record for one file name, from the cache when the file is unchanged. Pre-heal, frozen. */
+  private cachedRecord(name: string): RunRecord | null {
+    const runId = name.slice(0, -5);
+    const file = this.fileFor(runId);
+    if (!file) return null;
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      this.dropCached(name);
+      return null;
+    }
+    const hit = this.cache.get(name);
+    if (
+      hit &&
+      hit.ino === st.ino &&
+      hit.size === st.size &&
+      hit.mtimeMs === st.mtimeMs &&
+      hit.ctimeMs === st.ctimeMs
+    ) {
+      return hit.rec;
+    }
+    this.dropCached(name);
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
+      if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
+      const rec = deepFreeze(parsed);
+      if (this.cachedBytes + st.size > CACHE_BYTE_BUDGET) return rec;
+      this.cachedBytes += st.size;
+      this.cache.set(name, {
+        ino: st.ino,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        ctimeMs: st.ctimeMs,
+        rec,
+      });
+      return rec;
+    } catch {
+      return null;
+    }
+  }
+
   list(limit = 50): RunRecord[] {
     let names: string[];
     try {
       names = readdirSync(this.dir);
     } catch {
+      this.cache.clear();
+      this.cachedBytes = 0;
       return [];
     }
+    const present = new Set<string>();
     const out: RunRecord[] = [];
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
-      const runId = name.slice(0, -5);
-      const rec = this.get(runId);
+      present.add(name);
+      const rec = this.cachedRecord(name);
       if (rec) out.push(rec);
     }
+    for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
     out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
-    return out.slice(0, Math.max(1, limit));
+    // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
+    return out.slice(0, Math.max(1, limit)).map((rec) => {
+      const healed = healStaleRecord(rec, this.bootId);
+      return healed === rec ? { ...rec } : healed;
+    });
   }
 
   findByIdempotencyKey(key: string): RunRecord | null {

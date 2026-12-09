@@ -14,8 +14,6 @@ import type { ModelPreference } from "./preferences.js";
 import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
-export { failureText, renderDelegation, renderFanout, structuredOf } from "./render.js";
-
 /** A per-call fence so a delegated payload cannot forge this server's own metadata. */
 export function makeNonce(): string {
   return randomBytes(6).toString("hex");
@@ -171,6 +169,25 @@ function capStatusStructured(payload: AgyStatusStructured): AgyStatusStructured 
   if (out.quota !== null && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
     out.quota = null;
   }
+  // The queue has no default depth, so the run list alone can pass the cap.
+  // Keep running runs first and say how many were left out; `server.inFlight`
+  // and `server.queued` still carry the totals.
+  if (out.activeRuns.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    const ordered = [
+      ...out.activeRuns.filter((r) => r.state === "running"),
+      ...out.activeRuns.filter((r) => r.state !== "running"),
+    ];
+    let keep = ordered.length;
+    const fits = (n: number) =>
+      jsonByteLength({
+        ...out,
+        activeRuns: ordered.slice(0, n),
+        activeRunsOmitted: ordered.length - n,
+      }) <= MAX_STRUCTURED_STATUS_BYTES;
+    while (keep > 0 && !fits(keep)) keep = Math.floor(keep / 2);
+    out.activeRuns = ordered.slice(0, keep);
+    out.activeRunsOmitted = ordered.length - keep;
+  }
   return out;
 }
 
@@ -217,6 +234,7 @@ export function buildStatusStructured(input: {
     spend: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,
+      byBridge: input.status.bridgeSpend.map((row) => ({ ...row })),
       byModel: input.status.usage.map((row) => ({
         model: row.model,
         runs: row.runs,

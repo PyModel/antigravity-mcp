@@ -6,14 +6,14 @@ import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
 import type { Confinement, ReadOnlyWrapOptions } from "./confine.js";
 import type { Config } from "./config.js";
+import { type RunMode } from "./runner.js";
 import {
   appendTail,
   clipPartialOutput,
   commandFor,
   makeLogPath,
   permissionArgs,
-  type RunMode,
-} from "./runner.js";
+} from "./runner-args.js";
 import {
   AgyFailure,
   InvalidRequestError,
@@ -23,6 +23,7 @@ import {
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
 import {
+  EMPTY_USAGE,
   parseStreamEvents,
   type AgyEnvelope,
   type AgyUsage,
@@ -638,13 +639,7 @@ export class WarmSessions {
       exited: false,
       busy: false,
       lastUsed: this.now(),
-      usageSoFar: {
-        inputTokens: 0,
-        outputTokens: 0,
-        thinkingTokens: 0,
-        cacheReadTokens: 0,
-        totalTokens: 0,
-      },
+      usageSoFar: { ...EMPTY_USAGE },
     };
     session.proc.onData((chunk) => this.consume(session, chunk));
     session.proc.onExit((info) => {
@@ -713,7 +708,7 @@ export class WarmSessions {
           session.pending.onProgress?.(session.pending.text, {
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            tokens: ev.usage?.totalTokens ?? 0,
+            tokens: session.pending.usage?.totalTokens ?? 0,
           });
         } catch {
           // This runs in a stream 'data' handler, where a throw crashes the bridge.

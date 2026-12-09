@@ -14,11 +14,12 @@ import { probeConfinement, unavailableConfinement, type Confinement } from "./co
 import { loadConfig, timeoutFor, type Config } from "./config.js";
 import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js";
 import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.js";
-import { Delegator, ModelNotChosenError, NotRepeatedError } from "./delegation.js";
+import { Delegator } from "./delegation.js";
+import { ModelNotChosenError, NotRepeatedError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
 import { completedFromRunRecord } from "./live-runs.js";
-import { removeLogDir, sweepStaleLogs } from "./runner.js";
+import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
 import { FileRunStore, runsDir, type WriteSummary } from "./run-store.js";
@@ -62,11 +63,6 @@ import {
   makeNonce,
   renderLiveStatus,
 } from "./status-view.js";
-
-export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
-export { renderDelegation } from "./render.js";
-export { makeNonce } from "./status-view.js";
-export type { HandlerContext } from "./progress.js";
 
 /**
  * Read from package.json rather than restated here, so the handshake cannot
@@ -245,10 +241,12 @@ export function createToolHandler(
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
         const detail = parsed.detail ?? "full";
-        const status = delegator.status({ includeRecent: detail !== "live" });
+        const status = delegator.status({
+          includeRecent: detail !== "live" && parsed.recent_runs !== 0,
+        });
         const observedAt = Date.now();
         const activeRuns = delegator.activeRuns();
-        const recentRuns = delegator.recentRuns();
+        const recentRuns = delegator.recentRuns(parsed.recent_runs ?? 25);
         const updateLine = options.updateMonitor
           ? formatUpdateStatusLine(options.updateMonitor.status)
           : undefined;
@@ -460,7 +458,7 @@ export function createToolHandler(
             }),
           );
           if (outcome.kind === "input") return outcome.result;
-          const fanout = outcome.value.outcome;
+          const fanout = outcome.value;
           const updateNotice = options.updateMonitor?.consumeHeaderNotice();
           if (fanout.kind === "detached") {
             return {
@@ -526,6 +524,7 @@ export function createToolHandler(
                 type: "text",
                 text: renderDetachedRun(dispatch.record, nonce, {
                   queuePosition: dispatch.queuePosition,
+                  queueLoad: dispatch.queueLoad,
                   deduplicated: dispatch.deduplicated,
                   updateNotice,
                   redact: cfg.redact,
@@ -618,7 +617,21 @@ export function createToolHandler(
           },
         };
       }
-      return failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      const bare = failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
+      if (cause instanceof AgyFailure || cause instanceof QuotaError) {
+        return {
+          ...bare,
+          structuredContent: {
+            complete: false,
+            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
+            ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
+            usage_known: cause.usageKnown !== false,
+          },
+        };
+      }
+      return bare;
     }
   };
 

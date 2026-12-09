@@ -19,7 +19,8 @@ import {
 } from "../src/failure.js";
 import { LogTail } from "../src/logtail.js";
 import { QuotaError } from "../src/quota.js";
-import { makeLogPath, MAX_PARTIAL_OUTPUT_CHARS, removeLogDir, runAgy } from "../src/runner.js";
+import { runAgy } from "../src/runner.js";
+import { makeLogPath, MAX_PARTIAL_OUTPUT_CHARS, removeLogDir } from "../src/runner-args.js";
 import { FileCooldownStore, renameAtomicSync } from "../src/cooldown-store.js";
 import { FilePreferenceStore } from "../src/preferences.js";
 import {
@@ -45,7 +46,7 @@ import {
   verifySlsaAttestation,
   type RunCommand,
 } from "../src/cli-update.js";
-import { FAST_TIMING, envelopeJson, fakeAgy, fullCaps, testConfig, valueOf } from "./support.js";
+import { FAST_TIMING, fakeAgy, fullCaps, testConfig, valueOf } from "./support.js";
 
 const temps: string[] = [];
 function tempDir(prefix = "agy-swarm-c-"): string {

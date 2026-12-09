@@ -75,6 +75,8 @@ export interface Config {
   warmSessions: boolean;
   warmMax: number;
   warmIdleSec: number;
+  /** Fail a run whose startup logged an auth error and streamed nothing for this long. */
+  authStallSec: number;
   /**
    * How plan-mode runs are confined so agy cannot write inside their roots.
    * `auto` / `workspace` applies workspace-scoped confinement where supported
@@ -371,6 +373,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmSessions: bool("AGY_WARM_SESSIONS", env.AGY_WARM_SESSIONS, true),
     warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 4),
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
+    authStallSec: durationSec("AGY_AUTH_STALL_SEC", env.AGY_AUTH_STALL_SEC, 60),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
     writeLock: writeLock(env.AGY_WRITE_LOCK),

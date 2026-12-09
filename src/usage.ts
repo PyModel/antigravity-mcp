@@ -1,4 +1,4 @@
-import type { AgyUsage } from "./envelope.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 
 export interface IncompleteUsageDetail {
   runId?: string;
@@ -73,11 +73,7 @@ export class UsageLedger {
       runs: 0,
       unknownRuns: 0,
       incompleteDetails: [],
-      inputTokens: 0,
-      outputTokens: 0,
-      thinkingTokens: 0,
-      cacheReadTokens: 0,
-      totalTokens: 0,
+      ...EMPTY_USAGE,
     };
     row.runs++;
     if (!known) {

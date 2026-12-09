@@ -6,11 +6,17 @@ const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
 
 /**
  * Children whose Windows process tree `taskkill /F` has already terminated.
- * Mirror of `src/agy-process.ts`: avoids double-spawning taskkill when SIGTERM
- * is followed by SIGKILL before libuv emits `exit`, while still allowing
- * escalation after a failed taskkill fell back to `child.kill`.
+ * SIGTERM then SIGKILL can both arrive before libuv emits `exit`; this keeps
+ * the second from spawning taskkill again, while gating on `child.killed`
+ * would block escalation after a failed taskkill fell back to `child.kill`.
  */
 const terminatedTrees = new WeakSet();
+/**
+ * PIDs of children whose taskkill failed and fell back to `child.kill`. Even
+ * after the leader exits, escalation retries `taskkill /PID <pid> /T /F` to
+ * reap surviving descendants until a tree kill succeeds.
+ */
+const failedTreeKills = new WeakMap();
 
 const defaultRunTaskkill = (file, args) =>
   spawnSync(file, args, { stdio: "ignore", windowsHide: true, timeout: 5000 }).status;
@@ -33,34 +39,47 @@ export function resolveWindowsSystemRoot(env = process.env) {
 }
 
 /**
- * Stops a child process and its descendants synchronously (safe in `exit` hooks).
- * Mirrors `src/agy-process.ts` `signalAgyProcess`.
+ * Stops a child process and its descendants. Synchronous because an `exit`
+ * hook cannot await. The bridge's `src/agy-process.ts` uses this function.
+ *
+ * On POSIX, a negative PID signals the detached process group, which also
+ * reaps helpers that outlive a self-exiting leader. On Windows, `taskkill /T
+ * /F` walks the tree while the leader PID is live; once the leader has exited,
+ * signalling is skipped to avoid a recycled PID, unless an earlier taskkill
+ * failed, in which case escalation retries it for the remembered PID.
  */
 export function killChild(child, signal = "SIGTERM", deps = {}) {
-  if (!child || child.pid === undefined || child.pid === null) return;
+  if (!child) return;
+  const pid = child.pid ?? failedTreeKills.get(child);
+  if (pid === undefined || pid === null) return;
 
   const platform = deps.platform ?? process.platform;
   if (platform === "win32") {
-    if (child.exitCode !== null || child.signalCode !== null || terminatedTrees.has(child)) {
-      return;
-    }
+    if (terminatedTrees.has(child)) return;
+    const priorFailedPid = failedTreeKills.get(child);
+    const leaderExited = child.exitCode !== null || child.signalCode !== null;
+    if (leaderExited && priorFailedPid === undefined) return;
+    const targetPid = priorFailedPid ?? pid;
     const env = deps.env ?? process.env;
     const systemRoot = resolveWindowsSystemRoot(env);
     const runTaskkill = deps.runTaskkill ?? defaultRunTaskkill;
     const status = runTaskkill(win32.join(systemRoot, "System32", "taskkill.exe"), [
       "/PID",
-      String(child.pid),
+      String(targetPid),
       "/T",
       "/F",
     ]);
     if (status === 0) {
       terminatedTrees.add(child);
+      failedTreeKills.delete(child);
       return;
     }
+    failedTreeKills.set(child, targetPid);
+    if (leaderExited) return;
   } else {
     const killGroup = deps.killGroup ?? defaultKillGroup;
     try {
-      killGroup(child.pid, signal);
+      killGroup(pid, signal);
       return;
     } catch (error) {
       if (error && error.code === "ESRCH") return;

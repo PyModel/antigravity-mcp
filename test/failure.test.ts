@@ -101,9 +101,11 @@ describe("policyFor", () => {
     }
   });
 
-  it("never replays an agent turn for a network blip with an ambiguous outcome", () => {
-    expect(policyFor("network").retryOnce).toBe(false);
-    expect(policyFor("quota").retryOnce).toBe(false);
+  it("carries no replay switch for any kind, so a network blip never replays a turn", () => {
+    for (const kind of ["quota", "billing", "network", "agy_error", "unauthenticated"] as const) {
+      expect(Object.keys(policyFor(kind))).toEqual(["failover"]);
+    }
+    expect(policyFor("billing").failover).toBe(false);
   });
 });
 

@@ -483,11 +483,46 @@ async function withSkillLock(parent, skillName, fn) {
   }
 }
 
+/**
+ * Publishes `next` at `dest`: moves any existing entry aside into `staging`,
+ * renames `next` into place, and moves the old entry back if that fails. When
+ * the move back fails too, the error carries `preserveBackup` so the caller
+ * keeps `staging`, which then holds the only copy of the previous skill.
+ */
+async function publishBeside(next, dest, staging, what) {
+  let previous;
+  try {
+    await lstat(dest);
+    previous = path.join(staging, "previous");
+    await rename(dest, previous);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    previous = undefined;
+  }
+  try {
+    await rename(next, dest);
+  } catch (error) {
+    if (previous) {
+      try {
+        await rename(previous, dest);
+      } catch (rollbackError) {
+        throw Object.assign(
+          new Error(
+            `${what} failed (${error.message}); rollback failed (${rollbackError.message}); ` +
+              `the previous skill is preserved at ${previous}`,
+          ),
+          { preserveBackup: true },
+        );
+      }
+    }
+    throw error;
+  }
+}
+
 async function installCopy(skill, parent, force, ownedTarget) {
   const dest = path.join(parent, skill.name);
   return withSkillLock(parent, skill.name, async () => {
     let staging;
-    let previous;
     let preserveBackup = false;
     try {
       const alreadyOwned = ownedTarget ? await isManagedCanonicalLink(dest, ownedTarget) : false;
@@ -506,32 +541,11 @@ async function installCopy(skill, parent, force, ownedTarget) {
           "utf8",
         );
       }
-      try {
-        await lstat(dest);
-        previous = path.join(staging, "previous");
-        await rename(dest, previous);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        previous = undefined;
-      }
-      try {
-        await rename(next, dest);
-      } catch (error) {
-        if (previous) {
-          try {
-            await rename(previous, dest);
-            previous = undefined;
-          } catch (rollbackError) {
-            preserveBackup = true;
-            throw new Error(
-              `publication failed (${error.message}); rollback failed (${rollbackError.message}); ` +
-                `the previous skill is preserved at ${previous}`,
-            );
-          }
-        }
-        throw error;
-      }
+      await publishBeside(next, dest, staging, "publication");
       return { dest, mode: "copied" };
+    } catch (error) {
+      if (error?.preserveBackup) preserveBackup = true;
+      throw error;
     } finally {
       if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
     }
@@ -580,7 +594,6 @@ async function installSymlink(skill, parent, canonicalDest, force) {
     const realCanonicalDest = await safeRealpath(canonicalDest);
     const relTarget = path.relative(realParent, realCanonicalDest);
     let staging;
-    let previous;
     let preserveBackup = false;
     try {
       staging = await mkdtemp(path.join(parent, `.${skill.name}.link-`));
@@ -591,32 +604,11 @@ async function installSymlink(skill, parent, canonicalDest, force) {
         staging = undefined;
         return { fallbackCopy: true };
       }
-      try {
-        await lstat(dest);
-        previous = path.join(staging, "previous");
-        await rename(dest, previous);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        previous = undefined;
-      }
-      try {
-        await rename(nextLink, dest);
-      } catch (error) {
-        if (previous) {
-          try {
-            await rename(previous, dest);
-            previous = undefined;
-          } catch (rollbackError) {
-            preserveBackup = true;
-            throw new Error(
-              `link publication failed (${error.message}); rollback failed (${rollbackError.message}); ` +
-                `the previous skill is preserved at ${previous}`,
-            );
-          }
-        }
-        throw error;
-      }
+      await publishBeside(nextLink, dest, staging, "link publication");
       return { dest, mode: "linked", linkTarget: linkRes.linkTarget };
+    } catch (error) {
+      if (error?.preserveBackup) preserveBackup = true;
+      throw error;
     } finally {
       if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
     }

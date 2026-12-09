@@ -20,28 +20,7 @@ export type FanoutOutcome =
   | { kind: "detached"; runId: string; record: RunRecord; deduplicated?: boolean }
   | { kind: "saved"; runId: string; record: RunRecord; deduplicated: true };
 
-/**
- * Array of per-leg results with non-enumerable `runId`, `results`, and `outcome`
- * metadata so existing array callers (`results[0]`, `results.find(...)`) and
- * `{ runId, results }` callers both work seamlessly.
- */
-export type FanoutRunResult = FanoutLegResult[] & {
-  readonly runId: string;
-  readonly results: FanoutLegResult[];
-  readonly outcome: FanoutOutcome;
-};
-
 const liveFanoutResults = new WeakMap<LiveRunHandle, Promise<FanoutLegResult[]>>();
-
-function makeFanoutRunResult(outcome: FanoutOutcome): FanoutRunResult {
-  const list = outcome.kind === "completed" ? [...outcome.results] : [];
-  Object.defineProperties(list, {
-    runId: { value: outcome.runId, enumerable: false, configurable: true },
-    results: { value: [...list], enumerable: false, configurable: true },
-    outcome: { value: outcome, enumerable: false, configurable: true },
-  });
-  return list as FanoutRunResult;
-}
 
 function buildFanoutSummary(legs: FanoutLegRecord[]): FanoutSummary {
   let completed = 0;
@@ -156,7 +135,7 @@ async function awaitFanoutHandle(params: {
   waitSec?: number;
   deduplicated?: boolean;
   abortHandleOnSignal: boolean;
-}): Promise<FanoutRunResult> {
+}): Promise<FanoutOutcome> {
   const {
     handle,
     legsPromise,
@@ -169,34 +148,34 @@ async function awaitFanoutHandle(params: {
   } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
   if (background || waitSec === 0) {
-    return makeFanoutRunResult({
+    return {
       kind: "detached",
       runId: handle.runId,
       record: { ...handle.record },
       ...dupTag,
-    });
+    };
   }
   if (waitSec !== undefined && waitSec > 0) {
     const waited = await runs.waitFor(handle.runId, waitSec, signal);
     if (!waited.done) {
-      return makeFanoutRunResult({
+      return {
         kind: "detached",
         runId: handle.runId,
         record: waited.record,
         ...dupTag,
-      });
+      };
     }
     await handle.promise;
     const results = legsPromise ? await legsPromise : undefined;
     if (!results) {
-      return makeFanoutRunResult({
+      return {
         kind: "saved",
         runId: handle.runId,
         record: waited.record,
         deduplicated: true,
-      });
+      };
     }
-    return makeFanoutRunResult({ kind: "completed", runId: handle.runId, results, ...dupTag });
+    return { kind: "completed", runId: handle.runId, results, ...dupTag };
   }
   const onClientAbort = abortHandleOnSignal
     ? () => handle.controller.abort(signal?.reason)
@@ -210,14 +189,14 @@ async function awaitFanoutHandle(params: {
     const results = legsPromise ? await legsPromise : undefined;
     if (!results) {
       const latest = runs.get(handle.runId) ?? { ...handle.record };
-      return makeFanoutRunResult({
+      return {
         kind: "saved",
         runId: handle.runId,
         record: latest,
         deduplicated: true,
-      });
+      };
     }
-    return makeFanoutRunResult({ kind: "completed", runId: handle.runId, results, ...dupTag });
+    return { kind: "completed", runId: handle.runId, results, ...dupTag };
   } finally {
     if (onClientAbort && signal) signal.removeEventListener("abort", onClientAbort);
   }
@@ -240,11 +219,10 @@ export function wrapTrackedProgress(
         tokens: p.tokens,
         rawText: p.text,
       });
-      const snapRun = liveRuns.activeRuns().find((r) => r.runId === parent.runId);
       req.onProgress?.({
         ...p,
         legLabel: parent.legLabel,
-        completedLegs: snapRun?.fanout?.completed ?? 0,
+        completedLegs: liveRuns.fanoutCompleted(parent.runId),
         totalLegs: parent.totalLegs,
       });
       return;
@@ -278,7 +256,7 @@ export async function executeFanout(params: {
   runLeg?: (legReq: DelegationRequest) => Promise<Delegation>;
   background?: boolean;
   waitSec?: number;
-}): Promise<FanoutRunResult> {
+}): Promise<FanoutOutcome> {
   const { req, legs, models, liveRuns, runs, now, dispatchLeg, runLeg, background, waitSec } =
     params;
   if (!background && waitSec === undefined && req.signal?.aborted) {
@@ -292,12 +270,12 @@ export async function executeFanout(params: {
       lane: "read",
     });
     if (dup?.kind === "reuse-saved") {
-      return makeFanoutRunResult({
+      return {
         kind: "saved",
         runId: dup.record.runId,
         record: dup.record,
         deduplicated: true,
-      });
+      };
     }
     if (dup?.kind === "reuse-live") {
       return awaitFanoutHandle({
@@ -473,7 +451,7 @@ export async function executeFanout(params: {
       ...completedFromFanout(req.tool.name, results),
       startedAt,
     });
-    return makeFanoutRunResult({ kind: "completed", runId: fanoutRunId, results });
+    return { kind: "completed", runId: fanoutRunId, results };
   }
 
   let resolveLegs!: (res: FanoutLegResult[]) => void;
@@ -522,8 +500,13 @@ export async function executeFanout(params: {
         results = await runPreparedLegs(fanoutRunId, ctx.signal, legRecords, syncParent);
       } finally {
         resolveLegs(results);
+        // A cancelled parent reads `cancelled` in get_run, so agy_status must not
+        // report it `ok` just because a leg answered before the cancel (LIVE-2).
         liveRuns.finish(fanoutRunId, {
           ...completedFromFanout(req.tool.name, results),
+          ...(ctx.signal.aborted
+            ? { status: "error" as const, error: `Run ${fanoutRunId} cancelled.` }
+            : {}),
           startedAt,
         });
       }

@@ -36,8 +36,8 @@ import {
   buildServer,
   createToolHandler,
   installShutdown,
-  renderDelegation,
 } from "../src/server.js";
+import { renderDelegation } from "../src/render.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { fakeAgy, fullCaps, makeDelegator, testConfig, toolNamed, valueOf } from "./support.js";
 
