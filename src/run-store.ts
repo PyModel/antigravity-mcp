@@ -96,13 +96,24 @@ export interface RunRecord {
   briefPrecedence?: boolean;
   continuation?: { requested: string; resumed: boolean };
   fanout?: FanoutSummary;
+  /**
+   * Set on a delegate_many parent. Replay by idempotency key matches only records
+   * of the same role: a leg saved by an older version, or a single delegation,
+   * can share the key and tool name but is not the parent (PR #102 review).
+   */
+  fanoutParent?: true;
+}
+
+/** True when `rec` plays the role a lookup asked for. */
+export function sameRunRole(rec: RunRecord, fanoutParent: boolean): boolean {
+  return (rec.fanoutParent === true) === fanoutParent;
 }
 
 export interface RunStore {
   save(record: RunRecord): void;
   get(runId: string): RunRecord | null;
   list(limit?: number): RunRecord[];
-  findByIdempotencyKey(key: string): RunRecord | null;
+  findByIdempotencyKey(key: string, fanoutParent?: boolean): RunRecord | null;
   findModelBySession(sessionId: string): string | undefined;
   prune(now?: number): void;
 }
@@ -367,9 +378,13 @@ export class FileRunStore implements RunStore {
     });
   }
 
-  findByIdempotencyKey(key: string): RunRecord | null {
+  findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
     const all = this.list(this.maxRecords);
-    return all.find((r) => r.idempotencyKey === key && r.state !== "cancelled") ?? null;
+    return (
+      all.find(
+        (r) => r.idempotencyKey === key && r.state !== "cancelled" && sameRunRole(r, fanoutParent),
+      ) ?? null
+    );
   }
 
   findModelBySession(sessionId: string): string | undefined {
@@ -446,9 +461,10 @@ export class MemoryRunStore implements RunStore {
       .map((r) => structuredClone(r));
   }
 
-  findByIdempotencyKey(key: string): RunRecord | null {
+  findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
     for (const rec of this.list(this.maxRecords)) {
-      if (rec.idempotencyKey === key && rec.state !== "cancelled") return rec;
+      if (rec.idempotencyKey === key && rec.state !== "cancelled" && sameRunRole(rec, fanoutParent))
+        return rec;
     }
     return null;
   }

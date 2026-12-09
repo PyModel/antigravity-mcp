@@ -262,12 +262,13 @@ export async function executeFanout(params: {
   if (!background && waitSec === undefined && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
-  const prepared = await prepareFanoutLegs(legs, req.effort, models);
-
+  // Replay before resolving models: a saved answer stays retrievable even if a
+  // model it used has since left the inventory (PR #102 review).
   if (runs) {
     const dup = runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
       lane: "read",
+      fanoutParent: true,
     });
     if (dup?.kind === "reuse-saved") {
       return {
@@ -290,6 +291,7 @@ export async function executeFanout(params: {
       });
     }
   }
+  const prepared = await prepareFanoutLegs(legs, req.effort, models);
 
   const runPreparedLegs = async (
     fanoutRunId: string,
@@ -472,6 +474,7 @@ export async function executeFanout(params: {
       timeoutSec: req.timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+      fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
     },
     async (ctx) => {
