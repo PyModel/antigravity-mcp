@@ -427,20 +427,103 @@ export interface BackupRetentionOptions {
   keepNames?: ReadonlySet<string>;
 }
 
-/** Sanitizes relative, POSIX-absolute, Windows drive-letter, and UNC paths for backup storage. */
-export function safeBackupRelPath(relPath: string): string {
-  const slash = relPath.replaceAll("\\", "/");
-  let sanitized: string;
-  if (slash.startsWith("//")) sanitized = `_unc_/${slash.replace(/^\/+/, "")}`;
-  else {
-    const drive = /^([A-Za-z]):(?:\/(.*))?$/.exec(slash);
-    if (drive) sanitized = `_drive_${drive[1]!.toUpperCase()}_/${drive[2] ?? ""}`;
-    else sanitized = slash.replace(/^(\.\.\/)+/, "_outside_/").replace(/^\/+/, "_abs_/");
-  }
-  return sanitized
+const RESERVED_BACKUP_PREFIX_RE = /^_(?:drive_(?:rel_)?[a-z]_|unc_|abs_|outside_|rel_)$/i;
+
+function sanitizeBackupSegments(raw: string): string[] {
+  return raw
     .split("/")
-    .map((seg) => (seg === ".." ? "_up_" : seg))
-    .join("/");
+    .filter((seg) => seg !== "" && seg !== ".")
+    .map((seg) => (seg === ".." ? "_up_" : seg));
+}
+
+/**
+ * Sanitizes relative, POSIX-absolute, Windows drive-letter, and UNC paths for
+ * backup storage into disjoint namespaces so repo-relative files can never
+ * collide with absolute `write_paths` targets. Normalizes backslashes only when
+ * `pathApi.sep === "\\"` so literal backslashes in POSIX filenames stay literal.
+ */
+export function safeBackupRelPath(relPath: string, pathApi: typeof path = path.win32): string {
+  const isWin = pathApi.sep === "\\";
+  const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
+
+  let namespace: string | undefined;
+  let rest = normalized;
+  if (isWin && normalized.startsWith("//")) {
+    namespace = "_unc_";
+    rest = normalized.replace(/^\/+/, "");
+  } else if (isWin) {
+    const driveAbs = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+    const driveOnly = !driveAbs ? /^([A-Za-z]):$/.exec(normalized) : null;
+    const driveRel = !driveAbs && !driveOnly ? /^([A-Za-z]):([^/].*)$/.exec(normalized) : null;
+    if (driveAbs) {
+      namespace = `_drive_${driveAbs[1]!.toUpperCase()}_`;
+      rest = driveAbs[2]!;
+    } else if (driveOnly) {
+      namespace = `_drive_${driveOnly[1]!.toUpperCase()}_`;
+      rest = "";
+    } else if (driveRel) {
+      namespace = `_drive_rel_${driveRel[1]!.toUpperCase()}_`;
+      rest = driveRel[2]!;
+    } else if (normalized.startsWith("/")) {
+      namespace = "_abs_";
+      rest = normalized.replace(/^\/+/, "");
+    } else if (/^(\.\.\/)+/.test(normalized)) {
+      namespace = "_outside_";
+      rest = normalized.replace(/^(\.\.\/)+/, "");
+    }
+  } else if (normalized.startsWith("/")) {
+    namespace = "_abs_";
+    rest = normalized.replace(/^\/+/, "");
+  } else if (/^(\.\.\/)+/.test(normalized)) {
+    namespace = "_outside_";
+    rest = normalized.replace(/^(\.\.\/)+/, "");
+  }
+
+  const segs = sanitizeBackupSegments(rest);
+  if (namespace) {
+    return segs.length > 0 ? `${namespace}/${segs.join("/")}` : `${namespace}/`;
+  }
+  if (segs.length === 0) return "";
+  if (RESERVED_BACKUP_PREFIX_RE.test(segs[0]!)) {
+    return `_rel_/${segs.join("/")}`;
+  }
+  return segs.join("/");
+}
+
+/** True iff `dest` resolves strictly inside `filesDir` without escaping or matching `filesDir` itself. */
+export function isBackupDestContained(
+  filesDir: string,
+  dest: string,
+  pathApi: typeof path = path,
+): boolean {
+  if (!dest || dest.includes("\0")) return false;
+  const resolvedRoot = pathApi.resolve(filesDir);
+  const resolvedDest = pathApi.resolve(dest);
+  const rel = pathApi.relative(resolvedRoot, resolvedDest);
+  return Boolean(
+    rel &&
+    rel !== "." &&
+    rel !== ".." &&
+    !rel.startsWith(`..${pathApi.sep}`) &&
+    !pathApi.isAbsolute(rel),
+  );
+}
+
+/**
+ * Resolves the backup destination for `relPath` beneath `filesDir` using native
+ * separators and returns `undefined` if the path is empty, invalid, or escapes `filesDir`.
+ */
+export function resolveBackupDest(
+  filesDir: string,
+  relPath: string,
+  pathApi: typeof path = path,
+): string | undefined {
+  if (!relPath || relPath.includes("\0")) return undefined;
+  const safeRel = safeBackupRelPath(relPath, pathApi);
+  if (!safeRel || safeRel.endsWith("/")) return undefined;
+  const dest = pathApi.resolve(filesDir, safeRel);
+  if (!isBackupDestContained(filesDir, dest, pathApi)) return undefined;
+  return dest;
 }
 
 /**
@@ -452,7 +535,11 @@ async function copyRegularFileBounded(
   absPath: string,
   dest: string,
   maxBytes: number,
+  filesDir?: string,
 ): Promise<number | undefined> {
+  if (filesDir !== undefined && !isBackupDestContained(filesDir, dest)) {
+    return undefined;
+  }
   const pre = await lstat(absPath);
   if (!pre.isFile() || pre.size > maxBytes) return undefined;
   const flags =
@@ -558,6 +645,7 @@ export async function createPreRunBackup(
   }
   await pruneBackups(backupsRoot, { ...opts, keepNames: new Set([runId]) }).catch(() => {});
 
+  const filesDir = path.join(dir, "files");
   const copied = new Map<string, string>();
   let bytes = 0;
 
@@ -567,13 +655,14 @@ export async function createPreRunBackup(
     const remaining = MAX_BACKUP_TOTAL_BYTES - bytes;
     if (remaining <= 0) break;
     if (entry.size > remaining) continue;
-    const safeRel = safeBackupRelPath(entry.relPath);
-    const dest = path.join(dir, "files", safeRel);
+    const dest = resolveBackupDest(filesDir, entry.relPath);
+    if (!dest) continue;
     try {
       const written = await copyRegularFileBounded(
         absPath,
         dest,
         Math.min(MAX_HASH_BYTES, remaining),
+        filesDir,
       );
       if (written !== undefined) {
         copied.set(entry.relPath, dest);

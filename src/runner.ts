@@ -27,6 +27,7 @@ import { detectQuota, QuotaError } from "./quota.js";
 import {
   appendTail,
   applyBriefPrecedence,
+  assertCommandLineIsSendable,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
   assertPromptIsSendable,
@@ -36,12 +37,15 @@ import {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_COMMAND_LINE_CHARS,
   MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
   sweepStaleLogs,
   truncate,
+  windowsCommandLineLength,
+  windowsQuotedArgLength,
   type BuildArgsOptions,
   type Truncation,
 } from "./runner-args.js";
@@ -49,6 +53,7 @@ import {
 export {
   appendTail,
   applyBriefPrecedence,
+  assertCommandLineIsSendable,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
   assertPromptIsSendable,
@@ -58,12 +63,15 @@ export {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_COMMAND_LINE_CHARS,
   MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
   sweepStaleLogs,
   truncate,
+  windowsCommandLineLength,
+  windowsQuotedArgLength,
   type BuildArgsOptions,
   type Truncation,
 };
@@ -164,6 +172,7 @@ export interface RunnerDeps {
   timing?: RunTiming;
   track?: (proc: AgyProcess) => () => void;
   confinement?: Confinement;
+  platform?: NodeJS.Platform;
 }
 
 export const MAX_STDOUT_CHARS = MAX_RAW_OUTPUT_BYTES;
@@ -315,7 +324,10 @@ export async function runAgy(
   caps: Capabilities,
   deps: RunnerDeps = {},
 ): Promise<RunResult> {
-  assertPromptIsSendable(req.prompt, { allowLeadingDash: caps.has("--print") });
+  assertPromptIsSendable(req.prompt, {
+    allowLeadingDash: caps.has("--print"),
+    ...(deps.platform ? { platform: deps.platform } : {}),
+  });
   if (req.signal?.aborted) throw new Error("agy run cancelled by client.");
   if (caps.notInstalled) {
     throw new AgyFailure(
@@ -357,6 +369,9 @@ export async function runAgy(
       ...(req.writeConfinement ? { writeConfinement: req.writeConfinement } : {}),
     },
   );
+  assertCommandLineIsSendable(command.file, command.args, {
+    ...(deps.platform ? { platform: deps.platform } : {}),
+  });
   const finished = await new Promise<{ stdout: string; stderr: string; code: number | null }>(
     (resolve, reject) => {
       child = spawnAgy(command.file, command.args, {

@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -26,6 +26,11 @@ export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
  * Leaving headroom avoids a bare spawn error on Windows.
  */
 export const MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
+/**
+ * Upper bound on the full libuv-quoted Windows command line (`CreateProcessW`
+ * caps `lpCommandLine` at 32,767 UTF-16 code units including the NUL byte).
+ */
+export const MAX_WINDOWS_COMMAND_LINE_CHARS = 32_767 - 256;
 
 const LOG_DIR_PREFIX = `${SERVER_NAME}-`;
 const LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
@@ -80,8 +85,12 @@ function isRunning(pid: number): boolean {
  */
 export function sweepStaleLogs(
   dir: string = tmpdir(),
-  getUid: (() => number) | undefined = process.getuid,
+  getUid: (() => number) | null | undefined = process.getuid,
 ): void {
+  // Only delete when current-user ownership can be established; skip when no
+  // UID provider is available (e.g. Windows or explicit null).
+  if (!getUid) return;
+  const uid = getUid();
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -93,9 +102,7 @@ export function sweepStaleLogs(
     if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
     const full = path.join(dir, name);
     try {
-      // Windows has no POSIX uid (`process.getuid` is undefined) and `%TEMP%`
-      // is already per-user.
-      if (getUid && statSync(full).uid !== getUid()) continue;
+      if (lstatSync(full).uid !== uid) continue;
       rmSync(full, { recursive: true, force: true });
     } catch {
       // Gone already, or not ours to remove.
@@ -159,6 +166,62 @@ export function assertPromptIsSendable(
     throw new InvalidRequestError(
       `Prompt is ${bytes} bytes; agy takes it as one command-line argument, limited to ` +
         `${MAX_PROMPT_BYTES} bytes. Pass file paths instead of inlining the content.`,
+    );
+  }
+}
+
+/**
+ * Computes the UTF-16 length of a single argument as serialized by libuv's
+ * `quote_cmd_arg` on Windows: wraps in quotes when empty or containing space,
+ * tab, or `"`; doubles backslashes immediately before `"` or the closing quote;
+ * and escapes each embedded `"` with `\`.
+ */
+export function windowsQuotedArgLength(arg: string): number {
+  if (arg.length === 0) return 2;
+  if (!/[ \t"]/.test(arg)) return arg.length;
+  let extra = 2;
+  let quoteHit = true;
+  for (let i = arg.length - 1; i >= 0; i--) {
+    const ch = arg[i];
+    if (quoteHit && ch === "\\") {
+      extra++;
+    } else if (ch === '"') {
+      quoteHit = true;
+      extra++;
+    } else {
+      quoteHit = false;
+    }
+  }
+  return arg.length + extra;
+}
+
+/** Computes the serialized UTF-16 length of `[file, ...args]` as libuv builds `lpCommandLine`. */
+export function windowsCommandLineLength(file: string, args: readonly string[]): number {
+  let total = windowsQuotedArgLength(file);
+  for (const arg of args) {
+    total += 1 + windowsQuotedArgLength(arg);
+  }
+  return total;
+}
+
+/**
+ * Validates the final serialized command line on Windows before spawning so
+ * quote/backslash expansion or long flags/roots fail cleanly without echoing
+ * prompt text.
+ */
+export function assertCommandLineIsSendable(
+  file: string,
+  args: readonly string[],
+  opts: { platform?: NodeJS.Platform } = {},
+): void {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "win32") return;
+  const length = windowsCommandLineLength(file, args);
+  if (length > MAX_WINDOWS_COMMAND_LINE_CHARS) {
+    throw new InvalidRequestError(
+      `Command line is ${length} characters after Windows quoting; Windows limits command lines ` +
+        `to 32,767 characters (capped at ${MAX_WINDOWS_COMMAND_LINE_CHARS}). Pass file paths ` +
+        `instead of inlining the content.`,
     );
   }
 }
