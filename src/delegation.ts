@@ -359,9 +359,8 @@ export class Delegator {
       writePaths: req.writePaths,
     });
 
-    // Resolved before the run starts, so a queued write run is already parked in
-    // admission when a background dispatch reads its queue position. A failure is
-    // kept and thrown inside the run, where it is recorded like any other.
+    // Resolved before the run starts, so a queued write run is parked in admission when a
+    // background dispatch reads its queue position. A failure is thrown and recorded in the run.
     const writeLockKeys: { keys?: string[]; error?: unknown } = plan
       ? {}
       : await resolveWriteLockKeys(
@@ -370,6 +369,7 @@ export class Delegator {
           req.writePaths,
           writePlan,
           this.cfg.writeLock,
+          req.signal,
         ).then(
           (keys) => ({ keys }),
           (error: unknown) => ({ error }),

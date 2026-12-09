@@ -135,18 +135,23 @@ const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)([^\s/:@]+):([^\s/@]+)@/
  * `SECRET=<value>`, `API_KEY='<value>'`, or `"api_key": "<value>"` with a
  * long-enough value. Identifier runs are bounded so repetitive keyword streams
  * stay linear-time. A quoted value runs to its closing quote or line end, spaces
- * included: `DB_PASSWORD="correct horse battery staple"` is one secret. Only keys
- * named for prose (PROSE_KEY, e.g. `password_hint`) keep a multi-word value.
+ * included: `DB_PASSWORD="correct horse battery staple"` is one secret, and an
+ * escaped quote inside it does not end it. Only keys named for prose (PROSE_KEY,
+ * e.g. `password_hint`) keep a multi-word value.
  */
 const SECRET_KEYWORDS =
   "(?:SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY)";
 const SECRET_KEY_NAME = `(?:[A-Za-z_][A-Za-z0-9_-]{0,47})?${SECRET_KEYWORDS}[A-Za-z0-9_-]{0,48}`;
 const ASSIGNED_SECRET = new RegExp(
-  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")([^"\\r\\n]{8,})(?="|[\\r\\n]|$)|(')([^'\\r\\n]{8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
+  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")((?:[^"\\\\\\r\\n]|\\\\.){8,})(?="|[\\r\\n]|$)|(')((?:[^'\\\\\\r\\n]|\\\\.){8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
   "gi",
 );
-/** Keys whose values are sentences, not credentials. */
-const PROSE_KEY = /HINT|DESCRIPTION|LABEL|PROMPT|MESSAGE|QUESTION|HELP|TEXT/i;
+/**
+ * Keys whose values are sentences, not credentials: the key must end in the
+ * prose word (`password_hint`). A prose word earlier in the name names the
+ * secret's owner, not its kind: `TEXTBOOK_PASSWORD` and `MESSAGE_TOKEN` are secrets.
+ */
+const PROSE_KEY = /(?:HINT|DESCRIPTION|LABEL|PROMPT|MESSAGE|QUESTION|HELP|TEXT)S?$/i;
 const ALREADY_REDACTED_MARKER = /^\[redacted(?: [a-z ]+)?\](?:["'\s,;)}\]]|$)/;
 
 export interface Redaction {

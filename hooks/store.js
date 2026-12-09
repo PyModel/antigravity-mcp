@@ -298,7 +298,11 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       // Attach a call to a run only when that run fits no other call and the call
       // is the sole fit of no other run. A call that also fits an external
       // delegate started just before it then stays unattached instead of
-      // borrowing that run's progress (PR #102 review).
+      // borrowing that run's progress (PR #102 review). Each pass recounts, so
+      // once other calls claim their runs a call takes the one run left that
+      // fits it, even if that run is an external delegate: two calls started in
+      // the same moment cannot be told apart, and leaving both unattached would
+      // keep their rows at "starting" (F15).
       for (const callEntry of unmatchedCalls) {
         const exclusive = compatOf.get(callEntry).filter((r) => callsPerRun.get(r) === 1);
         if (exclusive.length !== 1) continue;

@@ -161,7 +161,9 @@ export function register(on, rawOptions) {
       await hydratePrefsFromStore($);
       // bumpEpoch cancelled the pending poll: an open monitor needs its loop back,
       // as session.start gives it, unless the user stopped polling (PR #102 review).
-      if (!isStoppedByUser() && (await readPaneOpen($))) startPoller($);
+      // Read the stop flag after the await: a session.stop that lands while the
+      // pane state is read must win.
+      if ((await readPaneOpen($)) && !isStoppedByUser()) startPoller($);
     }
     return settled;
   }).catch(($, e, next) => next(e));

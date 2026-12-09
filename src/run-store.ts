@@ -107,9 +107,24 @@ export interface RunRecord {
   steering?: SteerRecord[];
 }
 
-/** True when `rec` plays the role a lookup asked for. */
+/**
+ * True when `rec` plays the role a lookup asked for. A parent saved before
+ * `fanoutParent` existed is known by its fan-out summary, which only a parent
+ * carries; a leg of the same tool name has none.
+ */
 export function sameRunRole(rec: RunRecord, fanoutParent: boolean): boolean {
-  return (rec.fanoutParent === true) === fanoutParent;
+  const legacyParent =
+    rec.fanoutParent === undefined && rec.fanout !== undefined && rec.tool === "delegate_many";
+  return (rec.fanoutParent === true || legacyParent) === fanoutParent;
+}
+
+/**
+ * Whether a record's usage is the run's whole spend. A finished run that never
+ * said so did not report it all; a run still going counts what it has so far.
+ * Every consumer reads it here, so get_run, agy_status and the spend table agree.
+ */
+export function recordUsageKnown(rec: RunRecord): boolean {
+  return rec.usageKnown ?? (rec.state === "completed" || !isTerminalState(rec.state));
 }
 
 export interface RunStore {
@@ -132,6 +147,12 @@ const DEFAULT_MAX_RECORDS = 500;
  */
 export const CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
 const TMP_STALE_MS = 60_000;
+/**
+ * A temporary file whose owner still looks alive is reaped only past this age:
+ * a write and rename take milliseconds, and a PID reused by an unrelated process
+ * must not keep a leftover file forever.
+ */
+const TMP_LIVE_OWNER_STALE_MS = 10 * 60_000;
 /** Exactly the temporary name `save` writes: `<runId>.json.<pid>.<8 hex>.tmp`. */
 const TMP_PID_RE = /^[A-Za-z0-9_-]+\.json\.(\d+)\.[a-f0-9]{8}\.tmp$/;
 
@@ -202,7 +223,14 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
   if (samePidWrongBoot || deadOtherPid) {
     return {
       ...rec,
-      ...(rec.fanout ? { fanout: interruptLegs(rec.fanout) } : {}),
+      ...(rec.fanout
+        ? {
+            fanout: settleLegs(
+              rec.fanout,
+              "Interrupted: the owning server exited before this leg finished.",
+            ),
+          }
+        : {}),
       ...(rec.steering
         ? { steering: dropPendingSteers(rec.steering, "the bridge process running it exited")! }
         : {}),
@@ -217,14 +245,11 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
 }
 
 /** Legs still queued or running when the owner died will never finish. */
-function interruptLegs(fanout: FanoutSummary): FanoutSummary {
+/** Fails every leg still queued or running, so a settled parent has no live legs. */
+export function settleLegs(fanout: FanoutSummary, error: string): FanoutSummary {
   const legs = fanout.legs.map((leg) =>
     leg.state === "queued" || leg.state === "running"
-      ? {
-          ...leg,
-          state: "failed" as const,
-          error: leg.error ?? "Interrupted: the owning server exited before this leg finished.",
-        }
+      ? { ...leg, state: "failed" as const, error: leg.error ?? error }
       : leg,
   );
   return { ...fanout, legs, completed: legs.length };
@@ -434,14 +459,15 @@ export class FileRunStore implements RunStore {
       const pidMatch = TMP_PID_RE.exec(name);
       if (!pidMatch) continue;
       const tmpPid = Number(pidMatch[1]);
-      // A live owner may be paused between write and rename: never reap its file,
-      // however old. A dead-looking owner may only live in another PID namespace
-      // (a container sharing the directory), so it must also be old (PR #102 review).
-      if (tmpPid !== process.pid && isPidAlive(tmpPid)) continue;
+      // A live owner may be paused between write and rename: its file is reaped
+      // only once far older than any write. A dead-looking owner may only live in
+      // another PID namespace (a container sharing the directory), so it must also
+      // be old (PR #102 review).
+      const ownerAlive = tmpPid !== process.pid && isPidAlive(tmpPid);
       const full = path.join(this.dir, name);
       let old = false;
       try {
-        old = now - statSync(full).mtimeMs >= TMP_STALE_MS;
+        old = now - statSync(full).mtimeMs >= (ownerAlive ? TMP_LIVE_OWNER_STALE_MS : TMP_STALE_MS);
       } catch {
         old = false;
       }

@@ -8,7 +8,13 @@ import { SERVER_NAME } from "./identity.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
-import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import {
+  isTerminalState,
+  recordUsageKnown,
+  type ChangedFile,
+  type RunRecord,
+  type WriteSummary,
+} from "./run-store.js";
 import type { UpstreamState } from "./upstream-breaker.js";
 import { renderBridgeSpend } from "./bridge-spend.js";
 import { TOOLS } from "./tools.js";
@@ -210,8 +216,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
 export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
   if (rec.structuredOutput === undefined) return undefined;
   // A run that did not finish keeps the shape of its first reply: partial, not a result.
-  const unfinished =
-    rec.state === "failed" || rec.state === "interrupted" || rec.state === "cancelled";
+  const unfinished = isTerminalState(rec.state) && rec.state !== "completed";
   return {
     ...(unfinished
       ? { complete: false, partial_result: rec.structuredOutput }
@@ -222,7 +227,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     denied_actions: rec.deniedActions ?? [],
     tokens: rec.usage?.totalTokens ?? 0,
-    usage_known: rec.usageKnown !== false,
+    usage_known: recordUsageKnown(rec),
     timed_out: rec.timedOut ?? rec.state === "timed_out",
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
     ...(rec.readOnly ? { read_only: rec.readOnly } : {}),
@@ -369,7 +374,7 @@ export function renderRunRecord(
       ? `run time: ${formatAgeSec(rec.startedAt, end)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, end)}`,
     ...(rec.usage?.totalTokens ? [`tokens: ${rec.usage.totalTokens}`] : []),
-    ...(rec.usageKnown === false ? ["incomplete usage"] : []),
+    ...(recordUsageKnown(rec) ? [] : ["incomplete usage"]),
     ...(rec.finishedReason ? [`finished reason: ${rec.finishedReason}`] : []),
     ...(rec.writeSummary?.scope ? [`write-scope: ${rec.writeSummary.scope}`] : []),
     ...(rec.writeSummary?.backupDir ? [`backup: ${rec.writeSummary.backupDir}`] : []),

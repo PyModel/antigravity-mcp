@@ -105,9 +105,11 @@ export function runWithTreeTimeout(
         if (settled) return;
         const buf = Buffer.isBuffer(d) ? d : Buffer.from(d, "utf8");
         if ((bytes += buf.length) > maxBuffer) {
-          killTree();
+          const stopped = killTree();
           failWith(`${name} maxBuffer length exceeded`, {
             code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+            killed: stopped,
+            ...(stopped ? {} : { treeKillUnconfirmed: true }),
           });
           return;
         }

@@ -15,6 +15,7 @@ import {
   type RunRecord,
   dropPendingSteers,
   sameRunRole,
+  settleLegs,
   type RunState,
   type RunStore,
   type WriteSummary,
@@ -148,6 +149,8 @@ export class RunManager {
     private readonly store: RunStore = new MemoryRunStore(),
     private readonly redactOutput = true,
     private readonly now: () => number = Date.now,
+    /** How often a wait on another process's run rereads the shared store. */
+    private readonly pollMs = 500,
   ) {}
 
   private scrubText(text: string | undefined): string | undefined {
@@ -449,7 +452,10 @@ export class RunManager {
     if (!live) {
       const saved = this.get(runId);
       if (!saved) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
-      return { done: isTerminalState(saved.state), record: saved };
+      if (isTerminalState(saved.state) || waitSec <= 0) {
+        return { done: isTerminalState(saved.state), record: saved };
+      }
+      return this.waitForSaved(runId, saved, waitSec, signal);
     }
     if (waitSec <= 0) {
       return { done: false, record: { ...live.record } };
@@ -477,6 +483,34 @@ export class RunManager {
       if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     }
     const latest = this.get(runId) ?? { ...live.record };
+    return { done: isTerminalState(latest.state), record: latest };
+  }
+
+  /**
+   * Another server sharing the run store runs it: reread the store until it
+   * settles, the wait ends or the caller cancels. A dead owner's record heals
+   * to interrupted on read, so this cannot outlive the run.
+   */
+  private async waitForSaved(
+    runId: string,
+    saved: RunRecord,
+    waitSec: number,
+    signal?: AbortSignal,
+  ): Promise<{ done: boolean; record: RunRecord }> {
+    const deadline = Date.now() + waitSec * 1000;
+    let latest = saved;
+    while (!isTerminalState(latest.state) && Date.now() < deadline && !signal?.aborted) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, Math.min(this.pollMs, deadline - Date.now()));
+        function done() {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        }
+        signal?.addEventListener("abort", done, { once: true });
+      });
+      latest = this.get(runId) ?? latest;
+    }
     return { done: isTerminalState(latest.state), record: latest };
   }
 
@@ -624,6 +658,10 @@ export class RunManager {
         handle.record.error = "Cancelled on server shutdown.";
         const steering = dropPendingSteers(handle.record.steering, "the server shut down");
         if (steering) handle.record.steering = steering;
+        // The legs die with this process too: a cancelled parent lists no live leg.
+        if (handle.record.fanout) {
+          handle.record.fanout = settleLegs(handle.record.fanout, "Cancelled on server shutdown.");
+        }
         this.persist(handle.record);
       }
     }

@@ -1,6 +1,5 @@
 import path from "node:path";
-import { AbortError } from "./concurrency.js";
-import type { DispatchOutcome } from "./delegation-policy.js";
+import { raceWithAbort, type DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
 import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { completedFromFanout, type LiveRunTracker } from "./live-runs.js";
@@ -187,18 +186,8 @@ async function awaitFanoutHandle(params: {
   }
   // A retry attached to someone else's fan-out must not cancel it, but its own
   // caller's cancel still ends this wait (as awaitDispatchHandle does).
-  let stopWaiting: (() => void) | undefined;
   const settled =
-    signal && !abortHandleOnSignal
-      ? Promise.race([
-          handle.promise,
-          new Promise<never>((_, reject) => {
-            stopWaiting = () => reject(new AbortError());
-            if (signal.aborted) stopWaiting();
-            else signal.addEventListener("abort", stopWaiting, { once: true });
-          }),
-        ])
-      : handle.promise;
+    signal && !abortHandleOnSignal ? raceWithAbort(handle.promise, signal) : handle.promise;
   try {
     await settled;
     const results = legsPromise ? await legsPromise : undefined;
@@ -214,7 +203,6 @@ async function awaitFanoutHandle(params: {
     return { kind: "completed", runId: handle.runId, results, ...dupTag };
   } finally {
     if (onClientAbort && signal) signal.removeEventListener("abort", onClientAbort);
-    if (stopWaiting && signal) signal.removeEventListener("abort", stopWaiting);
   }
 }
 

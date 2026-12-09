@@ -3,7 +3,7 @@ import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
-import type { RunRecord } from "./run-store.js";
+import { recordUsageKnown, type RunRecord } from "./run-store.js";
 
 const MAX_RECENT_RUNS = 50;
 const MAX_PREVIEW_CHARS = 200;
@@ -693,7 +693,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
-    usageKnown: rec.usageKnown ?? rec.state === "completed",
+    usageKnown: recordUsageKnown(rec),
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
     redactions: rec.redactions ?? 0,

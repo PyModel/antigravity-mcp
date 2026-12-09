@@ -23,7 +23,13 @@ import { completedFromRunRecord } from "./live-runs.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
-import { FileRunStore, runsDir, type WriteSummary } from "./run-store.js";
+import {
+  FileRunStore,
+  isTerminalState,
+  runsDir,
+  type RunRecord,
+  type WriteSummary,
+} from "./run-store.js";
 import { z } from "zod";
 import {
   CANCEL_RUN_SCHEMA,
@@ -200,6 +206,9 @@ export function createToolHandler(
   options: ToolHandlerOptions = {},
 ): (args: Record<string, unknown>, ctx?: HandlerContext) => Promise<ToolResponse> {
   const canElicit = options.canElicit ?? (() => false);
+  /** A replayed run that did not succeed answers as an error, like the first reply. */
+  const unsuccessful = (rec: RunRecord): boolean =>
+    isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text: string, delegationFailed = true): CallToolResult => ({
     content: [
       {
@@ -410,6 +419,13 @@ export function createToolHandler(
         ...(routing.model ? { model: routing.model } : {}),
       });
       const signal = signalOf(ctx);
+      // A replayed run another server still owns: wait for it as this call would
+      // have waited for its own run (wait_sec, else the run timeout).
+      const settleSaved = async (rec: RunRecord): Promise<RunRecord> =>
+        isTerminalState(rec.state)
+          ? rec
+          : (await delegator.getRun(rec.runId, { waitSec: routing.wait_sec ?? timeoutSec, signal }))
+              .record;
       const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
       const writableDirs = [
         ...(routing.scratch_dir ? [routing.scratch_dir] : []),
@@ -486,10 +502,11 @@ export function createToolHandler(
             };
           }
           if (fanout.kind === "saved") {
-            const saved = fanout.record;
             // Still running under another server sharing the run store: a caller that
-            // asked to detach gets the run id and get_run instructions, not a snapshot.
-            if (routing.background && (saved.state === "queued" || saved.state === "running")) {
+            // asked to detach gets the run id and get_run instructions, and one that
+            // waits waits for it, as a fresh call would, rather than a snapshot.
+            const saved = routing.background ? fanout.record : await settleSaved(fanout.record);
+            if (!isTerminalState(saved.state)) {
               return {
                 content: [
                   {
@@ -510,14 +527,7 @@ export function createToolHandler(
             const meta = buildDelegationPluginMeta(savedRecord, cfg.redact);
             // A replay of a run that did not succeed is an error, with the same
             // strict-mode instructions as the first reply.
-            if (
-              saved.state === "failed" ||
-              saved.state === "timed_out" ||
-              saved.state === "interrupted" ||
-              saved.state === "cancelled"
-            ) {
-              return { ...failed(text), _meta: meta };
-            }
+            if (unsuccessful(saved)) return { ...failed(text), _meta: meta };
             return { content: [{ type: "text", text }], _meta: meta };
           }
           const results = fanout.results;
@@ -559,26 +569,33 @@ export function createToolHandler(
           };
         }
         if (dispatch.kind === "saved") {
-          const structured = structuredOfRecord(dispatch.record);
+          const saved = routing.background ? dispatch.record : await settleSaved(dispatch.record);
+          if (!isTerminalState(saved.state)) {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: renderDetachedRun(saved, nonce, {
+                    deduplicated: true,
+                    updateNotice,
+                    redact: cfg.redact,
+                  }),
+                },
+              ],
+            };
+          }
+          const structured = structuredOfRecord(saved);
           const savedRecord =
-            delegator.recentRuns().find((r) => r.runId === dispatch.record.runId) ??
-            completedFromRunRecord(dispatch.record);
+            delegator.recentRuns().find((r) => r.runId === saved.runId) ??
+            completedFromRunRecord(saved);
+          const text = renderRunRecord(saved, nonce, { deduplicated: true, redact: cfg.redact });
+          const reply = unsuccessful(saved)
+            ? failed(text)
+            : { content: [{ type: "text" as const, text }] };
           return {
-            content: [
-              {
-                type: "text",
-                text: renderRunRecord(dispatch.record, nonce, {
-                  deduplicated: true,
-                  redact: cfg.redact,
-                }),
-              },
-            ],
+            ...reply,
             ...(structured ? { structuredContent: structured } : {}),
             _meta: buildDelegationPluginMeta(savedRecord, cfg.redact),
-            isError:
-              dispatch.record.state === "failed" ||
-              dispatch.record.state === "timed_out" ||
-              undefined,
           };
         }
 

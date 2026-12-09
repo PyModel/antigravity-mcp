@@ -170,13 +170,17 @@ export async function captureFileManifest(
     }
   };
 
-  for (const root of opts.includeOnly ? [] : roots) {
+  // Only-included with nothing included would track nothing and report a clean
+  // run whatever it wrote: fall back to the roots instead.
+  const onlyIncluded = opts.includeOnly === true && (opts.includePaths?.length ?? 0) > 0;
+  for (const root of onlyIncluded ? [] : roots) {
     if (confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))) continue;
     await walkDir(root, true);
   }
 
   for (const rawTarget of opts.includePaths ?? []) {
-    const abs = path.resolve(rawTarget);
+    // Relative targets are anchored at the primary root, as documented.
+    const abs = path.resolve(roots[0] ?? process.cwd(), rawTarget);
     try {
       const st = await lstat(abs);
       if (st.isDirectory()) await walkDir(abs, false);
