@@ -46,7 +46,7 @@ import {
   verifySlsaAttestation,
   type RunCommand,
 } from "../src/cli-update.js";
-import { FAST_TIMING, envelopeJson, fakeAgy, fullCaps, testConfig, valueOf } from "./support.js";
+import { FAST_TIMING, fakeAgy, fullCaps, testConfig, valueOf } from "./support.js";
 
 const temps: string[] = [];
 function tempDir(prefix = "agy-swarm-c-"): string {

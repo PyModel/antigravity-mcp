@@ -27,7 +27,6 @@ import { createServerRuntime, createToolHandler, type ToolResponse } from "../sr
 import {
   FAST_TIMING,
   LISTING,
-  envelopeJson,
   fakeAgy,
   fullCaps,
   makeDelegator,
