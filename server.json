@@ -52,7 +52,7 @@
           "name": "AGY_DEFAULT_MODEL"
         },
         {
-          "description": "Automatically pass --sandbox on read-only (plan) runs when supported by agy (default `true`)",
+          "description": "Automatically pass --sandbox on read-only (plan) runs when supported by agy (default `false`)",
           "isRequired": false,
           "format": "boolean",
           "isSecret": false,
@@ -92,6 +92,13 @@
           "format": "string",
           "isSecret": false,
           "name": "AGY_SETTINGS"
+        },
+        {
+          "description": "Write lock mode for concurrent write runs: `overlap` (default, serialize only overlapping writable paths under enforced confinement, or git toplevel otherwise), `repo` (always expand to the git toplevel), or `off` (disable write locking)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_WRITE_LOCK"
         },
         {
           "description": "Background npm update check mode: `notify` (default, non-blocking post-handshake check) or `off`",

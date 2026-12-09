@@ -35,7 +35,7 @@ export const QUOTA_RE =
  * Days and optional spaces are included: agy emits both compact ("1d2h30m")
  * and spaced ("3d 4h 5m") reset durations.
  */
-const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)/;
+const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)/i;
 
 export interface QuotaInfo {
   resetText?: string;
@@ -43,7 +43,7 @@ export interface QuotaInfo {
 }
 
 export function parseResetDuration(text: string): number | undefined {
-  const m = /^(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/.exec(text.trim());
+  const m = /^(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/i.exec(text.trim());
   if (!m || !m.slice(1).some(Boolean)) return undefined;
   const seconds =
     Number(m[1] ?? 0) * 86_400 +

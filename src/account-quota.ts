@@ -32,16 +32,50 @@ export interface QuotaGroup {
 export type AccountQuota =
   { available: true; groups: QuotaGroup[] } | { available: false; reason: string };
 
+const SEMVER_RE = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
+const NUMERIC_ID_RE = /^[0-9]+$/;
+
+function comparePrerelease(a: string[], b: string[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const xNum = NUMERIC_ID_RE.test(x);
+    const yNum = NUMERIC_ID_RE.test(y);
+    if (xNum && yNum) {
+      const diff = Number(x) - Number(y);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+      continue;
+    }
+    if (xNum !== yNum) return xNum ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 /** True when `version` (e.g. "1.5.22", "agy 1.6.0-beta") is at least `min`. */
 export function versionAtLeast(version: string, min: string): boolean {
-  const parse = (v: string) => /(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number);
+  const parse = (v: string) => {
+    const m = SEMVER_RE.exec(v);
+    if (!m) return undefined;
+    return {
+      core: [Number(m[1]), Number(m[2]), Number(m[3])] as const,
+      pre: m[4] ? m[4].split(".") : undefined,
+    };
+  };
   const have = parse(version);
   const need = parse(min);
   if (!have || !need) return false;
   for (let i = 0; i < 3; i++) {
-    if (have[i]! !== need[i]!) return have[i]! > need[i]!;
+    if (have.core[i]! !== need.core[i]!) return have.core[i]! > need.core[i]!;
   }
-  return true;
+  if (!have.pre && !need.pre) return true;
+  if (have.pre && !need.pre) return false;
+  if (!have.pre && need.pre) return true;
+  return comparePrerelease(have.pre!, need.pre!) >= 0;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
@@ -64,6 +98,41 @@ function bucketOf(raw: unknown): QuotaBucket | undefined {
   };
 }
 
+function decodeUsageEnvelope(stdout: string): Record<string, unknown> | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed) return undefined;
+  try {
+    return asRecord(JSON.parse(trimmed));
+  } catch {
+    // Fall through to scan past any preamble lines printed before the JSON envelope.
+  }
+  const lines = stdout.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const candidate = asRecord(JSON.parse(line));
+      if (candidate && (candidate.status !== undefined || candidate.command !== undefined)) {
+        return candidate;
+      }
+    } catch {
+      // May be the start of a multi-line pretty-printed JSON object; try parsing to EOF below.
+    }
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]!.trimStart().startsWith("{")) continue;
+    try {
+      const candidate = asRecord(JSON.parse(lines.slice(i).join("\n").trim()));
+      if (candidate && (candidate.status !== undefined || candidate.command !== undefined)) {
+        return candidate;
+      }
+    } catch {
+      // Keep scanning upward for an outer opening brace.
+    }
+  }
+  return undefined;
+}
+
 /**
  * Reads the JSON `agy usage --json` prints: an envelope whose
  * `command.data.groups` carries the structured quota. Returns undefined for
@@ -71,12 +140,7 @@ function bucketOf(raw: unknown): QuotaBucket | undefined {
  * wrong figure.
  */
 export function parseAccountQuota(stdout: string): AccountQuota | undefined {
-  let envelope: Record<string, unknown> | undefined;
-  try {
-    envelope = asRecord(JSON.parse(stdout.trim()));
-  } catch {
-    return undefined;
-  }
+  const envelope = decodeUsageEnvelope(stdout);
   if (!envelope) return undefined;
   if (envelope.status !== undefined && envelope.status !== "SUCCESS") {
     const why =
@@ -123,6 +187,7 @@ const realExec =
           });
         },
       );
+      child.stdin?.on("error", () => {});
       child.stdin?.end();
     });
 

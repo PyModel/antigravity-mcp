@@ -1,8 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { InMemoryTransport, Client } from "@modelcontextprotocol/client";
 import { buildServer, VERSION } from "../src/server.js";
 import { TOOLS } from "../src/tools.js";
 import { fullCaps, testConfig } from "./support.js";
+
+const FAKE_AGY = path.join(import.meta.dirname, "fixtures", "fake-agy.mjs");
 
 /**
  * Protocol-level checks: what an MCP client actually sees. These never reach agy
@@ -69,28 +75,68 @@ describe("the server over MCP", () => {
   });
 
   it("uses MCP roots/list as default cwd when the client advertises roots and cwd is omitted", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "agy-mcp-roots-")));
+    const workspaceRoot = path.join(dir, "client-workspace-root");
+    mkdirSync(workspaceRoot, { recursive: true });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const rootClient = new Client(
       { name: "roots-test", version: "0" },
       { capabilities: { roots: { listChanged: true } } },
     );
-    rootClient.setRequestHandler("roots/list", async () => ({
-      roots: [{ uri: "file:///client-workspace-root", name: "workspace" }],
-    }));
-    const server = buildServer(
-      { ...testConfig, allowedRoots: ["/client-workspace-root"] },
-      fullCaps,
-    );
-    await Promise.all([server.connect(st), rootClient.connect(ct)]);
-    // Path validation passes against /client-workspace-root (and rejects outside roots)
-    // proving cwd came from roots/list rather than process.cwd().
-    const denied = await rootClient.callTool({
-      name: "analyze_files",
-      arguments: { files: ["/etc/hosts"], question: "q" },
+    let rootsRequests = 0;
+    rootClient.setRequestHandler("roots/list", async () => {
+      rootsRequests++;
+      return {
+        roots: [{ uri: pathToFileURL(workspaceRoot).href, name: "workspace" }],
+      };
     });
-    expect(denied.isError).toBe(true);
-    expect(textOf(denied)).toContain("/client-workspace-root");
-    await rootClient.close();
+    const server = buildServer(
+      { ...testConfig, agyPath: FAKE_AGY, allowedRoots: [workspaceRoot] },
+      fullCaps,
+      undefined,
+      {
+        env: {
+          AGY_DELEGATION_DEPTH: "0",
+          XDG_CONFIG_HOME: path.join(dir, "config"),
+          XDG_CACHE_HOME: path.join(dir, "cache"),
+        },
+      },
+    );
+    try {
+      await Promise.all([server.connect(st), rootClient.connect(ct)]);
+      // Path validation rejects the offending outside path (not process.cwd()), proving
+      // cwd came from roots/list. analyze_files checks dirname("/etc/hosts") === "/etc" first;
+      // delegate with dirs: ["/etc/hosts"] rejects "/etc/hosts" directly.
+      const deniedFile = await rootClient.callTool({
+        name: "analyze_files",
+        arguments: { files: ["/etc/hosts"], question: "q" },
+      });
+      expect(rootsRequests).toBeGreaterThanOrEqual(1);
+      expect(deniedFile.isError).toBe(true);
+      expect(textOf(deniedFile)).toContain('Path \\"/etc\\"');
+      expect(textOf(deniedFile)).toContain(workspaceRoot);
+      expect(textOf(deniedFile)).not.toContain(process.cwd());
+
+      const deniedDir = await rootClient.callTool({
+        name: "delegate",
+        arguments: { prompt: "q", dirs: ["/etc/hosts"] },
+      });
+      expect(deniedDir.isError).toBe(true);
+      expect(textOf(deniedDir)).toContain('Path \\"/etc/hosts\\"');
+      expect(textOf(deniedDir)).not.toContain(process.cwd());
+
+      // An allowed-root call with cwd omitted resolves relative files against the client root and succeeds.
+      const allowed = await rootClient.callTool({
+        name: "analyze_files",
+        arguments: { files: ["allowed.ts"], question: "q" },
+      });
+      expect(allowed.isError).toBeFalsy();
+      expect(textOf(allowed)).toContain("session: conv-e2e-1");
+    } finally {
+      await rootClient.close().catch(() => {});
+      await server.close().catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("publishes a JSON Schema for a tool whose schema carries a cross-field rule", async () => {

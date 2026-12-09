@@ -20,18 +20,24 @@ describe("TOOLS", () => {
   });
 
   it("keeps every read-only tool in plan mode, whatever the caller asks for", () => {
-    for (const t of TOOLS) {
-      if (t.privilege !== "read-only") continue;
+    const readOnly = TOOLS.filter((t) => t.privilege === "read-only");
+    expect(readOnly.length).toBeGreaterThan(0);
+    for (const t of readOnly) {
       expect(modeFor(t, true)).toBe("plan");
       expect(modeFor(t, undefined)).toBe("plan");
     }
   });
 
-  it("only delegate lets the caller ask for write access", () => {
-    const delegate = TOOLS.find((t) => t.name === "delegate")!;
-    expect(delegate.privilege).toBe("caller-chooses");
-    expect(modeFor(delegate, true)).toBe("accept-edits");
-    expect(modeFor(delegate, undefined)).toBe("plan");
+  it("only delegate and follow_up let the caller ask for write access", () => {
+    const callerChooses = TOOLS.filter((t) => t.privilege === "caller-chooses")
+      .map((t) => t.name)
+      .sort();
+    expect(callerChooses).toEqual(["delegate", "follow_up"]);
+    for (const name of callerChooses) {
+      const tool = TOOLS.find((t) => t.name === name)!;
+      expect(modeFor(tool, true)).toBe("accept-edits");
+      expect(modeFor(tool, undefined)).toBe("plan");
+    }
   });
 
   it("declares a model chain for every tool that picks its own model", () => {

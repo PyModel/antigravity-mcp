@@ -50,6 +50,7 @@ export declare function truncateCols(text: unknown, maxCols: number): string;
 export declare function clipCols(text: unknown, maxCols: number): string;
 export declare function clipStart(text: unknown, maxCols: number): string;
 export declare function displayWidth(text: string): number;
+export declare function splitCellChunk(text: string, maxCols: number): [string, string];
 export declare function fitCols(text: string, width: number): string;
 export declare function neutralizeOutput(
   raw: string,

@@ -71,12 +71,26 @@ export function normalizeRunState(state) {
   }
 }
 
+const CANCELLED_ERR_RE =
+  /^(?:(?:agy )?run (?:[A-Za-z0-9._:-]+ )?)?cancell?ed\b(?:\s+(?:by|via|on)\b|[.!]|$)/i;
+const INTERRUPTED_ERR_RE =
+  /^(?:(?:agy )?run (?:[A-Za-z0-9._:-]+ )?)?interrupted\b(?:\s+(?:by|via|on)\b|[.!]|$)/i;
+
 function finishedStateOf(record) {
   if (record.status === "ok") return "completed";
   if (record.status === "timed_out") return "timed_out";
-  const err = typeof record.error === "string" ? record.error : "";
-  if (/\bcancel/i.test(err)) return "cancelled";
-  if (/\binterrupt/i.test(err)) return "interrupted";
+  if (record.status === "cancelled" || record.finishedReason === "cancelled") {
+    return "cancelled";
+  }
+  const err = typeof record.error === "string" ? record.error.trim() : "";
+  if (CANCELLED_ERR_RE.test(err)) return "cancelled";
+  if (
+    record.status === "interrupted" ||
+    record.finishedReason === "interrupted" ||
+    INTERRUPTED_ERR_RE.test(err)
+  ) {
+    return "interrupted";
+  }
   return "failed";
 }
 
@@ -179,11 +193,13 @@ function fromCallRecord(call, snapshotAt) {
     tool: shortTool(call.tool),
     label: call.label ?? null,
     model: call.model ?? call.requestedModel,
-    effort: call.effort,
+    effort: call.effort ?? call.requestedEffort,
     state,
     write: call.write === true,
     startedAt: num(call.startedAt),
-    ...(state === "unknown" ? { updatedAt: num(snapshotAt) ?? num(call.finishedAt) } : {}),
+    ...(state === "unknown"
+      ? { updatedAt: num(call.unknownAt) ?? num(snapshotAt) ?? num(call.finishedAt) }
+      : {}),
     ...(TERMINAL_STATES.has(state) ? { finishedAt: num(call.finishedAt) } : {}),
     ...(TERMINAL_STATES.has(state) ? { durationMs: num(call.durationMs) } : {}),
     tokens: num(call.tokens),
@@ -227,6 +243,9 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       known.callOutcome = call.outcome ?? known.callOutcome;
       known.toolUseId = call.toolUseId;
       if (call.cwd) known.cwd = call.cwd;
+      if (!known.effort && (call.effort ?? call.requestedEffort)) {
+        known.effort = call.effort ?? call.requestedEffort;
+      }
       continue;
     }
     const task = fromCallRecord(call, snapshotAt);
@@ -246,29 +265,79 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     byTool.get(c.tool).push(c);
   }
   for (const [tool, list] of byTool) {
-    const earliest = list[0].startedAt ?? 0;
-    const candidates = [...byId.values()].filter(
-      (t) =>
-        t.source === "live" &&
-        t.tool === tool &&
-        !claimed.has(t.id) &&
-        (t.startedAt ?? 0) >= earliest - 2000,
+    const unmatchedCalls = [...list];
+    const unmatchedRuns = [...byId.values()].filter(
+      (t) => t.source === "live" && t.tool === tool && !claimed.has(t.id),
     );
-    if (list.length === 1 && candidates.length === 1) {
-      candidates[0].label = list[0].label ?? candidates[0].label;
-      candidates[0].callOutcome = "running";
-      candidates[0].toolUseId = list[0].toolUseId;
-      if (list[0].cwd) candidates[0].cwd = list[0].cwd;
-      claimed.add(candidates[0].id);
-      continue;
+    const compatibleRunsFor = (callEntry, runs, calls) => {
+      const timeCompat = runs.filter(
+        (t) => (t.startedAt ?? 0) >= (callEntry.startedAt ?? 0) - 2000,
+      );
+      if (callEntry.requestedModel && timeCompat.length > 1) {
+        const modelMatches = timeCompat.filter((t) => t.model === callEntry.requestedModel);
+        const sharedModel = calls.some(
+          (other) => other !== callEntry && other.requestedModel === callEntry.requestedModel,
+        );
+        if (modelMatches.length > 0 && !sharedModel) return modelMatches;
+      }
+      return timeCompat;
+    };
+    let progressed = true;
+    while (progressed && unmatchedCalls.length > 0 && unmatchedRuns.length > 0) {
+      progressed = false;
+      let matchCall = null;
+      let matchRun = null;
+      for (const target of unmatchedRuns) {
+        const rivals = unmatchedCalls.filter((other) =>
+          compatibleRunsFor(other, unmatchedRuns, unmatchedCalls).includes(target),
+        );
+        if (rivals.length === 1) {
+          matchCall = rivals[0];
+          matchRun = target;
+          break;
+        }
+      }
+      if (!matchCall) {
+        for (const callEntry of unmatchedCalls) {
+          const compat = compatibleRunsFor(callEntry, unmatchedRuns, unmatchedCalls);
+          if (compat.length !== 1) continue;
+          const target = compat[0];
+          const rivals = unmatchedCalls.filter((other) =>
+            compatibleRunsFor(other, unmatchedRuns, unmatchedCalls).includes(target),
+          );
+          if (rivals.length === 1) {
+            matchCall = callEntry;
+            matchRun = target;
+            break;
+          }
+        }
+      }
+      if (matchCall && matchRun) {
+        matchRun.label = matchCall.label ?? matchRun.label;
+        matchRun.callOutcome = "running";
+        matchRun.toolUseId = matchCall.toolUseId;
+        if (matchCall.cwd) matchRun.cwd = matchCall.cwd;
+        if (!matchRun.effort && matchCall.requestedEffort) {
+          matchRun.effort = matchCall.requestedEffort;
+        }
+        claimed.add(matchRun.id);
+        const ci = unmatchedCalls.indexOf(matchCall);
+        if (ci >= 0) unmatchedCalls.splice(ci, 1);
+        const ri = unmatchedRuns.indexOf(matchRun);
+        if (ri >= 0) unmatchedRuns.splice(ri, 1);
+        progressed = true;
+      }
     }
-    for (const c of list.slice(candidates.length)) {
+    const earliest = unmatchedCalls[0]?.startedAt ?? 0;
+    const remainingCandidates = unmatchedRuns.filter((t) => (t.startedAt ?? 0) >= earliest - 2000);
+    for (const c of unmatchedCalls.slice(remainingCandidates.length)) {
       const id = `call:${c.toolUseId}`;
       byId.set(id, {
         id,
         tool: tool,
         label: c.label ?? null,
         model: c.requestedModel,
+        effort: c.requestedEffort,
         state: "starting",
         write: c.write === true,
         startedAt: num(c.startedAt),
@@ -413,6 +482,43 @@ function ageOf(f, now) {
   return f.lastSuccessAt !== undefined && f.lastSuccessAt !== null
     ? Math.max(0, now - f.lastSuccessAt)
     : undefined;
+}
+
+/**
+ * Freezes the first observation time (`unknownAt`) at which a dispatched call
+ * disappeared from the server snapshot so its attention-band timestamp does not
+ * advance on subsequent polls. Returns a new map only when changed, else null.
+ */
+export function stampMissingDispatchedCalls(completedCalls, snapshot, snapshotAt) {
+  if (typeof snapshotAt !== "number" || !Number.isFinite(snapshotAt)) return null;
+  if (!snapshot || typeof snapshot !== "object" || !completedCalls) return null;
+  const knownIds = new Set();
+  for (const r of Array.isArray(snapshot.activeRuns) ? snapshot.activeRuns : []) {
+    if (r && typeof r.runId === "string") knownIds.add(r.runId);
+  }
+  for (const r of Array.isArray(snapshot.recentRuns) ? snapshot.recentRuns : []) {
+    if (r && typeof r.runId === "string") knownIds.add(r.runId);
+  }
+  let changed = false;
+  const next = {};
+  for (const [id, c] of Object.entries(completedCalls)) {
+    if (c && c.outcome === "dispatched" && typeof c.runId === "string") {
+      const missing = snapshotAt > (c.finishedAt ?? 0) && !knownIds.has(c.runId);
+      if (missing && typeof c.unknownAt !== "number") {
+        next[id] = { ...c, unknownAt: snapshotAt };
+        changed = true;
+        continue;
+      }
+      if (!missing && c.unknownAt !== undefined) {
+        const { unknownAt: _drop, ...rest } = c;
+        next[id] = rest;
+        changed = true;
+        continue;
+      }
+    }
+    next[id] = c;
+  }
+  return changed ? next : null;
 }
 
 /**

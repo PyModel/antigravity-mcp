@@ -242,6 +242,50 @@ describe("signalAgyProcess", () => {
       expect(exited.killMock).not.toHaveBeenCalled();
       expect(signalled.killMock).not.toHaveBeenCalled();
     });
+
+    it("retries taskkill on escalation after a failed first attempt even if the leader exited", () => {
+      const child = fakeChild({ pid: 9005 });
+      const runTaskkill = vi
+        .fn<() => number | null>()
+        .mockReturnValueOnce(128)
+        .mockReturnValueOnce(0);
+
+      // First signal: taskkill fails, fallback child.kill("SIGTERM") runs.
+      signalAgyProcess(child, "SIGTERM", {
+        platform: "win32",
+        env: { SystemRoot: "C:\\Windows" },
+        runTaskkill,
+      });
+      expect(runTaskkill).toHaveBeenCalledTimes(1);
+      expect(child.killMock).toHaveBeenCalledWith("SIGTERM");
+
+      // Leader exits between first signal and escalation while descendants may remain.
+      (child as { exitCode: number | null }).exitCode = 1;
+
+      // Escalation must still run taskkill /PID <pid> /T /F to reap descendants.
+      signalAgyProcess(child, "SIGKILL", {
+        platform: "win32",
+        env: { SystemRoot: "C:\\Windows" },
+        runTaskkill,
+      });
+      expect(runTaskkill).toHaveBeenCalledTimes(2);
+      expect(runTaskkill).toHaveBeenLastCalledWith("C:\\Windows\\System32\\taskkill.exe", [
+        "/PID",
+        "9005",
+        "/T",
+        "/F",
+      ]);
+      // Leader already exited, so fallback child.kill is not called again.
+      expect(child.killMock).toHaveBeenCalledTimes(1);
+
+      // Once taskkill succeeds, subsequent calls must not repeat it.
+      signalAgyProcess(child, "SIGKILL", {
+        platform: "win32",
+        env: { SystemRoot: "C:\\Windows" },
+        runTaskkill,
+      });
+      expect(runTaskkill).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe("POSIX platform branch", () => {

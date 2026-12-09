@@ -245,6 +245,7 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
           : new Response("unavailable", { status: 503 }),
     });
     expect(errRes.state).toBe("error");
+    if (errRes.state === "error") expect(errRes.reason).toMatch(/503|HTTP/i);
     let retried = 0;
     const recovered = await checkForUpdate({
       currentVersion: "1.1.0",
@@ -306,7 +307,9 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
         invalid: Array.from({ length: invCount }, (_, j) => ({ name: `i${j}` })),
         missing: Array.from({ length: misCount }, (_, j) => ({ name: `m${j}` })),
       });
-      expect(verifySignatureAuditJson(json).ok).toBe(invCount === 0 && misCount === 0);
+      const audit = verifySignatureAuditJson(json);
+      expect(audit.ok).toBe(invCount === 0 && misCount === 0);
+      if (!audit.ok) expect(audit.reason).toMatch(/invalid|unsigned/);
     }
 
     // B18: inner decoded DSSE predicateType mismatch rejected even when outer wrapper claims SLSA v1
@@ -359,12 +362,15 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
         },
       ],
     });
-    expect(verifySlsaAttestation(wrapped, "1.2.0", sha512Hex).ok).toBe(false);
+    const slsa = verifySlsaAttestation(wrapped, "1.2.0", sha512Hex);
+    expect(slsa.ok).toBe(false);
+    if (!slsa.ok) expect(slsa.reason).toContain("predicateType mismatch");
 
     // B5 & B6: custom registry fails closed across random mirror domains
     const now = Date.parse("2026-12-08T12:00:00Z");
     for (const mirror of ["https://a.mirror.test", "https://b.mirror.test/npm"]) {
       const ran: string[][] = [];
+      const errs: string[] = [];
       const runCmd: RunCommand = async (_c, a) => {
         ran.push([...a]);
         return { stdout: "", stderr: "" };
@@ -384,10 +390,11 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
             { status: 200 },
           ),
         stdout: () => {},
-        stderr: () => {},
+        stderr: (line) => errs.push(line),
         now,
       });
       expect(code).toBe(1);
+      expect(errs.join("\n")).toMatch(/custom registry|registry/i);
       expect(ran).toHaveLength(0);
     }
   });
@@ -406,22 +413,45 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
     utimesSync(lockDir, oldTime, oldTime);
     utimesSync(reclaimDir, oldTime, oldTime);
 
+    const contenders = 6;
     let active = 0;
     let maxActive = 0;
+    let entered = 0;
+    let rejected = 0;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((r) => {
+      releaseBarrier = r;
+    });
+    const checkBarrier = () => {
+      if (entered + rejected >= contenders) releaseBarrier();
+    };
     const outcomes = await Promise.allSettled(
-      Array.from({ length: 6 }, (_, idx) =>
+      Array.from({ length: contenders }, (_, idx) =>
         withUpdateLock(lockDir, async () => {
           active++;
+          entered++;
           maxActive = Math.max(maxActive, active);
-          await new Promise((r) => setTimeout(r, 35));
+          checkBarrier();
+          await barrier;
           active--;
           return idx;
+        }).catch((err) => {
+          rejected++;
+          checkBarrier();
+          throw err;
         }),
       ),
     );
     expect(maxActive).toBe(1);
     expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
-    expect(outcomes.filter((o) => o.status === "rejected")).toHaveLength(5);
+    const rejectedOutcomes = outcomes.filter(
+      (o): o is PromiseRejectedResult => o.status === "rejected",
+    );
+    expect(rejectedOutcomes).toHaveLength(5);
+    for (const r of rejectedOutcomes) {
+      expect(r.reason).toBeInstanceOf(Error);
+      expect((r.reason as Error).message).toMatch(/another/i);
+    }
   });
 
   it("B3, B8, B11, B12, B13: listener cleanup, Node 20 signal fallback, MRTR precedence, strict config, and nonce fencing", async () => {
@@ -436,7 +466,7 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
     expect(fakeProc.listenerCount("SIGTERM")).toBe(0);
 
     // B8: pre-aborted parent propagates immediately even without AbortSignal.any
-    const origAny = AbortSignal.any;
+    const origAnyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any");
     Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true });
     try {
       const pre = new AbortController();
@@ -445,7 +475,8 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
       expect(signal.aborted).toBe(true);
       cleanup();
     } finally {
-      Object.defineProperty(AbortSignal, "any", { value: origAny, configurable: true });
+      if (origAnyDesc) Object.defineProperty(AbortSignal, "any", origAnyDesc);
+      else delete (AbortSignal as unknown as Record<string, unknown>).any;
     }
 
     // B11: MRTR cancel/decline always blocks dispatch even with concurrent saved preference
@@ -461,6 +492,13 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
         { mcpReq: { inputResponses: { [MODEL_ELICIT_KEY]: { action } } } },
       );
       expect("isError" in res && res.isError).toBe(true);
+      const msg =
+        "content" in res && Array.isArray(res.content)
+          ? (res.content as Array<{ type?: string; text?: string }>)
+              .map((c) => (c.type === "text" ? (c.text ?? "") : ""))
+              .join("\n")
+          : "";
+      expect(msg).toContain(action === "decline" ? "declined" : "cancelled");
       expect(agy.runs).toHaveLength(0);
     }
 
@@ -514,10 +552,11 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
     mkdirSync(skillDir, { recursive: true });
     const stampPath = path.join(skillDir, SKILL_VERSION_FILE);
     const targets: SkillTarget[] = [{ name: "Test", dir: path.join(root, "skills") }];
+    const canonicalDir = path.join(root, ".agents", "skills");
     writeFileSync(stampPath, JSON.stringify({ version: "1.1.0" }));
-    expect(inspectInstalledSkills("1.1.0", targets)[0]?.state).toBe("current");
+    expect(inspectInstalledSkills("1.1.0", targets, canonicalDir)[0]?.state).toBe("current");
     writeFileSync(stampPath, JSON.stringify({ version: "1.0.0", padded: true }));
-    expect(inspectInstalledSkills("1.1.0", targets)[0]?.state).toBe("stale");
+    expect(inspectInstalledSkills("1.1.0", targets, canonicalDir)[0]?.state).toBe("stale");
 
     // Ensure buildServer creates a working server instance and cleans up without error
     const srv = buildServer(testConfig, fullCaps);

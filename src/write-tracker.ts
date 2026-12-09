@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants as fsConstants, createReadStream } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { agyStateRoots } from "./confine.js";
+import { agyStateRoots, confinedRoots } from "./confine.js";
 import { cacheDir } from "./cooldown-store.js";
 import { canonical } from "./egress.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
@@ -17,6 +17,8 @@ const MAX_FILES = 15_000;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_BYTES = 50 * 1024 * 1024;
 const MAX_REPORTED_CHANGES = 200;
+const DEFAULT_BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_MAX_BACKUPS = 50;
 const DEADLINE_MS = 10_000;
 const IO_CONCURRENCY = 24;
 const REHASH_ALWAYS_LIMIT = 1_500;
@@ -46,15 +48,50 @@ export interface ManifestOptions {
   previous?: FileManifest;
 }
 
-function insideAny(full: string, dirs: readonly string[]): boolean {
-  for (const dir of dirs) {
-    if (dir.endsWith(path.sep)) {
-      if (full.startsWith(dir)) return true;
-    } else if (full === dir || full.startsWith(dir + path.sep)) {
-      return true;
+function normalizeDirPath(p: string, isWin: boolean): string {
+  const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
+  if (!isWin) return s.replace(/\/+/g, "/");
+  return s.startsWith("\\\\") ? `\\\\${s.slice(2).replace(/\\+/g, "\\")}` : s.replace(/\\+/g, "\\");
+}
+
+export function insideAny(
+  full: string,
+  dirs: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const isWin = platform === "win32";
+  const sep = isWin ? "\\" : "/";
+  const target = normalizeDirPath(full, isWin);
+  for (const rawDir of dirs) {
+    const dir = normalizeDirPath(rawDir, isWin);
+    if (!dir) continue;
+    const isRoot =
+      dir === sep || (isWin && (/^[a-z]:\\$/.test(dir) || /^\\\\[^\\]+\\[^\\]+\\?$/.test(dir)));
+    if (isRoot) {
+      const rootPrefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
+      if (target === dir || target === rootPrefix || target.startsWith(rootPrefix)) return true;
+      continue;
     }
+    const base = dir.endsWith(sep) ? dir.slice(0, -1) : dir;
+    if (target === base || target.startsWith(`${base}${sep}`)) return true;
   }
   return false;
+}
+
+/**
+ * Returns `absPath` relative to `primaryRoot` when inside it, else `absPath`.
+ * Names like `..foo` are children, not parent traversals; cross-drive relative
+ * paths on Windows are absolute and stay absolute.
+ */
+export function toRelativeTrackedPath(
+  primaryRoot: string,
+  absPath: string,
+  pathApi: typeof path = path,
+): string {
+  const rel = pathApi.relative(primaryRoot, absPath);
+  return rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)
+    ? rel
+    : absPath;
 }
 
 async function hashFile(
@@ -109,7 +146,12 @@ export async function captureFileManifest(
 ): Promise<FileManifest> {
   const roots = [...new Set(rawRoots.map((r) => path.resolve(r)))];
   const stateDirs = agyStateRoots();
-  const excluded = [...stateDirs, ...(opts.excludeDirs ?? []).map((d) => path.resolve(d))];
+  const excluded = [
+    ...new Set([
+      ...stateDirs,
+      ...(opts.excludeDirs?.length ? confinedRoots(opts.excludeDirs) : []),
+    ]),
+  ];
   const deadline = Date.now() + DEADLINE_MS;
   const files = new Map<string, FileEntry>();
   const primaryRoot = roots[0] ?? process.cwd();
@@ -121,8 +163,7 @@ export async function captureFileManifest(
   const addFile = (absPath: string) => {
     if (seen.has(absPath)) return;
     seen.add(absPath);
-    const rel = path.relative(primaryRoot, absPath);
-    const relPath = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : absPath;
+    const relPath = toRelativeTrackedPath(primaryRoot, absPath);
     toProcess.push({ absPath, relPath });
   };
 
@@ -156,7 +197,7 @@ export async function captureFileManifest(
   };
 
   for (const root of roots) {
-    if (insideAny(root, stateDirs)) continue;
+    if (confinedRoots([root]).some((p) => insideAny(p, stateDirs))) continue;
     await walkDir(root, true);
   }
 
@@ -269,6 +310,13 @@ export function findWriteScopeViolations(
   return violations;
 }
 
+/**
+ * Full untruncated change list per `WriteSummary` produced by `diffFileManifests`,
+ * so `finalizeBackup` never deletes backups for changed/deleted files #201+ even
+ * when callers forward only the `WriteSummary` object.
+ */
+const fullChangesBySummary = new WeakMap<WriteSummary, readonly ChangedFile[]>();
+
 /** Computes the exact list of added/modified/deleted/mode_changed files with before/after hashes. */
 export async function diffFileManifests(
   before: FileManifest,
@@ -353,8 +401,9 @@ export async function diffFileManifests(
 
   const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
   const reason = before.incompleteReason ?? after.incompleteReason;
-  return {
-    changedFiles: rawChanges.slice(0, MAX_REPORTED_CHANGES).map((c) => c.entry),
+  const allEntries = rawChanges.map((c) => c.entry);
+  const summary: WriteSummary = {
+    changedFiles: allEntries.slice(0, MAX_REPORTED_CHANGES),
     totalChanged: rawChanges.length,
     ...(truncated ? { truncated: true } : {}),
     ...(opts.backupDir ? { backupDir: opts.backupDir } : {}),
@@ -362,6 +411,8 @@ export async function diffFileManifests(
     ...(violations.length ? { scopeViolations: violations } : {}),
     ...(reason ? { reason } : {}),
   };
+  fullChangesBySummary.set(summary, allEntries);
+  return summary;
 }
 
 export interface BackupHandle {
@@ -369,41 +420,256 @@ export interface BackupHandle {
   copied: Map<string, string>;
 }
 
-/** Sanitizes relative, POSIX-absolute, Windows drive-letter, and UNC paths for backup storage. */
-export function safeBackupRelPath(relPath: string): string {
-  const slash = relPath.replaceAll("\\", "/");
-  if (slash.startsWith("//")) return `_unc_/${slash.replace(/^\/+/, "")}`;
-  const drive = /^([A-Za-z]):(?:\/(.*))?$/.exec(slash);
-  if (drive) return `_drive_${drive[1]!.toUpperCase()}_/${drive[2] ?? ""}`;
-  return slash.replace(/^(\.\.\/)+/, "_outside_/").replace(/^\/+/, "_abs_/");
+export interface BackupRetentionOptions {
+  maxBackups?: number;
+  retentionMs?: number;
+  now?: number;
+  keepNames?: ReadonlySet<string>;
+}
+
+const RESERVED_BACKUP_PREFIX_RE = /^_(?:drive_(?:rel_)?[a-z]_|unc_|abs_|outside_|rel_)$/i;
+
+function sanitizeBackupSegments(raw: string): string[] {
+  return raw
+    .split("/")
+    .filter((seg) => seg !== "" && seg !== ".")
+    .map((seg) => (seg === ".." ? "_up_" : seg));
 }
 
 /**
- * Copies pre-run file contents to `<cache>/backups/<runId>/` (0700) before a write run.
- * Respects a 50 MiB total ceiling so huge media directories cannot fill the disk.
+ * Sanitizes relative, POSIX-absolute, Windows drive-letter, and UNC paths for
+ * backup storage into disjoint namespaces so repo-relative files can never
+ * collide with absolute `write_paths` targets. Normalizes backslashes only when
+ * `pathApi.sep === "\\"` so literal backslashes in POSIX filenames stay literal.
+ */
+export function safeBackupRelPath(relPath: string, pathApi: typeof path = path): string {
+  const isWin = pathApi.sep === "\\";
+  const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
+
+  let namespace: string | undefined;
+  let rest = normalized;
+  if (isWin && normalized.startsWith("//")) {
+    namespace = "_unc_";
+    rest = normalized.replace(/^\/+/, "");
+  } else if (isWin) {
+    const driveAbs = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+    const driveOnly = !driveAbs ? /^([A-Za-z]):$/.exec(normalized) : null;
+    const driveRel = !driveAbs && !driveOnly ? /^([A-Za-z]):([^/].*)$/.exec(normalized) : null;
+    if (driveAbs) {
+      namespace = `_drive_${driveAbs[1]!.toUpperCase()}_`;
+      rest = driveAbs[2]!;
+    } else if (driveOnly) {
+      namespace = `_drive_${driveOnly[1]!.toUpperCase()}_`;
+      rest = "";
+    } else if (driveRel) {
+      namespace = `_drive_rel_${driveRel[1]!.toUpperCase()}_`;
+      rest = driveRel[2]!;
+    } else if (normalized.startsWith("/")) {
+      namespace = "_abs_";
+      rest = normalized.replace(/^\/+/, "");
+    } else if (/^(\.\.\/)+/.test(normalized)) {
+      namespace = "_outside_";
+      rest = normalized.replace(/^(\.\.\/)+/, "");
+    }
+  } else if (normalized.startsWith("/")) {
+    namespace = "_abs_";
+    rest = normalized.replace(/^\/+/, "");
+  } else if (/^(\.\.\/)+/.test(normalized)) {
+    namespace = "_outside_";
+    rest = normalized.replace(/^(\.\.\/)+/, "");
+  }
+
+  const segs = sanitizeBackupSegments(rest);
+  if (namespace) {
+    return segs.length > 0 ? `${namespace}/${segs.join("/")}` : `${namespace}/`;
+  }
+  if (segs.length === 0) return "";
+  if (RESERVED_BACKUP_PREFIX_RE.test(segs[0]!)) {
+    return `_rel_/${segs.join("/")}`;
+  }
+  return segs.join("/");
+}
+
+/** True iff `dest` resolves strictly inside `filesDir` without escaping or matching `filesDir` itself. */
+export function isBackupDestContained(
+  filesDir: string,
+  dest: string,
+  pathApi: typeof path = path,
+): boolean {
+  if (!dest || dest.includes("\0")) return false;
+  const resolvedRoot = pathApi.resolve(filesDir);
+  const resolvedDest = pathApi.resolve(dest);
+  const rel = pathApi.relative(resolvedRoot, resolvedDest);
+  return Boolean(
+    rel &&
+    rel !== "." &&
+    rel !== ".." &&
+    !rel.startsWith(`..${pathApi.sep}`) &&
+    !pathApi.isAbsolute(rel),
+  );
+}
+
+/**
+ * Resolves the backup destination for `relPath` beneath `filesDir` using native
+ * separators and returns `undefined` if the path is empty, invalid, or escapes `filesDir`.
+ */
+export function resolveBackupDest(
+  filesDir: string,
+  relPath: string,
+  pathApi: typeof path = path,
+): string | undefined {
+  if (!relPath || relPath.includes("\0")) return undefined;
+  const safeRel = safeBackupRelPath(relPath, pathApi);
+  if (!safeRel || safeRel.endsWith("/")) return undefined;
+  const dest = pathApi.resolve(filesDir, safeRel);
+  if (!isBackupDestContained(filesDir, dest, pathApi)) return undefined;
+  return dest;
+}
+
+/**
+ * Copies a single regular file without following symlinks (lstat + O_NOFOLLOW) and
+ * enforces a strict byte cap so external targets and growing files cannot bypass
+ * backup limits. Returns bytes written, or undefined if skipped.
+ */
+async function copyRegularFileBounded(
+  absPath: string,
+  dest: string,
+  maxBytes: number,
+  filesDir?: string,
+): Promise<number | undefined> {
+  if (filesDir !== undefined && !isBackupDestContained(filesDir, dest)) {
+    return undefined;
+  }
+  const pre = await lstat(absPath);
+  if (!pre.isFile() || pre.size > maxBytes) return undefined;
+  const flags =
+    fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+  const fh = await open(absPath, flags);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.size > maxBytes) return undefined;
+    await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const out = await open(dest, "w", 0o600);
+    let written = 0;
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(Math.max(st.size, 1), 64 * 1024));
+      while (true) {
+        const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+        if (bytesRead === 0) break;
+        if (written + bytesRead > maxBytes) {
+          await out.close().catch(() => {});
+          await rm(dest, { force: true }).catch(() => {});
+          return undefined;
+        }
+        await out.write(buf, 0, bytesRead);
+        written += bytesRead;
+      }
+    } finally {
+      await out.close().catch(() => {});
+    }
+    return written;
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
+/**
+ * Prunes backup directories under `backupsRoot` that exceed `retentionMs` or
+ * `maxBackups` (keeping the newest entries plus any explicitly protected `keepNames`).
+ */
+export async function pruneBackups(
+  backupsRoot: string,
+  opts: BackupRetentionOptions = {},
+): Promise<number> {
+  const maxBackups = Math.max(1, opts.maxBackups ?? DEFAULT_MAX_BACKUPS);
+  const retentionMs = opts.retentionMs ?? DEFAULT_BACKUP_RETENTION_MS;
+  const now = opts.now ?? Date.now();
+  const cutoff = now - retentionMs;
+  const keepNames = opts.keepNames;
+
+  let entries;
+  try {
+    entries = await readdir(backupsRoot, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let protectedCount = 0;
+  const candidates: { full: string; mtimeMs: number }[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (keepNames?.has(entry.name)) {
+      protectedCount++;
+      continue;
+    }
+    const full = path.join(backupsRoot, entry.name);
+    const st = await lstat(full).catch(() => null);
+    if (!st || !st.isDirectory()) continue;
+    candidates.push({ full, mtimeMs: st.mtimeMs });
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let kept = protectedCount;
+  let pruned = 0;
+  for (const item of candidates) {
+    if (item.mtimeMs < cutoff || kept >= maxBackups) {
+      await rm(item.full, { recursive: true, force: true }).catch(() => {});
+      pruned++;
+    } else {
+      kept++;
+    }
+  }
+  return pruned;
+}
+
+/**
+ * Copies pre-run regular file contents to `<cache>/backups/<runId>/` (0700) before
+ * a write run. Skips symlinks and non-regular files, enforces the 16/50 MiB caps,
+ * prunes stale backups, and degrades cleanly (returning undefined) if the cache
+ * directory is read-only or unwritable.
  */
 export async function createPreRunBackup(
   runId: string,
   manifest: FileManifest,
   env: Record<string, string | undefined> = process.env,
-): Promise<BackupHandle> {
-  const dir = path.join(cacheDir(env), "backups", runId);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  opts: Omit<BackupRetentionOptions, "keepNames"> = {},
+): Promise<BackupHandle | undefined> {
+  if (!runId || runId === "." || runId === ".." || /[/\\]/.test(runId)) return undefined;
+  const backupsRoot = path.join(cacheDir(env), "backups");
+  const dir = path.join(backupsRoot, runId);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+  } catch {
+    // Read-only or unwritable cache directory degrades cleanly without aborting the write run.
+    return undefined;
+  }
+  await pruneBackups(backupsRoot, { ...opts, keepNames: new Set([runId]) }).catch(() => {});
+
+  const filesDir = path.join(dir, "files");
   const copied = new Map<string, string>();
   let bytes = 0;
 
   for (const [absPath, entry] of manifest.files) {
+    if (entry.sha256.startsWith("symlink:")) continue;
     if (entry.size > MAX_HASH_BYTES) continue;
-    if (bytes + entry.size > MAX_BACKUP_TOTAL_BYTES) break;
-    const safeRel = safeBackupRelPath(entry.relPath);
-    const dest = path.join(dir, "files", safeRel);
+    const remaining = MAX_BACKUP_TOTAL_BYTES - bytes;
+    if (remaining <= 0) break;
+    if (entry.size > remaining) continue;
+    const dest = resolveBackupDest(filesDir, entry.relPath);
+    if (!dest) continue;
     try {
-      await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
-      await copyFile(absPath, dest);
-      copied.set(entry.relPath, dest);
-      bytes += entry.size;
+      const written = await copyRegularFileBounded(
+        absPath,
+        dest,
+        Math.min(MAX_HASH_BYTES, remaining),
+        filesDir,
+      );
+      if (written !== undefined) {
+        copied.set(entry.relPath, dest);
+        bytes += written;
+      }
     } catch {
-      // Skip unreadable/vanished entries without failing the run.
+      // Skip unreadable/vanished/symlink entries without failing the run.
     }
   }
   return { dir, copied };
@@ -415,17 +681,28 @@ export async function createPreRunBackup(
  * backup directory completely when zero files changed.
  */
 export async function finalizeBackup(
-  backup: BackupHandle,
+  backup: BackupHandle | undefined,
   summary: WriteSummary,
+  allChangedPaths?: Iterable<string>,
 ): Promise<string | undefined> {
-  const changedSet = new Set(summary.changedFiles.map((c) => c.path));
-  if (changedSet.size === 0) {
+  if (!backup) return undefined;
+  const recorded = fullChangesBySummary.get(summary);
+  const changedSet = allChangedPaths
+    ? new Set(allChangedPaths)
+    : recorded
+      ? new Set(recorded.map((c) => c.path))
+      : summary.truncated || summary.totalChanged > summary.changedFiles.length
+        ? undefined
+        : new Set(summary.changedFiles.map((c) => c.path));
+
+  if (summary.totalChanged === 0 && (changedSet?.size ?? 0) === 0) {
     await rm(backup.dir, { recursive: true, force: true }).catch(() => {});
     return undefined;
   }
+
   const kept: Record<string, string> = {};
   for (const [relPath, dest] of backup.copied) {
-    if (changedSet.has(relPath)) {
+    if (!changedSet || changedSet.has(relPath)) {
       kept[relPath] = dest;
     } else {
       await rm(dest, { force: true }).catch(() => {});
@@ -433,7 +710,7 @@ export async function finalizeBackup(
   }
   await writeFile(
     path.join(backup.dir, "manifest.json"),
-    JSON.stringify({ changedFiles: summary.changedFiles, backups: kept }, null, 2),
+    JSON.stringify({ changedFiles: recorded ?? summary.changedFiles, backups: kept }, null, 2),
     { encoding: "utf8", mode: 0o600 },
   ).catch(() => {});
   return backup.dir;

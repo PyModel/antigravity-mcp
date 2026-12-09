@@ -458,9 +458,37 @@ describe("Delegator guards", () => {
 
   it("serialises two calls against the same conversation", async () => {
     const order: string[] = [];
+    let live = 0;
+    let peak = 0;
+    let calls = 0;
+    let markFirstStarted!: () => void;
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((r) => (markFirstStarted = r));
+    const firstHold = new Promise<void>((r) => (releaseFirst = r));
+
     const agy = fakeAgy((args) => {
-      order.push(`start ${valueOf(args, "--conversation")}`);
-      return { answer: "ok" };
+      const id = ++calls;
+      expect(valueOf(args, "--conversation")).toBe("same");
+      live++;
+      peak = Math.max(peak, live);
+      order.push(`start ${id}`);
+      if (id === 1) {
+        markFirstStarted();
+        return {
+          answer: "ok",
+          hold: firstHold.then(() => {
+            order.push("end 1");
+            live--;
+          }),
+        };
+      }
+      return {
+        answer: "ok",
+        hold: Promise.resolve().then(() => {
+          order.push(`end ${id}`);
+          live--;
+        }),
+      };
     });
     const delegator = delegatorFor(agy, { maxConcurrency: 4 });
     const call = () =>
@@ -468,8 +496,17 @@ describe("Delegator guards", () => {
         ...request("follow_up", { session_id: "same", question: "q" }),
         conversationId: "same",
       });
-    await Promise.all([call(), call()]);
-    expect(order).toEqual(["start same", "start same"]);
+    const running = [call(), call()];
+    await firstStarted;
+    // Give call 2 a macrotask to race into spawn if the conversation mutex failed.
+    await new Promise((r) => setTimeout(r, 15));
+    expect(live).toBe(1);
+    expect(order).toEqual(["start 1"]);
+    releaseFirst();
+    await Promise.all(running);
+    expect(peak).toBe(1);
+    expect(order).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+    expect(order.indexOf("end 1")).toBeLessThan(order.indexOf("start 2"));
     expect(agy.runs).toHaveLength(2);
   });
 });

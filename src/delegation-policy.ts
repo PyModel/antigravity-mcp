@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
-import type { Admission } from "./concurrency.js";
+import { AbortError, type Admission } from "./concurrency.js";
 import type { Config } from "./config.js";
 import {
   classifyWriteTargets,
@@ -12,7 +12,13 @@ import {
 } from "./confine.js";
 import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
-import { isEffort, type Effort, type ModelInfo, type ModelRegistry } from "./models.js";
+import {
+  isEffort,
+  resolveEntry,
+  type Effort,
+  type ModelInfo,
+  type ModelRegistry,
+} from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
@@ -68,9 +74,17 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
   const cwd = path.resolve(req.cwd);
   const resolveRel = (list: string[] | undefined) =>
     list?.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d)));
+  const resolveWritePaths = (list: string[] | undefined) =>
+    list?.map((raw) => {
+      const trailing = raw.endsWith("/") || raw.endsWith("\\");
+      const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(cwd, raw);
+      return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\")
+        ? `${resolved}${path.sep}`
+        : resolved;
+    });
   const dirs = resolveRel(req.dirs);
   const writableDirs = resolveRel(req.writableDirs);
-  const writePaths = resolveRel(req.writePaths);
+  const writePaths = resolveWritePaths(req.writePaths);
   return {
     ...req,
     cwd,
@@ -123,17 +137,28 @@ export function confineTargetsFor(
   };
 }
 
+export interface WriteConfinementPlan {
+  spec?: WriteConfinementSpec;
+  label?: string;
+  allowedPaths?: string[];
+}
+
 export function writeConfinementPlanFor(
   req: DelegationRequest,
   roots: string[],
   cfg: Config,
   confinement: Confinement | undefined,
-): { spec?: WriteConfinementSpec; label?: string; allowedPaths?: string[] } {
+): WriteConfinementPlan {
   if (modeFor(req.tool, req.write) === "plan") return {};
   const scope = req.writePaths?.length
     ? "paths"
     : (req.writeScope ?? (cfg.writeConfinement === "off" ? "unrestricted" : "workspace"));
   if (scope === "unrestricted") return {};
+  if (scope === "paths" && !req.writePaths?.length) {
+    throw new InvalidRequestError(
+      'write_scope "paths" requires at least one entry in `write_paths`.',
+    );
+  }
   const extraWritable = req.writableDirs ?? [];
   const allowedPaths =
     scope === "paths"
@@ -189,7 +214,12 @@ export async function buildUpdatedPreference(
   let baseModel: string;
   let baseEffort: Effort | undefined;
 
-  if (!model && !effort && existing && (opts.reviewerModel || opts.toolEfforts)) {
+  if (
+    !model &&
+    !effort &&
+    existing &&
+    (opts.reviewerModel || opts.reviewerEffort !== undefined || opts.toolEfforts)
+  ) {
     baseModel = existing.model;
     baseEffort = existing.effort;
   } else if (!model && !effort) {
@@ -223,6 +253,26 @@ export async function buildUpdatedPreference(
     );
     const rTier = available.find((m) => m.id === rPick.model)?.effort;
     reviewerModel = rPick.model!;
+    reviewerEffort = isEffort(rTier) ? rTier : opts.reviewerEffort;
+  } else if (opts.reviewerEffort !== undefined) {
+    const targetReviewer = existing?.reviewerModel ?? cfg.reviewerModel;
+    if (!targetReviewer) {
+      throw new InvalidRequestError(
+        "set_model received `reviewer_effort` without a `reviewer_model` (and no reviewer model is configured). " +
+          "Pass `reviewer_model` together with `reviewer_effort`.",
+      );
+    }
+    const resolvedId = resolveEntry(targetReviewer, available);
+    if (!resolvedId) {
+      throw new InvalidRequestError(
+        `Reviewer model "${targetReviewer}" is not available. Run agy models and select a listed model ID.`,
+      );
+    }
+    const rPick = (await models.forEffort(resolvedId, opts.reviewerEffort)) ?? {
+      model: resolvedId,
+    };
+    const rTier = available.find((m) => m.id === rPick.model)?.effort;
+    reviewerModel = rPick.model;
     reviewerEffort = isEffort(rTier) ? rTier : opts.reviewerEffort;
   }
 
@@ -322,6 +372,8 @@ export function buildDelegatorStatus(parts: {
   runs: RunManager;
   warm: WarmSessions;
   depth: number;
+  /** false skips the run-store read; the live status view reports in-memory runs instead. */
+  includeRecent?: boolean;
 }) {
   const { cfg, caps, confinement, prefs, ledger, cooldowns, admission, runs, warm, depth } = parts;
   const enforced = cfg.readOnlyEnforcement !== "off" && confinement?.available === true;
@@ -355,9 +407,10 @@ export function buildDelegatorStatus(parts: {
       ...(cfg.maxQueueWaitSec !== undefined ? { maxQueueWaitSec: cfg.maxQueueWaitSec } : {}),
     },
     activeRuns: { running: active.running, queued: queuedWithPos },
-    recentRuns: runs
-      .list({ limit: 8 })
-      .filter((r) => r.state !== "queued" && r.state !== "running"),
+    recentRuns:
+      parts.includeRecent === false
+        ? []
+        : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
     warm: warm.stats(),
     depth,
     perToolEfforts: cfg.perToolEfforts,
@@ -420,7 +473,21 @@ export async function awaitDispatchHandle(params: {
     return { kind: "completed", delegation: await handle.promise, ...dupTag };
   }
   if (!abortHandleOnSignal) {
-    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+    if (!signal) return { kind: "completed", delegation: await handle.promise, ...dupTag };
+    if (signal.aborted) throw new AbortError();
+    let onAbort: (() => void) | undefined;
+    try {
+      const delegation = await Promise.race([
+        handle.promise,
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new AbortError());
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+      return { kind: "completed", delegation, ...dupTag };
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
   }
   const onClientAbort = () => handle.controller.abort(signal?.reason);
   if (signal?.aborted) onClientAbort();

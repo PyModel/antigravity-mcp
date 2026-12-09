@@ -7,6 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -136,18 +137,35 @@ export function lintCommitMessages(commits, lintFn) {
   return failures;
 }
 
-function defaultLintCommit(message) {
-  const bin = path.join(
-    REPO_ROOT,
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "commitlint.cmd" : "commitlint",
-  );
+/**
+ * Resolves `@commitlint/cli`'s JavaScript entry point so it can be launched
+ * directly with `process.execPath` instead of `node_modules/.bin/commitlint.cmd`
+ * (which fails with EINVAL on Windows under Node 20.12+/24+ without shell).
+ */
+export function resolveCommitlintInvocation(
+  repoRoot = REPO_ROOT,
+  { execPath = process.execPath, resolveFn } = {},
+) {
+  const req = createRequire(path.join(repoRoot, "package.json"));
+  const pkgPath = resolveFn
+    ? resolveFn("@commitlint/cli/package.json")
+    : req.resolve("@commitlint/cli/package.json");
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  const relBin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.commitlint;
+  if (typeof relBin !== "string" || !relBin) {
+    throw new Error(`@commitlint/cli package.json at ${pkgPath} is missing bin.commitlint`);
+  }
+  return { command: execPath, args: [path.resolve(path.dirname(pkgPath), relBin)] };
+}
+
+export function defaultLintCommit(message) {
   try {
-    execFileSync(bin, [], {
+    const { command, args } = resolveCommitlintInvocation(REPO_ROOT);
+    execFileSync(command, args, {
       cwd: REPO_ROOT,
       input: message,
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     return { ok: true, output: "" };

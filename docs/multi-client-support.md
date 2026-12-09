@@ -293,6 +293,12 @@ need more time than one individual AGY turn. Raising only a bridge timeout does
 not extend the host's deadline. See
 [Timeouts and cancellation](../README.md#timeouts-and-cancellation).
 
+Overlapping `write: true` runs take turns behind the write lock while disjoint
+confined write runs execute in parallel; tune this with `AGY_WRITE_LOCK`
+(`overlap` default, `repo` for repo-wide serialization, or `off` to disable write
+locking). Lock-wait time does not count against a run's bridge `timeout_sec`,
+though host wall-clock tool limits still apply.
+
 An interruption does not undo work already performed. Inspect partial output,
 session metadata, and changed files before deliberately continuing. Do not
 automatically resend a whole delegated task after a timeout or connection error.

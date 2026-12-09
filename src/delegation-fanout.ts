@@ -1,8 +1,227 @@
+import path from "node:path";
+import type { DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
+import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { completedFromFanout, type LiveRunTracker } from "./live-runs.js";
 import type { ModelRegistry } from "./models.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import { prepareFanoutLegs, type FanoutLeg } from "./routing.js";
+import type { LiveRunHandle, RunManager } from "./run-manager.js";
+import type { FanoutLegRecord, FanoutSummary, RunRecord } from "./run-store.js";
+
+export interface FanoutLegResult {
+  label: string;
+  delegation?: Delegation;
+  error?: string;
+}
+
+export type FanoutOutcome =
+  | { kind: "completed"; runId: string; results: FanoutLegResult[]; deduplicated?: boolean }
+  | { kind: "detached"; runId: string; record: RunRecord; deduplicated?: boolean }
+  | { kind: "saved"; runId: string; record: RunRecord; deduplicated: true };
+
+/**
+ * Array of per-leg results with non-enumerable `runId`, `results`, and `outcome`
+ * metadata so existing array callers (`results[0]`, `results.find(...)`) and
+ * `{ runId, results }` callers both work seamlessly.
+ */
+export type FanoutRunResult = FanoutLegResult[] & {
+  readonly runId: string;
+  readonly results: FanoutLegResult[];
+  readonly outcome: FanoutOutcome;
+};
+
+const liveFanoutResults = new WeakMap<LiveRunHandle, Promise<FanoutLegResult[]>>();
+
+function makeFanoutRunResult(outcome: FanoutOutcome): FanoutRunResult {
+  const list = outcome.kind === "completed" ? [...outcome.results] : [];
+  Object.defineProperties(list, {
+    runId: { value: outcome.runId, enumerable: false, configurable: true },
+    results: { value: [...list], enumerable: false, configurable: true },
+    outcome: { value: outcome, enumerable: false, configurable: true },
+  });
+  return list as FanoutRunResult;
+}
+
+function buildFanoutSummary(legs: FanoutLegRecord[]): FanoutSummary {
+  let completed = 0;
+  let answered = 0;
+  for (const leg of legs) {
+    if (leg.state === "completed" || leg.state === "failed" || leg.state === "timed_out") {
+      completed++;
+    }
+    if (leg.state === "completed") answered++;
+  }
+  return {
+    total: legs.length,
+    completed,
+    answered,
+    legs: legs.map((l) => ({ ...l })),
+  };
+}
+
+function formatFanoutOutput(results: FanoutLegResult[]): string {
+  return results
+    .map((r) => {
+      if (r.delegation) {
+        const d = r.delegation;
+        const meta = [
+          d.model ? `model: ${d.model}` : undefined,
+          d.runId ? `run: ${d.runId}` : undefined,
+          d.sessionId ? `session: ${d.sessionId}` : undefined,
+          d.timedOut ? "timed out" : undefined,
+        ]
+          .filter(Boolean)
+          .join(" | ");
+        return `=== leg: ${r.label}${meta ? ` (${meta})` : ""} ===\n${d.output}`;
+      }
+      return `=== leg: ${r.label} (failed) ===\n${r.error ?? "Unknown failure"}`;
+    })
+    .join("\n\n");
+}
+
+function aggregateFanoutDelegation(runId: string, results: FanoutLegResult[]): Delegation {
+  const usage: AgyUsage = { ...EMPTY_USAGE };
+  let usageKnown = true;
+  let numTurns = 0;
+  let redactions = 0;
+  const deniedActions: DeniedAction[] = [];
+  for (const r of results) {
+    if (r.delegation) {
+      const d = r.delegation;
+      usage.inputTokens += d.usage.inputTokens;
+      usage.outputTokens += d.usage.outputTokens;
+      usage.thinkingTokens += d.usage.thinkingTokens;
+      usage.cacheReadTokens += d.usage.cacheReadTokens;
+      usage.totalTokens += d.usage.totalTokens;
+      if (d.usageKnown === false) usageKnown = false;
+      numTurns += d.numTurns;
+      redactions += d.redactions;
+      deniedActions.push(...d.deniedActions);
+    } else {
+      usageKnown = false;
+    }
+  }
+  const allTimedOut =
+    results.length > 0 && results.every((r) => r.delegation?.timedOut && !r.error);
+  return {
+    runId,
+    output: formatFanoutOutput(results),
+    attempts: [],
+    timedOut: allTimedOut,
+    deniedActions,
+    usage,
+    usageKnown,
+    numTurns,
+    warm: false,
+    redactions,
+  };
+}
+
+function delegationFromSettledRecord(rec: RunRecord): Delegation {
+  return {
+    runId: rec.runId,
+    output: rec.output ?? "",
+    ...(rec.model ? { model: rec.model } : {}),
+    attempts: [...(rec.attempts ?? [])],
+    ...(rec.note ? { note: rec.note } : {}),
+    ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
+    timedOut: rec.timedOut ?? rec.state === "timed_out",
+    ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+    deniedActions: [...(rec.deniedActions ?? [])],
+    usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
+    ...(rec.usageKnown !== undefined ? { usageKnown: rec.usageKnown } : {}),
+    ...(rec.structuredOutput !== undefined ? { structuredOutput: rec.structuredOutput } : {}),
+    numTurns: rec.numTurns ?? 0,
+    ...(rec.truncatedFrom !== undefined ? { truncatedFrom: rec.truncatedFrom } : {}),
+    warm: rec.warm ?? false,
+    redactions: rec.redactions ?? 0,
+    ...(rec.readOnly ? { readOnly: { ...rec.readOnly } } : {}),
+    ...(rec.wroteInReadOnlyMode !== undefined
+      ? { wroteInReadOnlyMode: rec.wroteInReadOnlyMode }
+      : {}),
+    ...(rec.writableDirs?.length ? { writableDirs: [...rec.writableDirs] } : {}),
+    ...(rec.writeSummary ? { writeSummary: rec.writeSummary } : {}),
+    ...(rec.briefPrecedence ? { briefPrecedence: true } : {}),
+    ...(rec.continuation ? { continuation: { ...rec.continuation } } : {}),
+  };
+}
+
+async function awaitFanoutHandle(params: {
+  handle: LiveRunHandle;
+  legsPromise?: Promise<FanoutLegResult[]>;
+  runs: RunManager;
+  signal?: AbortSignal;
+  background?: boolean;
+  waitSec?: number;
+  deduplicated?: boolean;
+  abortHandleOnSignal: boolean;
+}): Promise<FanoutRunResult> {
+  const {
+    handle,
+    legsPromise,
+    runs,
+    signal,
+    background,
+    waitSec,
+    deduplicated,
+    abortHandleOnSignal,
+  } = params;
+  const dupTag = deduplicated ? { deduplicated: true as const } : {};
+  if (background || waitSec === 0) {
+    return makeFanoutRunResult({
+      kind: "detached",
+      runId: handle.runId,
+      record: { ...handle.record },
+      ...dupTag,
+    });
+  }
+  if (waitSec !== undefined && waitSec > 0) {
+    const waited = await runs.waitFor(handle.runId, waitSec, signal);
+    if (!waited.done) {
+      return makeFanoutRunResult({
+        kind: "detached",
+        runId: handle.runId,
+        record: waited.record,
+        ...dupTag,
+      });
+    }
+    await handle.promise;
+    const results = legsPromise ? await legsPromise : undefined;
+    if (!results) {
+      return makeFanoutRunResult({
+        kind: "saved",
+        runId: handle.runId,
+        record: waited.record,
+        deduplicated: true,
+      });
+    }
+    return makeFanoutRunResult({ kind: "completed", runId: handle.runId, results, ...dupTag });
+  }
+  const onClientAbort = abortHandleOnSignal
+    ? () => handle.controller.abort(signal?.reason)
+    : undefined;
+  if (onClientAbort && signal) {
+    if (signal.aborted) onClientAbort();
+    else signal.addEventListener("abort", onClientAbort, { once: true });
+  }
+  try {
+    await handle.promise;
+    const results = legsPromise ? await legsPromise : undefined;
+    if (!results) {
+      const latest = runs.get(handle.runId) ?? { ...handle.record };
+      return makeFanoutRunResult({
+        kind: "saved",
+        runId: handle.runId,
+        record: latest,
+        deduplicated: true,
+      });
+    }
+    return makeFanoutRunResult({ kind: "completed", runId: handle.runId, results, ...dupTag });
+  } finally {
+    if (onClientAbort && signal) signal.removeEventListener("abort", onClientAbort);
+  }
+}
 
 /** Wraps a delegation request's `onProgress` to feed LiveRunTracker unconditionally. */
 export function wrapTrackedProgress(
@@ -43,76 +262,286 @@ export function wrapTrackedProgress(
 }
 
 /**
- * Orchestrates `delegate_many` fan-out legs while keeping a single parent entry
- * in `LiveRunTracker` updated with per-leg state, steps, tokens, and outcomes.
+ * Orchestrates `delegate_many` fan-out legs behind a real persistent parent
+ * `RunRecord` (so `get_run`, `cancel_run`, `background`, `wait_sec`, and
+ * parent-level `idempotency_key` deduplication all work consistently) while
+ * keeping `LiveRunTracker` updated with per-leg progress.
  */
 export async function executeFanout(params: {
   req: DelegationRequest;
   legs: FanoutLeg[];
   models: ModelRegistry;
   liveRuns: LiveRunTracker;
+  runs?: RunManager;
   now: () => number;
-  runLeg: (legReq: DelegationRequest) => Promise<Delegation>;
-}): Promise<{ label: string; delegation?: Delegation; error?: string }[]> {
-  const { req, legs, models, liveRuns, now, runLeg } = params;
+  dispatchLeg?: (legReq: DelegationRequest) => Promise<DispatchOutcome>;
+  runLeg?: (legReq: DelegationRequest) => Promise<Delegation>;
+  background?: boolean;
+  waitSec?: number;
+}): Promise<FanoutRunResult> {
+  const { req, legs, models, liveRuns, runs, now, dispatchLeg, runLeg, background, waitSec } =
+    params;
+  if (!background && waitSec === undefined && req.signal?.aborted) {
+    throw new Error("agy run cancelled by client.");
+  }
   const prepared = await prepareFanoutLegs(legs, req.effort, models);
-  const startedAt = now();
-  const fanoutRunId = liveRuns.start({
-    tool: req.tool.name,
-    mode: "plan",
-    fanoutLegs: prepared.map((l) => ({
-      label: l.label,
-      ...(l.model ? { model: l.model } : {}),
-    })),
+
+  if (runs) {
+    const dup = runs.checkDuplicate({
+      idempotencyKey: req.idempotencyKey,
+      lane: "read",
+    });
+    if (dup?.kind === "reuse-saved") {
+      return makeFanoutRunResult({
+        kind: "saved",
+        runId: dup.record.runId,
+        record: dup.record,
+        deduplicated: true,
+      });
+    }
+    if (dup?.kind === "reuse-live") {
+      return awaitFanoutHandle({
+        handle: dup.handle,
+        legsPromise: liveFanoutResults.get(dup.handle),
+        runs,
+        signal: req.signal,
+        background,
+        waitSec,
+        deduplicated: true,
+        abortHandleOnSignal: false,
+      });
+    }
+  }
+
+  const runPreparedLegs = async (
+    fanoutRunId: string,
+    legSignal: AbortSignal | undefined,
+    legRecords?: FanoutLegRecord[],
+    syncParent?: () => void,
+  ): Promise<FanoutLegResult[]> => {
+    const { tasks: _tasks, models: _models, ...singleArgs } = req.args as Record<string, unknown>;
+    return Promise.all(
+      prepared.map(async (leg, legIndex): Promise<FanoutLegResult> => {
+        if (leg.automatic && !leg.model) {
+          const msg = "Not offered in the current model inventory; skipped without dispatch.";
+          if (legRecords) {
+            legRecords[legIndex]!.state = "failed";
+            legRecords[legIndex]!.error = msg;
+            syncParent?.();
+          }
+          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: msg });
+          return { label: leg.label, error: msg };
+        }
+        if (legSignal?.aborted) {
+          const msg = `Run ${fanoutRunId} cancelled.`;
+          if (legRecords) {
+            legRecords[legIndex]!.state = "failed";
+            legRecords[legIndex]!.error = msg;
+            syncParent?.();
+          }
+          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: msg });
+          return { label: leg.label, error: msg };
+        }
+        try {
+          // Parent handles `idempotencyKey` when `runs` is present; namespace per leg otherwise.
+          const legIdempotencyKey = runs
+            ? undefined
+            : req.idempotencyKey
+              ? `${req.idempotencyKey}:leg:${legIndex}`
+              : undefined;
+          const legReq: DelegationRequest = {
+            ...req,
+            idempotencyKey: legIdempotencyKey,
+            ...(legSignal ? { signal: legSignal } : {}),
+            fanoutParent: {
+              runId: fanoutRunId,
+              legIndex,
+              legLabel: leg.label,
+              totalLegs: prepared.length,
+            },
+            ...(leg.model ? { model: leg.model } : {}),
+            ...(leg.model
+              ? { modelOrigin: leg.automatic ? ("automatic" as const) : ("explicit" as const) }
+              : {}),
+            // The model is now a canonical fixed variant. Its tier was already
+            // reconciled above; a second inherited effort must not re-tier it.
+            ...(leg.model ? { effort: undefined } : {}),
+            // `!== undefined`, not truthiness: an empty task used to fall back to
+            // the joined prompt of every task, running all the others again.
+            ...(leg.prompt !== undefined ? { args: { ...singleArgs, prompt: leg.prompt } } : {}),
+          };
+
+          let delegation: Delegation;
+          if (runs && dispatchLeg) {
+            const dispatched = await dispatchLeg(legReq);
+            if (dispatched.kind === "completed") {
+              delegation = dispatched.delegation;
+            } else if (dispatched.kind === "saved") {
+              delegation = delegationFromSettledRecord(dispatched.record);
+            } else {
+              const legRunId = dispatched.record.runId;
+              if (legRecords) {
+                legRecords[legIndex]!.runId = legRunId;
+                legRecords[legIndex]!.state =
+                  dispatched.record.state === "running" ? "running" : "queued";
+                if (dispatched.record.model) legRecords[legIndex]!.model = dispatched.record.model;
+                syncParent?.();
+              }
+              const legHandle = runs.liveHandle(legRunId);
+              if (!legHandle) {
+                const settled = runs.get(legRunId);
+                if (
+                  settled &&
+                  (settled.state === "completed" || settled.state === "timed_out") &&
+                  settled.output !== undefined
+                ) {
+                  delegation = delegationFromSettledRecord(settled);
+                } else {
+                  throw Object.assign(
+                    new Error(settled?.error ?? `Fan-out leg ${legRunId} ended unexpectedly.`),
+                    { runId: legRunId },
+                  );
+                }
+              } else {
+                if (legRecords) {
+                  legHandle.onRunning = (model) => {
+                    legRecords[legIndex]!.state = "running";
+                    if (model) legRecords[legIndex]!.model = model;
+                    syncParent?.();
+                  };
+                }
+                const onAbort = () => legHandle.controller.abort(legSignal?.reason);
+                if (legSignal) {
+                  if (legSignal.aborted) onAbort();
+                  else legSignal.addEventListener("abort", onAbort, { once: true });
+                }
+                try {
+                  delegation = await legHandle.promise;
+                } finally {
+                  if (legSignal) legSignal.removeEventListener("abort", onAbort);
+                }
+              }
+            }
+          } else if (runLeg) {
+            delegation = await runLeg(legReq);
+          } else {
+            throw new Error("executeFanout requires either dispatchLeg or runLeg.");
+          }
+
+          if (legRecords) {
+            if (delegation.runId) legRecords[legIndex]!.runId = delegation.runId;
+            if (delegation.model) legRecords[legIndex]!.model = delegation.model;
+            legRecords[legIndex]!.state = delegation.timedOut ? "timed_out" : "completed";
+            legRecords[legIndex]!.tokens = delegation.usage.totalTokens;
+            if (delegation.sessionId) legRecords[legIndex]!.sessionId = delegation.sessionId;
+            syncParent?.();
+          }
+          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, {
+            ...(delegation.model ? { model: delegation.model } : {}),
+            state: delegation.timedOut ? "timed_out" : "done",
+            tokens: delegation.usage.totalTokens,
+          });
+          return { label: leg.label, delegation };
+        } catch (err) {
+          const message = (err as Error).message;
+          const errRunId = (err as { runId?: string }).runId;
+          if (legRecords) {
+            if (errRunId) legRecords[legIndex]!.runId = errRunId;
+            legRecords[legIndex]!.state = "failed";
+            legRecords[legIndex]!.error = message;
+            syncParent?.();
+          }
+          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: message });
+          return { label: leg.label, error: message };
+        }
+      }),
+    );
+  };
+
+  if (!runs) {
+    const startedAt = now();
+    const fanoutRunId = liveRuns.start({
+      tool: req.tool.name,
+      mode: "plan",
+      fanoutLegs: prepared.map((l) => ({
+        label: l.label,
+        ...(l.model ? { model: l.model } : {}),
+      })),
+    });
+    const results = await runPreparedLegs(fanoutRunId, req.signal);
+    liveRuns.finish(fanoutRunId, {
+      ...completedFromFanout(req.tool.name, results),
+      startedAt,
+    });
+    return makeFanoutRunResult({ kind: "completed", runId: fanoutRunId, results });
+  }
+
+  let resolveLegs!: (res: FanoutLegResult[]) => void;
+  const legsPromise = new Promise<FanoutLegResult[]>((r) => {
+    resolveLegs = r;
   });
-  const results = await Promise.all(
-    prepared.map(async (leg, legIndex) => {
-      if (leg.automatic && !leg.model) {
-        const msg = "Not offered in the current model inventory; skipped without dispatch.";
-        liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: msg });
-        return { label: leg.label, error: msg };
-      }
+
+  const handle = runs.start(
+    {
+      tool: req.tool.name,
+      lane: "read",
+      priority: req.priority ?? "high",
+      cwd: path.resolve(req.cwd),
+      ...(req.dirs?.length ? { dirs: req.dirs } : {}),
+      ...(req.model ? { model: req.model } : {}),
+      ...(req.effort ? { effort: req.effort } : {}),
+      ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
+      timeoutSec: req.timeoutSec,
+      ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+      ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+      ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
+    },
+    async (ctx) => {
+      const startedAt = now();
+      const fanoutRunId = ctx.runId;
+      const legRecords: FanoutLegRecord[] = prepared.map((l) => ({
+        label: l.label,
+        ...(l.model ? { model: l.model } : {}),
+        state: "queued" as const,
+      }));
+      const syncParent = () => ctx.onFanout(buildFanoutSummary(legRecords));
+      liveRuns.start({
+        runId: fanoutRunId,
+        tool: req.tool.name,
+        mode: "plan",
+        fanoutLegs: prepared.map((l) => ({
+          label: l.label,
+          ...(l.model ? { model: l.model } : {}),
+        })),
+      });
+      syncParent();
+      ctx.markRunning(req.model);
+
+      let results: FanoutLegResult[] = [];
       try {
-        const {
-          tasks: _tasks,
-          models: _models,
-          ...singleArgs
-        } = req.args as Record<string, unknown>;
-        const delegation = await runLeg({
-          ...req,
-          fanoutParent: {
-            runId: fanoutRunId,
-            legIndex,
-            legLabel: leg.label,
-            totalLegs: prepared.length,
-          },
-          ...(leg.model ? { model: leg.model } : {}),
-          ...(leg.model
-            ? { modelOrigin: leg.automatic ? ("automatic" as const) : ("explicit" as const) }
-            : {}),
-          // The model is now a canonical fixed variant. Its tier was already
-          // reconciled above; a second inherited effort must not re-tier it.
-          ...(leg.model ? { effort: undefined } : {}),
-          // `!== undefined`, not truthiness: an empty task used to fall back to
-          // the joined prompt of every task, running all the others again.
-          ...(leg.prompt !== undefined ? { args: { ...singleArgs, prompt: leg.prompt } } : {}),
+        results = await runPreparedLegs(fanoutRunId, ctx.signal, legRecords, syncParent);
+      } finally {
+        resolveLegs(results);
+        liveRuns.finish(fanoutRunId, {
+          ...completedFromFanout(req.tool.name, results),
+          startedAt,
         });
-        liveRuns.updateFanoutLeg(fanoutRunId, legIndex, {
-          ...(delegation.model ? { model: delegation.model } : {}),
-          state: delegation.timedOut ? "timed_out" : "done",
-          tokens: delegation.usage.totalTokens,
-        });
-        return { label: leg.label, delegation };
-      } catch (err) {
-        const message = (err as Error).message;
-        liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: message });
-        return { label: leg.label, error: message };
       }
-    }),
+      if (ctx.signal.aborted) {
+        throw new Error(`Run ${fanoutRunId} cancelled.`);
+      }
+      return aggregateFanoutDelegation(fanoutRunId, results);
+    },
   );
-  liveRuns.finish(fanoutRunId, {
-    ...completedFromFanout(req.tool.name, results),
-    startedAt,
+  liveFanoutResults.set(handle, legsPromise);
+
+  return awaitFanoutHandle({
+    handle,
+    legsPromise,
+    runs,
+    signal: req.signal,
+    background,
+    waitSec,
+    abortHandleOnSignal: true,
   });
-  return results;
 }

@@ -34,18 +34,34 @@ const FAKE = [
   "#!/usr/bin/env node",
   "const fs = require('node:fs'); const cp = require('node:child_process');",
   "const args = process.argv.slice(2);",
-  "if (args[0] === '--version') { if (process.env.RELAY_FIXTURE_NO_VERSION) process.exit(1); console.log(process.env.RELAY_FIXTURE_VERSION || '1.5.26'); process.exit(0); }",
-  "if (args[0] === 'changelog') { console.log('1.5.14: fixture'); process.exit(0); }",
-  "if (args[0] === 'models') { console.log(process.env.RELAY_FIXTURE_MODELS); process.exit(0); }",
+  "if (args[0] === '--version') {",
+  "  if (process.env.RELAY_FIXTURE_VERSION_READY) fs.writeFileSync(process.env.RELAY_FIXTURE_VERSION_READY, String(process.pid));",
+  "  if (process.env.RELAY_FIXTURE_VERSION_SLEEP_MS) { setTimeout(() => { console.log('1.5.26'); process.exit(0); }, Number(process.env.RELAY_FIXTURE_VERSION_SLEEP_MS)); return; }",
+  "  if (process.env.RELAY_FIXTURE_NO_VERSION) process.exit(1); console.log(process.env.RELAY_FIXTURE_VERSION || '1.5.26'); process.exit(0);",
+  "}",
+  "if (args[0] === 'changelog') { console.log(process.env.RELAY_FIXTURE_CHANGELOG || '1.5.14: fixture'); process.exit(0); }",
+  "if (args[0] === 'models') {",
+  "  if (process.env.RELAY_FIXTURE_MODELS_SLEEP_MS) { setTimeout(() => { console.log(process.env.RELAY_FIXTURE_MODELS); process.exit(0); }, Number(process.env.RELAY_FIXTURE_MODELS_SLEEP_MS)); return; }",
+  "  console.log(process.env.RELAY_FIXTURE_MODELS); process.exit(0);",
+  "}",
+  "const logIdx = args.indexOf('--log-file');",
+  "if (logIdx >= 0 && process.env.RELAY_FIXTURE_LOG_LINES) fs.writeFileSync(args[logIdx + 1], process.env.RELAY_FIXTURE_LOG_LINES);",
+  "const writeStderrAndThen = (next) => {",
+  "  if (!process.env.RELAY_FIXTURE_STDERR_BYTES) return next();",
+  "  const total = Number(process.env.RELAY_FIXTURE_STDERR_BYTES); const chunk = 'E'.repeat(16384); let sent = 0;",
+  "  const pump = () => { while (sent < total) { const slice = chunk.slice(0, Math.min(chunk.length, total - sent)); sent += slice.length; if (!process.stderr.write(slice)) { process.stderr.once('drain', pump); return; } } next(); };",
+  "  pump();",
+  "};",
   "fs.writeFileSync(process.env.RELAY_FIXTURE_ARGS, JSON.stringify(args));",
   "const scenario = process.env.RELAY_FIXTURE_SCENARIO, target = process.env.RELAY_FIXTURE_TARGET;",
   'const envelope = JSON.parse(process.env.RELAY_FIXTURE_RESULT || \'{"status":"SUCCESS","response":"Reviewed fixture.","conversation_id":"fixture-session"}\');',
-  "const finish = () => {",
+  "const finish = () => writeStderrAndThen(() => {",
   "  if (scenario === 'empty') process.exit(0);",
-  "  if (scenario === 'plain') console.log('Unstructured output');",
+  "  if (process.env.RELAY_FIXTURE_STDOUT_RAW) process.stdout.write(process.env.RELAY_FIXTURE_STDOUT_RAW);",
+  "  else if (scenario === 'plain') console.log('Unstructured output');",
   "  else console.log(JSON.stringify(envelope));",
   "  process.exit(Number(process.env.RELAY_FIXTURE_EXIT || 0));",
-  "};",
+  "});",
   "if (scenario === 'write') { fs.writeFileSync(target, 'changed by fake child'); finish(); }",
   "else if (scenario === 'wait') {",
   "  fs.writeFileSync(target, 'ready');",
@@ -581,6 +597,213 @@ describe.concurrent("standalone relay capability selection", () => {
       } finally {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       }
+    }));
+});
+
+describe.concurrent("standalone relay swarm fixes (E2, E3, E4, E6, E7)", () => {
+  it("E2: keeps explicit CLI flags over fleet lane dials and blocks disallowed/proto keys", async () =>
+    withFixture(async (f) => {
+      const skillsRoot = path.join(f.dir, "skills");
+      const relayCopyDir = path.join(skillsRoot, "antigravity-mcp", "scripts");
+      const laneDir = path.join(skillsRoot, "delegate-setup", "scripts");
+      mkdirSync(relayCopyDir, { recursive: true });
+      mkdirSync(laneDir, { recursive: true });
+      cpSync(path.dirname(RELAY), relayCopyDir, { recursive: true });
+      writeFileSync(
+        path.join(laneDir, "lane.mjs"),
+        [
+          "console.log(JSON.stringify({",
+          "  source: 'fixture-lane',",
+          "  dials: {",
+          "    agent: 'lane-agent',",
+          "    project: 'lane-project',",
+          "    printTimeout: '5m',",
+          "    remoteAgent: true,",
+          "    slashCommands: true,",
+          "    cd: '/should-not-override',",
+          "    outDir: '/should-not-override',",
+          "    ['__proto__']: { polluted: true },",
+          "  },",
+          "}));",
+        ].join("\n"),
+      );
+      const child = spawn(
+        process.execPath,
+        [
+          path.join(relayCopyDir, "relay.mjs"),
+          "--cd",
+          f.repo,
+          "--out-dir",
+          f.out,
+          "--timeout",
+          "15s",
+          "--lane",
+          "review",
+          "--agent",
+          "explicit-agent",
+          "--project",
+          "explicit-project",
+          "--print-timeout",
+          "2m",
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: templateBin + path.delimiter + process.env.PATH,
+            RELAY_FIXTURE_MODELS: LISTING,
+            RELAY_FIXTURE_ARGS: f.argsPath,
+            RELAY_FIXTURE_TARGET: f.target,
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d) => {
+        stderr += d;
+      });
+      child.stdin.end("Lane precedence test.");
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      expect(code, stderr).toBe(0);
+      const result = JSON.parse(readFileSync(path.join(f.out, "result.json"), "utf8"));
+      expect(result).toMatchObject({
+        agent: "explicit-agent",
+        project: "explicit-project",
+        remoteAgent: true,
+        slashCommands: true,
+        workdir: f.repo,
+      });
+      const args = JSON.parse(readFileSync(f.argsPath, "utf8")) as string[];
+      expect(args[args.indexOf("--print-timeout") + 1]).toBe("2m");
+    }));
+
+  it.skipIf(process.platform === "win32")(
+    "E3: cleans .relay-lock and marks result.json aborted when signalled during preflight",
+    async () =>
+      withFixture(async (f) => {
+        const versionReady = path.join(f.dir, "version-ready");
+        const run = f.launch([], {
+          RELAY_FIXTURE_VERSION_READY: versionReady,
+          RELAY_FIXTURE_VERSION_SLEEP_MS: "10000",
+        });
+        await until(() => existsSync(versionReady));
+        const versionPid = Number(readFileSync(versionReady, "utf8"));
+        f.trackPid(versionPid);
+        run.child.kill("SIGTERM");
+        const { code, result } = await run.done;
+        expect(code).toBe(143);
+        expect(existsSync(path.join(f.out, ".relay-lock"))).toBe(false);
+        expect(result).toMatchObject({ status: "aborted", signal: "SIGTERM", exitCode: 143 });
+      }),
+  );
+
+  it("E3: clears old artifacts before overwriting result.json with running", async () =>
+    withFixture(async (f) => {
+      mkdirSync(f.out);
+      writeFileSync(
+        path.join(f.out, "result.json"),
+        JSON.stringify({ status: "completed", runId: "previous-run" }),
+      );
+      // Placing a directory at final.txt forces rmSync(finalPath, { force: true }) to fail.
+      mkdirSync(path.join(f.out, "final.txt"));
+      const { code } = await f.launch().done;
+      expect(code).not.toBe(0);
+      const after = JSON.parse(readFileSync(path.join(f.out, "result.json"), "utf8"));
+      expect(after).toEqual({ status: "completed", runId: "previous-run" });
+    }));
+
+  it("E4: rejects oversized stdin brief immediately without waiting for EOF and caps stderr.txt", async () =>
+    withFixture(async (f) => {
+      const child = spawn(
+        process.execPath,
+        [RELAY, "--cd", f.repo, "--out-dir", f.out, "--timeout", "15s"],
+        {
+          env: {
+            ...process.env,
+            PATH: templateBin + path.delimiter + process.env.PATH,
+            RELAY_FIXTURE_MODELS: LISTING,
+            RELAY_FIXTURE_ARGS: f.argsPath,
+            RELAY_FIXTURE_TARGET: f.target,
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d) => {
+        stderr += d;
+      });
+      child.stdin.on("error", () => {});
+      const exited = new Promise<number | null>((resolve) =>
+        child.once("close", (code) => resolve(code)),
+      );
+      // Stream 150 KiB WITHOUT ending stdin: relay must bail out early instead of buffering until EOF.
+      child.stdin.write("A".repeat(150 * 1024));
+      const code = await Promise.race([
+        exited,
+        new Promise<"TIMEOUT">((resolve) => setTimeout(() => resolve("TIMEOUT"), 2_000)),
+      ]);
+      if (code === "TIMEOUT") child.kill("SIGKILL");
+      expect(code, stderr).toBe(2);
+
+      // Verify stderr.txt is capped when agy floods stderr with 2 MiB
+      const flood = await f.launch([], {
+        RELAY_FIXTURE_STDERR_BYTES: String(2 * 1024 * 1024),
+      }).done;
+      expect(flood.code).toBe(0);
+      const stderrFile = readFileSync(path.join(f.out, "stderr.txt"), "utf8");
+      expect(Buffer.byteLength(stderrFile, "utf8")).toBeLessThan(1.25 * 1024 * 1024);
+      expect(stderrFile).toContain("truncated");
+    }));
+
+  it("E6: allows an in-root dangling symlink during --read-only snapshot", async () =>
+    withFixture(async (f) => {
+      symlinkSync("./nonexistent-target.txt", path.join(f.repo, "dangling-inside"));
+      const { code, result } = await f.launch(["--read-only"]).done;
+      expect(code).toBe(0);
+      expect(result).toMatchObject({
+        status: "completed",
+        readOnlyViolation: false,
+        snapshotCoverage: { complete: true },
+      });
+    }));
+
+  it("E7: picks later dynamic projectId, parses pretty JSON after diagnostic, trims changelog, and exits 124 on selectModel timeout", async () =>
+    withFixture(async (f) => {
+      const prettyOut = [
+        "Notice: checking updates",
+        "{",
+        '  "status": "SUCCESS",',
+        '  "response": "Pretty envelope ok",',
+        '  "conversation_id": "conv-pretty"',
+        "}",
+        "",
+      ].join("\n");
+      const logLines = [
+        'project: created project "demo" (id=11111111-1111-1111-1111-111111111111)',
+        "Backend project ID updated dynamically to: 22222222-2222-2222-2222-222222222222",
+      ].join("\n");
+      const ok = await f.launch([], {
+        RELAY_FIXTURE_NO_VERSION: "1",
+        RELAY_FIXTURE_CHANGELOG: "   1.5.14: fixture\r\n",
+        RELAY_FIXTURE_STDOUT_RAW: prettyOut,
+        RELAY_FIXTURE_LOG_LINES: logLines,
+      }).done;
+      expect(ok.code).toBe(0);
+      expect(ok.result).toMatchObject({
+        status: "completed",
+        agyVersion: "1.5.14",
+        projectId: "22222222-2222-2222-2222-222222222222",
+        finalMessage: "Pretty envelope ok",
+      });
+
+      // selectModel timeout must exit 124 with status "timeout"
+      const timedOut = await f.launch(["--model", "gemini-neon@latest", "--timeout", "1s"], {
+        RELAY_FIXTURE_MODELS_SLEEP_MS: "5000",
+      }).done;
+      expect(timedOut.code).toBe(124);
+      expect(timedOut.result?.status).toBe("timeout");
     }));
 });
 

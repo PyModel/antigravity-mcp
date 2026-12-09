@@ -27,6 +27,7 @@ import { detectQuota, QuotaError } from "./quota.js";
 import {
   appendTail,
   applyBriefPrecedence,
+  assertCommandLineIsSendable,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
   assertPromptIsSendable,
@@ -36,12 +37,15 @@ import {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_COMMAND_LINE_CHARS,
   MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
   sweepStaleLogs,
   truncate,
+  windowsCommandLineLength,
+  windowsQuotedArgLength,
   type BuildArgsOptions,
   type Truncation,
 } from "./runner-args.js";
@@ -49,6 +53,7 @@ import {
 export {
   appendTail,
   applyBriefPrecedence,
+  assertCommandLineIsSendable,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
   assertPromptIsSendable,
@@ -58,12 +63,15 @@ export {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_COMMAND_LINE_CHARS,
   MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
   sweepStaleLogs,
   truncate,
+  windowsCommandLineLength,
+  windowsQuotedArgLength,
   type BuildArgsOptions,
   type Truncation,
 };
@@ -164,6 +172,7 @@ export interface RunnerDeps {
   timing?: RunTiming;
   track?: (proc: AgyProcess) => () => void;
   confinement?: Confinement;
+  platform?: NodeJS.Platform;
 }
 
 export const MAX_STDOUT_CHARS = MAX_RAW_OUTPUT_BYTES;
@@ -315,7 +324,10 @@ export async function runAgy(
   caps: Capabilities,
   deps: RunnerDeps = {},
 ): Promise<RunResult> {
-  assertPromptIsSendable(req.prompt, { allowLeadingDash: caps.has("--print") });
+  assertPromptIsSendable(req.prompt, {
+    allowLeadingDash: caps.has("--print"),
+    ...(deps.platform ? { platform: deps.platform } : {}),
+  });
   if (req.signal?.aborted) throw new Error("agy run cancelled by client.");
   if (caps.notInstalled) {
     throw new AgyFailure(
@@ -341,6 +353,8 @@ export async function runAgy(
   let child: AgyProcess | undefined;
   let untrack: (() => void) | undefined;
   let exited = false;
+  let reapWaited = false;
+  let killStartedAt: number | undefined;
   let streamedText = "";
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
@@ -355,6 +369,9 @@ export async function runAgy(
       ...(req.writeConfinement ? { writeConfinement: req.writeConfinement } : {}),
     },
   );
+  assertCommandLineIsSendable(command.file, command.args, {
+    ...(deps.platform ? { platform: deps.platform } : {}),
+  });
   const finished = await new Promise<{ stdout: string; stderr: string; code: number | null }>(
     (resolve, reject) => {
       child = spawnAgy(command.file, command.args, {
@@ -372,6 +389,7 @@ export async function runAgy(
       const timers: NodeJS.Timeout[] = [];
 
       const killChild = () => {
+        killStartedAt ??= Date.now();
         proc.kill("SIGTERM");
         escalate ??= setTimeout(() => proc.kill("SIGKILL"), killGraceMs);
         escalate.unref?.();
@@ -385,16 +403,23 @@ export async function runAgy(
         fn();
       };
 
-      const drainProgress = () => {
+      const drainProgress = (eof = false) => {
         if (outputFormat !== "stream-json") return;
         const all = proc.stdout();
         const dropped = proc.stdoutDropped?.() ?? 0;
-        if (dropped + all.length <= streamCursor) return;
-        const from = streamCursor - dropped;
-        if (from < 0) streamRest = "";
-        const chunk = streamRest + all.slice(Math.max(0, from));
-        streamCursor = dropped + all.length;
-        const { events, rest } = parseStreamEvents(chunk);
+        let chunk = "";
+        if (dropped + all.length > streamCursor) {
+          const from = streamCursor - dropped;
+          if (from < 0) streamRest = "";
+          chunk = streamRest + all.slice(Math.max(0, from));
+          streamCursor = dropped + all.length;
+        } else if (eof && streamRest) {
+          chunk = streamRest;
+        } else {
+          return;
+        }
+        const toParse = eof && chunk && !chunk.endsWith("\n") ? `${chunk}\n` : chunk;
+        const { events, rest } = parseStreamEvents(toParse);
         streamRest = rest;
         for (const ev of events) {
           if (ev.kind === "init") {
@@ -424,12 +449,16 @@ export async function runAgy(
             !tokenBudgetExceeded
           ) {
             tokenBudgetExceeded = true;
-            killChild();
-            timers.push(
-              setTimeout(() => {
-                finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
-              }, reapMs),
-            );
+            if (!exited && !settled) {
+              killChild();
+              timers.push(
+                setTimeout(() => {
+                  reapWaited = true;
+                  drainProgress(true);
+                  finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
+                }, reapMs),
+              );
+            }
             return;
           }
         }
@@ -437,7 +466,7 @@ export async function runAgy(
 
       const stopForOutputLimit = (failure: OutputLimitError) => {
         outputFailure ??= failure;
-        drainProgress();
+        drainProgress(true);
         if (!exited) killChild();
         finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
       };
@@ -470,6 +499,8 @@ export async function runAgy(
             timedOut = true;
             timers.push(
               setTimeout(() => {
+                reapWaited = true;
+                drainProgress(true);
                 finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
               }, reapMs),
             );
@@ -480,14 +511,16 @@ export async function runAgy(
 
       const onAbort = () => {
         killChild();
-        drainProgress();
+        drainProgress(true);
         const envelope = outputFormat ? parseEnvelope(proc.stdout()) : null;
         const partial = answerOf(envelope, proc.stdout(), outputFormat, streamedText);
+        const spent = envelope?.usage ?? streamedUsage;
         finish(() =>
           reject(
             Object.assign(new AgyFailure("agy_error", "agy run cancelled by client.", req.model), {
               usageKnown: envelope?.usageKnown ?? false,
-              ...(envelope ? { usage: envelope.usage, numTurns: envelope.numTurns } : {}),
+              ...(spent ? { usage: spent } : {}),
+              ...(envelope ? { numTurns: envelope.numTurns } : {}),
               conversationId:
                 envelope?.conversationId ?? streamedConversationId ?? req.conversationId,
               finishedReason: "interrupted",
@@ -511,7 +544,7 @@ export async function runAgy(
           stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
           return;
         }
-        drainProgress();
+        drainProgress(true);
         if (error) {
           const failure = await spawnFailure(error, req.cwd, cfg.agyPath);
           finish(() => reject(failure));
@@ -521,7 +554,11 @@ export async function runAgy(
       });
     },
   ).finally(async () => {
-    if (child && !exited) await Promise.race([child.wait(), delay(reapMs)]);
+    if (child && !exited && !reapWaited) {
+      const remaining =
+        killStartedAt === undefined ? reapMs : Math.max(0, reapMs - (Date.now() - killStartedAt));
+      if (remaining > 0) await Promise.race([child.wait(), delay(remaining)]);
+    }
     untrack?.();
     try {
       trailingLog = appendTail(trailingLog, await tail.flush(), MAX_TRAILING_LOG_CHARS).text;
@@ -579,7 +616,9 @@ export async function runAgy(
   }
   const finishedReason =
     envelope?.finishedReason ??
-    (/^\[agy\] print timeout after\b/im.test(finished.stderr) ? "print_timeout" : undefined);
+    (/^\[agy\] print timeout after\b/im.test(finished.stderr) || timedOut
+      ? "print_timeout"
+      : undefined);
   if (finishedReason === "print_timeout") timedOut = true;
 
   if (!timedOut) {
@@ -589,33 +628,36 @@ export async function runAgy(
       stderr: finished.stderr,
     });
     if (failure) {
-      const quota = failure.kind === "quota" ? detectQuota(trailingLog) : null;
+      const quota =
+        failure.kind === "quota"
+          ? detectQuota(`${trailingLog}\n${finished.stderr}\n${envelope?.error ?? ""}`)
+          : null;
+      const quotaErr = quota ? new QuotaError(req.model, quota) : null;
+      if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
+        const detail =
+          failure.message.length > 500 ? `${failure.message.slice(0, 500)}…` : failure.message;
+        quotaErr.message = `${quotaErr.message} (${detail})`;
+      }
       const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
-      throw Object.assign(
-        quota
-          ? new QuotaError(req.model, quota)
-          : new AgyFailure(failure.kind, failure.message, req.model),
-        {
-          ...(spent ? { usage: spent } : {}),
-          ...(details ? { details } : {}),
-          usageKnown: envelope?.usageKnown ?? false,
-          ...(answer ? { partialOutput: answer } : {}),
-          ...(resumable ? { conversationId: resumable } : {}),
-          ...(finishedReason ? { finishedReason } : {}),
-          ...(envelope
-            ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
-            : {}),
-          ...(envelope?.structuredOutput !== undefined
-            ? { structuredOutput: envelope.structuredOutput }
-            : {}),
-        },
-      );
+      throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
+        ...(spent ? { usage: spent } : {}),
+        ...(details ? { details } : {}),
+        usageKnown: envelope?.usageKnown ?? false,
+        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+        ...(resumable ? { conversationId: resumable } : {}),
+        ...(finishedReason ? { finishedReason } : {}),
+        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+        ...(envelope?.structuredOutput !== undefined
+          ? { structuredOutput: envelope.structuredOutput }
+          : {}),
+      });
     }
     if (outputFormat && !envelope) {
       throw Object.assign(
         new AgyFailure("agy_error", "agy exited without a complete result envelope.", req.model),
         {
-          ...(answer ? { partialOutput: answer } : {}),
+          ...(spent ? { usage: spent } : {}),
+          ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
           ...(conversationId ? { conversationId } : {}),
           finishedReason: "missing_result",
           usageKnown: false,
@@ -628,7 +670,7 @@ export async function runAgy(
     output: answer,
     ...(conversationId ? { conversationId } : {}),
     deniedActions: envelope?.deniedActions ?? [],
-    usage: envelope?.usage ?? EMPTY_USAGE,
+    usage: spent ?? EMPTY_USAGE,
     usageKnown: envelope?.usageKnown ?? false,
     ...(envelope && envelope.structuredOutput !== undefined
       ? { structuredOutput: envelope.structuredOutput }

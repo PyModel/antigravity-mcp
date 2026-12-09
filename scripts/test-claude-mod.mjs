@@ -12,11 +12,37 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const optional = process.argv.includes("--optional");
+const VERSION_TIMEOUT_MS = 15_000;
+const VALIDATE_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 120_000;
 
 function findClaude() {
-  const probe = spawnSync("claude", ["--version"], { encoding: "utf8" });
+  const probe = spawnSync("claude", ["--version"], {
+    encoding: "utf8",
+    timeout: VERSION_TIMEOUT_MS,
+    windowsHide: true,
+  });
   if (probe.error || probe.status !== 0) return null;
   return (probe.stdout || probe.stderr || "").trim();
+}
+
+function runClaudeStep(args, timeoutMs) {
+  try {
+    const out = execFileSync("claude", args, {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (out) process.stdout.write(out);
+  } catch (err) {
+    if (err?.stdout) process.stdout.write(String(err.stdout));
+    if (err?.stderr) process.stderr.write(String(err.stderr));
+    const detail = err instanceof Error ? err.message.split("\n")[0] : String(err);
+    console.error(`claude ${args.slice(0, 2).join(" ")} failed: ${detail}`);
+    process.exitCode = typeof err?.status === "number" && err.status !== 0 ? err.status : 1;
+    throw err;
+  }
 }
 
 const claudeVersion = findClaude();
@@ -57,18 +83,12 @@ try {
   }
 
   console.log(`Validating staged Claude Code plugin (${claudeVersion})...`);
-  const validateOut = execFileSync("claude", ["plugin", "validate", "--strict", stage], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  process.stdout.write(validateOut);
+  runClaudeStep(["plugin", "validate", "--strict", stage], VALIDATE_TIMEOUT_MS);
 
   console.log("Running Claude Code mod tests (`claude plugin test`)...");
-  const testOut = execFileSync("claude", ["plugin", "test", stage], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  process.stdout.write(testOut);
+  runClaudeStep(["plugin", "test", stage], TEST_TIMEOUT_MS);
+} catch {
+  process.exit(process.exitCode || 1);
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

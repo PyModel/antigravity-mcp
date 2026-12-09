@@ -1,7 +1,8 @@
 import { listAgents, type Capabilities } from "./capabilities.js";
 import { Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
-import { assertWithinRoots, canonical } from "./egress.js";
+import { assertWithinRoots } from "./egress.js";
+import { resolveWriteLockKeys } from "./write-lock.js";
 import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
 import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
@@ -135,8 +136,9 @@ export class Delegator {
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
-  status() {
+  status(opts: { includeRecent?: boolean } = {}) {
     return buildDelegatorStatus({
+      ...(opts.includeRecent === false ? { includeRecent: false } : {}),
       cfg: this.cfg,
       caps: this.caps,
       confinement: this.deps.confinement,
@@ -477,7 +479,9 @@ export class Delegator {
           ctx.onSessionId(id);
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
-        const writeLockKey = !plan ? canonical(req.cwd) : undefined;
+        const writeLockKeys = plan
+          ? undefined
+          : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock);
         try {
           const finished = await this.admission.run(
             req.conversationId,
@@ -520,6 +524,7 @@ export class Delegator {
                   ctx.runId,
                   onSessionId,
                   plan,
+                  Boolean(readOnly?.enforced),
                   beforeSnap,
                   fingerprintTree,
                   writePlan.spec,
@@ -566,7 +571,7 @@ export class Delegator {
               priority,
               signal: ctx.signal,
               id: ctx.runId,
-              ...(writeLockKey ? { writeLockKey } : {}),
+              ...(writeLockKeys?.length ? { writeLockKeys } : {}),
               ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
             },
           );
@@ -666,6 +671,7 @@ export class Delegator {
     runId: string,
     onSessionId: (id: string) => void,
     readOnlyPlan: boolean,
+    readOnlyEnforced: boolean,
     before: TreeSnapshot,
     fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
@@ -678,6 +684,7 @@ export class Delegator {
         runId,
         onSessionId,
         readOnlyPlan,
+        readOnlyEnforced,
         before,
         fingerprint,
         writeConfinement,
@@ -738,6 +745,7 @@ export class Delegator {
     runId: string,
     onSessionId: (id: string) => void,
     readOnlyPlan: boolean,
+    readOnlyEnforced: boolean,
     before: TreeSnapshot,
     fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
@@ -804,7 +812,7 @@ export class Delegator {
           if (!quota && !network && !invalidModel) throw err;
 
           const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
-          const repeatable = canSafelyRepeat(err, readOnlyPlan, treeMoved);
+          const repeatable = canSafelyRepeat(err, readOnlyPlan, treeMoved, readOnlyEnforced);
           let budgetAllowsRetry = true;
           if (repeatable) {
             try {
@@ -814,15 +822,15 @@ export class Delegator {
             }
           }
 
-          if (quota && model) {
+          if (quota && attributed) {
             const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-            await this.recordQuotaCooldown(model, reset, (err as Error).message);
+            await this.recordQuotaCooldown(attributed, reset, (err as Error).message);
             if (!repeatable) {
               throw new NotRepeatedError(err as Error, "failed over to the next model");
             }
             if (!budgetAllowsRetry) throw err;
             attempts.push(
-              `${model}: quota exhausted${reset !== undefined ? ` (resets in ${formatDuration(reset)})` : ""}`,
+              `${attributed}: quota exhausted${reset !== undefined ? ` (resets in ${formatDuration(reset)})` : ""}`,
             );
             if (route.candidates.length === 1) throw err;
             break;
@@ -971,8 +979,8 @@ export class Delegator {
   async runMany(
     req: DelegationRequest,
     legs: FanoutLeg[],
-    opts: { modelsChosen?: boolean } = {},
-  ): Promise<{ label: string; delegation?: Delegation; error?: string }[]> {
+    opts: { modelsChosen?: boolean; background?: boolean; waitSec?: number } = {},
+  ) {
     const chosen = req.model !== undefined || opts.modelsChosen === true;
     if (this.cfg.askModel && !this.prefs.load() && !chosen && !req.conversationId) {
       throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
@@ -982,8 +990,11 @@ export class Delegator {
       legs,
       models: this.models,
       liveRuns: this.liveRuns,
+      runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
-      runLeg: (legReq) => this.run(legReq),
+      dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
+      background: opts.background,
+      waitSec: opts.waitSec,
     });
   }
 }

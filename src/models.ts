@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { InvalidRequestError } from "./failure.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +22,7 @@ export function listModels(agyPath: string): Promise<string> {
     maxBuffer: 1024 * 1024,
     windowsHide: true,
   });
+  promise.child.stdin?.on("error", () => {});
   promise.child.stdin?.end();
   return promise.then(({ stdout }) => stdout);
 }
@@ -55,14 +57,22 @@ export function describeModel(id: string, name: string): ModelInfo {
     if (VERSION_TOKEN.test(word) && version.length === 0) {
       version.push(...word.split(".").map(Number));
     } else {
-      familyWords.push(word.toLowerCase());
+      const cleaned = word.replace(/^\((.+)\)$/, "$1").toLowerCase();
+      if (cleaned) familyWords.push(cleaned);
     }
   }
+
+  let family = familyWords.join("-");
+  const vendor = /^([a-z][a-z0-9]*)-/i.exec(id.trim())?.[1]?.toLowerCase();
+  if (vendor && family && family !== vendor && !family.startsWith(`${vendor}-`)) {
+    family = `${vendor}-${family}`;
+  }
+  if (!family) family = id.trim().toLowerCase();
 
   return {
     id,
     name,
-    family: familyWords.join("-"),
+    family,
     version,
     ...(effort ? { effort } : {}),
   };
@@ -94,12 +104,19 @@ export function parseListing(output: string): ModelInfo[] {
 const SELECTOR = /^([a-z0-9-]+)@(latest|\d+(?:\.\d+)*)(?:-(high|medium|low|xhigh|max|thinking))?$/i;
 
 function newerThan(a: number[], b: number[]): boolean {
+  if (a.length > 0 && b.length === 0) return true;
+  if (a.length === 0 && b.length > 0) return false;
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const x = a[i] ?? 0;
     const y = b[i] ?? 0;
     if (x !== y) return x > y;
   }
   return false;
+}
+
+function versionsEqual(a: number[], b: number[]): boolean {
+  if (a.length === 0 || b.length === 0) return a.length === b.length;
+  return !newerThan(a, b) && !newerThan(b, a);
 }
 
 /**
@@ -123,7 +140,7 @@ export function resolveEntry(entry: string, available: ModelInfo[]): string | un
   for (const m of available) {
     if (m.family !== family!.toLowerCase()) continue;
     if (effort && m.effort !== effort.toLowerCase()) continue;
-    if (wantVersion && m.version.join(".") !== wantVersion.join(".")) continue;
+    if (wantVersion && !versionsEqual(m.version, wantVersion)) continue;
     if (
       !best ||
       newerThan(m.version, best.version) ||
@@ -137,7 +154,11 @@ export function resolveEntry(entry: string, available: ModelInfo[]): string | un
 /** An untiered selector has a deterministic balanced choice, independent of row order. */
 function stableVariantOrder(a: ModelInfo, b: ModelInfo): number {
   const order = ["medium", "high", "low", "xhigh", "max", "thinking", undefined];
-  return order.indexOf(a.effort) - order.indexOf(b.effort) || a.id.localeCompare(b.id);
+  const rank = (effort: string | undefined) => {
+    const idx = order.indexOf(effort);
+    return idx >= 0 ? idx : order.length;
+  };
+  return rank(a.effort) - rank(b.effort) || a.id.localeCompare(b.id);
 }
 
 /** A model name to pass agy, and the `--effort` to send with it, if any. */
@@ -162,22 +183,20 @@ export function pickTier(
   const exactId = available.find((m) => m.id === name);
   const labels = exactId ? [] : available.filter((m) => m.name === name);
   const info = exactId ?? (labels.length === 1 ? labels[0] : undefined);
-  if (!info) throw new Error(`Model "${name}" is not in the current agy inventory.`);
+  if (!info) throw new InvalidRequestError(`Model "${name}" is not in the current agy inventory.`);
   if (!effort || effort === info.effort) return { model: info.id };
   const sibling = available
     .filter(
       (m) =>
-        m.family === info.family &&
-        m.version.join(".") === info.version.join(".") &&
-        m.effort === effort,
+        m.family === info.family && versionsEqual(m.version, info.version) && m.effort === effort,
     )
     .sort(stableVariantOrder)[0];
   if (sibling) return { model: sibling.id };
   const offered = available
-    .filter((m) => m.family === info.family && m.version.join(".") === info.version.join("."))
+    .filter((m) => m.family === info.family && versionsEqual(m.version, info.version))
     .map((m) => m.effort)
     .filter((v): v is string => v !== undefined);
-  throw new Error(
+  throw new InvalidRequestError(
     `Model "${info.name}" does not offer effort "${effort}". ` +
       `Available efforts: ${[...new Set(offered)].join(", ") || "fixed; omit effort"}.`,
   );
@@ -261,8 +280,11 @@ export class ModelRegistry {
     if (!name) return undefined;
     const available = await this.available();
     if (available === null) {
-      if (effort)
-        throw new Error("Cannot verify the requested effort because `agy models` is unavailable.");
+      if (effort) {
+        throw new InvalidRequestError(
+          "Cannot verify the requested effort because `agy models` is unavailable.",
+        );
+      }
       return { model: name };
     }
     return pickTier(name, effort, available);
@@ -286,7 +308,7 @@ export class ModelRegistry {
       }
       const resolved = resolveEntry(opts.explicit, available);
       if (resolved) return { models: [resolved] };
-      throw new Error(
+      throw new InvalidRequestError(
         `Model "${opts.explicit}" is not available. Available models:\n` +
           available.map((m) => m.name).join("\n"),
       );

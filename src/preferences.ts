@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
+import { renameAtomicSync, type RenameAtomicOptions } from "./cooldown-store.js";
 import { isEffort, type Effort } from "./models.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
@@ -61,7 +62,11 @@ export class FilePreferenceStore implements PreferenceStore {
   private readonly file: string;
   private readonly legacyFile?: string;
 
-  constructor(dir?: string, legacyDir?: string) {
+  constructor(
+    dir?: string,
+    legacyDir?: string,
+    private readonly renameOpts?: RenameAtomicOptions,
+  ) {
     this.file = path.join(dir ?? configDir(), "preferences.json");
     const previousDir = legacyDir ?? (dir === undefined ? legacyConfigDir() : undefined);
     if (previousDir !== undefined) this.legacyFile = path.join(previousDir, "preferences.json");
@@ -107,7 +112,7 @@ export class FilePreferenceStore implements PreferenceStore {
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
     try {
       writeFileSync(tmp, JSON.stringify(pref ?? {}, null, 2), "utf8");
-      renameSync(tmp, this.file);
+      renameAtomicSync(tmp, this.file, this.renameOpts);
     } catch (err) {
       rmSync(tmp, { force: true });
       throw err;

@@ -253,6 +253,96 @@ function defineTool<S extends ToolSchema>(def: {
   };
 }
 
+export const SET_MODEL_SCHEMA = z.object({
+  model: flagValue()
+    .optional()
+    .describe(
+      'Primary model: a display name ("Gemini 4 Neon (High)"), an id ("gemini-4-neon-high"), ' +
+        'or a family selector ("gemini-neon@latest-high"). Omit to accept the default.',
+    ),
+  effort: z
+    .enum(EFFORTS)
+    .optional()
+    .describe("The tier the user chose. Omit to take the tier the model name carries."),
+  reviewer_model: flagValue()
+    .optional()
+    .describe(
+      "Dedicated default model for `adversarial_review` so reviews use an independent model instead of the implementer's saved model.",
+    ),
+  reviewer_effort: z
+    .enum(EFFORTS)
+    .optional()
+    .describe("Optional reasoning tier for `reviewer_model`."),
+  tool_efforts: z
+    .record(z.string(), z.enum(EFFORTS))
+    .optional()
+    .describe(
+      'Per-tool effort defaults, e.g. { "delegate": "xhigh", "adversarial_review": "high", "deep_search": "medium" }.',
+    ),
+});
+
+export const STATUS_SCHEMA = z.object({
+  detail: z
+    .enum(["live", "full"])
+    .optional()
+    .describe(
+      '"full" (default) probes live account quota, models, and agents; "live" returns an ' +
+        "instant in-memory snapshot of active/recent runs, spend, cooldowns, and warm sessions " +
+        "with zero subprocess spawns (for UI live polling).",
+    ),
+  force_refresh: z
+    .boolean()
+    .optional()
+    .describe('In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.'),
+});
+
+export const GET_RUN_SCHEMA = z.object({
+  run_id: flagValue().describe("Run ID returned by a delegation tool or `list_runs`/`agy_status`."),
+  wait_sec: z
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .optional()
+    .describe("Optional seconds to wait if the run is still queued or running (default 0)."),
+  include_output: z
+    .boolean()
+    .optional()
+    .describe("Include full/partial output payload (default true)."),
+});
+
+export const LIST_RUNS_SCHEMA = z.object({
+  state: z
+    .enum([
+      "all",
+      "active",
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "timed_out",
+      "cancelled",
+      "interrupted",
+    ])
+    .optional()
+    .describe("Filter runs by state (default `all`)."),
+  limit: z.number().int().min(1).max(200).optional().describe("Max runs to return (default 30)."),
+  cwd: safePath().optional().describe("Optional working directory filter."),
+});
+
+export const CANCEL_RUN_SCHEMA = z
+  .object({
+    run_id: flagValue().optional().describe("Specific run_id to cancel or dequeue."),
+    all_queued: z
+      .boolean()
+      .optional()
+      .describe("Dequeue every waiting run without interrupting currently running runs."),
+    all: z.boolean().optional().describe("Cancel every queued and currently running run."),
+  })
+  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
+    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
+  });
+
 export const TOOLS: ToolDef[] = [
   defineTool({
     name: "analyze_files",
@@ -379,11 +469,18 @@ export const TOOLS: ToolDef[] = [
     privilege: "read-only",
     paths: (args, cwd) => resolveFiles(args.files ?? [], cwd),
     prompt(args, cwd) {
-      const subject = args.content
-        ? `Review the following:\n\n${args.content}`
-        : `Read and review these files:\n${resolveFiles(args.files ?? [], cwd)
+      const sections: string[] = [];
+      if (args.content?.trim()) {
+        sections.push(`Review the following:\n\n${args.content}`);
+      }
+      if (args.files?.length) {
+        sections.push(
+          `Read and review these files:\n${resolveFiles(args.files, cwd)
             .map((f) => `- ${f}`)
-            .join("\n")}`;
+            .join("\n")}`,
+        );
+      }
+      const subject = sections.join("\n\n");
       const focus = args.focus ? `\nFocus especially on: ${args.focus}.` : "";
       return (
         `You are an adversarial reviewer. Find real flaws: bugs, edge cases, security issues, ` +
@@ -513,37 +610,7 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z.object({
-      model: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          'Primary model: a display name ("Gemini 4 Neon (High)"), an id ("gemini-4-neon-high"), ' +
-            'or a family selector ("gemini-neon@latest-high"). Omit to accept the default.',
-        ),
-      effort: z
-        .enum(EFFORTS)
-        .optional()
-        .describe("The tier the user chose. Omit to take the tier the model name carries."),
-      reviewer_model: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Dedicated default model for `adversarial_review` so reviews use an independent model instead of the implementer's saved model.",
-        ),
-      reviewer_effort: z
-        .enum(EFFORTS)
-        .optional()
-        .describe("Optional reasoning tier for `reviewer_model`."),
-      tool_efforts: z
-        .record(z.string(), z.enum(EFFORTS))
-        .optional()
-        .describe(
-          'Per-tool effort defaults, e.g. { "delegate": "xhigh", "adversarial_review": "high", "deep_search": "medium" }.',
-        ),
-    }),
+    schema: SET_MODEL_SCHEMA,
     outputSchema: SET_MODEL_OUTPUT_SCHEMA,
     privilege: "read-only",
     kind: "configure",
@@ -565,22 +632,7 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z.object({
-      detail: z
-        .enum(["live", "full"])
-        .optional()
-        .describe(
-          '"full" (default) probes live account quota, models, and agents; "live" returns an ' +
-            "instant in-memory snapshot of active/recent runs, spend, cooldowns, and warm sessions " +
-            "with zero subprocess spawns (for UI live polling).",
-        ),
-      force_refresh: z
-        .boolean()
-        .optional()
-        .describe(
-          'In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.',
-        ),
-    }),
+    schema: STATUS_SCHEMA,
     outputSchema: AGY_STATUS_OUTPUT_SCHEMA,
     privilege: "read-only",
     kind: "status",
@@ -601,22 +653,7 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z.object({
-      run_id: flagValue().describe(
-        "Run ID returned by a delegation tool or `list_runs`/`agy_status`.",
-      ),
-      wait_sec: z
-        .number()
-        .int()
-        .min(0)
-        .max(3600)
-        .optional()
-        .describe("Optional seconds to wait if the run is still queued or running (default 0)."),
-      include_output: z
-        .boolean()
-        .optional()
-        .describe("Include full/partial output payload (default true)."),
-    }),
+    schema: GET_RUN_SCHEMA,
     privilege: "read-only",
     kind: "get_run",
     prompt() {
@@ -635,30 +672,7 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z.object({
-      state: z
-        .enum([
-          "all",
-          "active",
-          "queued",
-          "running",
-          "completed",
-          "failed",
-          "timed_out",
-          "cancelled",
-          "interrupted",
-        ])
-        .optional()
-        .describe("Filter runs by state (default `all`)."),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(200)
-        .optional()
-        .describe("Max runs to return (default 30)."),
-      cwd: safePath().optional().describe("Optional working directory filter."),
-    }),
+    schema: LIST_RUNS_SCHEMA,
     privilege: "read-only",
     kind: "list_runs",
     prompt() {
@@ -678,18 +692,7 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    schema: z
-      .object({
-        run_id: flagValue().optional().describe("Specific run_id to cancel or dequeue."),
-        all_queued: z
-          .boolean()
-          .optional()
-          .describe("Dequeue every waiting run without interrupting currently running runs."),
-        all: z.boolean().optional().describe("Cancel every queued and currently running run."),
-      })
-      .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
-        message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
-      }),
+    schema: CANCEL_RUN_SCHEMA,
     privilege: "read-only",
     kind: "cancel_run",
     prompt() {

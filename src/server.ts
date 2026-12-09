@@ -12,17 +12,27 @@ import {
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
 import { loadConfig, timeoutFor, type Config } from "./config.js";
-import { FileCooldownStore } from "./cooldown-store.js";
-import { FilePreferenceStore } from "./preferences.js";
+import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js";
+import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.js";
 import { Delegator, ModelNotChosenError, NotRepeatedError } from "./delegation.js";
 import { redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { completedFromRunRecord } from "./live-runs.js";
 import { removeLogDir, sweepStaleLogs } from "./runner.js";
-import { EFFORTS, ModelRegistry, listModels } from "./models.js";
+import { ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
-import { FileRunStore, type WriteSummary } from "./run-store.js";
+import { FileRunStore, runsDir, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
-import { ROUTING_ARGS, TOOLS, type ToolDef } from "./tools.js";
+import {
+  CANCEL_RUN_SCHEMA,
+  GET_RUN_SCHEMA,
+  LIST_RUNS_SCHEMA,
+  ROUTING_ARGS,
+  SET_MODEL_SCHEMA,
+  STATUS_SCHEMA,
+  TOOLS,
+  type ToolDef,
+} from "./tools.js";
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
 import {
   defaultSkillTargets,
@@ -42,6 +52,7 @@ import {
   renderStatus,
   renderWriteSummaryLines,
   structuredOf,
+  structuredOfRecord,
 } from "./render.js";
 import {
   buildDelegationPluginMeta,
@@ -56,41 +67,6 @@ export { SERVER_NAME, SERVER_TITLE } from "./identity.js";
 export { renderDelegation } from "./render.js";
 export { makeNonce } from "./status-view.js";
 export type { HandlerContext } from "./progress.js";
-
-const SET_MODEL_ARGS = z.object({
-  model: z.string().min(1).optional(),
-  effort: z.enum(EFFORTS).optional(),
-  reviewer_model: z.string().min(1).optional(),
-  reviewer_effort: z.enum(EFFORTS).optional(),
-  tool_efforts: z.record(z.string(), z.enum(EFFORTS)).optional(),
-});
-
-const STATUS_ARGS = z.object({
-  detail: z.enum(["live", "full"]).optional(),
-  force_refresh: z.boolean().optional(),
-});
-
-const GET_RUN_ARGS = z.object({
-  run_id: z.string().trim().min(1),
-  wait_sec: z.number().int().min(0).max(3600).optional(),
-  include_output: z.boolean().optional(),
-});
-
-const LIST_RUNS_ARGS = z.object({
-  state: z.string().optional(),
-  limit: z.number().int().min(1).max(200).optional(),
-  cwd: z.string().min(1).optional(),
-});
-
-const CANCEL_RUN_ARGS = z
-  .object({
-    run_id: z.string().trim().min(1).optional(),
-    all_queued: z.boolean().optional(),
-    all: z.boolean().optional(),
-  })
-  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
-    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
-  });
 
 /**
  * Read from package.json rather than restated here, so the handshake cannot
@@ -267,9 +243,9 @@ export function createToolHandler(
 
     try {
       if (tool.kind === "status") {
-        const parsed = STATUS_ARGS.parse(args ?? {});
+        const parsed = STATUS_SCHEMA.parse(args ?? {});
         const detail = parsed.detail ?? "full";
-        const status = delegator.status();
+        const status = delegator.status({ includeRecent: detail !== "live" });
         const observedAt = Date.now();
         const activeRuns = delegator.activeRuns();
         const recentRuns = delegator.recentRuns();
@@ -340,7 +316,7 @@ export function createToolHandler(
         };
       }
       if (tool.kind === "configure") {
-        const choice = SET_MODEL_ARGS.parse(args);
+        const choice = SET_MODEL_SCHEMA.parse(args);
         const pref = await delegator.setPreference(choice.model, choice.effort, {
           ...(choice.reviewer_model !== undefined ? { reviewerModel: choice.reviewer_model } : {}),
           ...(choice.reviewer_effort !== undefined
@@ -376,13 +352,15 @@ export function createToolHandler(
         };
       }
       if (tool.kind === "get_run") {
-        const parsed = GET_RUN_ARGS.parse(args);
+        const parsed = GET_RUN_SCHEMA.parse(args);
         const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
         try {
           const { record, queuePosition } = await delegator.getRun(parsed.run_id, {
             waitSec: parsed.wait_sec ?? 0,
             signal: signalOf(ctx),
           });
+          const structured =
+            parsed.include_output !== false ? structuredOfRecord(record) : undefined;
           return {
             content: [
               {
@@ -390,9 +368,11 @@ export function createToolHandler(
                 text: renderRunRecord(record, nonce, {
                   includeOutput: parsed.include_output,
                   queuePosition,
+                  redact: cfg.redact,
                 }),
               },
             ],
+            ...(structured ? { structuredContent: structured } : {}),
             isError: record.state === "failed" || record.state === "timed_out" || undefined,
           };
         } finally {
@@ -400,12 +380,12 @@ export function createToolHandler(
         }
       }
       if (tool.kind === "list_runs") {
-        const parsed = LIST_RUNS_ARGS.parse(args);
+        const parsed = LIST_RUNS_SCHEMA.parse(args);
         const records = delegator.listRuns(parsed);
         return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
       }
       if (tool.kind === "cancel_run") {
-        const parsed = CANCEL_RUN_ARGS.parse(args);
+        const parsed = CANCEL_RUN_SCHEMA.parse(args);
         const result = await delegator.cancelRun({
           runId: parsed.run_id,
           allQueued: parsed.all_queued,
@@ -473,22 +453,53 @@ export function createToolHandler(
           tool.schema.parse(args);
           const modelsChosen = Array.isArray(args.models) && args.models.length > 0;
           const outcome = await gated(() =>
-            delegator.runMany(base, fanoutLegs(args), { modelsChosen }),
+            delegator.runMany(base, fanoutLegs(args), {
+              modelsChosen,
+              background: routing.background,
+              waitSec: routing.wait_sec,
+            }),
           );
           if (outcome.kind === "input") return outcome.result;
-          const results = outcome.value;
+          const fanout = outcome.value.outcome;
           const updateNotice = options.updateMonitor?.consumeHeaderNotice();
-          const latestRecord = delegator.recentRuns(1)[0];
-          const parentRecord =
-            latestRecord && latestRecord.tool === tool.name ? latestRecord : undefined;
-          const text = renderFanout(
-            results,
-            timeoutSec,
-            nonce,
-            cfg,
-            updateNotice,
-            parentRecord?.runId,
-          );
+          if (fanout.kind === "detached") {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: renderDetachedRun(fanout.record, nonce, {
+                    deduplicated: fanout.deduplicated,
+                    updateNotice,
+                    redact: cfg.redact,
+                  }),
+                },
+              ],
+            };
+          }
+          if (fanout.kind === "saved") {
+            const savedRecord =
+              delegator.recentRuns().find((r) => r.runId === fanout.record.runId) ??
+              completedFromRunRecord(fanout.record);
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: renderRunRecord(fanout.record, nonce, {
+                    deduplicated: true,
+                    redact: cfg.redact,
+                  }),
+                },
+              ],
+              _meta: buildDelegationPluginMeta(savedRecord, cfg.redact),
+              isError:
+                fanout.record.state === "failed" ||
+                fanout.record.state === "timed_out" ||
+                undefined,
+            };
+          }
+          const results = fanout.results;
+          const parentRecord = delegator.recentRuns().find((r) => r.runId === fanout.runId);
+          const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice, fanout.runId);
           const meta = parentRecord
             ? buildDelegationPluginMeta(parentRecord, cfg.redact)
             : undefined;
@@ -517,19 +528,29 @@ export function createToolHandler(
                   queuePosition: dispatch.queuePosition,
                   deduplicated: dispatch.deduplicated,
                   updateNotice,
+                  redact: cfg.redact,
                 }),
               },
             ],
           };
         }
         if (dispatch.kind === "saved") {
+          const structured = structuredOfRecord(dispatch.record);
+          const savedRecord =
+            delegator.recentRuns().find((r) => r.runId === dispatch.record.runId) ??
+            completedFromRunRecord(dispatch.record);
           return {
             content: [
               {
                 type: "text",
-                text: renderRunRecord(dispatch.record, nonce, { deduplicated: true }),
+                text: renderRunRecord(dispatch.record, nonce, {
+                  deduplicated: true,
+                  redact: cfg.redact,
+                }),
               },
             ],
+            ...(structured ? { structuredContent: structured } : {}),
+            _meta: buildDelegationPluginMeta(savedRecord, cfg.redact),
             isError:
               dispatch.record.state === "failed" ||
               dispatch.record.state === "timed_out" ||
@@ -657,20 +678,22 @@ export function createServerRuntime(
           `those features are disabled for this session.`,
       );
     }
-    const delegator = makeDelegatorInstance(cfg, caps, confinement);
+    const delegator = makeDelegatorInstance(cfg, caps, confinement, env);
     activeDelegator = delegator;
     if (stopped) delegator.shutdown();
     return delegator;
   });
 
+  let unregisterShutdown: () => void = () => {};
   const shutdown = () => {
     if (stopped) return;
     stopped = true;
+    unregisterShutdown();
     updateMonitor.stop();
     activeDelegator?.shutdown();
     removeLogDir();
   };
-  installShutdown(shutdown);
+  unregisterShutdown = installShutdown(shutdown);
 
   const inspectSkills = () =>
     formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
@@ -739,19 +762,29 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
 export interface BuildServerOptions {
   updateMonitor?: UpdateMonitor;
   inspectSkills?: () => string | undefined;
+  env?: Record<string, string | undefined>;
 }
 
 function makeDelegatorInstance(
   cfg: Config,
   caps: Capabilities,
   confinement: Confinement,
+  env: Record<string, string | undefined> = process.env,
 ): Delegator {
-  return new Delegator(cfg, new ModelRegistry(() => listModels(cfg.agyPath)), caps, {
-    confinement,
-    cooldowns: new CooldownRegistry(new FileCooldownStore()),
-    preferences: new FilePreferenceStore(),
-    runStore: new FileRunStore(cfg.runStoreDir, { retentionHours: cfg.runRetentionHours }),
-  });
+  return new Delegator(
+    cfg,
+    new ModelRegistry(() => listModels(cfg.agyPath)),
+    caps,
+    {
+      confinement,
+      cooldowns: new CooldownRegistry(new FileCooldownStore(cacheDir(env), legacyCacheDir(env))),
+      preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
+      runStore: new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
+        retentionHours: cfg.runRetentionHours,
+      }),
+    },
+    env,
+  );
 }
 
 function clientCapabilitiesFor(
@@ -811,7 +844,7 @@ export function buildServer(
   confinement: Confinement = unavailableConfinement("write confinement was not set up"),
   options: BuildServerOptions = {},
 ): McpServer {
-  const delegator = makeDelegatorInstance(cfg, caps, confinement);
+  const delegator = makeDelegatorInstance(cfg, caps, confinement, options.env);
   const unregisterShutdown = installShutdown(() => {
     delegator.shutdown();
     removeLogDir();

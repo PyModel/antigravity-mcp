@@ -26,7 +26,7 @@
  * Already installed, globally or in a project: `antigravity-mcp-install-skills`.
  * The legacy claude-agy-mcp-install-skills executable remains an alias.
  */
-import { realpathSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -42,7 +42,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { constants, homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -209,6 +209,27 @@ async function safeRealpath(p) {
   }
 }
 
+const TOML_KEY_RE = /^(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([A-Za-z0-9_-]+))(.*)$/;
+
+function stripTomlComment(line) {
+  return /^(?:[^"'#]|"(?:\\.|[^"\\])*"|'[^']*')*/.exec(line)?.[0] ?? line;
+}
+
+function parseTomlKey(raw) {
+  const m = TOML_KEY_RE.exec(raw.trimStart());
+  if (!m) return null;
+  const key = m[1] !== undefined ? m[1].replace(/\\(.)/g, "$1") : (m[2] ?? m[3]);
+  return { key, rest: m[4].trimStart() };
+}
+
+function parseInlineEnabled(rhs) {
+  const s = rhs.trim();
+  if (!s.startsWith("{") || !s.endsWith("}")) return null;
+  const scrubbed = s.slice(1, -1).replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, " ");
+  const m = /\benabled\s*=\s*(true|false)\b/i.exec(scrubbed);
+  return m ? m[1].toLowerCase() === "true" : null;
+}
+
 /** Read-only check for active native antigravity-mcp plugins in Claude Code and Codex. */
 export async function detectActivePlugins(home = homedir(), env = process.env) {
   const active = { claude: null, codex: null };
@@ -246,28 +267,50 @@ export async function detectActivePlugins(home = homedir(), env = process.env) {
     // No Claude Code plugin registry present.
   }
 
-  // Codex: ~/.codex/config.toml [plugins."antigravity-mcp@..."] enabled = true
+  // Codex: ~/.codex/config.toml [plugins."antigravity-mcp@..."] or inline tables under [plugins]
   const codexRoot = env.CODEX_HOME || path.join(home, ".codex");
   try {
     const toml = await readFile(path.join(codexRoot, "config.toml"), "utf8");
+    let sectionKind = "root";
     let currentPlugin = null;
+    const setPluginState = (pluginId, enabled) => {
+      if (enabled === true) active.codex = pluginId;
+      else if (enabled === false && active.codex === pluginId) active.codex = null;
+    };
     for (const rawLine of toml.split(/\r?\n/)) {
-      const line = rawLine.replace(/#.*$/, "").trim();
+      const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
-      const section = /^\[([^\]]+)\]$/.exec(line);
-      if (section) {
-        const inner = section[1].trim();
-        const match = /^plugins\.(?:"([^"]+)"|'([^']+)'|([^\s.]+))$/.exec(inner);
-        const pluginId = match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
-        currentPlugin = pluginId && /^antigravity-mcp(?:@|$)/.test(pluginId) ? pluginId : null;
+      if (line.startsWith("[") && line.endsWith("]") && !line.startsWith("[[")) {
+        const inner = line.slice(1, -1).trim();
+        currentPlugin = null;
+        if (inner === "plugins") {
+          sectionKind = "plugins";
+        } else if (inner.startsWith("plugins.")) {
+          const parsed = parseTomlKey(inner.slice("plugins.".length));
+          const ok = parsed && !parsed.rest && /^antigravity-mcp(?:@|$)/.test(parsed.key);
+          sectionKind = ok ? "plugin_entry" : "other";
+          if (ok) currentPlugin = parsed.key;
+        } else {
+          sectionKind = "other";
+        }
         continue;
       }
-      if (currentPlugin && /^enabled\s*=\s*true\b/i.test(line)) {
-        active.codex = currentPlugin;
-        break;
+      if (sectionKind === "plugin_entry" && currentPlugin) {
+        const m = /^enabled\s*=\s*(true|false)\b/i.exec(line);
+        if (m) setPluginState(currentPlugin, m[1].toLowerCase() === "true");
+        continue;
       }
-      if (currentPlugin && /^enabled\s*=\s*false\b/i.test(line)) {
-        currentPlugin = null;
+      if (sectionKind === "plugins" || (sectionKind === "root" && line.startsWith("plugins."))) {
+        const tail = sectionKind === "plugins" ? line : line.slice("plugins.".length);
+        const parsed = parseTomlKey(tail);
+        if (parsed && /^antigravity-mcp(?:@|$)/.test(parsed.key)) {
+          if (parsed.rest.startsWith("=")) {
+            setPluginState(parsed.key, parseInlineEnabled(parsed.rest.slice(1)));
+          } else {
+            const dotted = /^\.\s*enabled\s*=\s*(true|false)\b/i.exec(parsed.rest);
+            if (dotted) setPluginState(parsed.key, dotted[1].toLowerCase() === "true");
+          }
+        }
       }
     }
   } catch {
@@ -275,6 +318,38 @@ export async function detectActivePlugins(home = homedir(), env = process.env) {
   }
 
   return active;
+}
+
+/** Extracts `description` from YAML frontmatter, supporting block scalars and hyphenated keys. */
+export function parseFrontmatterDescription(markdown) {
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
+  if (!fmMatch) return "";
+  const lines = fmMatch[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^description:[ \t]*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    const head = m[1].trim();
+    const isBlockScalar = /^[>|](?:[+-]?\d*|\d*[+-]?)$/.test(head);
+    const parts = [];
+    if (!isBlockScalar && head) {
+      if (
+        (head.startsWith('"') && head.endsWith('"') && head.length >= 2) ||
+        (head.startsWith("'") && head.endsWith("'") && head.length >= 2)
+      ) {
+        return head.slice(1, -1).replace(/\s+/g, " ").trim();
+      }
+      parts.push(head);
+    }
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j];
+      if (/^[A-Za-z0-9_-]+\s*:/.test(next)) break;
+      if (/^[ \t]+/.test(next)) parts.push(next.trim());
+      else if (next.trim() === "" && isBlockScalar) continue;
+      else break;
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+  return "";
 }
 
 /** The skills this package ships, read from disk rather than hardcoded. */
@@ -286,8 +361,7 @@ async function bundledSkills() {
   return Promise.all(
     names.map(async (name) => {
       const text = await readFile(path.join(SOURCE, name, "SKILL.md"), "utf8");
-      const described = /^description:\s*(?:>-\s*)?([\s\S]*?)(?=\n\w+:|\n---)/m.exec(text);
-      const summary = (described?.[1] ?? "").replace(/\s+/g, " ").trim();
+      const summary = parseFrontmatterDescription(text);
       return { name, summary: summary.slice(0, 100) };
     }),
   );
@@ -364,6 +438,28 @@ async function assertNotOverSource(parent) {
   }
 }
 
+const activeInstallLocks = new Set();
+const lockSignalHandlers = new Map();
+
+function detachLockSignals() {
+  for (const [sig, handler] of lockSignalHandlers) process.off(sig, handler);
+  lockSignalHandlers.clear();
+}
+
+function registerLockSignals() {
+  if (lockSignalHandlers.size > 0) return;
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const handler = () => {
+      for (const lock of activeInstallLocks) rmSync(lock, { recursive: true, force: true });
+      activeInstallLocks.clear();
+      detachLockSignals();
+      process.exit(128 + (constants.signals[sig] || 15));
+    };
+    lockSignalHandlers.set(sig, handler);
+    process.on(sig, handler);
+  }
+}
+
 async function withSkillLock(parent, skillName, fn) {
   await mkdir(parent, { recursive: true });
   await assertNotOverSource(parent);
@@ -376,10 +472,14 @@ async function withSkillLock(parent, skillName, fn) {
     }
     throw error;
   }
+  activeInstallLocks.add(lock);
+  registerLockSignals();
   try {
     return await fn();
   } finally {
     await rm(lock, { recursive: true, force: true });
+    activeInstallLocks.delete(lock);
+    if (activeInstallLocks.size === 0) detachLockSignals();
   }
 }
 
@@ -438,6 +538,31 @@ async function installCopy(skill, parent, force, ownedTarget) {
   });
 }
 
+const LINK_FALLBACK_CODES = new Set(["EPERM", "EACCES", "EROFS", "ENOSYS", "ENOTSUP"]);
+
+/**
+ * Creates a directory symlink (POSIX) or NTFS junction with an absolute target
+ * (Windows, avoiding the Developer Mode privilege requirement), falling back to
+ * copy mode when linking is unavailable or denied.
+ */
+export async function createSkillLink(
+  { relTarget, realCanonicalDest },
+  nextLink,
+  { platform = process.platform, symlinkFn = symlink } = {},
+) {
+  const linkTarget = platform === "win32" ? realCanonicalDest : relTarget;
+  const linkType = platform === "win32" ? "junction" : "dir";
+  try {
+    await symlinkFn(linkTarget, nextLink, linkType);
+    return { linkTarget };
+  } catch (err) {
+    if (err && LINK_FALLBACK_CODES.has(err.code)) {
+      return { fallbackCopy: true };
+    }
+    throw err;
+  }
+}
+
 async function installSymlink(skill, parent, canonicalDest, force) {
   const dest = path.join(parent, skill.name);
   return withSkillLock(parent, skill.name, async () => {
@@ -460,15 +585,11 @@ async function installSymlink(skill, parent, canonicalDest, force) {
     try {
       staging = await mkdtemp(path.join(parent, `.${skill.name}.link-`));
       const nextLink = path.join(staging, "next");
-      try {
-        await symlink(relTarget, nextLink, "dir");
-      } catch (err) {
-        if (err.code === "EPERM" || err.code === "ENOSYS" || err.code === "ENOTSUP") {
-          await rm(staging, { recursive: true, force: true });
-          staging = undefined;
-          return { fallbackCopy: true };
-        }
-        throw err;
+      const linkRes = await createSkillLink({ relTarget, realCanonicalDest }, nextLink);
+      if (linkRes.fallbackCopy) {
+        await rm(staging, { recursive: true, force: true });
+        staging = undefined;
+        return { fallbackCopy: true };
       }
       try {
         await lstat(dest);
@@ -495,7 +616,7 @@ async function installSymlink(skill, parent, canonicalDest, force) {
         }
         throw error;
       }
-      return { dest, mode: "linked", linkTarget: relTarget };
+      return { dest, mode: "linked", linkTarget: linkRes.linkTarget };
     } finally {
       if (staging && !preserveBackup) await rm(staging, { recursive: true, force: true });
     }

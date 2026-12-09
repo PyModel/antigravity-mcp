@@ -81,10 +81,14 @@ describe("snapshotTree / treeChanged", () => {
   });
 
   it("sanitizes Windows drive-letter, UNC, and backslash backup paths without colons or traversal", () => {
-    expect(safeBackupRelPath("src\\a.ts")).toBe("src/a.ts");
-    expect(safeBackupRelPath("D:\\other\\file.txt")).toBe("_drive_D_/other/file.txt");
-    expect(safeBackupRelPath("\\\\server\\share\\file.txt")).toBe("_unc_/server/share/file.txt");
-    expect(safeBackupRelPath("..\\..\\outside\\file.txt")).toBe("_outside_/outside/file.txt");
-    expect(safeBackupRelPath("/etc/hosts")).toBe("_abs_/etc/hosts");
+    expect(safeBackupRelPath("src\\a.ts", path.win32)).toBe("src/a.ts");
+    expect(safeBackupRelPath("D:\\other\\file.txt", path.win32)).toBe("_drive_D_/other/file.txt");
+    expect(safeBackupRelPath("\\\\server\\share\\file.txt", path.win32)).toBe(
+      "_unc_/server/share/file.txt",
+    );
+    expect(safeBackupRelPath("..\\..\\outside\\file.txt", path.win32)).toBe(
+      "_outside_/outside/file.txt",
+    );
+    expect(safeBackupRelPath("/etc/hosts", path.win32)).toBe("_abs_/etc/hosts");
   });
 });

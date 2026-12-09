@@ -2,6 +2,8 @@ import path from "node:path";
 import { TOOLS_BY_NAME } from "./tools.js";
 import { EFFORTS, type Effort } from "./models.js";
 
+export type WriteLockMode = "overlap" | "repo" | "off";
+
 export interface Config {
   agyPath: string;
   /**
@@ -83,6 +85,12 @@ export interface Config {
   readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
   /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
   writeConfinement: "off" | "workspace" | "require";
+  /**
+   * How concurrent `write: true` runs serialize (`AGY_WRITE_LOCK`, defaults to `"overlap"`).
+   * `"overlap"` locks only effective writable paths under enforced confinement (expanding to
+   * the git toplevel otherwise); `"repo"` always expands to the git toplevel; `"off"` disables locking.
+   */
+  writeLock: WriteLockMode;
   /** Snapshot pre-run file backups automatically for write runs (`AGY_WRITE_BACKUP`). */
   writeBackup: boolean;
   /** Prepend explicit brief-precedence authority directive over AGENTS.md/global rules. */
@@ -223,6 +231,18 @@ function optionalFlagValue(name: string, raw: string | undefined): string | unde
   return v;
 }
 
+function requiredFlagValue(name: string, raw: string): string {
+  const v = optionalFlagValue(name, raw);
+  if (!v) {
+    throw new ConfigError(
+      name,
+      raw,
+      "a non-empty value that does not start with '-' or contain NUL",
+    );
+  }
+  return v;
+}
+
 /**
  * Roots are separated by the platform path delimiter (":" on POSIX, ";" on
  * Windows, where ":" is part of every absolute path), or by commas.
@@ -249,6 +269,11 @@ function readOnlyEnforcement(
 function writeConfinement(raw: string | undefined): "off" | "workspace" | "require" {
   if (unset(raw)) return "off";
   return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
+}
+
+function writeLock(raw: string | undefined): WriteLockMode {
+  if (unset(raw)) return "overlap";
+  return oneOf("AGY_WRITE_LOCK", raw as string, ["overlap", "repo", "off"] as const);
 }
 
 function onFailure(raw: string | undefined): "strict" | "fallback" {
@@ -299,15 +324,11 @@ export function timeoutFor(cfg: Config, toolName: string, overrideSec?: number):
  * switched the recursion guard off, which is the one direction it must not fail.
  */
 export function delegationDepth(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.AGY_DELEGATION_DEPTH;
-  if (unset(raw)) return 0;
-  if (!DECIMAL.test(raw as string)) {
-    throw new ConfigError("AGY_DELEGATION_DEPTH", raw as string, "a non-negative integer");
-  }
-  return Number(raw);
+  return nonNegativeInt("AGY_DELEGATION_DEPTH", env.AGY_DELEGATION_DEPTH, 0);
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  delegationDepth(env);
   return {
     agyPath: env.AGY_PATH || "agy",
     defaultTimeoutSec: durationSec(
@@ -317,10 +338,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ),
     perToolTimeouts: loadPerTool(env, "AGY_TIMEOUT_", (k, v) => durationSec(k, v, 0)),
     perToolEfforts: loadPerTool(env, "AGY_EFFORT_", (k, v) => oneOf(k, v, EFFORTS)),
-    perToolModels: loadPerTool(env, "AGY_MODEL_", (k, v) => optionalFlagValue(k, v) ?? ""),
+    perToolModels: loadPerTool(env, "AGY_MODEL_", requiredFlagValue),
     reviewerModel: optionalFlagValue("AGY_REVIEWER_MODEL", env.AGY_REVIEWER_MODEL),
     maxOutputChars: positiveInt("AGY_MAX_OUTPUT_CHARS", env.AGY_MAX_OUTPUT_CHARS, 50_000),
-    defaultModel: env.AGY_DEFAULT_MODEL || undefined,
+    defaultModel: optionalFlagValue("AGY_DEFAULT_MODEL", env.AGY_DEFAULT_MODEL),
     defaultEffort: effort(env.AGY_EFFORT),
     defaultAgent: optionalFlagValue("AGY_AGENT", env.AGY_AGENT),
     defaultProject: optionalFlagValue("AGY_PROJECT", env.AGY_PROJECT),
@@ -352,6 +373,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
+    writeLock: writeLock(env.AGY_WRITE_LOCK),
     writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
     briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),
     runStoreDir: optionalFlagValue("AGY_RUN_STORE_DIR", env.AGY_RUN_STORE_DIR),

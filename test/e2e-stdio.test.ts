@@ -42,8 +42,12 @@ function sandbox() {
   const work = path.join(dir, "work");
   mkdirSync(pids, { recursive: true });
   mkdirSync(work, { recursive: true });
+  const inherited: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !k.startsWith("AGY_")) inherited[k] = v;
+  }
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...inherited,
     // Inherited from an agent host, this depth would make the server refuse to
     // delegate at all; the suite is the top of its own chain.
     AGY_DELEGATION_DEPTH: "0",
@@ -83,6 +87,7 @@ type ConnectOptions = {
       : never
     : never;
   elicitAnswer?: { action: "accept"; content: Record<string, string> } | { action: "decline" };
+  onElicit?: () => void;
 };
 
 async function withSession<T>(
@@ -93,6 +98,7 @@ async function withSession<T>(
 ): Promise<T> {
   const s = sandbox();
   const localClients: Client[] = [];
+  const localTransports: StdioClientTransport[] = [];
   const connect = async (
     env: Record<string, string> = s.env,
     opts: ConnectOptions = {},
@@ -106,23 +112,30 @@ async function withSession<T>(
     );
     if (opts.elicitAnswer) {
       const answer = opts.elicitAnswer;
-      client.setRequestHandler("elicitation/create", async () => answer);
+      const onElicit = opts.onElicit;
+      client.setRequestHandler("elicitation/create", async () => {
+        onElicit?.();
+        return answer;
+      });
     }
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [SERVER],
-        env,
-        stderr: "ignore",
-      }),
-    );
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [SERVER],
+      env,
+      stderr: "ignore",
+    });
+    localTransports.push(transport);
+    await client.connect(transport);
     localClients.push(client);
     return client;
   };
   try {
     return await fn({ s, connect });
   } finally {
-    await Promise.all(localClients.map((c) => c.close().catch(() => {})));
+    await Promise.all([
+      ...localClients.map((c) => c.close().catch(() => {})),
+      ...localTransports.map((t) => t.close().catch(() => {})),
+    ]);
     s.cleanup();
   }
 }
@@ -178,12 +191,17 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
     "completes model-choice elicitation over stdio on %s era",
     async (era) =>
       withSession(async ({ s, connect }) => {
+        let elicitCount = 0;
         const client = await connect(
           { ...s.env, AGY_ASK_MODEL: "true", AGY_DEFAULT_MODEL: "gemini-flash@latest-high" },
           {
             versionNegotiation:
               era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
-            elicitAnswer: { action: "accept", content: { model: "gemini-3.8-flash-high" } },
+            // Pick the non-default second model so the test proves the elicited choice was applied.
+            elicitAnswer: { action: "accept", content: { model: "gemini-3.1-pro-high" } },
+            onElicit: () => {
+              elicitCount++;
+            },
           },
         );
         expect(client.getProtocolEra()).toBe(era);
@@ -191,8 +209,9 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
           name: "delegate",
           arguments: { prompt: `elicited on ${era}`, cwd: s.work },
         });
+        expect(elicitCount).toBe(1);
         expect(res.isError).toBeFalsy();
-        expect(textOf(res)).toContain("model: gemini-3.8-flash-high");
+        expect(textOf(res)).toContain("model: gemini-3.1-pro-high");
       }),
   );
 
@@ -317,7 +336,20 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
             clientInfo: { name: "raw", version: "0" },
           },
         });
-        expect(await until(() => out.includes('"id":1'), 10_000)).toBe(true);
+        expect(
+          await until(
+            () =>
+              out
+                .split("\n")
+                .slice(0, -1)
+                .some((l) => l.includes('"id":1')),
+            10_000,
+          ),
+        ).toBe(true);
+        // Every completed line on stdout must be JSON-RPC: anything else corrupts the stream.
+        const completeLines = out.split("\n").slice(0, -1).filter(Boolean);
+        expect(completeLines.length).toBeGreaterThan(0);
+        for (const line of completeLines) expect(() => JSON.parse(line)).not.toThrow();
         send({ jsonrpc: "2.0", method: "notifications/initialized" });
         send({
           jsonrpc: "2.0",
@@ -325,9 +357,6 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
           method: "tools/call",
           params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work } },
         });
-        // Every line on stdout must be JSON-RPC: anything else corrupts the stream.
-        for (const line of out.split("\n").filter(Boolean))
-          expect(() => JSON.parse(line)).not.toThrow();
         return child;
       } catch (err) {
         if (child.pid && alive(child.pid)) child.kill("SIGKILL");
