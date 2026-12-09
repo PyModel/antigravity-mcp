@@ -245,10 +245,12 @@ export function createToolHandler(
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
         const detail = parsed.detail ?? "full";
-        const status = delegator.status({ includeRecent: detail !== "live" });
+        const status = delegator.status({
+          includeRecent: detail !== "live" && parsed.recent_runs !== 0,
+        });
         const observedAt = Date.now();
         const activeRuns = delegator.activeRuns();
-        const recentRuns = delegator.recentRuns();
+        const recentRuns = delegator.recentRuns(parsed.recent_runs ?? 25);
         const updateLine = options.updateMonitor
           ? formatUpdateStatusLine(options.updateMonitor.status)
           : undefined;

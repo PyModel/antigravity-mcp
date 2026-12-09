@@ -294,6 +294,16 @@ export const STATUS_SCHEMA = z.object({
     .boolean()
     .optional()
     .describe('In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.'),
+  recent_runs: z
+    .number()
+    .int()
+    .min(0)
+    .max(25)
+    .optional()
+    .describe(
+      "How many recently finished runs to include (default 25, each with its full usage). " +
+        "Pass 0 for a compact snapshot of active runs, spend and quota.",
+    ),
 });
 
 export const GET_RUN_SCHEMA = z.object({

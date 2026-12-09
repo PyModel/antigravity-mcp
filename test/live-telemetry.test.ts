@@ -170,6 +170,15 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
         sessionId: "conv-live-1",
         usage: { totalTokens: 320 },
       });
+      // recent_runs: 0 gives a compact snapshot without the finished-run history.
+      const compact = AGY_STATUS_OUTPUT_SCHEMA.parse(
+        (
+          (await statusHandler({ detail: "live", recent_runs: 0 })) as {
+            structuredContent: unknown;
+          }
+        ).structuredContent,
+      );
+      expect(compact.recentRuns).toEqual([]);
 
       // Full status returns schema-valid structuredContent including quota, models, and agents.
       const fullRes = await statusHandler({});
