@@ -11,7 +11,7 @@ import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry, CooldownStore } from "./quota.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import type { RunnerDeps } from "./runner.js";
-import type { RunStore, WriteSummary } from "./run-store.js";
+import type { RunStore, SeatbeltDenial, WriteSummary } from "./run-store.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
@@ -89,6 +89,8 @@ export interface DelegationRequest {
   outputPath?: string;
   /** Internal fan-out parent tracking for per-leg live progress. */
   fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
+  /** Internal per-run macOS Seatbelt denial tag (`AG-16`). */
+  denialTag?: string;
 }
 
 export interface ReadOnlyState {
@@ -119,6 +121,8 @@ export interface Delegation {
   finishedReason?: string;
   /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
   deniedActions: DeniedAction[];
+  /** Seatbelt write denials captured from macOS Unified Logging during this confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
   usage: AgyUsage;
   usageKnown?: boolean;
   structuredOutput?: unknown;
@@ -219,6 +223,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   reprobeCapabilities?: () => Promise<Capabilities>;
   /** Automatic bridge diagnostic fault log surfaced in `agy_status`. */
   faultLog?: FaultLog;
+  /** Queries macOS Seatbelt violations for a confined run; injected in tests (`AG-16`). */
+  querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
 }
 
 /**

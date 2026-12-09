@@ -13,10 +13,11 @@ export type FaultCategory =
   | "store_write_error"
   | "model_list_error"
   | "update_check_error"
-  | "orphan_reaped";
+  | "orphan_reaped"
+  | "sandbox_denied";
 
 export type FaultComponent =
-  "launcher" | "server" | "runner" | "run-store" | "models" | "update" | "reaper";
+  "launcher" | "server" | "runner" | "run-store" | "models" | "update" | "reaper" | "confine";
 
 export interface FaultInput {
   category: FaultCategory;
@@ -53,6 +54,7 @@ const VALID_CATEGORIES = new Set<string>([
   "model_list_error",
   "update_check_error",
   "orphan_reaped",
+  "sandbox_denied",
 ]);
 
 const VALID_COMPONENTS = new Set<string>([
@@ -63,6 +65,7 @@ const VALID_COMPONENTS = new Set<string>([
   "models",
   "update",
   "reaper",
+  "confine",
 ]);
 
 export function faultsFile(env: Record<string, string | undefined> = process.env): string {

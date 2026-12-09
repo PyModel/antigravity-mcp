@@ -3,7 +3,15 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 /** Opt-in write-confinement capability profiles for language build caches and local sockets (`AG-15`/`AG-16`). */
-export const WRITE_PROFILES = ["go", "node", "rust", "python", "caches", "docker"] as const;
+export const WRITE_PROFILES = [
+  "go",
+  "node",
+  "rust",
+  "python",
+  "caches",
+  "docker",
+  "sockets",
+] as const;
 export type WriteProfile = (typeof WRITE_PROFILES)[number];
 
 const WRITE_PROFILE_SET: ReadonlySet<string> = new Set(WRITE_PROFILES);
@@ -125,6 +133,9 @@ export function resolveWriteProfileCarveOuts(
       expanded.add("node");
       expanded.add("rust");
       expanded.add("python");
+    } else if (p === "sockets") {
+      expanded.add("docker");
+      expanded.add("sockets");
     } else {
       expanded.add(p);
     }
@@ -194,6 +205,14 @@ export function resolveWriteProfileCarveOuts(
         }
       }
     }
+  }
+
+  if (expanded.has("sockets")) {
+    addDir("/var/run/postgresql");
+    addDir("/private/var/run/postgresql");
+    if (env.PGHOST?.trim().startsWith("/")) addDir(env.PGHOST);
+    addDir(env.XDG_RUNTIME_DIR);
+    addDir(path.join(home, "Library", "Application Support", "Postgres"));
   }
 
   return { dirs: [...dirs], files: [...files] };

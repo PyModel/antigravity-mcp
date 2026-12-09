@@ -205,7 +205,7 @@ const writeControlShape = {
     .array(z.enum(WRITE_PROFILES))
     .optional()
     .describe(
-      "Opt-in capability profiles carved out of macOS write confinement without adding write locks: `go`, `node`, `rust`, `python`, `caches` (all four), or `docker` (Docker/Colima/OrbStack sockets). Merged with `AGY_WRITE_PROFILES`.",
+      "Opt-in capability profiles carved out of macOS write confinement without adding write locks: `go`, `node`, `rust`, `python`, `caches` (all four), `docker` (Docker/Colima/OrbStack sockets), or `sockets` (Docker + Postgres/runtime Unix sockets). Merged with `AGY_WRITE_PROFILES`.",
     ),
   backup: z
     .boolean()

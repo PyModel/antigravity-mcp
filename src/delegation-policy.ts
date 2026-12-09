@@ -166,6 +166,7 @@ export function confineTargetsFor(
     confineOpts: {
       mode: readOnlyModeFor(cfg),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+      ...(req.denialTag ? { denialTag: req.denialTag } : {}),
     },
   };
 }

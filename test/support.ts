@@ -10,7 +10,7 @@ import { Delegator } from "../src/delegation.js";
 import type { FaultLog } from "../src/fault-log.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
-import type { RunStore } from "../src/run-store.js";
+import type { RunStore, SeatbeltDenial } from "../src/run-store.js";
 import type { AgyProcess, RunTiming, SpawnAgy } from "../src/runner.js";
 import type { SpawnSession } from "../src/warm.js";
 import { TOOLS, type ToolDef } from "../src/tools.js";
@@ -298,6 +298,8 @@ export interface DelegatorOptions {
   faultLog?: FaultLog;
   /** Capability re-probe override. */
   reprobeCapabilities?: () => Promise<Capabilities>;
+  /** Seatbelt denial query override. */
+  querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
 }
 
 /** A Delegator wired to fakes, plus the config it was built with. */
@@ -316,6 +318,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
       ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),
+      ...(opts.querySeatbeltDenials ? { querySeatbeltDenials: opts.querySeatbeltDenials } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),

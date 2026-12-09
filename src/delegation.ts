@@ -3,6 +3,8 @@ import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { BRIDGE_VERSION } from "./bridge-identity.js";
+import { makeDenialTag, querySeatbeltDenials } from "./sandbox-denials.js";
 import { redact } from "./egress.js";
 import { writeScrubbedOutputFile } from "./file-io.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
@@ -559,11 +561,35 @@ export class Delegator {
                     pendingScrubbed = text;
                   }
                 : undefined;
+              const denialTag =
+                writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
+              const writeConfinementSpec =
+                writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
+              const collectSeatbeltDenials = async () => {
+                if (!denialTag) return undefined;
+                const query =
+                  this.deps.querySeatbeltDenials ??
+                  (this.deps.spawn ? undefined : querySeatbeltDenials);
+                if (!query) return undefined;
+                const denials = await query(denialTag, turnStartedAt).catch(() => []);
+                if (!denials.length) return undefined;
+                const procs = [...new Set(denials.map((d) => d.process))].slice(0, 4).join(",");
+                const ops = [...new Set(denials.map((d) => d.operation))].slice(0, 4).join(",");
+                this.deps.faultLog?.record({
+                  category: "sandbox_denied",
+                  component: "confine",
+                  version: BRIDGE_VERSION,
+                  code: "seatbelt_denied",
+                  summary: `macOS Seatbelt denied ${denials.length} path(s) (proc=${procs}; op=${ops})`,
+                });
+                return denials;
+              };
               const managedReq: DelegationRequest = {
                 ...req,
                 signal: ctx.signal,
                 maxTokens,
                 ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+                ...(denialTag ? { denialTag } : {}),
                 onProgress: (p) => {
                   if (outputTarget && p.text) lastStreamedText = p.text;
                   const turnSteps = p.modelSteps ?? 0;
@@ -647,7 +673,7 @@ export class Delegator {
                   readOnlyEnforced: Boolean(readOnly?.enforced),
                   before: beforeSnap,
                   fingerprint: fingerprintTree,
-                  writeConfinement: writePlan.spec,
+                  writeConfinement: writeConfinementSpec,
                   onChildSpawn: onTurnSpawn,
                   onScrubbedOutput,
                 });
@@ -669,9 +695,16 @@ export class Delegator {
                 ) {
                   err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
                 }
+                const seatbeltDenials = !neverStarted ? await collectSeatbeltDenials() : undefined;
                 if (collectWriteSummary && !neverStarted) {
                   const writeSummary = await collectWriteSummary();
-                  if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
+                  if (writeSummary) {
+                    if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
+                    if (err instanceof Error) Object.assign(err, { writeSummary });
+                  }
+                }
+                if (seatbeltDenials?.length && err instanceof Error) {
+                  Object.assign(err, { seatbeltDenials });
                 }
                 // Keep whatever the run produced: the streamed text, else the
                 // error's own (already clipped and scrubbed) partial output.
@@ -745,7 +778,7 @@ export class Delegator {
                       readOnlyEnforced: Boolean(readOnly?.enforced),
                       before: beforeSnap,
                       fingerprint: fingerprintTree,
-                      writeConfinement: writePlan.spec,
+                      writeConfinement: writeConfinementSpec,
                       onChildSpawn: ctx.onChildSpawn,
                       onScrubbedOutput,
                     },
@@ -753,8 +786,16 @@ export class Delegator {
                 },
               });
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
-              const wrote = plan ? treeChanged(beforeSnap, await fingerprintTree()) : undefined;
-              const writeSummary = plan ? undefined : await collectWriteSummary?.();
+              const [wrote, writeSummary, seatbeltDenials] = await Promise.all([
+                plan
+                  ? fingerprintTree().then((after) => treeChanged(beforeSnap, after))
+                  : undefined,
+                plan ? undefined : collectWriteSummary?.(),
+                collectSeatbeltDenials(),
+              ]);
+              if (writeSummary && seatbeltDenials?.length) {
+                writeSummary.seatbeltDenials = seatbeltDenials;
+              }
               let outputFileMeta: OutputFileMeta = {};
               if (outputTarget && outputScope) {
                 const fullOutput =
@@ -777,6 +818,7 @@ export class Delegator {
                 ...(plan && readOnly ? { readOnly } : {}),
                 ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
                 ...(writeSummary ? { writeSummary } : {}),
+                ...(seatbeltDenials?.length ? { seatbeltDenials } : {}),
                 ...(briefPrecedence ? { briefPrecedence: true } : {}),
                 ...(plan && wrote !== undefined ? { wroteInReadOnlyMode: wrote } : {}),
               };

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path, { basename, dirname, join, resolve } from "node:path";
+import { isValidDenialTag } from "./sandbox-denials.js";
 
 /**
  * macOS Seatbelt write confinement for both read-only and write-scoped runs.
@@ -29,6 +30,8 @@ export interface ReadOnlyWrapOptions {
   writableDirs?: string[];
   /** Override confinement mode for this call. */
   mode?: ConfinementMode;
+  /** Per-run Seatbelt denial tag emitted via `(with message (param "DENIAL_TAG"))` (`AG-16`). */
+  denialTag?: string;
 }
 
 export interface WriteConfinementSpec {
@@ -39,6 +42,8 @@ export interface WriteConfinementSpec {
   allowedDirs: string[];
   /** Individual files allowed for writes (`literal`). */
   allowedFiles: string[];
+  /** Per-run Seatbelt denial tag emitted via `(with message (param "DENIAL_TAG"))` (`AG-16`). */
+  denialTag?: string;
 }
 
 export interface Confinement {
@@ -83,6 +88,7 @@ export interface ProfileShape {
   carveOuts: number;
   writableDirs?: number;
   strict?: boolean;
+  tagged?: boolean;
 }
 
 /**
@@ -98,10 +104,11 @@ export interface ProfileShape {
 export function sandboxProfile(shape: ProfileShape): string {
   const strict = shape.strict ?? shape.writableDirs !== undefined;
   const writableCount = strict ? (shape.writableDirs ?? 0) : 0;
+  const tagClause = shape.tagged ? ' (with message (param "DENIAL_TAG"))' : "";
   const rules = [
     ...(strict
       ? [
-          "(deny file-write*)",
+          `(deny file-write*${tagClause})`,
           DEVICE_WRITE_RULE,
           ...Array.from(
             { length: writableCount },
@@ -111,11 +118,11 @@ export function sandboxProfile(shape: ProfileShape): string {
       : []),
     ...Array.from(
       { length: shape.roots },
-      (_, i) => `(deny file-write* (subpath (param "ROOT_${i}")))`,
+      (_, i) => `(deny file-write*${tagClause} (subpath (param "ROOT_${i}")))`,
     ),
     ...Array.from(
       { length: shape.ancestors },
-      (_, i) => `(deny file-write-unlink (literal (param "ANCESTOR_${i}")))`,
+      (_, i) => `(deny file-write-unlink${tagClause} (literal (param "ANCESTOR_${i}")))`,
     ),
     ...Array.from(
       { length: shape.carveOuts },
@@ -140,9 +147,11 @@ export function sandboxWriteProfile(shape: {
   carveOuts?: number;
   allowedDirs: number;
   allowedFiles: number;
+  tagged?: boolean;
 }): string {
+  const tagClause = shape.tagged ? ' (with message (param "DENIAL_TAG"))' : "";
   const rules = [
-    "(deny file-write*)",
+    `(deny file-write*${tagClause})`,
     DEVICE_WRITE_RULE,
     ...Array.from(
       { length: shape.baseWritableDirs ?? 0 },
@@ -150,11 +159,11 @@ export function sandboxWriteProfile(shape: {
     ),
     ...Array.from(
       { length: shape.denyRoots ?? 0 },
-      (_, i) => `(deny file-write* (subpath (param "DENY_ROOT_${i}")))`,
+      (_, i) => `(deny file-write*${tagClause} (subpath (param "DENY_ROOT_${i}")))`,
     ),
     ...Array.from(
       { length: shape.ancestors ?? 0 },
-      (_, i) => `(deny file-write-unlink (literal (param "ANCESTOR_${i}")))`,
+      (_, i) => `(deny file-write-unlink${tagClause} (literal (param "ANCESTOR_${i}")))`,
     ),
     ...Array.from(
       { length: shape.carveOuts ?? 0 },
@@ -316,7 +325,9 @@ export function sandboxConfinement(
       const stateCarves = carveOuts(resolved, stateDirs);
       const extraCarves = opts?.writableDirs?.length ? confinedRoots(opts.writableDirs) : [];
       const carved = [...new Set([...stateCarves, ...extraCarves])];
+      const tag = isValidDenialTag(opts?.denialTag) ? opts.denialTag : undefined;
       const defines = [
+        ...(tag ? ["-D", `DENIAL_TAG=${tag}`] : []),
         ...writable.flatMap((p, i) => ["-D", `WRITABLE_${i}=${p}`]),
         ...resolved.flatMap((p, i) => ["-D", `ROOT_${i}=${p}`]),
         ...ancestors.flatMap((p, i) => ["-D", `ANCESTOR_${i}=${p}`]),
@@ -328,6 +339,7 @@ export function sandboxConfinement(
         roots: resolved.length,
         ancestors: ancestors.length,
         carveOuts: carved.length,
+        ...(tag ? { tagged: true } : {}),
       });
       return { file: SANDBOX_EXEC, args: [...defines, "-p", profile, file, ...args] };
     },
@@ -341,7 +353,9 @@ export function sandboxConfinement(
       if (!allowedDirs.length && !allowedFiles.length) {
         throw new Error("write confinement needs at least one allowed target");
       }
+      const tag = isValidDenialTag(spec.denialTag) ? spec.denialTag : undefined;
       const defines = [
+        ...(tag ? ["-D", `DENIAL_TAG=${tag}`] : []),
         ...baseWritable.flatMap((p, i) => ["-D", `BASE_WRITABLE_${i}=${p}`]),
         ...denyRoots.flatMap((p, i) => ["-D", `DENY_ROOT_${i}=${p}`]),
         ...ancestors.flatMap((p, i) => ["-D", `ANCESTOR_${i}=${p}`]),
@@ -356,6 +370,7 @@ export function sandboxConfinement(
         carveOuts: carved.length,
         allowedDirs: allowedDirs.length,
         allowedFiles: allowedFiles.length,
+        ...(tag ? { tagged: true } : {}),
       });
       return { file: SANDBOX_EXEC, args: [...defines, "-p", profile, file, ...args] };
     },

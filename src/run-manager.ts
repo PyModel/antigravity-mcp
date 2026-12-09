@@ -26,6 +26,7 @@ import {
   settleLegs,
   type RunState,
   type RunStore,
+  type SeatbeltDenial,
   type WriteSummary,
 } from "./run-store.js";
 export { computeRunFingerprint, DuplicateRunError, normalizeCwdKey };
@@ -156,28 +157,54 @@ export class RunManager {
         : {}),
       ...(rec.error !== undefined ? { error: this.scrubText(rec.error) } : {}),
       ...(rec.outputError !== undefined ? { outputError: this.scrubText(rec.outputError) } : {}),
-      ...(rec.writeSummary?.git && this.redactOutput
+      ...(rec.writeSummary &&
+      this.redactOutput &&
+      (rec.writeSummary.git || rec.writeSummary.seatbeltDenials?.length)
         ? {
             writeSummary: {
               ...rec.writeSummary,
-              git: {
-                ...rec.writeSummary.git,
-                ...(rec.writeSummary.git.commits
-                  ? {
-                      commits: rec.writeSummary.git.commits.map((c) => ({
-                        sha: c.sha,
-                        subject: this.scrubText(c.subject)!,
-                      })),
-                    }
-                  : {}),
-                ...(rec.writeSummary.git.diffStat !== undefined
-                  ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat)! }
-                  : {}),
-                ...(rec.writeSummary.git.porcelain
-                  ? { porcelain: rec.writeSummary.git.porcelain.map((l) => this.scrubText(l)!) }
-                  : {}),
-              },
+              ...(rec.writeSummary.git
+                ? {
+                    git: {
+                      ...rec.writeSummary.git,
+                      ...(rec.writeSummary.git.commits
+                        ? {
+                            commits: rec.writeSummary.git.commits.map((c) => ({
+                              sha: c.sha,
+                              subject: this.scrubText(c.subject)!,
+                            })),
+                          }
+                        : {}),
+                      ...(rec.writeSummary.git.diffStat !== undefined
+                        ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat)! }
+                        : {}),
+                      ...(rec.writeSummary.git.porcelain
+                        ? {
+                            porcelain: rec.writeSummary.git.porcelain.map((l) =>
+                              this.scrubText(l)!,
+                            ),
+                          }
+                        : {}),
+                    },
+                  }
+                : {}),
+              ...(rec.writeSummary.seatbeltDenials?.length
+                ? {
+                    seatbeltDenials: rec.writeSummary.seatbeltDenials.map((d) => ({
+                      ...d,
+                      path: this.scrubText(d.path)!,
+                    })),
+                  }
+                : {}),
             },
+          }
+        : {}),
+      ...(rec.seatbeltDenials?.length && this.redactOutput
+        ? {
+            seatbeltDenials: rec.seatbeltDenials.map((d) => ({
+              ...d,
+              path: this.scrubText(d.path)!,
+            })),
           }
         : {}),
       ...(rec.structuredOutput !== undefined && this.redactOutput
@@ -425,6 +452,7 @@ export class RunManager {
         record.redactions = tagged.redactions;
         if (tagged.truncatedFrom !== undefined) record.truncatedFrom = tagged.truncatedFrom;
         if (tagged.deniedActions.length) record.deniedActions = tagged.deniedActions;
+        if (tagged.seatbeltDenials?.length) record.seatbeltDenials = tagged.seatbeltDenials;
         if (tagged.structuredOutput !== undefined)
           record.structuredOutput = tagged.structuredOutput;
         if (tagged.readOnly) record.readOnly = tagged.readOnly;
@@ -453,6 +481,7 @@ export class RunManager {
           usageKnown?: boolean;
           numTurns?: number;
           deniedActions?: RunRecord["deniedActions"];
+          seatbeltDenials?: SeatbeltDenial[];
           structuredOutput?: unknown;
           writeSummary?: WriteSummary;
           outputPath?: string;
@@ -474,6 +503,10 @@ export class RunManager {
           }
           if (e.writeSummary && !record.writeSummary) {
             record.writeSummary = e.writeSummary;
+            dirty = true;
+          }
+          if (e.seatbeltDenials?.length && !record.seatbeltDenials) {
+            record.seatbeltDenials = e.seatbeltDenials;
             dirty = true;
           }
           if (dirty) this.persist(record);
@@ -544,6 +577,7 @@ export class RunManager {
           record.structuredOutput = e.structuredOutput;
         }
         if (e.writeSummary) record.writeSummary = e.writeSummary;
+        if (e.seatbeltDenials?.length) record.seatbeltDenials = e.seatbeltDenials;
         applyOutputFile();
         this.persist(record);
         this.live.delete(runId);

@@ -12,10 +12,11 @@ import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS } from "./run-manager.js";
 import { isTerminalState, recordUsageKnown, type RunRecord } from "./run-store.js";
 import { formatAgeSec } from "./render-status.js";
-import { renderWriteSummaryLines, safeField } from "./render-ops.js";
+import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from "./render-ops.js";
 export { renderStatus } from "./render-status.js";
 export {
   renderCancelResult,
+  renderSeatbeltDenialLines,
   renderSteerBroadcast,
   renderSteerResult,
   renderWriteSummaryLines,
@@ -134,6 +135,7 @@ export function renderDelegation(
   const denied = deniedNote(d);
   if (denied) warnings.push(denied);
   if (d.wroteInReadOnlyMode) warnings.push(treeMovedWarning(d.readOnly));
+  if (d.seatbeltDenials?.length) warnings.push(...renderSeatbeltDenialLines(d.seatbeltDenials));
   if (d.writeSummary) warnings.push(...renderWriteSummaryLines(d.writeSummary));
 
   if (d.continuation && !d.continuation.resumed) {
@@ -190,6 +192,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
       : {}),
     ...(d.writableDirs?.length ? { writable_dirs: d.writableDirs } : {}),
     ...(d.writeSummary ? { write_summary: d.writeSummary } : {}),
+    ...(d.seatbeltDenials?.length ? { seatbelt_denials: d.seatbeltDenials } : {}),
     ...(d.steering?.length ? { steering: d.steering } : {}),
     ...(d.promptFile ? { prompt_file: d.promptFile } : {}),
     ...(d.promptSha256 ? { prompt_sha256: d.promptSha256 } : {}),
@@ -230,6 +233,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
       : {}),
     ...(rec.writableDirs?.length ? { writable_dirs: rec.writableDirs } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.seatbeltDenials?.length ? { seatbelt_denials: rec.seatbeltDenials } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
     ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
     ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
@@ -275,6 +279,7 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
     ...(rec.usage ? { reported_usage: rec.usage } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.seatbeltDenials?.length ? { seatbelt_denials: rec.seatbeltDenials } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
     ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
     ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
@@ -553,6 +558,11 @@ export function renderRunRecord(
       `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
         `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`,
     );
+  }
+  if (rec.seatbeltDenials?.length) {
+    for (const line of renderSeatbeltDenialLines(rec.seatbeltDenials, redactOut)) {
+      header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
+    }
   }
   if (rec.writeSummary) {
     for (const line of renderWriteSummaryLines(

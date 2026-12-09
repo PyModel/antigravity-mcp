@@ -50,6 +50,13 @@ export interface GitTruthSummary {
   porcelainTruncated?: boolean;
 }
 
+export interface SeatbeltDenial {
+  process: string;
+  operation: string;
+  path: string;
+  count: number;
+}
+
 export interface WriteSummary {
   changedFiles: ChangedFile[];
   totalChanged: number;
@@ -60,6 +67,8 @@ export interface WriteSummary {
   reason?: string;
   /** Git truth captured before/after the write run when `cwd` is in a git repo (`AG-23`). */
   git?: GitTruthSummary;
+  /** Seatbelt write denials captured from macOS Unified Logging during this confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
 }
 
 export interface FanoutLegRecord {
@@ -138,6 +147,8 @@ export interface RunRecord {
   redactions?: number;
   truncatedFrom?: number;
   deniedActions?: DeniedAction[];
+  /** Seatbelt write denials captured from macOS Unified Logging during a confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
   structuredOutput?: unknown;
   readOnly?: ReadOnlyState;
   wroteInReadOnlyMode?: boolean;

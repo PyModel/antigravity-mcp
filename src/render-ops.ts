@@ -1,7 +1,13 @@
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
-import type { ChangedFile, GitTruthSummary, RunRecord, WriteSummary } from "./run-store.js";
+import type {
+  ChangedFile,
+  GitTruthSummary,
+  RunRecord,
+  SeatbeltDenial,
+  WriteSummary,
+} from "./run-store.js";
 import { headerSafe, type SteerBroadcastResult, type SteerMode } from "./steering.js";
 
 /** Scrubs secrets BEFORE clipping via headerSafe so credential fragments never survive caps. */
@@ -78,6 +84,27 @@ function renderGitTruthLines(git: GitTruthSummary, redactOutput = true): string[
     if (git.porcelain.length > 20 || git.porcelainTruncated) {
       lines.push("  ... (more paths in git status)");
     }
+  }
+  return lines;
+}
+
+export function renderSeatbeltDenialLines(
+  denials: readonly SeatbeltDenial[] | undefined,
+  redactOutput = true,
+): string[] {
+  if (!denials?.length) return [];
+  const total = denials.reduce((sum, d) => sum + d.count, 0);
+  const lines = [
+    `SEATBELT WRITE DENIALS (${denials.length} path(s), ${total} event(s) blocked by macOS sandbox; add write_profiles or scratch_dir/writable_dirs if expected):`,
+  ];
+  for (const d of denials.slice(0, 15)) {
+    const times = d.count > 1 ? ` (x${d.count})` : "";
+    lines.push(
+      `  ${safeField(d.process, 60, false)}: ${safeField(d.operation, 60, false)} ${safeField(d.path, 260, redactOutput)}${times}`,
+    );
+  }
+  if (denials.length > 15) {
+    lines.push(`  ... and ${denials.length - 15} more denied path(s)`);
   }
   return lines;
 }
