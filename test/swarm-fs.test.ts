@@ -290,11 +290,15 @@ describe("D5: createPreRunBackup does not follow symlinks or bypass size caps", 
   });
 
   it("sanitizes Windows drives, UNC paths, leading ..\\, and interior .. segments in safeBackupRelPath", () => {
-    expect(safeBackupRelPath("D:\\other\\file.txt")).toBe("_drive_D_/other/file.txt");
-    expect(safeBackupRelPath("\\\\server\\share\\file.txt")).toBe("_unc_/server/share/file.txt");
-    expect(safeBackupRelPath("..\\..\\outside\\file.txt")).toBe("_outside_/outside/file.txt");
-    expect(safeBackupRelPath("D:\\a\\..\\..\\escape.txt")).not.toContain("/../");
-    expect(safeBackupRelPath("..")).not.toBe("..");
+    expect(safeBackupRelPath("D:\\other\\file.txt", path.win32)).toBe("_drive_D_/other/file.txt");
+    expect(safeBackupRelPath("\\\\server\\share\\file.txt", path.win32)).toBe(
+      "_unc_/server/share/file.txt",
+    );
+    expect(safeBackupRelPath("..\\..\\outside\\file.txt", path.win32)).toBe(
+      "_outside_/outside/file.txt",
+    );
+    expect(safeBackupRelPath("D:\\a\\..\\..\\escape.txt", path.win32)).not.toContain("/../");
+    expect(safeBackupRelPath("..", path.win32)).not.toBe("..");
   });
 });
 

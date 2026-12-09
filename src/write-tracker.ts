@@ -442,7 +442,7 @@ function sanitizeBackupSegments(raw: string): string[] {
  * collide with absolute `write_paths` targets. Normalizes backslashes only when
  * `pathApi.sep === "\\"` so literal backslashes in POSIX filenames stay literal.
  */
-export function safeBackupRelPath(relPath: string, pathApi: typeof path = path.win32): string {
+export function safeBackupRelPath(relPath: string, pathApi: typeof path = path): string {
   const isWin = pathApi.sep === "\\";
   const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
 
