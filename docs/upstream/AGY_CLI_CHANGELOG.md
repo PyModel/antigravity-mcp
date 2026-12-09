@@ -2,14 +2,15 @@
 
 Synchronized automatically from [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) by [sync-agy-changelog.mjs](../../scripts/sync-agy-changelog.mjs) and [.github/workflows/sync-agy-upstream.yml](../../.github/workflows/sync-agy-upstream.yml).
 
-- **Latest upstream release:** [`1.5.26`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) (2026-12-08)
-- **Upstream `CHANGELOG.md` SHA-256:** `3b7ddaeafbd2e7fa`
+- **Latest upstream release:** [`1.5.27`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) (2026-12-09)
+- **Upstream `CHANGELOG.md` SHA-256:** `6ea5a4c8be167168`
 - **Official repository:** `https://github.com/google-antigravity/antigravity-cli.git`
 
 ## Tracked Official Releases
 
 | Upstream `agy` | Published  | Official Release                                                                            | MCP-Relevant Items |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------- | -----------------: |
+| `1.5.27`       | 2026-12-09 | [Release 1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) |                  9 |
 | `1.5.26`       | 2026-12-08 | [Release 1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) |                  8 |
 | `1.5.25`       | 2026-12-05 | [Release 1.5.25](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) |                  8 |
 | `1.5.24`       | 2026-12-04 | [Release 1.5.24](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.24) |                  8 |
@@ -19,9 +20,20 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 | `1.5.20`       | 2026-11-29 | [Release 1.5.20](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20) |                  4 |
 | `1.5.19`       | 2026-11-28 | [Release 1.5.19](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.19) |                  3 |
 | `1.5.18`       | 2026-11-26 | [Release 1.5.18](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) |                  1 |
-| `1.5.17`       | 2026-11-25 | [Release 1.5.17](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.17) |                  3 |
 
 ## Recent MCP-Relevant Upstream Changes
+
+### [1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) (2026-12-09)
+
+- Added multimodal audio, video, and PDF prompt support in `agy acp`, advertising `promptCapabilities.audio` in `initialize`, accepting inline `audio` content blocks and embedded `audio/*`, `video/*`, and `application/pdf` resources in `session/prompt`, and rejecting malformed or oversized media up front with JSON-RPC `-32602`.
+- Improved conversation switching responsiveness in `/resume` (for both local and `--remote-agent` sessions) by loading conversation details once per switch instead of repeating the lookup multiple times.
+- Fixed non-scope HTTP 403 and permission-denied responses being misclassified as missing OAuth scopes and prompting you to `/logout` and `/login`, and stopped queued prompts or mid-turn messages from retrying non-transient permission-denied send failures indefinitely.
+- Fixed non-ADC Gemini Enterprise CLI sessions omitting the `X-Goog-User-Project` billing header on enterprise requests, and fixed switching enterprise licenses, Google Cloud projects, or Personal and Business plans leaving cached remote routing state pointed at the previous account or tenant.
+- Fixed shell commands failing before spawning a shell when `$HOME` is out of disk space or quota (blocking cleanup commands such as `rm` or `df`), and stopped rewriting an unchanged `agentapi` helper on every command.
+- Fixed background task, subagent, and scheduled timer notifications being silently dropped when disk space or quota is exhausted by buffering undelivered messages in memory and writing read-state files atomically.
+- Fixed potential crashes in `/usage` and `agy usage` when a quota bucket has no reset timestamp or no account client is configured, and fixed concurrency races in `/btw` side-question timeouts and concurrent conversation starts or `/fork` operations.
+- Fixed streaming RPC error trailers being treated as successful completions and dropping structured error details (such as quota exhaustion metadata) in the Remote Control browser view.
+- Fixed failed plugin account disconnects silently closing the plugin detail page and fixed MCP authentication error banners staying hidden on the default Overview tab in the Remote Control browser view.
 
 ### [1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) (2026-12-08)
 
@@ -95,9 +107,3 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 ### [1.5.18](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) (2026-11-26)
 
 - Fixed the model quota section of the Remote Control browser view's settings spinning forever when quota fails to load; it now shows an empty state or the last known quota, and `Refresh` works again.
-
-### [1.5.17](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.17) (2026-11-25)
-
-- Improved `/usage` to format quota refresh countdowns of 24 hours or longer in days, hours, and minutes (such as `in 3d 3h 59m` instead of `in 75h 59m`).
-- Improved MCP server OAuth sign-in in `/mcp` and `/plugin` to request `offline_access` when the server specifies scopes and its authorization server advertises `offline_access`, so remote MCP servers such as Vercel's issue refresh tokens instead of disconnecting when the initial access token expires.
-- Fixed turns on Gemini Enterprise accounts with an empty prepaid wallet retrying repeatedly and reporting `You have exhausted your quota on this model.`; the CLI now stops right away and tells you `Your organization's prepaid balance is insufficient. Contact your administrator to add funds.` (with an `Organization prepaid wallet is empty` notice in the Remote Control browser view).

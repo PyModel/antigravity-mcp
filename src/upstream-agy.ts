@@ -6,6 +6,6 @@ export const UPSTREAM_AGY_REPO = "google-antigravity/antigravity-cli";
 export const UPSTREAM_AGY_URL = "https://github.com/google-antigravity/antigravity-cli";
 export const UPSTREAM_AGY_CHANGELOG_URL =
   "https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md";
-export const UPSTREAM_AGY_VERSION = "1.5.26";
+export const UPSTREAM_AGY_VERSION = "1.5.27";
 export const UPSTREAM_AGY_RELEASE_URL =
-  "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26";
+  "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27";
