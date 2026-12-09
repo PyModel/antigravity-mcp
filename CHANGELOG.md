@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.6.1](https://github.com/PyModel/antigravity-mcp/compare/v2.6.0...v2.6.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **bridge:** resolve field-audit reliability, lock, and UX bugs ([#122](https://github.com/PyModel/antigravity-mcp/issues/122)) ([4f66c87](https://github.com/PyModel/antigravity-mcp/commit/4f66c87d4e79c05dfe496b287ceae17f41320598)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 for contributing to this release!
+Special thanks to @elkaix for reviewing and merging PRs in this release.
+
 ## [2.6.0](https://github.com/PyModel/antigravity-mcp/compare/v2.5.0...v2.6.0) (2026-12-09)
 
 
