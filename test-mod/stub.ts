@@ -180,8 +180,11 @@ export interface StubOpts {
   getRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
   /** Milliseconds the stubbed get_run waits before answering. */
   getRunDelayMs?: (args: Record<string, unknown>) => number;
-  /** The Claude Code version `$.session.version()` answers. */
-  hostVersion?: string;
+  /**
+   * The Claude Code version `$.session.version()` answers, or `null` for a host
+   * too old to answer it (the call throws).
+   */
+  hostVersion?: string | null;
   screenReader?: boolean;
   saved?: Map<string, unknown>;
   placed?: () => boolean;
@@ -209,7 +212,10 @@ export function stubSession(on: On, opts: StubOpts = {}) {
   on("session.load", () => ({ skip: "the test kit cannot bind another session" }));
   on("session.end", () => ({ sessionId: "sess-1" }));
   on("session.info", () => ({ value: { isScreenReader: opts.screenReader ?? false } }));
-  on("session.version", () => ({ value: { version: opts.hostVersion ?? "2.1.340" } }));
+  on("session.version", () => {
+    if (opts.hostVersion === null) throw new Error("session.version is not supported");
+    return { value: { version: opts.hostVersion ?? "2.1.340" } };
+  });
   on("command.register", (_$, e) => ({ value: { command: e.name } }));
   on("store.get", (_$, e) => ({ value: saved.get(e.key) }));
   on("store.set", (_$, e) => {

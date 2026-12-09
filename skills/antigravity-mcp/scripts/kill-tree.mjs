@@ -19,6 +19,15 @@ const defaultKillGroup = (pid, signal) => {
   process.kill(-pid, signal);
 };
 
+const defaultIsAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return Boolean(error && error.code === "EPERM");
+  }
+};
+
 /**
  * Resolves a local drive-rooted Windows directory for `System32\taskkill.exe`.
  * Rejects empty, whitespace, relative, drive-relative (`\Windows`), NUL, and
@@ -76,7 +85,13 @@ export function killChild(child, signal = "SIGTERM", deps = {}) {
       killGroup(pid, signal);
       return true;
     } catch (error) {
-      if (error && error.code === "ESRCH") return true;
+      // No such group: either a detached tree that is gone, or a child that was
+      // never detached and so leads no group. A live child of the second kind is
+      // signalled directly below; only a gone one counts as stopped.
+      if (error && error.code === "ESRCH") {
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        if (exited || !(deps.isAlive ?? defaultIsAlive)(pid)) return true;
+      }
     }
   }
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
-import type { RunRecord } from "./run-store.js";
+import { recordUsageKnown, type RunRecord } from "./run-store.js";
 
 const MAX_RECENT_RUNS = 50;
 const MAX_PREVIEW_CHARS = 200;
@@ -50,6 +50,8 @@ export interface StartRunInput {
   readOnly?: ReadOnlyState;
   warm?: boolean;
   conversationId?: string;
+  /** The caller's reference for the call that started this run. */
+  clientRef?: string | undefined;
   fanoutLegs?: { label: string; model?: string }[];
 }
 
@@ -102,6 +104,7 @@ export class LiveRunTracker {
       tokens: 0,
       preview: "",
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+      ...(input.clientRef ? { clientRef: input.clientRef } : {}),
       ...(input.fanoutLegs
         ? {
             fanout: {
@@ -308,6 +311,8 @@ export const LIVE_RUN_SCHEMA = z.object({
   tokens: z.number(),
   preview: z.string(),
   conversationId: z.string().optional(),
+  /** The `client_ref` of the call that started this run, when it sent one. */
+  clientRef: z.string().optional(),
   fanout: z
     .object({
       total: z.number(),
@@ -414,6 +419,8 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     agyVersion: z.string(),
     upstreamAgyVersion: z.string(),
     missingFlags: z.array(z.string()),
+    /** Optional behaviours a client may rely on: `client_ref` reports clientRef on runs. */
+    features: z.array(z.string()).optional(),
   }),
   preference: z
     .object({
@@ -693,7 +700,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
-    usageKnown: rec.usageKnown ?? rec.state === "completed",
+    usageKnown: recordUsageKnown(rec),
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
     redactions: rec.redactions ?? 0,

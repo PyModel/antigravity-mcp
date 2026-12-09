@@ -61,6 +61,7 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
         env?: Record<string, string | undefined>;
         runTaskkill?: (file: string, args: string[]) => number | null;
         killGroup?: (pid: number, signal: NodeJS.Signals) => void;
+        isAlive?: (pid: number) => boolean;
       },
     ) => boolean;
   }
@@ -131,6 +132,7 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
       killGroup: () => {
         throw Object.assign(new Error("gone"), { code: "ESRCH" });
       },
+      isAlive: () => false,
     });
     expect(kill4).not.toHaveBeenCalled();
 

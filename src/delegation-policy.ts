@@ -472,6 +472,26 @@ export function buildDelegatorStatus(parts: {
 }
 
 /** Resolves a live run handle according to `background`, `waitSec`, and client abort policy. */
+/**
+ * Settles with `promise`, or rejects with AbortError once `signal` aborts. The run
+ * behind `promise` keeps going: only this caller's wait ends.
+ */
+export async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new AbortError();
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        onAbort = () => reject(new AbortError());
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function awaitDispatchHandle(params: {
   handle: {
     runId: string;
@@ -516,21 +536,8 @@ export async function awaitDispatchHandle(params: {
     return { kind: "completed", delegation: await handle.promise, ...dupTag };
   }
   if (!abortHandleOnSignal) {
-    if (!signal) return { kind: "completed", delegation: await handle.promise, ...dupTag };
-    if (signal.aborted) throw new AbortError();
-    let onAbort: (() => void) | undefined;
-    try {
-      const delegation = await Promise.race([
-        handle.promise,
-        new Promise<never>((_, reject) => {
-          onAbort = () => reject(new AbortError());
-          signal.addEventListener("abort", onAbort, { once: true });
-        }),
-      ]);
-      return { kind: "completed", delegation, ...dupTag };
-    } finally {
-      if (onAbort) signal.removeEventListener("abort", onAbort);
-    }
+    const delegation = signal ? await raceWithAbort(handle.promise, signal) : await handle.promise;
+    return { kind: "completed", delegation, ...dupTag };
   }
   const onClientAbort = () => handle.controller.abort(signal?.reason);
   if (signal?.aborted) onClientAbort();

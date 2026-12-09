@@ -281,13 +281,29 @@ describe("signalAgyProcess", () => {
     it("skips direct child.kill when the process group is already ESRCH", () => {
       const child = fakeChild({ pid: 7001 });
       const esrch = Object.assign(new Error("no such process"), { code: "ESRCH" });
-      signalAgyProcess(child, "SIGTERM", {
+      const stopped = signalAgyProcess(child, "SIGTERM", {
         platform: "linux",
         killGroup: () => {
           throw esrch;
         },
+        isAlive: () => false,
       });
       expect(child.killMock).not.toHaveBeenCalled();
+      expect(stopped).toBe(true);
+    });
+
+    it("signals a live child that leads no group, and does not call it stopped", () => {
+      const child = fakeChild({ pid: 7003 });
+      const esrch = Object.assign(new Error("no such process"), { code: "ESRCH" });
+      const stopped = signalAgyProcess(child, "SIGKILL", {
+        platform: "linux",
+        killGroup: () => {
+          throw esrch;
+        },
+        isAlive: () => true,
+      });
+      expect(child.killMock).toHaveBeenCalledWith("SIGKILL");
+      expect(stopped).toBe(false);
     });
 
     it("falls back to direct child.kill on non-ESRCH group errors", () => {
@@ -356,5 +372,33 @@ describe("PR #102 review: runWithTreeTimeout reports what it really stopped", ()
     expect(err.killed).toBe(true);
     expect(err.treeKillUnconfirmed).toBeUndefined();
     expect(runTaskkill).toHaveBeenCalledTimes(1);
+  });
+
+  it("C2: a buffer overflow reports whether the tree kill was confirmed, as a timeout does", async () => {
+    for (const [exitCode, killed] of [
+      [0, false],
+      [null, true],
+    ] as const) {
+      const child = fakeChild(exitCode);
+      const pending = runWithTreeTimeout(
+        "npm.cmd",
+        [],
+        { maxBuffer: 4 },
+        {
+          platform: "win32",
+          runTaskkill: () => 0,
+          spawnFn: (() => child) as unknown as typeof spawn,
+        },
+      ).catch((e: unknown) => e);
+      child.stdout.write("more than four bytes");
+      const err = (await pending) as {
+        code?: string;
+        killed?: boolean;
+        treeKillUnconfirmed?: boolean;
+      };
+      expect(err.code).toBe("ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
+      expect(err.killed).toBe(killed);
+      expect(err.treeKillUnconfirmed).toBe(killed ? undefined : true);
+    }
   });
 });

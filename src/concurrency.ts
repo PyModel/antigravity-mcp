@@ -79,6 +79,10 @@ interface Waiter {
 
 type WaitOptions = Pick<AcquireOptions, "signal" | "queueWaitTimeoutMs" | "timeoutContext">;
 
+function queueTimeoutError(ctx: { waitedSec: number; inFlight: number; queued: number }) {
+  return new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
+}
+
 /** A caller that allowed no queue wait fails at once instead of queueing. */
 function rejectZeroWait(opts: WaitOptions): void {
   if (
@@ -86,8 +90,7 @@ function rejectZeroWait(opts: WaitOptions): void {
     opts.queueWaitTimeoutMs <= 0 &&
     opts.timeoutContext
   ) {
-    const ctx = opts.timeoutContext();
-    throw new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
+    throw queueTimeoutError(opts.timeoutContext());
   }
 }
 
@@ -578,26 +581,24 @@ export class Admission {
       admittedToQueue = true;
       this.pendingAdmitted++;
     };
+    const timeoutContext = () => ({
+      waitedSec: configuredWaitSec,
+      inFlight: this.inFlight,
+      queued: this.queued,
+    });
     const start = () => {
       // A lock or slot granted after this run's queue deadline (its timer not yet
       // fired) must not start it. Rejecting here releases the slot it was handed.
       // An uncontended run never queued, so it always starts (PR #102 review).
       if (admittedToQueue && deadline !== undefined && Date.now() >= deadline) {
         leaveQueue();
-        return Promise.reject(
-          new QueueWaitTimeoutError(configuredWaitSec, this.inFlight, this.queued),
-        );
+        return Promise.reject(queueTimeoutError(timeoutContext()));
       }
       leaveQueue();
       return fn();
     };
     const remainingWaitMs = (): number | undefined =>
       deadline !== undefined ? Math.max(0, deadline - Date.now()) : undefined;
-    const timeoutContext = () => ({
-      waitedSec: configuredWaitSec,
-      inFlight: this.inFlight,
-      queued: this.queued,
-    });
     const nextStageOpts = (): KeyedMutexRunOptions => {
       const waitMs = remainingWaitMs();
       return {

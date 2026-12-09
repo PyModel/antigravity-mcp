@@ -527,14 +527,11 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
     }
     const [fetchedAt, latest] = await Promise.all([$.clock.now(), readRunDetail($)]);
     if (myToken !== detailToken || myEpoch !== epoch) return;
-    const keptOutput =
-      mode === "output"
-        ? output
-        : latest?.runId === runId
-          ? (latest.output ?? (prev?.runId === runId ? prev.output : null) ?? null)
-          : prev?.runId === runId
-            ? (prev.output ?? null)
-            : null;
+    // The output already shown for this run, from the latest read or the last one.
+    const prevOutput = prev?.runId === runId ? (prev.output ?? null) : null;
+    let keptOutput = prevOutput;
+    if (mode === "output") keptOutput = output;
+    else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
     await writeRunDetail($, {
       runId,
       mode,

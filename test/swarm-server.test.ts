@@ -815,19 +815,22 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
     expect(store.list(10).find((r) => r.runId === runId)?.fanout?.completed).toBe(3);
   });
 
-  it("reaps only save's own stale temp files, never a live writer's (PR #102 review)", () => {
+  it("reaps only save's own stale temp files, and a live writer's only past 10 minutes", () => {
     const dir = tempDir("agy-tmp-reap-");
     const store = new FileRunStore(dir);
     const old = new Date(Date.now() - 3_600_000);
     const names = {
       liveOther: `run_a_1.json.${process.ppid}.0123abcd.tmp`,
+      // A PID reused by an unrelated live process must not keep its file forever.
+      liveAncient: `run_d_1.json.${process.ppid}.4567abcd.tmp`,
       own: `run_b_1.json.${process.pid}.0123abcd.tmp`,
       deadOther: "run_c_1.json.999999.0123abcd.tmp",
       unrelated: "notes.tmp",
     };
     for (const name of Object.values(names)) {
       writeFileSync(path.join(dir, name), "{}");
-      utimesSync(path.join(dir, name), old, old);
+      const when = name === names.liveOther ? new Date(Date.now() - 5 * 60_000) : old;
+      utimesSync(path.join(dir, name), when, when);
     }
     store.prune();
     const left = readdirSync(dir);
@@ -835,6 +838,7 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
     expect(left).toContain(names.unrelated);
     expect(left).not.toContain(names.own);
     expect(left).not.toContain(names.deadOther);
+    expect(left).not.toContain(names.liveAncient);
   });
 
   it("MemoryRunStore.prune removes expired terminal records", () => {

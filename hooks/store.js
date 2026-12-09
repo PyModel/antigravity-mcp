@@ -117,6 +117,7 @@ function fromActiveRun(run) {
     stepIndex: num(run.stepIndex) ?? 0,
     stepType: typeof run.stepType === "string" ? run.stepType : "",
     preview: typeof run.preview === "string" ? run.preview : "",
+    ...(typeof run.clientRef === "string" ? { clientRef: run.clientRef } : {}),
     tokens: num(run.tokens),
     tokensKnown: num(run.tokens) !== undefined && run.tokens > 0,
     ...(run.fanout
@@ -252,9 +253,15 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     if (!byId.has(task.id)) byId.set(task.id, task);
   }
 
-  // In-flight calls have no run id until they return. Attach one to a live
-  // run only when exactly one unclaimed run of that tool started after it;
-  // otherwise show it as `starting` unless enough runs exist to cover it.
+  // In-flight calls have no run id until they return. A bridge that lists
+  // `client_ref` in its features reports, on each live run, the reference its
+  // call sent (this mod sends the call's tool_use_id), so a call takes exactly
+  // its own run, and a run tagged by any other call is never borrowed. Against
+  // an older bridge, attach a call to a live run only when exactly one
+  // unclaimed run of that tool started after it; otherwise show it as
+  // `starting` unless enough runs exist to cover it.
+  const exactRefs =
+    Array.isArray(snapshot?.server?.features) && snapshot.server.features.includes("client_ref");
   const inflight = Object.values(activeCalls ?? {})
     .filter((c) => c && TASK_TOOL_OK(c.tool))
     .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
@@ -264,11 +271,40 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     if (!byTool.has(c.tool)) byTool.set(c.tool, []);
     byTool.get(c.tool).push(c);
   }
+  const attach = (call, run) => {
+    run.label = call.label ?? run.label;
+    run.callOutcome = "running";
+    run.toolUseId = call.toolUseId;
+    if (call.cwd) run.cwd = call.cwd;
+    if (!run.effort && call.requestedEffort) run.effort = call.requestedEffort;
+    claimed.add(run.id);
+  };
   for (const [tool, list] of byTool) {
-    const unmatchedCalls = [...list];
-    const unmatchedRuns = [...byId.values()].filter(
+    const toolRuns = [...byId.values()].filter(
       (t) => t.source === "live" && t.tool === tool && !claimed.has(t.id),
     );
+    const unmatchedCalls = [];
+    // Calls whose own run the bridge has not listed yet: never matched by timing.
+    const awaitingOwnRun = [];
+    // A reference ties a call to a run only when it names exactly one of each: a
+    // caller that sent one reference twice gets neither run.
+    const refCount = (items) => {
+      const n = new Map();
+      for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
+      return n;
+    };
+    const callsByRef = refCount(list);
+    const runsByRef = refCount(toolRuns);
+    for (const c of list) {
+      const unique =
+        c.clientRef && callsByRef.get(c.clientRef) === 1 && runsByRef.get(c.clientRef) === 1;
+      const own = unique ? toolRuns.find((t) => t.clientRef === c.clientRef) : undefined;
+      if (own) attach(c, own);
+      else if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
+      else unmatchedCalls.push(c);
+    }
+    // A run that carries a reference belongs to the call that sent it.
+    const unmatchedRuns = toolRuns.filter((t) => !claimed.has(t.id) && !t.clientRef);
     const compatibleRunsFor = (callEntry, runs, calls) => {
       const timeCompat = runs.filter(
         (t) => (t.startedAt ?? 0) >= (callEntry.startedAt ?? 0) - 2000,
@@ -298,7 +334,10 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       // Attach a call to a run only when that run fits no other call and the call
       // is the sole fit of no other run. A call that also fits an external
       // delegate started just before it then stays unattached instead of
-      // borrowing that run's progress (PR #102 review).
+      // borrowing that run's progress (PR #102 review). Each pass recounts, so
+      // once other calls claim their runs a call takes the one run left that
+      // fits it: without references two calls started in the same moment cannot
+      // be told apart, and leaving both unattached would keep them at "starting".
       for (const callEntry of unmatchedCalls) {
         const exclusive = compatOf.get(callEntry).filter((r) => callsPerRun.get(r) === 1);
         if (exclusive.length !== 1) continue;
@@ -307,14 +346,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
         break;
       }
       if (matchCall && matchRun) {
-        matchRun.label = matchCall.label ?? matchRun.label;
-        matchRun.callOutcome = "running";
-        matchRun.toolUseId = matchCall.toolUseId;
-        if (matchCall.cwd) matchRun.cwd = matchCall.cwd;
-        if (!matchRun.effort && matchCall.requestedEffort) {
-          matchRun.effort = matchCall.requestedEffort;
-        }
-        claimed.add(matchRun.id);
+        attach(matchCall, matchRun);
         const ci = unmatchedCalls.indexOf(matchCall);
         if (ci >= 0) unmatchedCalls.splice(ci, 1);
         const ri = unmatchedRuns.indexOf(matchRun);
@@ -324,7 +356,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     }
     const earliest = unmatchedCalls[0]?.startedAt ?? 0;
     const remainingCandidates = unmatchedRuns.filter((t) => (t.startedAt ?? 0) >= earliest - 2000);
-    for (const c of unmatchedCalls.slice(remainingCandidates.length)) {
+    for (const c of [...awaitingOwnRun, ...unmatchedCalls.slice(remainingCandidates.length)]) {
       const id = `call:${c.toolUseId}`;
       byId.set(id, {
         id,

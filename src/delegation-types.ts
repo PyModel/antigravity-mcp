@@ -59,6 +59,8 @@ export interface DelegationRequest {
   maxQueueWaitSec?: number;
   /** Optional idempotency key for deduplicating retries/re-dispatches. */
   idempotencyKey?: string;
+  /** The caller's own reference for this call, reported on its live run (`clientRef`). */
+  clientRef?: string;
   /** Bypass automatic active-write duplicate guard. */
   allowDuplicate?: boolean;
   signal?: AbortSignal;

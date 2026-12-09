@@ -8,6 +8,7 @@ import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
+import type { RunStore } from "../src/run-store.js";
 import type { AgyProcess, RunTiming, SpawnAgy } from "../src/runner.js";
 import type { SpawnSession } from "../src/warm.js";
 import { TOOLS, type ToolDef } from "../src/tools.js";
@@ -274,6 +275,8 @@ export interface DelegatorOptions {
   /** The environment the delegator reads AGY_DELEGATION_DEPTH from. */
   env?: Record<string, string | undefined>;
   now?: () => number;
+  /** The run store the delegator's runs persist to (default: in memory). */
+  runStore?: RunStore;
   confinement?: Confinement;
   timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
@@ -292,6 +295,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       spawnSession: opts.spawnSession,
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
       ...(opts.now ? { now: opts.now } : {}),
+      ...(opts.runStore ? { runStore: opts.runStore } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },

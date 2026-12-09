@@ -338,9 +338,10 @@ async function hostScrollsBody($) {
 }
 
 /** Without body scrolling, cut the body to its rows and say what was cut. */
-function fitBody(ctx, body) {
+export function fitBody(ctx, body) {
   if (ctx.scrollable || body.length <= ctx.budget) return body;
-  const keep = Math.max(1, ctx.budget - 1);
+  // The notice takes the last row, even when it is the only one.
+  const keep = Math.max(0, ctx.budget - 1);
   return [
     ...body.slice(0, keep),
     ctx.Text({

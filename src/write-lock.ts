@@ -16,9 +16,27 @@ export const MAX_GIT_PROBES = 8;
 let activeProbes = 0;
 const probeWaiters: (() => void)[] = [];
 
-async function withProbeSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (activeProbes >= MAX_GIT_PROBES) await new Promise<void>((r) => probeWaiters.push(r));
-  else activeProbes++;
+function cancelled(): Error {
+  return new Error("agy run cancelled by client.");
+}
+
+async function withProbeSlot<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw cancelled();
+  if (activeProbes >= MAX_GIT_PROBES) {
+    await new Promise<void>((resolve, reject) => {
+      const take = () => {
+        signal?.removeEventListener("abort", leave);
+        resolve();
+      };
+      const leave = () => {
+        const at = probeWaiters.indexOf(take);
+        if (at >= 0) probeWaiters.splice(at, 1);
+        reject(cancelled());
+      };
+      probeWaiters.push(take);
+      signal?.addEventListener("abort", leave, { once: true });
+    });
+  } else activeProbes++;
   try {
     return await fn();
   } finally {
@@ -29,17 +47,26 @@ async function withProbeSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function gitToplevel(dir: string): Promise<string | undefined> {
-  return withProbeSlot(() => probeToplevel(dir));
+function gitToplevel(dir: string, signal?: AbortSignal): Promise<string | undefined> {
+  return withProbeSlot(() => probeToplevel(dir, signal), signal);
 }
 
-function probeToplevel(dir: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
+function probeToplevel(dir: string, signal?: AbortSignal): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
       ["rev-parse", "--show-toplevel"],
-      { cwd: dir, timeout: GIT_TOPLEVEL_TIMEOUT_MS, windowsHide: true },
+      {
+        cwd: dir,
+        timeout: GIT_TOPLEVEL_TIMEOUT_MS,
+        windowsHide: true,
+        ...(signal ? { signal } : {}),
+      },
       (err, stdout) => {
+        if (signal?.aborted) {
+          reject(cancelled());
+          return;
+        }
         const trimmed = String(stdout ?? "").trim();
         if (err || !trimmed) {
           resolve(undefined);
@@ -93,12 +120,17 @@ function minimalCanonicalKeys(paths: readonly string[]): string[] {
  * - `mode === "repo"`, unrestricted runs, or unenforced confinement: conservatively
  *   expands each target to its canonical git toplevel (falling back to the canonical
  *   path outside git) so concurrent writes in the same repository serialize.
+ *   A target inside an ancestor target's toplevel takes it without a probe: a run
+ *   naming many directories of one repository costs one `git` call, not one each.
+ *   A nested repository then locks its parent's toplevel, which is coarser and so
+ *   still safe. `signal` stops the probes.
  */
 export async function resolveWriteLockKeys(
   roots: readonly string[],
   writePaths?: readonly string[],
   writePlan?: Pick<WriteConfinementPlan, "spec" | "allowedPaths">,
   mode: WriteLockMode = "overlap",
+  signal?: AbortSignal,
 ): Promise<string[]> {
   if (mode === "off") return [];
 
@@ -115,19 +147,29 @@ export async function resolveWriteLockKeys(
   const rawTargets = [...roots, ...(writePaths ?? []), ...(writePlan?.allowedPaths ?? [])].map(
     (p) => canonical(p),
   );
-  const uniqueTargets = [...new Set(rawTargets)];
-  const toplevelCache = new Map<string, Promise<string | undefined>>();
-
+  // Parents first, so each target can find an ancestor's probe already started.
+  const uniqueTargets = [...new Set(rawTargets)].sort((a, b) => a.length - b.length);
+  const probes = new Map<string, Promise<string | undefined>>();
+  const toplevelOf = async (dir: string): Promise<string | undefined> => {
+    // A snapshot: the live map gains this target's own probe once this call
+    // returns, and awaiting that from here would never settle.
+    for (const [probed, pending] of [...probes]) {
+      if (!isStrictlyInside(dir, probed)) continue;
+      const top = await pending;
+      if (top && (dir === top || isStrictlyInside(dir, top))) return top;
+    }
+    return gitToplevel(dir, signal);
+  };
   const resolved = await Promise.all(
-    uniqueTargets.map(async (target) => {
+    uniqueTargets.map((target) => {
       const dir = nearestExistingDir(target);
-      if (!dir) return target;
-      let pending = toplevelCache.get(dir);
+      if (!dir) return Promise.resolve(target);
+      let pending = probes.get(dir);
       if (!pending) {
-        pending = gitToplevel(dir);
-        toplevelCache.set(dir, pending);
+        pending = toplevelOf(dir);
+        probes.set(dir, pending);
       }
-      return (await pending) ?? target;
+      return pending.then((top) => top ?? target);
     }),
   );
 

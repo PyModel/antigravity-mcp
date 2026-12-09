@@ -1,4 +1,4 @@
-import type { RunRecord } from "./run-store.js";
+import { recordUsageKnown, type RunRecord } from "./run-store.js";
 
 /** How far back the per-bridge spend view reaches. */
 export const BRIDGE_SPEND_WINDOW_MS = 24 * 3_600_000;
@@ -38,7 +38,7 @@ export function bridgeSpend(
       tokens: 0,
     };
     row.runs++;
-    if (rec.usage && rec.usageKnown !== false) row.tokens += rec.usage.totalTokens;
+    if (rec.usage && recordUsageKnown(rec)) row.tokens += rec.usage.totalTokens;
     else if (rec.finishedAt !== undefined) row.unknownRuns++;
     rows.set(key, row);
   }

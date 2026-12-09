@@ -230,14 +230,10 @@ function liveFinished(ctx, count) {
 }
 
 /**
- * Live: active tasks, a few finished ones, then the selected task's name,
- * state and step, its workspace and metadata, and its last three events.
- * Short panes drop events first, then metadata, then extra finished rows;
- * the selected task's name and state always stay.
- */
-/**
  * Live on a host without body scrolling (Claude Code before 2.1.337): the list
- * and the selected task's detail share the row budget, the selection kept.
+ * and the selected task's detail share the row budget. Short panes drop events
+ * first, then metadata, then extra finished rows; the selected task's name and
+ * state always stay.
  */
 function liveBodyBudgeted(ctx) {
   const { tasks, selected } = ctx;
@@ -300,6 +296,10 @@ function liveBodyBudgeted(ctx) {
   return out;
 }
 
+/**
+ * Live: active tasks, a few finished ones, then the selected task's name,
+ * state and step, its workspace and metadata, and its last three events.
+ */
 export function liveBody(ctx) {
   if (ctx.scrollable === false) return liveBodyBudgeted(ctx);
   const { tasks, selected } = ctx;
@@ -376,23 +376,25 @@ export function historyBody(ctx) {
   });
   const filterGap = ctx.cols < 34 ? 1 : 2;
   const countRoom = ctx.cols - (3 + displayWidth(filterLabel)) - filterGap;
-  if (ctx.cols >= 24 || countRoom >= 8) out.push(dim(ctx, HISTORY_SOURCE));
-  if (countRoom >= 8) {
-    out.push(
-      ctx.Box({
-        flexDirection: "row",
-        columnGap: filterGap,
-        children: [
-          ctx.Text({ wrap: "truncate-end", children: [truncateCols(summary, countRoom)] }),
-          filterBtn,
-        ],
-      }),
-    );
-  } else {
-    out.push(plain(ctx, summary), filterBtn);
-  }
+  const sourceRows = ctx.cols >= 24 || countRoom >= 8 ? [dim(ctx, HISTORY_SOURCE)] : [];
+  const summaryRows =
+    countRoom >= 8
+      ? [
+          ctx.Box({
+            flexDirection: "row",
+            columnGap: filterGap,
+            children: [
+              ctx.Text({ wrap: "truncate-end", children: [truncateCols(summary, countRoom)] }),
+              filterBtn,
+            ],
+          }),
+        ]
+      : [plain(ctx, summary), filterBtn];
+  const refLine = refusalSummaryLine(ctx);
   if (list.length === 0) {
     out.push(
+      ...sourceRows,
+      ...summaryRows,
       dim(
         ctx,
         onlyProblems
@@ -400,26 +402,64 @@ export function historyBody(ctx) {
           : "No finished runs in this server process yet.",
       ),
     );
-    const refLine = refusalSummaryLine(ctx);
     if (refLine) out.push(refLine);
     return out;
   }
-  const refLine = refusalSummaryLine(ctx);
-  const showRefusals = Boolean(refLine);
   const showDetail =
     selected && !ACTIVE_STATES.has(selected.state) && list.some((t) => t.id === selected.id);
   const header = headerLine(ctx.cols);
-  const fixedRows =
-    out.length + (header ? 1 : 0) + 1 + (showDetail ? 2 : 0) + (showRefusals ? 1 : 0);
-  const pageSize =
-    ctx.scrollable === false
-      ? Math.max(1, (ctx.budget ?? 20) - fixedRows)
-      : Math.min(MAX_SCROLL_ROWS, Math.max(10, (ctx.budget ?? 20) - fixedRows));
+  const headerRow = header
+    ? ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] })
+    : null;
+  const detailRows = showDetail
+    ? [
+        progressRow(ctx, selected),
+        selected.error
+          ? plain(ctx, `error: ${selected.error}`, { color: "error" })
+          : dim(ctx, metaLines(selected, sep)[0]),
+      ]
+    : [];
+  // Without body scrolling the rows past the budget are cut, so place them by
+  // what a person needs: a task row and the pager first, then the summary with
+  // its filter, the selected run, the refusals, the column header, the source.
+  let fits = { summary: true, detail: true, refusals: true, header: true, source: true };
+  let pageSize;
+  // A one-row pane holds the newest run alone; the pager needs a second row.
+  const pagerFits = ctx.scrollable !== false || (ctx.budget ?? 20) >= 2;
+  if (ctx.scrollable === false) {
+    let room = Math.max(1, ctx.budget ?? 20) - (pagerFits ? 2 : 1);
+    const take = (rows) => {
+      if (rows <= room) {
+        room -= rows;
+        return true;
+      }
+      return false;
+    };
+    fits = {
+      summary: take(summaryRows.length),
+      detail: take(detailRows.length),
+      refusals: take(refLine ? 1 : 0),
+      header: take(headerRow ? 1 : 0),
+      source: take(sourceRows.length),
+    };
+    pageSize = 1 + Math.max(0, room);
+  } else {
+    const fixedRows =
+      sourceRows.length +
+      summaryRows.length +
+      (headerRow ? 1 : 0) +
+      1 +
+      detailRows.length +
+      (refLine ? 1 : 0);
+    pageSize = Math.min(MAX_SCROLL_ROWS, Math.max(10, (ctx.budget ?? 20) - fixedRows));
+  }
+  if (fits.source) out.push(...sourceRows);
+  if (fits.summary) out.push(...summaryRows);
   const pages = Math.max(1, Math.ceil(list.length / pageSize));
   const page = Math.min(ctx.historyPage ?? 0, pages - 1);
-  if (header) out.push(ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] }));
+  if (headerRow && fits.header) out.push(headerRow);
   for (const t of list.slice(page * pageSize, (page + 1) * pageSize)) out.push(taskRow(ctx, t));
-  if (showRefusals && refLine) out.push(refLine);
+  if (refLine && fits.refusals) out.push(refLine);
   const narrowNav = ctx.cols < 32;
   const tinyNav = ctx.cols < 20;
   const pageText = tinyNav
@@ -450,15 +490,10 @@ export function historyBody(ctx) {
       }),
     );
   }
-  out.push(ctx.Box({ flexDirection: "row", columnGap: narrowNav ? 1 : 2, children: nav }));
-  if (showDetail) {
-    out.push(progressRow(ctx, selected));
-    out.push(
-      selected.error
-        ? plain(ctx, `error: ${selected.error}`, { color: "error" })
-        : dim(ctx, metaLines(selected, sep)[0]),
-    );
+  if (pagerFits) {
+    out.push(ctx.Box({ flexDirection: "row", columnGap: narrowNav ? 1 : 2, children: nav }));
   }
+  if (fits.detail) out.push(...detailRows);
   return out;
 }
 
@@ -728,17 +763,22 @@ export function modelsBody(ctx) {
       shown[shown.length - 1] = { m: allModels[savedIdx], index: savedIdx };
     }
   }
+  let cutModels = allModels.length - shown.length;
   if (ctx.scrollable === false) {
     // No body scrolling (Claude Code before 2.1.337): the rows past the budget
     // are cut, so give model rows their room first, with at least one row that
-    // switches the default, then fill what is left with the lines above.
-    const budget = Math.max(2, ctx.budget ?? 20);
-    const reserve = Math.min(shown.length, budget >= 6 ? 2 : 1);
+    // switches the default, then a line saying how many models did not fit,
+    // then fill what is left with the lines above.
+    const budget = Math.max(1, ctx.budget ?? 20);
+    const reserve = Math.min(shown.length, Math.max(1, budget - 2));
     const firstSwitch = shown.findIndex(({ m }) => m.id !== current);
     const picked = shown.slice(0, reserve);
     if (firstSwitch >= reserve) picked[picked.length - 1] = shown[firstSwitch];
     shown.splice(0, shown.length, ...picked);
-    out.splice(Math.max(0, budget - reserve));
+    cutModels = allModels.length - shown.length;
+    const noteRow = cutModels > 0 && budget - reserve >= 2 ? 1 : 0;
+    if (!noteRow) cutModels = 0;
+    out.splice(Math.max(0, budget - reserve - noteRow));
   }
   const narrow = ctx.cols < 24;
   const labelRoom = Math.max(4, ctx.cols - (narrow ? 6 : 10));
@@ -778,8 +818,9 @@ export function modelsBody(ctx) {
       }),
     );
   }
-  if (allModels.length > shown.length && ctx.scrollable !== false) {
-    out.push(dim(ctx, `... ${allModels.length - shown.length} more model(s)`));
+  if (cutModels > 0) {
+    const where = ctx.scrollable === false ? "; a taller pane shows them" : "";
+    out.push(dim(ctx, `... ${cutModels} more model(s)${where}`));
   }
   return out;
 }
@@ -814,15 +855,23 @@ export function outputBody(ctx) {
   }
   const o = detail.output;
   if (!o || o.lines.length === 0) return [...out, dim(ctx, "The run has no output yet.")];
-  // Without body scrolling, the newest lines that fit under the title and the notice.
-  const room = ctx.scrollable === false ? Math.max(1, (ctx.budget ?? 20) - 2) : MAX_SCROLL_ROWS;
+  // Without body scrolling, the newest lines that fit: under the title, and under
+  // the notice when a row is left for it. One row holds the newest line alone.
+  const unscrolled = ctx.scrollable === false;
+  const underTitle = unscrolled ? Math.max(0, (ctx.budget ?? 20) - 1) : MAX_SCROLL_ROWS;
+  const cut = o.cutLines > 0 || o.cutChars > 0 || o.lines.length > underTitle;
+  const noticeFits = !unscrolled || underTitle >= 2;
+  const room = unscrolled
+    ? Math.max(1, cut && noticeFits ? underTitle - 1 : underTitle)
+    : underTitle;
   const lines = o.lines.slice(-room);
   const hidden = o.lines.length - lines.length + o.cutLines;
-  if (hidden > 0 || o.cutChars > 0) {
+  const rows = lines.map((l) =>
+    ctx.Text({ wrap: "truncate-end", children: [clipCols(l || " ", ctx.cols)] }),
+  );
+  if (unscrolled && underTitle === 0) return rows;
+  if ((hidden > 0 || o.cutChars > 0) && noticeFits) {
     out.push(dim(ctx, `last ${lines.length} line(s); ${hidden} earlier line(s) not shown`));
   }
-  for (const l of lines) {
-    out.push(ctx.Text({ wrap: "truncate-end", children: [clipCols(l || " ", ctx.cols)] }));
-  }
-  return out;
+  return [...out, ...rows];
 }

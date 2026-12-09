@@ -9,5 +9,7 @@ export declare function killChild(
     env?: NodeJS.ProcessEnv;
     runTaskkill?: (file: string, args: string[]) => number | null;
     killGroup?: (pid: number, signal: NodeJS.Signals) => void;
+    /** Whether `pid` still exists; consulted when its process group does not. */
+    isAlive?: (pid: number) => boolean;
   },
 ): boolean;
