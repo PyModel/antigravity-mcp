@@ -2,6 +2,8 @@ import path from "node:path";
 import { TOOLS_BY_NAME } from "./tools.js";
 import { EFFORTS, type Effort } from "./models.js";
 
+export type WriteLockMode = "overlap" | "repo" | "off";
+
 export interface Config {
   agyPath: string;
   /**
@@ -83,6 +85,12 @@ export interface Config {
   readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
   /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
   writeConfinement: "off" | "workspace" | "require";
+  /**
+   * How concurrent `write: true` runs serialize (`AGY_WRITE_LOCK`, defaults to `"overlap"`).
+   * `"overlap"` locks only effective writable paths under enforced confinement (expanding to
+   * the git toplevel otherwise); `"repo"` always expands to the git toplevel; `"off"` disables locking.
+   */
+  writeLock?: WriteLockMode;
   /** Snapshot pre-run file backups automatically for write runs (`AGY_WRITE_BACKUP`). */
   writeBackup: boolean;
   /** Prepend explicit brief-precedence authority directive over AGENTS.md/global rules. */
@@ -263,6 +271,11 @@ function writeConfinement(raw: string | undefined): "off" | "workspace" | "requi
   return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
 }
 
+function writeLock(raw: string | undefined): WriteLockMode {
+  if (unset(raw)) return "overlap";
+  return oneOf("AGY_WRITE_LOCK", raw as string, ["overlap", "repo", "off"] as const);
+}
+
 function onFailure(raw: string | undefined): "strict" | "fallback" {
   if (unset(raw)) return "fallback";
   return oneOf("AGY_ON_FAILURE", raw as string, ["strict", "fallback"] as const);
@@ -360,6 +373,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
+    ...(unset(env.AGY_WRITE_LOCK) ? {} : { writeLock: writeLock(env.AGY_WRITE_LOCK) }),
     writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
     briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),
     runStoreDir: optionalFlagValue("AGY_RUN_STORE_DIR", env.AGY_RUN_STORE_DIR),

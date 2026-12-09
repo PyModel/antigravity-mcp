@@ -479,7 +479,9 @@ export class Delegator {
           ctx.onSessionId(id);
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
-        const writeLockKeys = !plan ? await resolveWriteLockKeys(roots, req.writePaths) : undefined;
+        const writeLockKeys = plan
+          ? undefined
+          : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock);
         try {
           const finished = await this.admission.run(
             req.conversationId,

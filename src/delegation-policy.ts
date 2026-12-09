@@ -137,12 +137,18 @@ export function confineTargetsFor(
   };
 }
 
+export interface WriteConfinementPlan {
+  spec?: WriteConfinementSpec;
+  label?: string;
+  allowedPaths?: string[];
+}
+
 export function writeConfinementPlanFor(
   req: DelegationRequest,
   roots: string[],
   cfg: Config,
   confinement: Confinement | undefined,
-): { spec?: WriteConfinementSpec; label?: string; allowedPaths?: string[] } {
+): WriteConfinementPlan {
   if (modeFor(req.tool, req.write) === "plan") return {};
   const scope = req.writePaths?.length
     ? "paths"
