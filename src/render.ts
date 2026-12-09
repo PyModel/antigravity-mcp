@@ -9,6 +9,7 @@ import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import type { UpstreamState } from "./upstream-breaker.js";
 import { renderBridgeSpend } from "./bridge-spend.js";
 import { TOOLS } from "./tools.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
@@ -549,6 +550,7 @@ export function renderStatus(
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
+    ...(status.upstream ? [upstreamLine(status.upstream)] : []),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
@@ -625,4 +627,22 @@ export function renderStatus(
     lines.push("", `agents available (agy agents): ${agents.join(", ")}`);
   }
   return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
+}
+
+/** The breaker's state in one line, worded for what it does at this failure count. */
+function upstreamLine(u: UpstreamState): string {
+  if (u.kind === "unauthenticated") {
+    const head = `upstream: ${u.failures} run(s) in a row failed authentication; `;
+    // The breaker fails waiting runs at once only from the second sign-in failure.
+    if (u.failures >= 2)
+      return (
+        head + "one run at a time checks the login, the rest fail at once (run agy to sign in)"
+      );
+    return head + "the next run checks the login while the rest wait for it";
+  }
+  const head = u.shared
+    ? "upstream: another bridge on this machine saw network failures; "
+    : `upstream: ${u.failures} failure(s) in a row while unreachable; `;
+  if (u.holdSec > 0) return `${head}new runs wait ${u.holdSec}s, then one probes`;
+  return `${head}the next run probes before the rest start`;
 }

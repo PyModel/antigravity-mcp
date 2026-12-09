@@ -40,6 +40,8 @@ describe("loadConfig", () => {
       warmMax: 4,
       warmIdleSec: 300,
       authStallSec: 60,
+      quotaStallSec: 180,
+      upstreamWaitSec: 600,
       readOnlyEnforcement: "auto",
       writeConfinement: "off",
       writeLock: "overlap",

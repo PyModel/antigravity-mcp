@@ -142,6 +142,19 @@ the client terminates the owned process group; inspect the partial response and 
 
 ## When a run misbehaves
 
+Every failed call ends with a `next:` line, and its structured result carries `retryable`,
+`started` and `next_action`. Start there: `started: false` means the bridge refused the run
+before agy ran, so nothing in the workspace changed; `retryable` says whether the same call can
+succeed unchanged (a missing login, install or sandbox needs fixing first).
+
+- **Outage:** after a network failure, the bridge holds new runs (5s, doubling to 2m, shared with
+  every bridge on the machine), then lets one run probe before the rest start. A run that waits
+  longer than `AGY_UPSTREAM_WAIT_SEC` fails unstarted. After two sign-in failures in a row,
+  waiting runs fail at once; sign in with `agy`, then retry. `agy_status` shows the hold.
+- **agy sitting on a 429:** a run that logged a quota error and then streamed nothing for
+  `AGY_QUOTA_STALL_SEC` (180s) is stopped
+  and fails as quota, so the bridge can fail over instead of waiting out the hour. A logged reset
+  later than the run's own deadline fails it at once (`finished_reason: quota_reset_after_deadline`).
 - **Quota exhausted:** for read-only runs (with no tree move or partial output) and zero-turn
   pre-execution failures, the bridge automatically records the cooldown and fails over to the next
   candidate in the route. For writable turns that already executed or emitted partial output, it

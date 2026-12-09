@@ -274,6 +274,97 @@ export class AgyFailure extends Error {
   }
 }
 
+/** What a signed-out caller should do, in one sentence. */
+export const SIGN_IN_ADVICE = "Run agy in a terminal to sign in, then retry.";
+
+/**
+ * Marks a failure raised before agy was spawned: no turn ran, so nothing in the
+ * workspace changed and the breaker learns nothing about the upstream from it.
+ */
+export function markNotStarted<E extends Error>(err: E): E {
+  return Object.assign(err, { numTurns: 0, finishedReason: "not_started" });
+}
+
+export interface RecoveryAdvice {
+  /** Repeating the same call could succeed without anyone changing anything first. */
+  retryable: boolean;
+  /** False only when the bridge refused the run before agy started. */
+  started: boolean;
+  /** What the caller should do next, in one sentence. */
+  next: string;
+}
+
+/**
+ * The recovery step for a failed run, so the calling agent acts on the failure
+ * instead of guessing: retry, resume the conversation, change model, or stop.
+ */
+export function recoveryFor(
+  kind: FailureKind | "quota",
+  facts: { sessionId?: string; finishedReason?: string; replayRefused?: boolean },
+): RecoveryAdvice {
+  const advice = adviceFor(kind, facts);
+  // A run the bridge would not replay may already have taken effect: resuming
+  // or redispatching is a deliberate choice, never a plain retry.
+  return facts.replayRefused ? { ...advice, retryable: false } : advice;
+}
+
+function adviceFor(
+  kind: FailureKind | "quota",
+  facts: { sessionId?: string; finishedReason?: string },
+): RecoveryAdvice {
+  const started = facts.finishedReason !== "not_started";
+  if (!started) {
+    switch (kind) {
+      case "unauthenticated":
+        return { retryable: false, started, next: `Nothing ran. ${SIGN_IN_ADVICE}` };
+      case "network":
+        return { retryable: true, started, next: "Nothing ran; retry the same call." };
+      case "not_installed":
+        return {
+          retryable: false,
+          started,
+          next: "Nothing ran. Install agy (or set AGY_PATH), then retry.",
+        };
+      default:
+        // A preflight refusal: the same call is refused again until something changes.
+        return {
+          retryable: false,
+          started,
+          next: "Nothing ran. Change what the error names (the request or the bridge's setup), then retry.",
+        };
+    }
+  }
+  const resume = facts.sessionId
+    ? `Check the working tree, then call follow_up with session ${facts.sessionId} ` +
+      "(and the same write setting) asking agy to continue where it stopped."
+    : "Check the working tree, then dispatch again.";
+  switch (kind) {
+    case "quota":
+      return {
+        retryable: true,
+        started,
+        next:
+          "Pass a model from another quota group (agy_status lists them), " +
+          "or retry after the reset. " +
+          resume,
+      };
+    case "network":
+      return { retryable: true, started, next: resume };
+    case "invalid_model":
+      return { retryable: false, started, next: "Pass a model agy_status lists, then retry." };
+    case "billing":
+      return { retryable: false, started, next: "Fix the account plan or billing, then retry." };
+    case "not_installed":
+      return { retryable: false, started, next: "Install agy (or set AGY_PATH), then retry." };
+    case "unauthenticated":
+      return { retryable: false, started, next: SIGN_IN_ADVICE };
+    case "session_not_found":
+      return { retryable: false, started, next: "Start a new delegation; the session is gone." };
+    default:
+      return { retryable: false, started, next: resume };
+  }
+}
+
 /** A generous raw protocol/log ceiling, separate from rendered answer length. */
 export const MAX_RAW_OUTPUT_BYTES = 64 * 1024 * 1024;
 

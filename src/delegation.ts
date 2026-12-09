@@ -6,7 +6,7 @@ import { resolveWriteLockKeys } from "./write-lock.js";
 import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
 import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import type { Effort, ModelInfo, ModelRegistry } from "./models.js";
 import {
   MemoryPreferenceStore,
@@ -26,12 +26,12 @@ import {
   schemaFilePath,
 } from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
-import { isTerminalState, MemoryRunStore, type RunRecord } from "./run-store.js";
+import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
-import { continueWithSteers, SteerBox, type SteerOutcome } from "./steering.js";
+import { continueWithSteers, SteerBox, steerRecord, type SteerOutcome } from "./steering.js";
 import {
   completedFromDelegation,
   completedFromError,
@@ -65,6 +65,7 @@ import {
   type DelegationDeps,
   type DelegationRequest,
 } from "./delegation-types.js";
+import { UpstreamBreaker } from "./upstream-breaker.js";
 
 const DEFAULT_RETRY_DELAY_MS = 500;
 
@@ -85,6 +86,7 @@ export class Delegator {
   private readonly live = new Set<AgyProcess>();
   private readonly conversationModels = new Map<string, string>();
   private readonly inventory: QuotaInventory;
+  private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
   readonly liveRuns: LiveRunTracker;
 
@@ -108,6 +110,13 @@ export class Delegator {
     this.runs = new RunManager(deps.runStore ?? new MemoryRunStore(), cfg.redact, deps.now);
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
+    this.upstream = new UpstreamBreaker(deps.upstreamStore, {
+      maxWaitMs: cfg.upstreamWaitSec * 1000,
+      ...(deps.timing?.upstreamHoldMs !== undefined
+        ? { baseHoldMs: deps.timing.upstreamHoldMs }
+        : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
     this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
   }
 
@@ -125,6 +134,7 @@ export class Delegator {
       runs: this.runs,
       warm: this.warm,
       depth: this.depth,
+      upstream: this.upstream.state(),
     });
   }
 
@@ -158,31 +168,7 @@ export class Delegator {
     if (this.depth >= this.cfg.maxDelegationDepth) {
       throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
     }
-    const record = this.runs.get(runId);
-    if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
-    if (record.fanoutParent || record.fanout) {
-      const legs = (record.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []));
-      return {
-        accepted: false,
-        reason:
-          "a delegate_many parent has no conversation of its own; steer one of its legs" +
-          (legs.length ? `: ${legs.join(", ")}` : " once they start"),
-        record,
-      };
-    }
-    if (!isTerminalState(record.state) && !this.steers.has(runId)) {
-      return {
-        accepted: false,
-        reason:
-          `this server process does not run it (it belongs to process ${record.pid}, or to ` +
-          "one that has since stopped); steer it from the session that started it",
-        record,
-      };
-    }
-    const outcome = this.steers.submit(runId, message);
-    const log = this.steers.log(runId);
-    if (outcome.accepted && log) this.runs.noteSteering(runId, log);
-    return { ...outcome, record: this.runs.get(runId) ?? record };
+    return steerRecord(this.steers, this.runs, runId, message);
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
@@ -349,10 +335,12 @@ export class Delegator {
       !readOnly.enforced &&
       (this.cfg.readOnlyEnforcement === "require" || this.cfg.readOnlyEnforcement === "strict")
     ) {
-      throw new AgyFailure(
-        "agy_error",
-        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
+            `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+        ),
       );
     }
     const writePlan = writeConfinementPlanFor(req, roots, this.cfg, this.deps.confinement);
@@ -508,14 +496,19 @@ export class Delegator {
                   writePlan.spec,
                 );
               } catch (err) {
+                // A run that never started neither moved the tree nor wrote: other
+                // processes' edits during the wait are not this call's.
+                const neverStarted =
+                  (err as { finishedReason?: string }).finishedReason === "not_started";
                 if (
+                  !neverStarted &&
                   plan &&
                   err instanceof Error &&
                   treeChanged(beforeSnap, await fingerprintTree())
                 ) {
                   err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
                 }
-                if (collectWriteSummary) {
+                if (collectWriteSummary && !neverStarted) {
                   const writeSummary = await collectWriteSummary();
                   if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
                 }
@@ -736,20 +729,34 @@ export class Delegator {
       if (!req.fanoutParent) {
         this.liveRuns.update(runId, { warm: true, ...(knownModel ? { model: knownModel } : {}) });
       }
-      const warmResult = await runWarmAttempt(req, prompt, {
-        cfg: this.cfg,
-        confinement: this.deps.confinement,
-        warm: this.warm,
-        ledger: this.ledger,
-        knownModel,
-        runId,
-        attempts,
-        onSessionId,
-        finish: (partial) => this.finish(partial),
-        recordQuotaCooldown: (m, r, msg) => this.inventory.recordQuotaCooldown(m, r, msg),
-        recordFailedSpend: (m, e, id, t) => this.recordFailedSpend(m, e, id, t),
-      });
-      if (warmResult) return warmResult;
+      // A resident session reaches the same model service: it waits out an
+      // outage like a cold run, and its outcome feeds the breaker.
+      const lease = await this.upstream.admit(req.signal);
+      let warmResult: Delegation | null;
+      try {
+        warmResult = await runWarmAttempt(req, prompt, {
+          cfg: this.cfg,
+          confinement: this.deps.confinement,
+          warm: this.warm,
+          ledger: this.ledger,
+          knownModel,
+          runId,
+          attempts,
+          onSessionId,
+          finish: (partial) => this.finish(partial),
+          recordQuotaCooldown: (m, r, msg) => this.inventory.recordQuotaCooldown(m, r, msg),
+          recordFailedSpend: (m, e, id, t) => this.recordFailedSpend(m, e, id, t),
+        });
+      } catch (err) {
+        this.upstream.recordOutcome(err instanceof NotRepeatedError ? err.cause : err);
+        throw err;
+      } finally {
+        lease.release();
+      }
+      if (warmResult) {
+        if (!warmResult.timedOut) this.upstream.recordHealthy();
+        return warmResult;
+      }
     }
 
     for (const [i, { model, effort }] of route.candidates.entries()) {
@@ -761,6 +768,8 @@ export class Delegator {
       }
       let retriedNetwork = false;
       while (true) {
+        // Outside the try: a run the breaker refuses never started, so it is final.
+        const lease = await this.upstream.admit(req.signal);
         try {
           if (!req.fanoutParent) {
             this.liveRuns.update(runId, {
@@ -769,7 +778,7 @@ export class Delegator {
               ...(effort ? { effort } : {}),
             });
           }
-          return await this.runOnce(
+          const result = await this.runOnce(
             req,
             prompt,
             model,
@@ -779,8 +788,17 @@ export class Delegator {
             runId,
             onSessionId,
             writeConfinement,
+            () => this.upstream.recordHealthy(),
           );
+          // A run cut off at its deadline says nothing about the upstream.
+          if (!result.timedOut) this.upstream.recordHealthy();
+          return result;
         } catch (err) {
+          this.upstream.recordOutcome(err);
+          // Free the probe slot now: the failure handling below awaits (fingerprint,
+          // cooldown, backoff), and waiting runs should not sit behind it. The
+          // finally's release is then a no-op.
+          lease.release();
           const attributed = model ?? this.lookupConversationModel(req.conversationId);
           this.recordFailedSpend(attributed, err, runId, req.tool.name);
           const quota =
@@ -832,6 +850,8 @@ export class Delegator {
             throw err;
           }
           throw err;
+        } finally {
+          lease.release();
         }
       }
     }
@@ -871,6 +891,7 @@ export class Delegator {
     runId: string,
     onSessionId: (id: string) => void,
     writeConfinement?: WriteConfinementSpec,
+    onUpstreamAlive?: () => void,
   ): Promise<Delegation> {
     if (req.conversationId) await this.warm.invalidate(req.conversationId);
     this.ledger.assertWithinBudget();
@@ -896,6 +917,7 @@ export class Delegator {
         ...(req.signal ? { signal: req.signal } : {}),
         env: this.childEnv(),
         onSessionId,
+        ...(onUpstreamAlive ? { onUpstreamAlive } : {}),
         ...(req.onProgress
           ? {
               onProgress: (p) =>

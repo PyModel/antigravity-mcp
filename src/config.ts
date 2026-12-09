@@ -77,6 +77,10 @@ export interface Config {
   warmIdleSec: number;
   /** Fail a run whose startup logged an auth error and streamed nothing for this long. */
   authStallSec: number;
+  /** Fail a run as quota when agy logged a 429 and streamed nothing for this long. */
+  quotaStallSec: number;
+  /** Longest a run waits for agy's upstream to recover after network failures. */
+  upstreamWaitSec: number;
   /**
    * How plan-mode runs are confined so agy cannot write inside their roots.
    * `auto` / `workspace` applies workspace-scoped confinement where supported
@@ -374,6 +378,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmMax: positiveInt("AGY_WARM_MAX", env.AGY_WARM_MAX, 4),
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     authStallSec: durationSec("AGY_AUTH_STALL_SEC", env.AGY_AUTH_STALL_SEC, 60),
+    quotaStallSec: durationSec("AGY_QUOTA_STALL_SEC", env.AGY_QUOTA_STALL_SEC, 180),
+    upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
     writeLock: writeLock(env.AGY_WRITE_LOCK),

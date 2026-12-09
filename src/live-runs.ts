@@ -428,6 +428,14 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     queued: z.number(),
     depth: z.number(),
   }),
+  /** Set while the upstream breaker holds or probes after network or sign-in failures. */
+  upstream: z
+    .object({
+      kind: z.enum(["network", "unauthenticated"]),
+      failures: z.number(),
+      holdSec: z.number(),
+    })
+    .optional(),
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),

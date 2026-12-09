@@ -11,7 +11,7 @@ import {
   type WriteConfinementSpec,
 } from "./confine.js";
 import { redact, redactDeep } from "./egress.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import {
   isEffort,
   resolveEntry,
@@ -26,6 +26,7 @@ import { truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
+import type { UpstreamState } from "./upstream-breaker.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
@@ -168,10 +169,12 @@ export function writeConfinementPlanFor(
   const canEnforce = Boolean(confinement?.available && confinement.wrapWrite);
   if (!canEnforce) {
     if (cfg.writeConfinement === "require") {
-      throw new AgyFailure(
-        "agy_error",
-        `Refusing write run: AGY_WRITE_CONFINEMENT=require but write confinement is unavailable ` +
-          `(${confinement?.reason ?? "not configured"}).`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `Refusing write run: AGY_WRITE_CONFINEMENT=require but write confinement is unavailable ` +
+            `(${confinement?.reason ?? "not configured"}).`,
+        ),
       );
     }
     return {
@@ -394,6 +397,8 @@ export function buildDelegatorStatus(parts: {
   runs: RunManager;
   warm: WarmSessions;
   depth: number;
+  /** The upstream breaker's state, when it is holding or probing. */
+  upstream?: UpstreamState | undefined;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -442,6 +447,7 @@ export function buildDelegatorStatus(parts: {
             Date.now(),
           ),
     warm: warm.stats(),
+    upstream: parts.upstream,
     depth,
     perToolEfforts: cfg.perToolEfforts,
     perToolModels: cfg.perToolModels,

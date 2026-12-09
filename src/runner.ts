@@ -19,12 +19,13 @@ import {
   classifyMessage,
   classifyRun,
   InvalidRequestError,
+  markNotStarted,
   MAX_RAW_OUTPUT_BYTES,
   OutputLimitError,
   parseAgyError,
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
-import { detectQuota, QuotaError } from "./quota.js";
+import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
 import { redact } from "./egress.js";
 import {
   appendTail,
@@ -78,6 +79,11 @@ export interface RunRequest {
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
   onSessionId?: (conversationId: string) => void;
+  /**
+   * Called once, at the first conversation step: the model answered. A session id
+   * is not this signal, since agy assigns one before it reaches the server.
+   */
+  onUpstreamAlive?: () => void;
   /** Called as agy streams; enables --output-format stream-json when supported. */
   onProgress?: (p: RunProgress) => void;
 }
@@ -127,6 +133,10 @@ export interface RunTiming {
   retryDelayMs?: number;
   /** Overrides cfg.authStallSec, for tests. */
   authStallMs?: number;
+  /** Overrides cfg.quotaStallSec, for tests. */
+  quotaStallMs?: number;
+  /** First upstream-breaker hold after a network failure, for tests. */
+  upstreamHoldMs?: number;
 }
 
 export interface RunnerDeps {
@@ -275,7 +285,11 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.
 
 function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-json" | undefined {
   if (!caps.has("--output-format")) return undefined;
-  return req.onProgress || req.onSessionId || req.maxTokens || req.streamEvents
+  return req.onProgress ||
+    req.onSessionId ||
+    req.onUpstreamAlive ||
+    req.maxTokens ||
+    req.streamEvents
     ? "stream-json"
     : "json";
 }
@@ -305,11 +319,13 @@ export async function runAgy(
   });
   if (req.signal?.aborted) throw new Error("agy run cancelled by client.");
   if (caps.notInstalled) {
-    throw new AgyFailure(
-      "not_installed",
-      `agy CLI not found at "${cfg.agyPath}" when this server started. Install the Antigravity ` +
-        `CLI (https://antigravity.google/docs/cli-getting-started) or set AGY_PATH, then restart ` +
-        `the MCP server.`,
+    throw markNotStarted(
+      new AgyFailure(
+        "not_installed",
+        `agy CLI not found at "${cfg.agyPath}" when this server started. Install the Antigravity ` +
+          `CLI (https://antigravity.google/docs/cli-getting-started) or set AGY_PATH, then restart ` +
+          `the MCP server.`,
+      ),
     );
   }
 
@@ -337,6 +353,13 @@ export async function runAgy(
   let earlyAuthFailure: AgyFailure | undefined;
   let authLineSeen: string | undefined;
   const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
+  /** A 429 agy logged and then sat on; on 2026-12-08 one run waited out its whole hour. */
+  let earlyQuotaFailure: QuotaError | undefined;
+  let quotaStall: { at: number; steps: number } | undefined;
+  /** Model steps streamed: agy's own init and prompt echo do not show a retry worked. */
+  let modelSteps = 0;
+  let upstreamAlive = false;
+  const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1000;
 
   const command = commandFor(
     req.confineTo,
@@ -359,6 +382,7 @@ export async function runAgy(
       });
       const proc = child;
       untrack = deps.track?.(proc);
+      const runDeadline = Date.now() + req.timeoutSec * 1000;
 
       let settled = false;
       let polling = false;
@@ -413,6 +437,18 @@ export async function runAgy(
             continue;
           }
           if (ev.kind !== "step") continue;
+          // The first step is agy's local echo of the prompt; only a model step,
+          // with text or usage, shows the upstream answered.
+          const modelStep = ev.stepType !== "user_input" && Boolean(ev.textDelta || ev.usage);
+          if (modelStep) modelSteps++;
+          if (!upstreamAlive && modelStep) {
+            upstreamAlive = true;
+            try {
+              req.onUpstreamAlive?.();
+            } catch {
+              // Advisory callback.
+            }
+          }
           streamedText += ev.textDelta;
           if (ev.usage) streamedUsage = ev.usage;
           report(req.onProgress, {
@@ -493,6 +529,35 @@ export async function runAgy(
             finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
             return;
           }
+          // agy retries a 429 itself, for as long as the run lasts. A quota line, then
+          // no model step for quotaStallMs, fails the run as quota so the bridge can
+          // fail over; so does a logged reset later than the run's own deadline. A new
+          // model step means agy's retry worked, and the watch starts over (QUO-1:
+          // the reset is read with the same parser as every other quota error).
+          const watchQuota = outputFormat === "stream-json";
+          let resetPastDeadline = false;
+          if (
+            watchQuota &&
+            appended &&
+            !quotaStall &&
+            appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))
+          ) {
+            quotaStall = { at: Date.now(), steps: modelSteps };
+            const reset = detectQuota(trailingLog)?.resetSeconds;
+            resetPastDeadline = reset !== undefined && Date.now() + reset * 1000 > runDeadline;
+          }
+          if (quotaStall && modelSteps > quotaStall.steps) quotaStall = undefined;
+          const stalled = quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
+          if (!earlyQuotaFailure && (resetPastDeadline || stalled)) {
+            const info = detectQuota(trailingLog) ?? {};
+            earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
+              finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
+            });
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
         } catch (error) {
           if (error instanceof OutputLimitError) stopForOutputLimit(error);
         } finally {
@@ -555,6 +620,9 @@ export async function runAgy(
         drainProgress(true);
         if (error) {
           const failure = await spawnFailure(error, req.cwd, cfg.agyPath);
+          // Only a failed spawn proves agy never ran; the child also emits
+          // "error" when a kill fails after it started.
+          if (error.syscall?.startsWith("spawn")) markNotStarted(failure);
           finish(() => reject(failure));
           return;
         }
@@ -611,6 +679,17 @@ export async function runAgy(
     );
   }
   if (earlyAuthFailure) throw earlyAuthFailure;
+  if (earlyQuotaFailure) {
+    throw Object.assign(earlyQuotaFailure, {
+      ...(spent ? { usage: spent } : {}),
+      usageKnown: envelope?.usageKnown ?? false,
+      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+      ...(conversationId || req.conversationId
+        ? { conversationId: conversationId ?? req.conversationId }
+        : {}),
+      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+    });
+  }
   if (outputFailure) {
     throw Object.assign(outputFailure, {
       ...(spent ? { usage: spent } : {}),

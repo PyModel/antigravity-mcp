@@ -189,7 +189,13 @@ export function fakeAgy(plan: FakeAgyOptions | FakeAgyPlan = {}): FakeAgy {
 }
 
 /** Timing that keeps runner tests in the tens of milliseconds. */
-export const FAST_TIMING = { pollMs: 5, graceMs: 20, killGraceMs: 5, retryDelayMs: 0 };
+export const FAST_TIMING = {
+  pollMs: 5,
+  graceMs: 20,
+  killGraceMs: 5,
+  retryDelayMs: 0,
+  upstreamHoldMs: 0,
+};
 
 /** Baseline config for tests; override per case with `{ ...testConfig, ... }`. */
 export const testConfig: Config = {
@@ -224,6 +230,8 @@ export const testConfig: Config = {
   warmMax: 4,
   warmIdleSec: 300,
   authStallSec: 60,
+  quotaStallSec: 180,
+  upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
   writeLock: "overlap",

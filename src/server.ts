@@ -17,7 +17,8 @@ import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.j
 import { Delegator } from "./delegation.js";
 import { ModelNotChosenError, NotRepeatedError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { join } from "node:path";
+import { AgyFailure, InvalidRequestError, recoveryFor } from "./failure.js";
 import { completedFromRunRecord } from "./live-runs.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
@@ -603,20 +604,34 @@ export function createToolHandler(
       const msg = failureText(rawErr.message, cfg).text;
       const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
       const cause = err instanceof NotRepeatedError ? err.cause : err;
+      // An agy failure or quota error: the only causes with a reason, session and usage.
+      const agyCause =
+        cause instanceof AgyFailure || cause instanceof QuotaError ? cause : undefined;
+      const reason = agyCause instanceof QuotaError ? "quota" : agyCause?.kind;
       const runTag = rawErr.runId ? ` | run: ${rawErr.runId}` : "";
       const writeLines = rawErr.writeSummary
         ? renderWriteSummaryLines(rawErr.writeSummary)
             .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
             .join("\n")
         : "";
-      if (
-        (cause instanceof AgyFailure || cause instanceof QuotaError) &&
-        (cause.partialOutput || cause.conversationId || rawErr.writeSummary)
-      ) {
+      const recovery =
+        agyCause && reason
+          ? recoveryFor(reason, {
+              ...(agyCause.conversationId ? { sessionId: agyCause.conversationId } : {}),
+              ...(agyCause.finishedReason ? { finishedReason: agyCause.finishedReason } : {}),
+              replayRefused: err instanceof NotRepeatedError,
+            })
+          : undefined;
+      const recoveryFields = recovery
+        ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
+        : {};
+      const nextLine = recovery ? `\n[${SERVER_NAME} ${nonce}] next: ${recovery.next}` : "";
+      if (agyCause && (agyCause.partialOutput || agyCause.conversationId || rawErr.writeSummary)) {
+        const cause = agyCause;
         const partial = failureText(cause.partialOutput ?? "", cfg);
         return {
           ...failed(
-            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
+            `${msg}${nextLine}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
               `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
               `${writeLines ? `${writeLines}\n` : ""}` +
               `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
@@ -627,7 +642,7 @@ export function createToolHandler(
           structuredContent: {
             complete: false,
             // Why the run is incomplete; finished_reason keeps agy's own value.
-            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            reason,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
@@ -638,20 +653,22 @@ export function createToolHandler(
             ...(cause.usage ? { reported_usage: cause.usage } : {}),
             ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
             usage_known: cause.usageKnown !== false,
+            ...recoveryFields,
           },
         };
       }
-      const bare = failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      const bare = failed(`${msg}${nextLine}${writeLines ? `\n${writeLines}` : ""}`, !invalid);
       // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
-      if (cause instanceof AgyFailure || cause instanceof QuotaError) {
+      if (agyCause) {
         return {
           ...bare,
           structuredContent: {
             complete: false,
-            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            reason,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-            ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
-            usage_known: cause.usageKnown !== false,
+            ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
+            usage_known: agyCause.usageKnown !== false,
+            ...recoveryFields,
           },
         };
       }
@@ -815,6 +832,8 @@ function makeDelegatorInstance(
     {
       confinement,
       cooldowns: new CooldownRegistry(new FileCooldownStore(cacheDir(env), legacyCacheDir(env))),
+      // A separate directory: the hold is not a model, so it never shows as a cooldown.
+      upstreamStore: new FileCooldownStore(join(cacheDir(env), "upstream")),
       preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
       runStore: new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
         retentionHours: cfg.runRetentionHours,

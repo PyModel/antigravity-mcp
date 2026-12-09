@@ -18,6 +18,9 @@ import { redact } from "./egress.js";
 import { truncate } from "./runner-args.js";
 import type { AgyUsage } from "./envelope.js";
 import type { Delegation } from "./delegation-types.js";
+import { InvalidRequestError } from "./failure.js";
+import type { RunManager } from "./run-manager.js";
+import { isTerminalState, type RunRecord } from "./run-store.js";
 
 /** Longest steer accepted, in characters. */
 export const MAX_STEER_CHARS = 4000;
@@ -334,4 +337,41 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
   }
   const log = o.box.log(o.runId);
   return log ? { ...acc, steering: log } : acc;
+}
+
+/**
+ * Hands `message` to the run's steer box, or says why it cannot reach the run:
+ * a fan-out parent has no conversation, and another process's run is not ours.
+ */
+export function steerRecord(
+  box: SteerBox,
+  runs: RunManager,
+  runId: string,
+  message: string,
+): SteerOutcome & { record: RunRecord } {
+  const record = runs.get(runId);
+  if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
+  if (record.fanoutParent || record.fanout) {
+    const legs = (record.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []));
+    return {
+      accepted: false,
+      reason:
+        "a delegate_many parent has no conversation of its own; steer one of its legs" +
+        (legs.length ? `: ${legs.join(", ")}` : " once they start"),
+      record,
+    };
+  }
+  if (!isTerminalState(record.state) && !box.has(runId)) {
+    return {
+      accepted: false,
+      reason:
+        `this server process does not run it (it belongs to process ${record.pid}, or to ` +
+        "one that has since stopped); steer it from the session that started it",
+      record,
+    };
+  }
+  const outcome = box.submit(runId, message);
+  const log = box.log(runId);
+  if (outcome.accepted && log) runs.noteSteering(runId, log);
+  return { ...outcome, record: runs.get(runId) ?? record };
 }

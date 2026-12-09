@@ -541,7 +541,14 @@ describe("egress, failure accounting and replay safety", () => {
       await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
     );
     expect(result.isError).toBe(true);
-    expect(result.structuredContent).toMatchObject({ complete: false, reason: "unauthenticated" });
+    expect(result.structuredContent).toMatchObject({
+      complete: false,
+      reason: "unauthenticated",
+      retryable: false,
+      started: true,
+      next_action: expect.stringMatching(/sign in/i),
+    });
+    expect(JSON.stringify(result.content)).toMatch(/\] next: Run agy in a terminal to sign in/);
   });
 
   it("keeps quota partial context while redacting every response field", async () => {
