@@ -234,6 +234,7 @@ export function buildStatusStructured(input: {
     spend: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,
+      byBridge: input.status.bridgeSpend.map((row) => ({ ...row })),
       byModel: input.status.usage.map((row) => ({
         model: row.model,
         runs: row.runs,

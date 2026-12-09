@@ -524,6 +524,15 @@ describe("egress, failure accounting and replay safety", () => {
     );
   });
 
+  it("agy_status totals this bridge's spend from the run records", async () => {
+    const agy = fakeAgy({ envelope: { response: "ok", totalTokens: 42 } });
+    const { delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    await delegator.run(request());
+    const self = delegator.status().bridgeSpend.find((row) => row.self);
+    expect(self).toMatchObject({ pid: process.pid, runs: 1, tokens: 42 });
+  });
+
   it("tells the caller why a run failed even with no partial output", async () => {
     const agy = fakeAgy({ stdout: "", stderr: "error: not logged in, please login", exitCode: 1 });
     const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });

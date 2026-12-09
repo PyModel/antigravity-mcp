@@ -24,7 +24,8 @@ import type { CooldownRegistry } from "./quota.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
-import type { RunRecord, WriteSummary } from "./run-store.js";
+import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
+import { bridgeSpend } from "./bridge-spend.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
@@ -424,6 +425,14 @@ export function buildDelegatorStatus(parts: {
       parts.includeRecent === false
         ? []
         : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
+    bridgeSpend:
+      parts.includeRecent === false
+        ? []
+        : bridgeSpend(
+            runs.list({ limit: Number.MAX_SAFE_INTEGER }),
+            { pid: process.pid, bootId: PROCESS_BOOT_ID },
+            Date.now(),
+          ),
     warm: warm.stats(),
     depth,
     perToolEfforts: cfg.perToolEfforts,

@@ -8,6 +8,7 @@ import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import { renderBridgeSpend } from "./bridge-spend.js";
 import { TOOLS } from "./tools.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
@@ -504,6 +505,7 @@ export function renderStatus(
       (status.maxTokensPerRun !== undefined
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
         : ""),
+    ...renderBridgeSpend(status.bridgeSpend),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced

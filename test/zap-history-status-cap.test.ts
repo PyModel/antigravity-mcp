@@ -88,6 +88,13 @@ function makeInput(rng: Rng, maxActive: number) {
     depth: 0,
     spent: 0,
     budget: undefined,
+    bridgeSpend: Array.from({ length: rng.int(0, 6) }, (_, i) => ({
+      pid: 1000 + i,
+      self: i === 0,
+      runs: rng.int(0, 500),
+      unknownRuns: rng.int(0, 5),
+      tokens: rng.int(0, 1e9),
+    })),
     usage: Array.from({ length: rng.int(0, 120) }, () => ({
       model: str(rng, 4, 80),
       runs: 1,

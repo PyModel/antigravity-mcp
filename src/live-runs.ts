@@ -431,6 +431,18 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),
+    /** Reported tokens per bridge process over the last 24h, from the shared run store. */
+    byBridge: z
+      .array(
+        z.object({
+          pid: z.number(),
+          self: z.boolean(),
+          runs: z.number(),
+          unknownRuns: z.number(),
+          tokens: z.number(),
+        }),
+      )
+      .optional(),
     byModel: z.array(
       USAGE_SCHEMA.extend({
         model: z.string(),
