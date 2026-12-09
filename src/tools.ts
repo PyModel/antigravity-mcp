@@ -645,7 +645,9 @@ export const TOOLS: ToolDef[] = [
     description:
       "Fetch the status, session_id, token usage, changed files, and full/partial output of any " +
       "run by `run_id` (from live memory or persisted disk storage — survives session restarts). " +
-      "Pass `wait_sec` to block up to N seconds waiting for an active run to finish.",
+      "Pass `wait_sec` to block up to N seconds waiting for an active run to finish. The cap is " +
+      "3600 s to stay under host tool-call limits; for a longer run, call get_run again with the " +
+      "same run_id.",
     annotations: {
       title: "Get Run Result",
       readOnlyHint: true,
