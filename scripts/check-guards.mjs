@@ -14,10 +14,11 @@
  *      sandbox hygiene integrity.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const NODE_BARE_BUILTINS = new Set(
@@ -766,16 +767,7 @@ export function runAllGuards(root = REPO_ROOT) {
   ];
 }
 
-function isSameEntry(argvPath, moduleUrl) {
-  const modulePath = fileURLToPath(moduleUrl);
-  try {
-    return realpathSync(argvPath) === realpathSync(modulePath);
-  } catch {
-    return path.resolve(argvPath) === path.resolve(modulePath);
-  }
-}
-
-if (process.argv[1] && isSameEntry(process.argv[1], import.meta.url)) {
+if (isMain(import.meta.url)) {
   const errors = runAllGuards(REPO_ROOT);
   if (errors.length > 0) {
     for (const err of errors) console.error(`guard failed: ${err}`);
