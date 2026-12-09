@@ -168,21 +168,28 @@ describe("server header -> mod parser contract", () => {
     expect(joined).toContain("run_spoof_00000000");
   });
 
-  it("flags a changed-file list the server cut", () => {
+  it("reads every recorded file from get_run and flags files the run never recorded", () => {
     const changedFiles = Array.from({ length: 45 }, (_, i) => ({
       path: `f${i}.ts`,
       status: "modified" as const,
       beforeHash: "a",
       afterHash: "b",
     }));
-    const text = renderRunRecord(
-      record({ writeSummary: { changedFiles, totalChanged: 45 } }),
-      NONCE,
+    const whole = parseNonceHeader(
+      renderRunRecord(record({ writeSummary: { changedFiles, totalChanged: 45 } }), NONCE),
     );
-    const h = parseNonceHeader(text);
-    expect(h?.files?.total).toBe(45);
-    expect(h?.files?.list).toHaveLength(40);
-    expect(h?.files?.truncated).toBe(true);
+    expect(whole?.files?.total).toBe(45);
+    expect(whole?.files?.list).toHaveLength(45);
+    expect(whole?.files?.truncated).toBe(false);
+    const cut = parseNonceHeader(
+      renderRunRecord(
+        record({ writeSummary: { changedFiles, totalChanged: 300, truncated: true } }),
+        NONCE,
+      ),
+    );
+    expect(cut?.files?.total).toBe(300);
+    expect(cut?.files?.list).toHaveLength(45);
+    expect(cut?.files?.truncated).toBe(true);
   });
 
   it("reports a run with no changes and its reason", () => {

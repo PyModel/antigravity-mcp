@@ -24,6 +24,7 @@ import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { buildStatusStructured } from "../src/status-view.js";
+import { renderRunRecord, renderWriteSummaryLines } from "../src/render.js";
 import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { FAST_TIMING, fakeAgy, fixtureGit, fullCaps, testConfig } from "./support.js";
 
@@ -384,4 +385,40 @@ describe("F-HEAD-1: agy_status stays under its byte cap however long the queue",
       }
     });
   }
+});
+
+describe("get_run lists every recorded changed file instead of pointing back at itself", () => {
+  const changedFiles = Array.from({ length: 60 }, (_, i) => ({
+    path: `f${i}.txt`,
+    status: "added" as const,
+    afterHash: "a".repeat(64),
+  }));
+  const writeSummary = { changedFiles, totalChanged: 260, truncated: true };
+
+  it("get_run shows all 60 recorded files and says the rest were never recorded", () => {
+    const text = renderRunRecord(
+      {
+        runId: "run_getrun_list",
+        pid: process.pid,
+        tool: "delegate",
+        lane: "write",
+        priority: "normal",
+        cwd: "/w",
+        timeoutSec: 60,
+        state: "completed",
+        enqueuedAt: 1,
+        writeSummary,
+      },
+      "n0nce",
+    );
+    expect(text).toContain("f59.txt");
+    expect(text).not.toContain("inspect via get_run");
+    expect(text).toContain("200 more not recorded");
+  });
+
+  it("delegate output still caps at 40 and points to get_run", () => {
+    const lines = renderWriteSummaryLines(writeSummary);
+    expect(lines.join("\n")).not.toContain("f40.txt");
+    expect(lines.at(-1)).toContain("inspect via get_run");
+  });
 });

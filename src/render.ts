@@ -36,7 +36,15 @@ function formatChangedFile(f: ChangedFile): string {
   return `  ${code} ${f.path}${tag} (${hashes})`;
 }
 
-export function renderWriteSummaryLines(summary: WriteSummary, maxShown = 40): string[] {
+/**
+ * `runView` is the get_run rendering: it lists every recorded file, so its
+ * overflow note must not send the caller back to get_run.
+ */
+export function renderWriteSummaryLines(
+  summary: WriteSummary,
+  maxShown = 40,
+  runView = false,
+): string[] {
   const lines: string[] = [];
   if (summary.scopeViolations?.length) {
     lines.push(
@@ -57,7 +65,12 @@ export function renderWriteSummaryLines(summary: WriteSummary, maxShown = 40): s
   const shown = Math.min(summary.changedFiles.length, maxShown);
   const total = Math.max(summary.totalChanged, summary.changedFiles.length);
   if (total > shown) {
-    lines.push(`  … and ${total - shown} more (inspect via get_run)`);
+    lines.push(
+      runView
+        ? `  … and ${total - shown} more not recorded (a run keeps its first ${shown}; ` +
+            "with backup: true its backup manifest lists every file)"
+        : `  … and ${total - shown} more (inspect via get_run)`,
+    );
   }
   return lines;
 }
@@ -334,7 +347,7 @@ export function renderRunRecord(
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
   if (rec.writeSummary) {
-    for (const line of renderWriteSummaryLines(rec.writeSummary)) {
+    for (const line of renderWriteSummaryLines(rec.writeSummary, Number.POSITIVE_INFINITY, true)) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
