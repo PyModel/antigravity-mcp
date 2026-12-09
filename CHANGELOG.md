@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.4.0](https://github.com/PyModel/antigravity-mcp/compare/v2.3.0...v2.4.0) (2026-12-09)
+
+
+### Features
+
+* **resilience:** hold runs through outages, stop agy 429 stalls ([#108](https://github.com/PyModel/antigravity-mcp/issues/108)) ([eee38cc](https://github.com/PyModel/antigravity-mcp/commit/eee38cc3d0466c114a42d46b6169c510ccc84606))
+* steer queued and running delegations with steer_run ([#107](https://github.com/PyModel/antigravity-mcp/issues/107)) ([759542a](https://github.com/PyModel/antigravity-mcp/commit/759542a5e3c401c9287267f8eb19169bd9374201))
+
+
+### Bug Fixes
+
+* address every item of the [#102](https://github.com/PyModel/antigravity-mcp/issues/102) review ([#106](https://github.com/PyModel/antigravity-mcp/issues/106)) ([947901e](https://github.com/PyModel/antigravity-mcp/commit/947901e6870d7f27161b34a3f3dab6383d455a4c))
+* agy session-reported issues, plus Zap speed and code pass ([#104](https://github.com/PyModel/antigravity-mcp/issues/104)) ([59a1ce4](https://github.com/PyModel/antigravity-mcp/commit/59a1ce419547a5912487083ce42d51eed2a3f31c))
+
 ## [2.3.0](https://github.com/PyModel/antigravity-mcp/compare/v2.2.1...v2.3.0) (2026-12-09)
 
 

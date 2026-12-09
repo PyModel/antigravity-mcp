@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mcp",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
   "author": {
     "name": "PyModel LLC",
