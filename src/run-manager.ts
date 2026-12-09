@@ -8,6 +8,7 @@ import { NotRepeatedError, type Delegation } from "./delegation-types.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import { QuotaError } from "./quota.js";
 import {
+  isReusableForIdempotency,
   isTerminalState,
   isValidRunId,
   makeRunId,
@@ -159,6 +160,8 @@ export class RunManager {
     private readonly now: () => number = Date.now,
     /** How often a wait on another process's run rereads the shared store. */
     private readonly pollMs = 500,
+    /** Optional max output char cap mirrored on defensive timeout partialOutput fallback. */
+    private readonly maxOutputChars?: number,
   ) {}
 
   private scrubText(text: string | undefined): string | undefined {
@@ -231,26 +234,41 @@ export class RunManager {
     | null {
     if (opts.idempotencyKey) {
       const role = opts.fanoutParent === true;
+      const assertCompatible = (matched: RunRecord) => {
+        if (opts.fingerprint && matched.fingerprint && matched.fingerprint !== opts.fingerprint) {
+          throw new InvalidRequestError(
+            `idempotency_key "${opts.idempotencyKey}" is already bound to run ${matched.runId} ` +
+              `(${matched.tool} in ${matched.cwd}) with different arguments. Pass a distinct ` +
+              `idempotency_key for a different task, or call get_run(run_id="${matched.runId}") ` +
+              "to inspect the earlier run.",
+          );
+        }
+      };
       for (const h of this.live.values()) {
         if (
           h.record.idempotencyKey === opts.idempotencyKey &&
-          h.record.state !== "cancelled" &&
+          isReusableForIdempotency(h.record) &&
           sameRunRole(h.record, role)
         ) {
+          assertCompatible(h.record);
           return { kind: "reuse-live", handle: h };
         }
       }
       for (const rec of this.unsavedFallback.values()) {
         if (
           rec.idempotencyKey === opts.idempotencyKey &&
-          rec.state !== "cancelled" &&
+          isReusableForIdempotency(rec) &&
           sameRunRole(rec, role)
         ) {
+          assertCompatible(rec);
           return { kind: "reuse-saved", record: { ...rec } };
         }
       }
       const saved = this.store.findByIdempotencyKey(opts.idempotencyKey, role);
-      if (saved) return { kind: "reuse-saved", record: saved };
+      if (saved) {
+        assertCompatible(saved);
+        return { kind: "reuse-saved", record: saved };
+      }
     }
     if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
       for (const h of this.live.values()) {
@@ -388,6 +406,14 @@ export class RunManager {
           record.error ??= `All ${record.fanout!.total} fan-out leg(s) failed.`;
         }
         record.finishedAt = this.now();
+        if (!tagged.output && tagged.timedOut && record.partialOutput) {
+          const cap = this.maxOutputChars;
+          const fallback =
+            cap !== undefined && record.partialOutput.length > cap
+              ? record.partialOutput.slice(0, cap)
+              : record.partialOutput;
+          tagged.output = fallback;
+        }
         record.output = tagged.output;
         delete record.partialOutput;
         delete record.childPid;
@@ -470,6 +496,9 @@ export class RunManager {
           record.finishedReason = cause.finishedReason;
         } else if (e.finishedReason) {
           record.finishedReason = e.finishedReason;
+        } else if (record.state === "failed" && record.startedAt === undefined) {
+          // Pre-start failures (queue wait timeout, queue full, lock/budget refusal) never spawned agy.
+          record.finishedReason = "not_started";
         }
         if (cause.usage && typeof cause.usage === "object") {
           record.usage = cause.usage as RunRecord["usage"];

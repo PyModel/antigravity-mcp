@@ -1,16 +1,24 @@
 import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
-import { AbortError, type Admission } from "./concurrency.js";
+import {
+  AbortError,
+  pathsOverlap,
+  type Admission,
+  type Lane,
+  type Priority,
+  type QueueBlocker,
+} from "./concurrency.js";
 import type { Config } from "./config.js";
 import {
   classifyWriteTargets,
   rootInsideState,
+  writableDirCoversRoot,
   type Confinement,
   type ConfinementMode,
   type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
-import { assertWithinRoots, redact, redactDeep } from "./egress.js";
+import { assertWithinRoots, canonical, redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import {
   isEffort,
@@ -28,8 +36,14 @@ import {
   resolveSelection,
 } from "./routing.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { schemaFilePath, truncate } from "./runner-args.js";
-import type { RunManager } from "./run-manager.js";
+import type { RunRequest } from "./runner.js";
+import {
+  applyBriefPrecedence,
+  assertPromptIsSendable,
+  schemaFilePath,
+  truncate,
+} from "./runner-args.js";
+import { computeRunFingerprint, type RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
 import type { UpstreamState } from "./upstream-breaker.js";
@@ -340,6 +354,7 @@ export async function startWriteTracking(opts: {
   roots: string[];
   cwd: string;
   writePaths?: string[];
+  writableDirs?: string[];
   backup: boolean;
   scopeLabel?: string;
   allowedPaths?: string[];
@@ -351,10 +366,24 @@ export async function startWriteTracking(opts: {
   scopeOnly?: boolean;
   onSummary: (summary: WriteSummary) => void;
 }): Promise<() => Promise<WriteSummary | undefined>> {
+  const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
+  const excludeScratch = (opts.writableDirs ?? [])
+    .map((dir) => path.resolve(opts.cwd, dir))
+    .filter((resolvedDir) => {
+      const cDir = canonical(resolvedDir, opts.cwd);
+      return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
+    });
   const scoped = opts.scopeOnly === true && (opts.allowedPaths?.length ?? 0) > 0;
   const manifestOpts = scoped
-    ? { includePaths: opts.allowedPaths, includeOnly: true }
-    : { includePaths: opts.writePaths };
+    ? {
+        includePaths: opts.writePaths?.length ? opts.writePaths : opts.allowedPaths,
+        includeOnly: true,
+        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
+      }
+    : {
+        includePaths: opts.writePaths,
+        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
+      };
   const beforeManifest: FileManifest = await captureFileManifest(opts.roots, manifestOpts);
   const backupHandle: BackupHandle | undefined = opts.backup
     ? await createPreRunBackup(opts.runId, beforeManifest)
@@ -385,6 +414,87 @@ export interface QueueLoad {
   writeLimit: number;
 }
 
+export interface PreparedDispatch {
+  plan: boolean;
+  roots: string[];
+  briefPrecedence: boolean;
+  rawPrompt: string;
+  prompt: string;
+  readOnly: ReadOnlyState | undefined;
+  writePlan: WriteConfinementPlan;
+  mode: ReturnType<typeof modeFor>;
+  lane: Lane;
+  priority: Priority;
+  maxTokens: number | undefined;
+  queueWaitSec: number | undefined;
+  fingerprint: string;
+}
+
+/** Validates prompt/confinement constraints and derives scheduling metadata for a dispatch. */
+export function prepareDispatchPlan(
+  req: DelegationRequest,
+  cfg: Config,
+  caps: Capabilities,
+  confinement: Confinement | undefined,
+): PreparedDispatch {
+  const plan = modeFor(req.tool, req.write) === "plan";
+  const roots = [req.cwd, ...dirsForRequest(req)];
+  if (plan && req.writableDirs?.length && writableDirCoversRoot(req.writableDirs, roots)) {
+    throw new InvalidRequestError(
+      "A writable scratch directory cannot equal or enclose a read-only workspace root. " +
+        "Place scratch_dir strictly inside the repo (e.g. .scratch) or outside the repo (e.g. /tmp/scratch).",
+    );
+  }
+  const briefPrecedence = req.briefPrecedence ?? cfg.briefPrecedence;
+  const rawPrompt = req.tool.buildPrompt(req.args, req.cwd);
+  const prompt = briefPrecedence ? applyBriefPrecedence(rawPrompt) : rawPrompt;
+  assertPromptIsSendable(prompt, { allowLeadingDash: caps.has("--print") });
+
+  const readOnly = readOnlyStateFor(req, cfg, confinement);
+  if (
+    readOnly &&
+    !readOnly.enforced &&
+    (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict")
+  ) {
+    throw markNotStarted(
+      new AgyFailure(
+        "agy_error",
+        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
+          `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+      ),
+    );
+  }
+  const writePlan = writeConfinementPlanFor(req, roots, cfg, confinement);
+  const mode = modeFor(req.tool, req.write);
+  const lane: Lane = plan ? "read" : "write";
+  const priority: Priority = req.priority ?? (plan ? "high" : "normal");
+  const maxTokens = req.maxTokens ?? cfg.maxTokensPerRun;
+  const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
+  const fingerprint = computeRunFingerprint({
+    tool: req.tool.name,
+    cwd: req.cwd,
+    lane,
+    prompt: rawPrompt,
+    conversationId: req.conversationId,
+    writePaths: req.writePaths,
+  });
+  return {
+    plan,
+    roots,
+    briefPrecedence,
+    rawPrompt,
+    prompt,
+    readOnly,
+    writePlan,
+    mode,
+    lane,
+    priority,
+    maxTokens,
+    queueWaitSec,
+    fingerprint,
+  };
+}
+
 export type DispatchOutcome =
   | { kind: "completed"; delegation: Delegation; deduplicated?: boolean }
   | {
@@ -392,6 +502,7 @@ export type DispatchOutcome =
       record: RunRecord;
       queuePosition?: number;
       queueLoad?: QueueLoad;
+      queueBlocker?: QueueBlocker;
       deduplicated?: boolean;
     }
   | { kind: "saved"; record: RunRecord; deduplicated: true };
@@ -420,7 +531,14 @@ export function buildDelegatorStatus(parts: {
     : undefined;
   const active = runs.active();
   const queuedWithPos = active.queued
-    .map((r) => ({ ...r, queuePosition: admission.queuePosition(r.runId) }))
+    .map((r) => {
+      const queueBlocker = admission.queueBlocker(r.runId);
+      return {
+        ...r,
+        queuePosition: admission.queuePosition(r.runId),
+        ...(queueBlocker ? { queueBlocker } : {}),
+      };
+    })
     .sort(
       (a, b) =>
         (a.queuePosition ?? 9999) - (b.queuePosition ?? 9999) || a.enqueuedAt - b.enqueuedAt,
@@ -528,22 +646,28 @@ export async function awaitDispatchHandle(params: {
     writeLimit: admission.maxWriteConcurrency,
   });
   if (opts.background || opts.waitSec === 0) {
+    const queueBlocker =
+      handle.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
     return {
       kind: "detached",
       record: { ...handle.record },
       queuePosition: admission.queuePosition(handle.runId),
       queueLoad: queueLoad(),
+      ...(queueBlocker ? { queueBlocker } : {}),
       ...dupTag,
     };
   }
   if (opts.waitSec !== undefined && opts.waitSec > 0) {
     const waited = await runs.waitFor(handle.runId, opts.waitSec, signal);
     if (!waited.done) {
+      const queueBlocker =
+        waited.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
       return {
         kind: "detached",
         record: waited.record,
         queuePosition: admission.queuePosition(handle.runId),
         queueLoad: queueLoad(),
+        ...(queueBlocker ? { queueBlocker } : {}),
         ...dupTag,
       };
     }
@@ -648,6 +772,59 @@ export async function tryReprobeCapabilities(
   } catch {
     return { improved: false, probedAt: now };
   }
+}
+
+/** Builds the low-level `runAgy` request from a normalized delegation request and attempt bindings. */
+export function buildRunAgyRequest(params: {
+  req: DelegationRequest;
+  prompt: string;
+  model: string | undefined;
+  effort: Effort | undefined;
+  cfg: Config;
+  confinement: Confinement | undefined;
+  env: Record<string, string>;
+  onSessionId: (id: string) => void;
+  writeConfinement?: WriteConfinementSpec;
+  onUpstreamAlive?: () => void;
+  onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void;
+}): RunRequest {
+  const { req, prompt, model, effort, cfg, confinement, env, onSessionId } = params;
+  const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
+  const { confineTo, confineOpts } = confineTargetsFor(req, cfg, confinement);
+  return {
+    prompt,
+    cwd: req.cwd,
+    ...(dirs.length ? { dirs } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    mode: modeFor(req.tool, req.write),
+    ...(req.sandbox !== undefined ? { sandbox: req.sandbox } : {}),
+    ...(req.slashCommands !== undefined ? { slashCommands: req.slashCommands } : {}),
+    ...(req.agent ? { agent: req.agent } : {}),
+    ...(req.project ? { project: req.project } : {}),
+    ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
+    ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
+    ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+    timeoutSec: req.timeoutSec,
+    ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+    ...(req.signal ? { signal: req.signal } : {}),
+    env,
+    onSessionId,
+    ...(params.onChildSpawn ? { onSpawn: params.onChildSpawn } : {}),
+    ...(params.onUpstreamAlive ? { onUpstreamAlive: params.onUpstreamAlive } : {}),
+    ...(req.onProgress
+      ? {
+          onProgress: (p) =>
+            req.onProgress?.({
+              ...p,
+              ...(model ? { model } : {}),
+            }),
+        }
+      : {}),
+    ...(confineTo ? { confineTo } : {}),
+    ...(confineOpts ? { confineOpts } : {}),
+    ...(params.writeConfinement ? { writeConfinement: params.writeConfinement } : {}),
+  };
 }
 
 /** Computes the effective single-call model route for every tool with a routing chain. */

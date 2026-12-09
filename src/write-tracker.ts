@@ -36,6 +36,8 @@ export interface FileManifest {
   roots: string[];
   files: Map<string, FileEntry>;
   incompleteReason?: string;
+  /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
+  gitignoredSkipped?: boolean;
 }
 
 export interface ManifestOptions {
@@ -50,6 +52,8 @@ export interface ManifestOptions {
    * enforced path-scoped run, which may share its checkout with a parallel writer.
    */
   includeOnly?: boolean;
+  /** Optional cap on scanned files (defaults to MAX_FILES). */
+  maxFiles?: number;
 }
 
 /**
@@ -110,9 +114,25 @@ async function runPool<T>(
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
 }
 
+/** Lists tracked and untracked non-ignored files under `root` via git, or null outside git. */
+async function listGitNonIgnored(root: string): Promise<string[] | null> {
+  try {
+    const { stdout } = await exec(
+      "git",
+      ["--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      { cwd: root, timeout: 5_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+    );
+    return stdout.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Captures a per-file manifest (including gitignored files like `blackbox/`)
  * with SHA-256 content hashes across all given roots and explicit targets.
+ * Inside git repositories, tracked and untracked non-ignored files are seeded
+ * first so large gitignored build/cache trees cannot starve real edits.
  */
 export async function captureFileManifest(
   rawRoots: string[],
@@ -126,10 +146,13 @@ export async function captureFileManifest(
       ...(opts.excludeDirs?.length ? confinedRoots(opts.excludeDirs) : []),
     ]),
   ];
+  const maxFiles = opts.maxFiles ?? MAX_FILES;
   const deadline = Date.now() + DEADLINE_MS;
   const files = new Map<string, FileEntry>();
   const primaryRoot = roots[0] ?? process.cwd();
   let incompleteReason: string | undefined;
+  let gitignoredSkipped = false;
+  const gitSeededRoots = new Set<string>();
 
   const toProcess: { absPath: string; relPath: string }[] = [];
   const seen = new Set<string>();
@@ -141,10 +164,15 @@ export async function captureFileManifest(
     toProcess.push({ absPath, relPath });
   };
 
-  const walkDir = async (dir: string, top: boolean): Promise<void> => {
-    if (incompleteReason) return;
+  const walkDir = async (
+    dir: string,
+    top: boolean,
+    walkOpts: { ignoreIncomplete?: boolean; phase2?: boolean; cap?: number } = {},
+  ): Promise<void> => {
+    const cap = walkOpts.cap ?? maxFiles;
+    if (!walkOpts.ignoreIncomplete && incompleteReason) return;
     if (Date.now() > deadline) {
-      incompleteReason = `write-tracking scan exceeded ${DEADLINE_MS / 1000}s`;
+      incompleteReason ??= `write-tracking scan exceeded ${DEADLINE_MS / 1000}s`;
       return;
     }
     let entries;
@@ -158,11 +186,13 @@ export async function captureFileManifest(
       const full = path.join(dir, entry.name);
       if (matchesAnyDir(full, excluded)) continue;
       if (entry.isDirectory()) {
-        await walkDir(full, false);
-        if (incompleteReason) return;
+        await walkDir(full, false, walkOpts);
+        if (!walkOpts.ignoreIncomplete && incompleteReason) return;
       } else if (entry.isFile() || entry.isSymbolicLink()) {
-        if (toProcess.length >= MAX_FILES) {
-          incompleteReason = `more than ${MAX_FILES} files in tracked roots`;
+        if (toProcess.length >= cap) {
+          incompleteReason ??= walkOpts.phase2
+            ? `more than ${maxFiles} files in tracked roots (git tracked/untracked files captured; gitignored scan skipped)`
+            : `more than ${maxFiles} files in tracked roots`;
           return;
         }
         addFile(full);
@@ -173,9 +203,58 @@ export async function captureFileManifest(
   // Only-included with nothing included would track nothing and report a clean
   // run whatever it wrote: fall back to the roots instead.
   const onlyIncluded = opts.includeOnly === true && (opts.includePaths?.length ?? 0) > 0;
-  for (const root of onlyIncluded ? [] : roots) {
-    if (confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))) continue;
-    await walkDir(root, true);
+  const activeRoots = (onlyIncluded ? [] : roots).filter(
+    (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs)),
+  );
+  // Phase 1: seed tracked + untracked non-ignored files first inside git repos,
+  // and walk non-git roots directly so another root's gitignored overflow never drops them.
+  for (const root of activeRoots) {
+    if (incompleteReason) break;
+    const gitFiles = await listGitNonIgnored(root);
+    if (gitFiles && gitFiles.length > 0) {
+      gitSeededRoots.add(root);
+      for (const rel of gitFiles) {
+        if (Date.now() > deadline) {
+          incompleteReason = `write-tracking scan exceeded ${DEADLINE_MS / 1000}s`;
+          break;
+        }
+        const segs = rel.split("/");
+        if (segs.some((s) => ALWAYS_SKIP.has(s))) continue;
+        const full = path.join(root, ...segs);
+        if (matchesAnyDir(full, excluded)) continue;
+        if (toProcess.length >= maxFiles) {
+          incompleteReason = `more than ${maxFiles} files in tracked roots`;
+          break;
+        }
+        addFile(full);
+      }
+    } else {
+      await walkDir(root, true);
+    }
+  }
+  const phase1Count = toProcess.length;
+  const phase1Incomplete = Boolean(incompleteReason);
+  // Phase 2: walk git-seeded roots with any remaining budget to capture gitignored dirs
+  // (e.g. blackbox/). If the previous manifest skipped gitignored files or this walk
+  // overflows the cap/deadline, drop any unstable partial gitignored tail so large build
+  // caches never cause phantom adds/deletes or starve hashing of real repo edits.
+  if (gitSeededRoots.size > 0 && !phase1Incomplete) {
+    if (opts.previous?.gitignoredSkipped) {
+      gitignoredSkipped = true;
+      incompleteReason ??= opts.previous.incompleteReason;
+    } else {
+      for (const root of gitSeededRoots) {
+        if (incompleteReason) break;
+        await walkDir(root, true, { phase2: true });
+      }
+      if (incompleteReason) {
+        for (let i = phase1Count; i < toProcess.length; i++) {
+          seen.delete(toProcess[i]!.absPath);
+        }
+        toProcess.length = phase1Count;
+        gitignoredSkipped = true;
+      }
+    }
   }
 
   for (const rawTarget of opts.includePaths ?? []) {
@@ -183,8 +262,11 @@ export async function captureFileManifest(
     const abs = path.resolve(roots[0] ?? process.cwd(), rawTarget);
     try {
       const st = await lstat(abs);
-      if (st.isDirectory()) await walkDir(abs, false);
-      else if (st.isFile() || st.isSymbolicLink()) addFile(abs);
+      if (st.isDirectory()) {
+        await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1_000 });
+      } else if (st.isFile() || st.isSymbolicLink()) {
+        addFile(abs);
+      }
     } catch {
       // Target may not exist yet before the run creates it.
     }
@@ -231,7 +313,12 @@ export async function captureFileManifest(
     }
   });
 
-  return { roots, files, ...(incompleteReason ? { incompleteReason } : {}) };
+  return {
+    roots,
+    files,
+    ...(incompleteReason ? { incompleteReason } : {}),
+    ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
+  };
 }
 
 /** Annotates which changed files are gitignored via one batched `git check-ignore`. */
@@ -323,6 +410,14 @@ export async function diffFileManifests(
         },
       });
     } else if (b && !a) {
+      if (after.gitignoredSkipped) {
+        try {
+          await lstat(absPath);
+          continue; // Still on disk; only absent from `after` because gitignored walk was skipped.
+        } catch {
+          // Genuinely deleted on disk.
+        }
+      }
       rawChanges.push({
         absPath,
         entry: {

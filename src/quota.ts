@@ -119,10 +119,17 @@ export class QuotaError extends Error {
  * store shares them across every MCP client on the machine, so Claude Code and
  * Cursor do not each re-burn a call rediscovering the same 429.
  */
+export interface CooldownClearOptions {
+  /** Only clear cooldown records whose expiry exceeds `minUntilMs` (protects concurrent short backoffs). */
+  minUntilMs?: number;
+}
+
 export interface CooldownStore {
   load(): Record<string, number>;
   /** `entries` is every live cooldown as of `now` (epoch ms); anything older has expired. */
   save(entries: Record<string, number>, now: number): void;
+  /** Removes recorded cooldowns for specific models (e.g. after quota refresh or a successful run). */
+  clear?(models: readonly string[], opts?: CooldownClearOptions): void;
 }
 
 export class MemoryCooldownStore implements CooldownStore {
@@ -132,6 +139,12 @@ export class MemoryCooldownStore implements CooldownStore {
   }
   save(entries: Record<string, number>): void {
     this.entries = { ...entries };
+  }
+  clear(models: readonly string[], opts?: CooldownClearOptions): void {
+    const min = opts?.minUntilMs;
+    for (const model of models) {
+      if (min === undefined || (this.entries[model] ?? 0) > min) delete this.entries[model];
+    }
   }
 }
 
@@ -153,6 +166,26 @@ export class CooldownRegistry {
     const duration = Number.isFinite(resetSeconds) ? resetSeconds! : DEFAULT_COOLDOWN_SEC;
     entries[model] = Math.max(entries[model] ?? 0, t + Math.max(duration, MIN_COOLDOWN_SEC) * 1000);
     this.store.save(entries, t);
+  }
+
+  /** Clears recorded cooldowns for `models` once fresh quota or a live success proves they are ready. */
+  clear(models: readonly string[], opts?: CooldownClearOptions): void {
+    if (models.length === 0) return;
+    if (this.store.clear) {
+      this.store.clear(models, opts);
+      return;
+    }
+    const min = opts?.minUntilMs;
+    const remove = new Set(models);
+    const entries = this.live();
+    let changed = false;
+    for (const key of Object.keys(entries)) {
+      if (remove.has(key) && (min === undefined || (entries[key] ?? 0) > min)) {
+        delete entries[key];
+        changed = true;
+      }
+    }
+    if (changed) this.store.save(entries, this.now());
   }
 
   // Own keys only: an inherited name such as "toString" is not a cooldown (QUO-5).

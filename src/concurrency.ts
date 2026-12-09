@@ -11,6 +11,39 @@ import path from "node:path";
  *   conversationMutex -> writeWorkspaceMutex -> PriorityLaneSemaphore
  */
 
+export interface LockBlocker {
+  key: string;
+  holderId?: string;
+  /** True when blocked behind another queued waiter rather than an active holder. */
+  queuedBehind?: boolean;
+}
+
+export type QueueBlocker =
+  | { kind: "write_lock"; key: string; holderId?: string; queuedBehind?: boolean }
+  | { kind: "conversation_lock"; key: string; holderId?: string; queuedBehind?: boolean }
+  | { kind: "slots"; lane: Lane };
+
+function safeBlockerField(text: string, max = 240): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/\|/g, "/")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+/** One header-safe, human-readable reason why a run is currently waiting in admission. */
+export function formatQueueBlocker(b: QueueBlocker): string {
+  if (b.kind === "write_lock" || b.kind === "conversation_lock") {
+    const label = b.kind === "write_lock" ? "write lock" : "conversation lock";
+    const key = safeBlockerField(b.key);
+    const owner = b.holderId
+      ? `, ${b.queuedBehind ? "queued behind" : "held by"} ${safeBlockerField(b.holderId, 120)}`
+      : "";
+    return `blocked by ${label} on ${key}${owner}`;
+  }
+  return `waiting for ${b.lane} concurrency slot`;
+}
 export type Release = () => void;
 export type Lane = "read" | "write";
 export type Priority = "high" | "normal" | "low";
@@ -214,6 +247,11 @@ export class Semaphore {
     return idx >= 0 ? idx + 1 : undefined;
   }
 
+  /** Lane of a waiter parked in the semaphore, or undefined if not queued here. */
+  waiterLane(id: string): Lane | undefined {
+    return this.waiting.find((w) => w.id === id)?.lane;
+  }
+
   private canStart(lane: Lane): boolean {
     if (this.inFlight >= this.limit) return false;
     return lane === "read" || this.activeWrite < this.writeLimit;
@@ -328,6 +366,10 @@ export class KeyedMutex {
     return this.inner.queuedWaiters();
   }
 
+  blockerFor(id: string): LockBlocker | undefined {
+    return this.inner.blockerFor(id);
+  }
+
   run<T>(
     key: string,
     fn: () => Promise<T>,
@@ -355,6 +397,11 @@ interface OverlapWaiter {
   readonly wake: () => void;
 }
 
+interface ActiveHold {
+  readonly id?: string;
+  readonly roots: readonly string[];
+}
+
 /**
  * Serializes runs whose canonical root sets overlap (identical, parent/child,
  * or shared extra roots) while letting disjoint root sets run concurrently.
@@ -362,7 +409,7 @@ interface OverlapWaiter {
  * starvation-free.
  */
 export class OverlapMutex {
-  private readonly active = new Set<readonly string[]>();
+  private readonly active = new Set<ActiveHold>();
   private readonly waiting: OverlapWaiter[] = [];
   private seq = 0;
 
@@ -370,6 +417,16 @@ export class OverlapMutex {
 
   private conflict(a: readonly string[], b: readonly string[]): boolean {
     return a.some((x) => b.some((y) => this.overlaps(x, y)));
+  }
+
+  private conflictKey(
+    waiterRoots: readonly string[],
+    heldRoots: readonly string[],
+  ): string | undefined {
+    for (const y of heldRoots) {
+      if (waiterRoots.some((x) => this.overlaps(x, y))) return y;
+    }
+    return undefined;
   }
 
   get held(): number {
@@ -384,9 +441,28 @@ export class OverlapMutex {
     return this.waiting.map(({ id, seq }) => ({ ...(id ? { id } : {}), seq }));
   }
 
+  /** The conflicting key and holder run ID blocking queued waiter `id`, if any. */
+  blockerFor(id: string): LockBlocker | undefined {
+    const idx = this.waiting.findIndex((w) => w.id === id);
+    if (idx < 0) return undefined;
+    const waiter = this.waiting[idx]!;
+    for (const held of this.active) {
+      const key = this.conflictKey(waiter.roots, held.roots);
+      if (key !== undefined) return { key, ...(held.id ? { holderId: held.id } : {}) };
+    }
+    for (let j = 0; j < idx; j++) {
+      const ahead = this.waiting[j]!;
+      const key = this.conflictKey(waiter.roots, ahead.roots);
+      if (key !== undefined) {
+        return { key, ...(ahead.id ? { holderId: ahead.id, queuedBehind: true } : {}) };
+      }
+    }
+    return { key: waiter.roots[0] ?? "" };
+  }
+
   private canStart(roots: readonly string[]): boolean {
     for (const held of this.active) {
-      if (this.conflict(roots, held)) return false;
+      if (this.conflict(roots, held.roots)) return false;
     }
     for (const w of this.waiting) {
       if (this.conflict(roots, w.roots)) return false;
@@ -399,7 +475,7 @@ export class OverlapMutex {
       const w = this.waiting[i]!;
       let blocked = false;
       for (const held of this.active) {
-        if (this.conflict(w.roots, held)) {
+        if (this.conflict(w.roots, held.roots)) {
           blocked = true;
           break;
         }
@@ -414,7 +490,7 @@ export class OverlapMutex {
       }
       if (!blocked) {
         this.waiting.splice(i, 1);
-        this.active.add(w.roots);
+        this.active.add({ ...(w.id ? { id: w.id } : {}), roots: w.roots });
         w.wake();
       } else {
         i++;
@@ -422,12 +498,12 @@ export class OverlapMutex {
     }
   }
 
-  private releaseOnce(roots: readonly string[]): Release {
+  private releaseOnce(hold: ActiveHold): Release {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      this.active.delete(roots);
+      this.active.delete(hold);
       this.drainWaiting();
     };
   }
@@ -441,8 +517,9 @@ export class OverlapMutex {
     const keySet = [...new Set(roots)];
     if (keySet.length === 0) return () => {};
     if (this.canStart(keySet)) {
-      this.active.add(keySet);
-      return this.releaseOnce(keySet);
+      const hold: ActiveHold = { ...(opts.id ? { id: opts.id } : {}), roots: keySet };
+      this.active.add(hold);
+      return this.releaseOnce(hold);
     }
     rejectZeroWait(opts);
     opts.onBeforeQueue?.();
@@ -459,7 +536,8 @@ export class OverlapMutex {
       () => ({ inFlight: this.held, queued: this.queued }),
       () => this.drainWaiting(),
     );
-    return this.releaseOnce(keySet);
+    const activeHold = [...this.active].find((h) => h.roots === keySet);
+    return activeHold ? this.releaseOnce(activeHold) : () => {};
   }
 
   async run<T>(
@@ -548,6 +626,17 @@ export class Admission {
     ].sort((a, b) => a.seq - b.seq);
     const idx = mutexWaiters.findIndex((w) => w.id === id);
     return idx >= 0 ? this.semaphore.queued + idx + 1 : undefined;
+  }
+
+  /** Explains which gate (write lock, conversation lock, or concurrency slot) is holding `id`. */
+  queueBlocker(id: string): QueueBlocker | undefined {
+    const conv = this.conversationMutex.blockerFor(id);
+    if (conv) return { kind: "conversation_lock", ...conv };
+    const write = this.writeWorkspaceMutex.blockerFor(id);
+    if (write) return { kind: "write_lock", ...write };
+    const lane = this.semaphore.waiterLane(id);
+    if (lane) return { kind: "slots", lane };
+    return undefined;
   }
 
   run<T>(

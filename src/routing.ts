@@ -1,4 +1,4 @@
-import { InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted, SIGN_IN_ADVICE } from "./failure.js";
 import {
   isEffort,
   resolveEntry,
@@ -28,6 +28,10 @@ export const FAST_CHAIN: string[] = [
   "gemini-flash@latest-high",
   "gemini-neon@latest-high",
   "gemini-pro@latest-low",
+  "claude-sonnet@latest-high",
+  "claude-sonnet@latest",
+  "claude-opus@latest-high",
+  "claude-opus@latest",
 ];
 
 export const SEARCH_CHAIN: string[] = [
@@ -280,11 +284,52 @@ export async function resolveRoute(
   const useSavedDefault = Boolean(pref) && !dedicatedReviewer && !perToolModel;
 
   if (useSavedDefault && pref) {
-    if (!available || !resolveEntry(pref.model, available)) {
+    if (!available) {
+      const listErr = models.lastError();
+      if (listErr?.kind === "unauthenticated") {
+        throw markNotStarted(
+          new AgyFailure(
+            "unauthenticated",
+            `agy is not signed in (${listErr.message}). ${SIGN_IN_ADVICE}`,
+          ),
+        );
+      }
+      if (listErr?.kind === "not_installed") {
+        throw markNotStarted(
+          new AgyFailure("not_installed", `agy CLI is not installed (${listErr.message}).`),
+        );
+      }
+      if ((req.excludeFamilies ?? []).length > 0) {
+        throw new InvalidRequestError(
+          "Cannot verify the model-family exclusion: `agy models` could not be read. " +
+            "Nothing was dispatched. Retry once agy models works, or pass an explicit `model`.",
+        );
+      }
+      if (!/^[a-z0-9][a-z0-9._-]*$/.test(pref.model)) {
+        const why = listErr ? ` (${listErr.message})` : "";
+        throw new InvalidRequestError(
+          `Saved model "${pref.model}" cannot be verified because \`agy models\` failed${why}. ` +
+            "No replacement was chosen and the saved preference was kept. Check agy status/auth or pass an explicit CLI model ID.",
+        );
+      }
+      const causeSuffix = listErr ? ` (${listErr.message})` : "";
+      if (req.effort) {
+        throw new InvalidRequestError(
+          `Cannot resolve effort "${req.effort}" for saved model "${pref.model}" because \`agy models\` failed${causeSuffix}. ` +
+            "Omit `effort` or pass the exact variant model ID directly.",
+        );
+      }
+      return {
+        candidates: [{ model: pref.model }],
+        note: `could not list agy models${causeSuffix}; passing saved model through unvalidated`,
+      };
+    }
+    if (!resolveEntry(pref.model, available)) {
+      const offered = available.map((m) => m.id).join(", ");
       throw new InvalidRequestError(
         `Saved model "${pref.model}" cannot be verified in agy models. No replacement was ` +
           `chosen and the saved preference was kept. Run agy models, then call set_model ` +
-          `with an available model ID to recover.`,
+          `with an available model ID to recover. Available: ${offered}.`,
       );
     }
     const saved = available.find((m) => m.id === resolveEntry(pref.model, available));

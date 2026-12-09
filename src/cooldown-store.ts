@@ -10,7 +10,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { CooldownStore } from "./quota.js";
+import type { CooldownClearOptions, CooldownStore } from "./quota.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
 export interface RenameAtomicOptions {
@@ -170,6 +170,30 @@ export class FileCooldownStore implements CooldownStore {
         } catch {
           /* Best-effort expiration only. */
         }
+      }
+    }
+  }
+
+  clear(models: readonly string[], opts?: CooldownClearOptions): void {
+    if (models.length === 0) return;
+    const min = opts?.minUntilMs;
+    const hashes = new Set<string>();
+    for (const model of models) {
+      if (min === undefined || (this.own[model] ?? 0) > min) delete this.own[model];
+      hashes.add(createHash("sha256").update(model).digest("hex"));
+    }
+    for (const file of this.records()) {
+      const prefix = file.slice(0, 64);
+      if (!hashes.has(prefix)) continue;
+      const fullPath = path.join(this.recordsDir, file);
+      if (min !== undefined) {
+        const stored = Object.values(this.read(fullPath));
+        if (stored.length > 0 && !stored.some((until) => until > min)) continue;
+      }
+      try {
+        rmSync(fullPath, { force: true });
+      } catch {
+        /* Best-effort cleanup only. */
       }
     }
   }

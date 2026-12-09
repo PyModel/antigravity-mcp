@@ -15,7 +15,7 @@
  * decided it had nothing more to deliver.
  */
 import { redact } from "./egress.js";
-import { truncate } from "./runner-args.js";
+import { assertPromptIsSendable, truncate } from "./runner-args.js";
 import type { AgyUsage } from "./envelope.js";
 import type { Delegation } from "./delegation-types.js";
 import { InvalidRequestError } from "./failure.js";
@@ -100,6 +100,19 @@ export class SteerBox {
   }
 
   /**
+   * Takes pending steers before turn 1 starts without sealing the box, only if
+   * `accept(texts)` returns true (e.g. combined prompt stays within argv limits).
+   */
+  takeBeforeStart(runId: string, accept: (texts: string[]) => boolean): Entry[] {
+    const box = this.boxes.get(runId);
+    if (!box || box.sealed || box.pending.length === 0) return [];
+    if (!accept(box.pending.map((e) => e.text))) return [];
+    const batch = box.pending;
+    box.pending = [];
+    return batch;
+  }
+
+  /**
    * At a turn boundary: takes every pending steer, or, when none is pending,
    * seals the box so later steers are refused. One synchronous step.
    */
@@ -129,6 +142,7 @@ export class SteerBox {
     for (const e of batch) {
       e.record.status = "dropped";
       e.record.reason = safe;
+      delete e.record.afterTurn;
     }
   }
 
@@ -167,6 +181,67 @@ export function steeringSummary(log: readonly SteerRecord[] | undefined): string
   ].filter(Boolean);
   const reasons = [...new Set(log.flatMap((r) => (r.reason ? [r.reason] : [])))];
   return `steering: ${parts.join(", ")}${reasons.length ? ` (${reasons.join("; ")})` : ""}`;
+}
+
+/** Header-safe lines listing each dropped steer's scrubbed text and reason. */
+export function droppedSteerLines(log: readonly SteerRecord[] | undefined): string[] {
+  if (!log?.length) return [];
+  return log
+    .filter((r) => r.status === "dropped")
+    .map((r, i) => {
+      const why = r.reason ? ` (${headerSafe(r.reason, 160)})` : "";
+      return `undelivered steer #${i + 1}${why}: ${headerSafe(r.text, 240)}`;
+    });
+}
+
+/** Appends steers that arrived while queued into turn 1's prompt so turn 1 applies them directly. */
+export function foldSteersIntoPrompt(basePrompt: string, texts: string[]): string {
+  const body =
+    texts.length === 1 ? texts[0]! : texts.map((t, i) => `Message ${i + 1}:\n${t}`).join("\n\n");
+  return (
+    `${basePrompt}\n\n` +
+    "--- orchestrator steering received before this turn started ---\n" +
+    "Apply the instructions below to the task above:\n\n" +
+    body
+  );
+}
+
+/**
+ * Drains queued steers right before turn 1 starts and folds them into the
+ * prompt when the combined prompt still fits argv limits. Returns a `rollback`
+ * hook to mark those folded steers dropped if turn 1 aborts or never starts.
+ */
+export function foldQueuedSteersForStart(opts: {
+  runId: string;
+  box: SteerBox;
+  prompt: string;
+  allowLeadingDash: boolean;
+  onSteering: (log: SteerRecord[]) => void;
+}): { prompt: string; rollback: (reason: string) => void } {
+  const batch = opts.box.takeBeforeStart(opts.runId, (texts) => {
+    try {
+      assertPromptIsSendable(foldSteersIntoPrompt(opts.prompt, texts), {
+        allowLeadingDash: opts.allowLeadingDash,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (batch.length === 0) return { prompt: opts.prompt, rollback: () => {} };
+  const merged = foldSteersIntoPrompt(
+    opts.prompt,
+    batch.map((e) => e.text),
+  );
+  opts.box.delivered(batch, 0);
+  opts.onSteering(opts.box.log(opts.runId) ?? []);
+  return {
+    prompt: merged,
+    rollback: (reason) => {
+      opts.box.drop(batch, reason);
+      opts.onSteering(opts.box.log(opts.runId) ?? []);
+    },
+  };
 }
 
 /** The prompt for a steer turn: the orchestrator's messages, framed as such. */

@@ -131,6 +131,7 @@ export async function resolveWriteLockKeys(
   writePlan?: Pick<WriteConfinementPlan, "spec" | "allowedPaths">,
   mode: WriteLockMode = "overlap",
   signal?: AbortSignal,
+  scratchDirs?: readonly string[],
 ): Promise<string[]> {
   if (mode === "off") return [];
 
@@ -144,9 +145,20 @@ export async function resolveWriteLockKeys(
     }
   }
 
-  const rawTargets = [...roots, ...(writePaths ?? []), ...(writePlan?.allowedPaths ?? [])].map(
-    (p) => canonical(p),
-  );
+  // Scratch dirs lock their own canonical directory without git-toplevel expansion,
+  // so distinct per-lane scratch folders under a shared repo never serialize
+  // independent git worktrees, while shared scratch dirs still serialize (I1/E2).
+  // Exclude scratch dirs from writePlan.allowedPaths too so unconfined workspace/repo
+  // modes do not re-expand them via git rev-parse --show-toplevel.
+  const canonicalScratch = (scratchDirs ?? []).map((p) => canonical(p));
+  const scratchSet = new Set(canonicalScratch);
+  const extraAllowed = (writePlan?.allowedPaths ?? [])
+    .map((p) => canonical(p))
+    .filter((p) => !scratchSet.has(p));
+  const rawTargets = [
+    ...[...roots, ...(writePaths ?? [])].map((p) => canonical(p)),
+    ...extraAllowed,
+  ];
   // Parents first, so each target can find an ancestor's probe already started.
   const uniqueTargets = [...new Set(rawTargets)].sort((a, b) => a.length - b.length);
   const probes = new Map<string, Promise<string | undefined>>();
@@ -173,7 +185,7 @@ export async function resolveWriteLockKeys(
     }),
   );
 
-  return minimalCanonicalKeys(resolved);
+  return minimalCanonicalKeys([...resolved, ...canonicalScratch]);
 }
 
 export { pathsOverlap };

@@ -1,7 +1,9 @@
-import { steeringSummary } from "./steering.js";
+import { droppedSteerLines, headerSafe, steeringSummary, type SteerRecord } from "./steering.js";
 import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
+import { formatQueueBlocker, type QueueBlocker } from "./concurrency.js";
 import type { Config } from "./config.js";
 import { Delegator } from "./delegation.js";
+import { clipFanoutLegOutputs } from "./delegation-fanout.js";
 import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { recoveryFor } from "./failure.js";
@@ -72,10 +74,14 @@ export function renderWriteSummaryLines(
     return lines;
   }
   const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
+  const noteParts = [
+    ...(summary.truncated ? ["list truncated"] : []),
+    ...(summary.reason ? [`scan note: ${headerSafe(summary.reason, 200)}`] : []),
+  ];
   lines.push(
     "write summary: every file changed under the run's roots while it ran, by any process " +
       `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
-    `changed files (${summary.totalChanged}${summary.truncated ? ", list truncated" : ""}):`,
+    `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
     ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
   );
   const shown = Math.min(summary.changedFiles.length, maxShown);
@@ -154,7 +160,7 @@ export function renderDelegation(
 
   const warnings: string[] = [];
   if (d.steering?.some((s) => s.status === "dropped")) {
-    warnings.push(STEERING_DROPPED);
+    warnings.push(STEERING_DROPPED, ...droppedSteerLines(d.steering));
   }
   if (updateNotice) warnings.push(updateNotice);
   if (d.timedOut) {
@@ -193,7 +199,15 @@ export function renderDelegation(
 }
 
 export function structuredOf(d: Delegation): Record<string, unknown> | undefined {
-  if (d.structuredOutput === undefined) return undefined;
+  if (d.structuredOutput === undefined) {
+    if (!d.steering?.some((s) => s.status === "dropped")) return undefined;
+    return {
+      ...(d.runId ? { run_id: d.runId } : {}),
+      ...(d.sessionId ? { session_id: d.sessionId } : {}),
+      timed_out: d.timedOut,
+      steering: d.steering,
+    };
+  }
   return {
     result: d.structuredOutput,
     ...(d.runId ? { run_id: d.runId } : {}),
@@ -211,6 +225,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
       : {}),
     ...(d.writableDirs?.length ? { writable_dirs: d.writableDirs } : {}),
     ...(d.writeSummary ? { write_summary: d.writeSummary } : {}),
+    ...(d.steering?.length ? { steering: d.steering } : {}),
     ...(d.truncatedFrom !== undefined ? { truncated_from: d.truncatedFrom } : {}),
     redactions: d.redactions,
   };
@@ -243,6 +258,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
       : {}),
     ...(rec.writableDirs?.length ? { writable_dirs: rec.writableDirs } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.steering?.length ? { steering: rec.steering } : {}),
     ...(rec.truncatedFrom !== undefined ? { truncated_from: rec.truncatedFrom } : {}),
     redactions: rec.redactions ?? 0,
   };
@@ -254,7 +270,15 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
  * synchronous failure payloads (`reason`, `retryable`, `started`, `next_action`).
  */
 export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
-  if (!isTerminalState(rec.state) || rec.state === "completed") return undefined;
+  if (!isTerminalState(rec.state)) return undefined;
+  if (rec.state === "completed") {
+    if (!rec.steering?.some((s) => s.status === "dropped")) return undefined;
+    return {
+      run_id: rec.runId,
+      ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
+      steering: rec.steering,
+    };
+  }
   const recovery = rec.failureKind
     ? recoveryFor(rec.failureKind, {
         ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
@@ -270,6 +294,7 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
     ...(rec.usage ? { reported_usage: rec.usage } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.steering?.length ? { steering: rec.steering } : {}),
     usage_known: recordUsageKnown(rec),
     ...(recovery
       ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
@@ -285,20 +310,39 @@ export function renderFanout(
   updateNotice?: string,
   runId?: string,
 ): string {
-  const parts = results.map((r) =>
-    r.delegation
-      ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce)}`
-      : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
-  );
   // A timed-out leg's partial output is still shown, but it is not an answer.
   const answered = results.filter((r) => r.delegation && !r.delegation.timedOut).length;
   const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}\n` : "";
   const runLine = runId ? `\n[${SERVER_NAME} ${nonce}] run: ${runId}` : "";
-  return (
+  const intro =
     `${noticeLine}[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
-    `Compare them yourself — agreement between models is evidence, not proof.${runLine}\n\n` +
-    parts.join("\n\n")
+    `Compare them yourself - agreement between models is evidence, not proof.${runLine}\n\n`;
+  // Measure exact per-leg framing so aggregate output stays strictly within cfg.maxOutputChars.
+  const framingChars =
+    intro.length +
+    results.reduce((sum, r, idx) => {
+      const sep = idx > 0 ? 2 : 0;
+      if (r.delegation) {
+        const empty = renderDelegation(
+          { ...r.delegation, output: "", truncatedFrom: r.delegation.output.length },
+          timeoutSec,
+          nonce,
+        );
+        return sum + sep + `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n`.length + empty.length;
+      }
+      return (
+        sum +
+        sep +
+        `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: `.length
+      );
+    }, 0);
+  const bounded = clipFanoutLegOutputs(results, cfg.maxOutputChars, framingChars, cfg.redact);
+  const parts = bounded.map((r) =>
+    r.delegation
+      ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce)}`
+      : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
   );
+  return `${intro}${parts.join("\n\n")}`;
 }
 
 function formatAgeSec(from: number, to = Date.now()): string {
@@ -332,6 +376,7 @@ export function renderDetachedRun(
   opts: {
     queuePosition?: number;
     queueLoad?: { waiting: number; limit: number; writeLimit: number };
+    queueBlocker?: QueueBlocker;
     deduplicated?: boolean;
     updateNotice?: string;
     redact?: boolean;
@@ -340,6 +385,8 @@ export function renderDetachedRun(
   const now = Date.now();
   const load = opts.queueLoad;
   const limits = load ? ` (limit ${load.limit}, write ${load.writeLimit})` : "";
+  const blockerText =
+    rec.state === "queued" && opts.queueBlocker ? formatQueueBlocker(opts.queueBlocker) : undefined;
   const queueLine =
     rec.state !== "queued"
       ? undefined
@@ -358,6 +405,7 @@ export function renderDetachedRun(
     ...(rec.model ? [`model: ${rec.model}`] : []),
     ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
     ...(queueLine ? [queueLine] : []),
+    ...(blockerText ? [blockerText] : []),
     `cwd: ${rec.cwd}`,
     rec.startedAt
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
@@ -368,6 +416,11 @@ export function renderDetachedRun(
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
     `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    ...(blockerText && opts.queueBlocker?.kind !== "slots"
+      ? [
+          `[${SERVER_NAME} ${nonce}] WARNING: ${blockerText} (queued even if concurrency slots are free).`,
+        ]
+      : []),
     ...renderFanoutSummaryLines(rec, nonce),
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
@@ -388,6 +441,8 @@ export function renderRunRecord(
   opts: {
     includeOutput?: boolean;
     queuePosition?: number;
+    queueBlocker?: QueueBlocker;
+    waitedSec?: number;
     deduplicated?: boolean;
     redact?: boolean;
     maxPartialChars?: number;
@@ -397,6 +452,8 @@ export function renderRunRecord(
   const now = Date.now();
   const end = rec.finishedAt ?? now;
   const steered = steeringSummary(rec.steering);
+  const blockerText =
+    rec.state === "queued" && opts.queueBlocker ? formatQueueBlocker(opts.queueBlocker) : undefined;
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -407,6 +464,7 @@ export function renderRunRecord(
     ...(rec.model ? [`model: ${rec.model}`] : []),
     ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
     ...(opts.queuePosition !== undefined ? [`queue position: #${opts.queuePosition}`] : []),
+    ...(blockerText ? [blockerText] : []),
     `cwd: ${rec.cwd}`,
     rec.startedAt
       ? `run time: ${formatAgeSec(rec.startedAt, end)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
@@ -419,9 +477,18 @@ export function renderRunRecord(
     ...(opts.deduplicated ? ["deduplicated"] : []),
     ...(steered ? [steered] : []),
   ];
-  const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
+  const header: string[] = [];
+  if (opts.waitedSec && opts.waitedSec > 0 && !isTerminalState(rec.state)) {
+    header.push(
+      `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; state is ${rec.state}, NOT finished) - call get_run again with run_id="${rec.runId}" to continue waiting.`,
+    );
+  }
+  header.push(`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`);
   if (rec.steering?.some((s) => s.status === "dropped")) {
     header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
+    for (const line of droppedSteerLines(rec.steering)) {
+      header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
+    }
   }
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
@@ -494,9 +561,23 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
 }
 
 const STEERING_DROPPED =
-  "STEERING NOT APPLIED — a message sent with steer_run never reached agy, or agy answered it " +
+  "STEERING NOT APPLIED - a message sent with steer_run never reached agy, or agy answered it " +
   "without this run's context (reason above). The answer does not reflect it; send it with " +
   "follow_up if it still matters.";
+
+/** Nonce-fenced lines describing dropped steers on a failed synchronous delegation. */
+export function renderDroppedSteeringLines(
+  log: readonly SteerRecord[] | undefined,
+  nonce: string,
+): string[] {
+  if (!log?.some((s) => s.status === "dropped")) return [];
+  const summary = steeringSummary(log);
+  return [
+    ...(summary ? [`[${SERVER_NAME} ${nonce}] ${summary}`] : []),
+    `[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`,
+    ...droppedSteerLines(log).map((l) => `[${SERVER_NAME} ${nonce}] ${l}`),
+  ];
+}
 
 export function renderSteerResult(
   res: { accepted: boolean; reason?: string; position?: number; record: RunRecord },
@@ -505,6 +586,13 @@ export function renderSteerResult(
   const rec = res.record;
   const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}`;
   if (res.accepted) {
+    if (rec.state === "queued") {
+      return (
+        `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: this run is still ` +
+        `queued, so it will be folded into turn 1's prompt when the run starts (or sent when the ` +
+        `current turn ends if it starts first). get_run shows whether it was delivered.`
+      );
+    }
     return (
       `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
       `run's current turn ends, as the next turn of the same conversation. ` +
@@ -653,8 +741,9 @@ export function renderStatus(
   if (status.activeRuns.queued.length) {
     lines.push("", "queued runs (priority order):");
     for (const r of status.activeRuns.queued) {
+      const blocker = r.queueBlocker ? ` | ${formatQueueBlocker(r.queueBlocker)}` : "";
       lines.push(
-        `  #${r.queuePosition ?? "?"} ${r.runId} | ${r.tool} (${r.lane}/${r.priority}) | model=${r.model ?? "pending"} | queued=${formatAgeSec(r.enqueuedAt, now)} | cwd=${r.cwd}`,
+        `  #${r.queuePosition ?? "?"} ${r.runId} | ${r.tool} (${r.lane}/${r.priority}) | model=${r.model ?? "pending"} | queued=${formatAgeSec(r.enqueuedAt, now)}${blocker} | cwd=${r.cwd}`,
       );
     }
   }
@@ -662,7 +751,9 @@ export function renderStatus(
     lines.push("", "recent finished runs (fetch full result via get_run):");
     for (const r of status.recentRuns.slice(0, 5)) {
       const end = r.finishedAt ?? now;
-      const elapsed = formatAgeSec(r.startedAt ?? r.enqueuedAt, end);
+      const elapsed = r.startedAt
+        ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
+        : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
       lines.push(
         `  ${r.runId} [${r.state}] ${r.tool} | model=${r.model ?? "unknown"} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
       );

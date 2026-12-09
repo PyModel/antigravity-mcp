@@ -134,7 +134,9 @@ export class LiveRunTracker {
     if (patch.warm !== undefined) run.warm = patch.warm;
     if (patch.state !== undefined) run.state = patch.state;
     if (patch.state === "running" && !this.runningSince.has(runId)) {
-      this.runningSince.set(runId, this.now());
+      const ts = this.now();
+      this.runningSince.set(runId, ts);
+      run.runningAt = ts;
     }
     if (patch.stepIndex !== undefined) run.stepIndex = patch.stepIndex;
     if (patch.stepType !== undefined) {
@@ -168,6 +170,7 @@ export class LiveRunTracker {
       if (patch.state === "running" && leg.startedAt === undefined) leg.startedAt = ts;
       if (patch.state === "running" && !this.runningSince.has(runId)) {
         this.runningSince.set(runId, ts);
+        run.runningAt = ts;
       }
       if (patch.state === "done" || patch.state === "error" || patch.state === "timed_out") {
         leg.finishedAt = ts;
@@ -308,6 +311,7 @@ export const LIVE_RUN_SCHEMA = z.object({
   warm: z.boolean(),
   state: z.enum(["queued", "running"]),
   startedAt: z.number(),
+  runningAt: z.number().optional(),
   updatedAt: z.number(),
   stepIndex: z.number(),
   stepType: z.string(),

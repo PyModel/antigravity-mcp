@@ -296,7 +296,17 @@ export interface SharedQuotaGroup {
   groupName: string;
   siblings: string[];
   exhausted: boolean;
+  /** True when every active (non-disabled) bucket reports ~100% remaining quota. */
+  full?: boolean;
   resetSeconds?: number;
+}
+
+function isGroupFull(group: QuotaGroup): boolean {
+  const active = group.buckets.filter((b) => !b.disabled);
+  return (
+    active.length > 0 &&
+    active.every((b) => b.remainingFraction !== undefined && b.remainingFraction >= 0.99)
+  );
 }
 
 /**
@@ -314,8 +324,10 @@ export function groupSiblingsFor(
   const target = available.find((m) => m.id === modelId);
   if (!target) return undefined;
   // A model can sit in more than one group (e.g. a 5-hour and a weekly bucket).
-  // Any exhausted one blocks it, so judge every match, not just the first (AQ-2).
+  // Any exhausted one blocks it, and `full` holds only when EVERY matching group
+  // reports ~100% remaining quota (AQ-2 / I16).
   let first: SharedQuotaGroup | undefined;
+  let allFull = true;
   for (const group of quota.groups) {
     const members = parseGroupMembers(group.description);
     if (!members.some((label) => modelMatchesGroupMember(target, label))) continue;
@@ -323,14 +335,21 @@ export function groupSiblingsFor(
       .filter((m) => members.some((label) => modelMatchesGroupMember(m, label)))
       .map((m) => m.id);
     const state = exhaustedResetSeconds(group, now);
+    const groupFull = isGroupFull(group);
+    if (!groupFull) allFull = false;
     const match: SharedQuotaGroup = {
       groupName: group.name,
       siblings,
       exhausted: state.exhausted,
+      ...(groupFull ? { full: true } : {}),
       ...(state.resetSeconds !== undefined ? { resetSeconds: state.resetSeconds } : {}),
     };
     if (match.exhausted) return match;
     first ??= match;
+  }
+  if (first && !allFull) {
+    const { full: _dropFull, ...rest } = first;
+    return rest;
   }
   return first;
 }
@@ -351,6 +370,26 @@ export function exhaustedGroupFor(
     groupName: group.groupName,
     ...(group.resetSeconds !== undefined ? { resetSeconds: group.resetSeconds } : {}),
   };
+}
+
+/**
+ * Model IDs (and unambiguous display names) whose every quota group reports
+ * full (~100%) remaining quota, used to clear stale local cooldowns after reset.
+ */
+export function fullQuotaModels(
+  available: ModelInfo[],
+  quota: AccountQuota,
+  now = Date.now(),
+): string[] {
+  if (!quota.available || available.length === 0) return [];
+  const out = new Set<string>();
+  for (const model of available) {
+    const group = groupSiblingsFor(model.id, available, quota, now);
+    if (!group || group.exhausted || !group.full) continue;
+    out.add(model.id);
+    if (available.filter((m) => m.name === model.name).length === 1) out.add(model.name);
+  }
+  return [...out];
 }
 
 /** One line per group, for the status tool. */

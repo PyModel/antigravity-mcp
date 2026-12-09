@@ -299,8 +299,8 @@ async function runStatusRequest($, detail, opts) {
   // delivers that same structured object serialized whole as `content[0].text`.
   const args =
     detail === "full"
-      ? { detail: "full", ...(opts.forceRefresh ? { force_refresh: true } : {}) }
-      : { detail: "live" };
+      ? { detail: "full", recent_runs: 25, ...(opts.forceRefresh ? { force_refresh: true } : {}) }
+      : { detail: "live", recent_runs: 25 };
   let res;
   const raw = $.mcp.call(server, "agy_status", args);
   try {

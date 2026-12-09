@@ -59,6 +59,7 @@ import {
   renderSteerResult,
   renderDelegation,
   renderDetachedRun,
+  renderDroppedSteeringLines,
   renderFanout,
   renderRunList,
   renderRunRecord,
@@ -66,6 +67,7 @@ import {
   structuredOf,
   structuredOfRecord,
 } from "./render.js";
+import type { SteerRecord } from "./steering.js";
 import {
   buildDelegationPluginMeta,
   buildSetModelStructured,
@@ -261,7 +263,7 @@ export function createToolHandler(
           delegator,
           detail: parsed.detail ?? "full",
           forceRefresh: parsed.force_refresh === true,
-          recentRunsLimit: parsed.recent_runs ?? 25,
+          recentRunsLimit: parsed.recent_runs ?? 5,
           nonce,
           version: VERSION,
           protocolLabel: SUPPORTED_PROTOCOL_LABEL,
@@ -312,10 +314,13 @@ export function createToolHandler(
         const parsed = GET_RUN_SCHEMA.parse(args);
         const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
         try {
-          const { record, queuePosition, unsaved } = await delegator.getRun(parsed.run_id, {
-            waitSec: parsed.wait_sec ?? 0,
-            signal: signalOf(ctx),
-          });
+          const { record, queuePosition, queueBlocker, unsaved } = await delegator.getRun(
+            parsed.run_id,
+            {
+              waitSec: parsed.wait_sec ?? 0,
+              signal: signalOf(ctx),
+            },
+          );
           const structured =
             (parsed.include_output !== false ? structuredOfRecord(record) : undefined) ??
             failureStructuredOfRecord(record);
@@ -326,6 +331,8 @@ export function createToolHandler(
                 text: renderRunRecord(record, nonce, {
                   includeOutput: parsed.include_output,
                   queuePosition,
+                  queueBlocker,
+                  ...(parsed.wait_sec && parsed.wait_sec > 0 ? { waitedSec: parsed.wait_sec } : {}),
                   redact: cfg.redact,
                   ...(unsaved ? { unsaved: true } : {}),
                 }),
@@ -515,6 +522,7 @@ export function createToolHandler(
                 text: renderDetachedRun(dispatch.record, nonce, {
                   queuePosition: dispatch.queuePosition,
                   queueLoad: dispatch.queueLoad,
+                  queueBlocker: dispatch.queueBlocker,
                   deduplicated: dispatch.deduplicated,
                   updateNotice,
                   redact: cfg.redact,
@@ -539,7 +547,7 @@ export function createToolHandler(
               ],
             };
           }
-          const structured = structuredOfRecord(saved);
+          const structured = structuredOfRecord(saved) ?? failureStructuredOfRecord(saved);
           const savedRecord =
             delegator.recentRuns().find((r) => r.runId === saved.runId) ??
             completedFromRunRecord(saved);
@@ -572,7 +580,11 @@ export function createToolHandler(
         progress?.stop();
       }
     } catch (err) {
-      const rawErr = err as Error & { runId?: string; writeSummary?: WriteSummary };
+      const rawErr = err as Error & {
+        runId?: string;
+        writeSummary?: WriteSummary;
+        steering?: SteerRecord[];
+      };
       const msg = failureText(rawErr.message, cfg).text;
       const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
       const cause = err instanceof NotRepeatedError ? err.cause : err;
@@ -586,6 +598,7 @@ export function createToolHandler(
             .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
             .join("\n")
         : "";
+      const steerLines = renderDroppedSteeringLines(rawErr.steering, nonce).join("\n");
       const recovery =
         agyCause && reason
           ? recoveryFor(reason, {
@@ -623,6 +636,7 @@ export function createToolHandler(
             `${msg}${nextLine}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
               `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
               `${writeLines ? `${writeLines}\n` : ""}` +
+              `${steerLines ? `${steerLines}\n` : ""}` +
               `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output begins ---\n${partial.text}\n` +
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output ends ---`,
@@ -642,12 +656,14 @@ export function createToolHandler(
               : {}),
             ...(cause.usage ? { reported_usage: cause.usage } : {}),
             ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
+            ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
             usage_known: cause.usageKnown !== false,
             ...recoveryFields,
           },
         };
       }
-      const bare = failed(`${msg}${nextLine}${writeLines ? `\n${writeLines}` : ""}`, !invalid);
+      const extraLines = [writeLines, steerLines].filter(Boolean).join("\n");
+      const bare = failed(`${msg}${nextLine}${extraLines ? `\n${extraLines}` : ""}`, !invalid);
       // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
       if (agyCause) {
         return {
@@ -658,12 +674,22 @@ export function createToolHandler(
             reason,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
+            ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
             usage_known: agyCause.usageKnown !== false,
             ...recoveryFields,
           },
         };
       }
-      return errMeta ? { ...bare, _meta: errMeta } : bare;
+      const extraStructured = rawErr.steering?.length
+        ? {
+            structuredContent: {
+              complete: false,
+              ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
+              steering: rawErr.steering,
+            },
+          }
+        : {};
+      return { ...bare, ...(errMeta ? { _meta: errMeta } : {}), ...extraStructured };
     }
   };
 

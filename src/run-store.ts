@@ -216,6 +216,17 @@ export function isTerminalState(state: RunState): boolean {
   return state !== "queued" && state !== "running";
 }
 
+/**
+ * True when a record should still match an incoming `idempotency_key`.
+ * Cancelled runs and `not_started` failures had zero side effects, so retrying
+ * under the same key starts cleanly instead of replaying a pre-spawn refusal.
+ */
+export function isReusableForIdempotency(rec: RunRecord): boolean {
+  if (rec.state === "cancelled") return false;
+  if (rec.state === "failed" && rec.finishedReason === "not_started") return false;
+  return true;
+}
+
 function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -525,7 +536,8 @@ export class FileRunStore implements RunStore {
     const all = this.list(this.maxRecords);
     return (
       all.find(
-        (r) => r.idempotencyKey === key && r.state !== "cancelled" && sameRunRole(r, fanoutParent),
+        (r) =>
+          r.idempotencyKey === key && isReusableForIdempotency(r) && sameRunRole(r, fanoutParent),
       ) ?? null
     );
   }
@@ -608,8 +620,13 @@ export class MemoryRunStore implements RunStore {
 
   findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
     for (const rec of this.list(this.maxRecords)) {
-      if (rec.idempotencyKey === key && rec.state !== "cancelled" && sameRunRole(rec, fanoutParent))
+      if (
+        rec.idempotencyKey === key &&
+        isReusableForIdempotency(rec) &&
+        sameRunRole(rec, fanoutParent)
+      ) {
         return rec;
+      }
     }
     return null;
   }

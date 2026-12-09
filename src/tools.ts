@@ -80,7 +80,7 @@ const commonShape = {
     .boolean()
     .optional()
     .describe(
-      "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (survives session restarts).",
+      "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (finished run records persist across restarts; in-flight runs stop if this MCP server exits).",
     ),
   wait_sec: z
     .number()
@@ -120,7 +120,7 @@ const commonShape = {
   idempotency_key: flagValue()
     .optional()
     .describe(
-      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key, whatever its state except cancelled (a failed or timed-out run included), instead of spawning a duplicate. Use a new key to retry deliberately.",
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; use a new key to deliberately retry a started failure or timeout.",
     ),
   allow_duplicate: z
     .boolean()
@@ -319,8 +319,7 @@ export const STATUS_SCHEMA = z.object({
     .max(25)
     .optional()
     .describe(
-      "How many recently finished runs to include (default 25, each with its full usage). " +
-        "Pass 0 for a compact snapshot of active runs, spend and quota.",
+      "How many recently finished runs to include (default 5; pass 0 for a compact snapshot of active runs, spend and quota, or up to 25 for full history).",
     ),
 });
 
@@ -332,7 +331,9 @@ export const GET_RUN_SCHEMA = z.object({
     .min(0)
     .max(3600)
     .optional()
-    .describe("Optional seconds to wait if the run is still queued or running (default 0)."),
+    .describe(
+      "Optional seconds to wait if the run is still queued or running (default 0). Note: some MCP hosts move waits >120s to background and report the poll returning as 'completed' even while the run is still active - prefer wait_sec <= 90 interactively and always check `state:` in the response.",
+    ),
   include_output: z
     .boolean()
     .optional()
