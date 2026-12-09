@@ -761,7 +761,7 @@ describe("Zap proofs: routing and retry", () => {
 // ---------------------------------------------------------------- quota and cooldowns
 
 describe("Zap proofs: quota", () => {
-  it("QUO-1 parseResetDuration accepts exactly the strictly ordered d<h<m<s shapes (all 340 unit sequences of length <= 4)", () => {
+  it("QUO-1 parseResetDuration accepts exactly the repeat-free unit sequences, in any order (all 340 of length <= 4)", () => {
     const UNITS = ["d", "h", "m", "s"];
     const MUL: Record<string, number> = { d: 86_400, h: 3600, m: 60, s: 1 };
     let n = 0;
@@ -770,19 +770,21 @@ describe("Zap proofs: quota", () => {
         n++;
         const nums = seq.map((_, i) => 7 + i * 13);
         const text = seq.map((u, i) => `${nums[i]}${u}`).join(" ");
-        const ordered = seq.every(
-          (u, i) => i === 0 || UNITS.indexOf(u) > UNITS.indexOf(seq[i - 1]!),
-        );
+        const distinct = new Set(seq).size === seq.length;
         expect(parseResetDuration(text)).toBe(
-          ordered ? seq.reduce((a, u, i) => a + nums[i]! * MUL[u]!, 0) : undefined,
+          distinct ? seq.reduce((a, u, i) => a + nums[i]! * MUL[u]!, 0) : undefined,
         );
       }
       if (seq.length < 4) for (const u of UNITS) visit([...seq, u]);
     };
     visit([]);
     expect(n).toBe(340);
-    // Consequence: the capture regex accepts orders the parser rejects -> silent default cooldown.
+    // Every order the capture regex takes now parses, and a unit is never read off a longer word.
     expect(detectQuota("RESOURCE_EXHAUSTED (code 429). Resets in 30m2h.")).toEqual({
+      resetText: "30m2h",
+      resetSeconds: 9000,
+    });
+    expect(detectQuota("RESOURCE_EXHAUSTED (code 429). Resets in 45ms.")).toEqual({
       resetText: undefined,
       resetSeconds: undefined,
     });

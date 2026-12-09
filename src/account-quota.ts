@@ -313,6 +313,9 @@ export function groupSiblingsFor(
   if (!quota.available) return undefined;
   const target = available.find((m) => m.id === modelId);
   if (!target) return undefined;
+  // A model can sit in more than one group (e.g. a 5-hour and a weekly bucket).
+  // Any exhausted one blocks it, so judge every match, not just the first (AQ-2).
+  let first: SharedQuotaGroup | undefined;
   for (const group of quota.groups) {
     const members = parseGroupMembers(group.description);
     if (!members.some((label) => modelMatchesGroupMember(target, label))) continue;
@@ -320,14 +323,16 @@ export function groupSiblingsFor(
       .filter((m) => members.some((label) => modelMatchesGroupMember(m, label)))
       .map((m) => m.id);
     const state = exhaustedResetSeconds(group, now);
-    return {
+    const match: SharedQuotaGroup = {
       groupName: group.name,
       siblings,
       exhausted: state.exhausted,
       ...(state.resetSeconds !== undefined ? { resetSeconds: state.resetSeconds } : {}),
     };
+    if (match.exhausted) return match;
+    first ??= match;
   }
-  return undefined;
+  return first;
 }
 
 /**

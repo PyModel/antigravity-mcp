@@ -8,7 +8,8 @@ import { FileRunStore } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
-import { QuotaError } from "../src/quota.js";
+import { CooldownRegistry, QuotaError } from "../src/quota.js";
+import { groupSiblingsFor } from "../src/account-quota.js";
 import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
@@ -189,5 +190,40 @@ describe("CON-3: the queue-depth count is released by every exit", () => {
     await holder;
     await expect(next).resolves.toBe("ran");
     expect(adm.queued).toBe(0);
+  });
+});
+
+describe("AQ-2 and QUO-5: quota-group and cooldown lookups", () => {
+  it("judges a model in two groups by any exhausted one, not only the first", async () => {
+    const models = new ModelRegistry(async () => "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n");
+    const available = (await models.available())!;
+    const now = Date.parse("2026-12-09T00:00:00Z");
+    const members = "Models within this group: Claude Opus 5.5";
+    const group = (name: string, remainingFraction: number) => ({
+      name,
+      description: members,
+      buckets: [
+        {
+          name: `${name} Limit Remaining`,
+          disabled: false,
+          remainingFraction,
+          resetTime: "2026-12-09T02:00:00Z",
+        },
+      ],
+    });
+    const quota = {
+      available: true as const,
+      groups: [group("Five Hour", 0.4), group("Weekly", 0)],
+    };
+    const g = groupSiblingsFor("claude-opus-5-5-high", available, quota, now);
+    expect(g).toMatchObject({ groupName: "Weekly", exhausted: true, resetSeconds: 7200 });
+  });
+
+  it("never reads an inherited Object name as a cooldown", () => {
+    const reg = new CooldownRegistry();
+    for (const name of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      expect(reg.cooling(name)).toBe(false);
+      expect(reg.describe(name)).toBe(reg.describe("never-set"));
+    }
   });
 });
