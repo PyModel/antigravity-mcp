@@ -26,6 +26,7 @@ import { truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
+import type { UpstreamState } from "./upstream-breaker.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
@@ -386,6 +387,8 @@ export function buildDelegatorStatus(parts: {
   runs: RunManager;
   warm: WarmSessions;
   depth: number;
+  /** The upstream breaker's state, when it is holding or probing. */
+  upstream?: UpstreamState | undefined;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -434,6 +437,7 @@ export function buildDelegatorStatus(parts: {
             Date.now(),
           ),
     warm: warm.stats(),
+    upstream: parts.upstream,
     depth,
     perToolEfforts: cfg.perToolEfforts,
     perToolModels: cfg.perToolModels,

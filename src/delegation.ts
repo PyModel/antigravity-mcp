@@ -64,6 +64,7 @@ import {
   type DelegationDeps,
   type DelegationRequest,
 } from "./delegation-types.js";
+import { UpstreamBreaker } from "./upstream-breaker.js";
 
 const DEFAULT_RETRY_DELAY_MS = 500;
 
@@ -84,6 +85,7 @@ export class Delegator {
   private readonly live = new Set<AgyProcess>();
   private readonly conversationModels = new Map<string, string>();
   private readonly inventory: QuotaInventory;
+  private readonly upstream: UpstreamBreaker;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
@@ -106,6 +108,13 @@ export class Delegator {
     this.runs = new RunManager(deps.runStore ?? new MemoryRunStore(), cfg.redact, deps.now);
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
+    this.upstream = new UpstreamBreaker(deps.upstreamStore, {
+      maxWaitMs: cfg.upstreamWaitSec * 1000,
+      ...(deps.timing?.upstreamHoldMs !== undefined
+        ? { baseHoldMs: deps.timing.upstreamHoldMs }
+        : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -122,6 +131,7 @@ export class Delegator {
       runs: this.runs,
       warm: this.warm,
       depth: this.depth,
+      upstream: this.upstream.state(),
     });
   }
 
@@ -666,6 +676,8 @@ export class Delegator {
       }
       let retriedNetwork = false;
       while (true) {
+        // Outside the try: a run the breaker refuses never started, so it is final.
+        const lease = await this.upstream.admit(req.signal);
         try {
           if (!req.fanoutParent) {
             this.liveRuns.update(runId, {
@@ -674,7 +686,7 @@ export class Delegator {
               ...(effort ? { effort } : {}),
             });
           }
-          return await this.runOnce(
+          const result = await this.runOnce(
             req,
             prompt,
             model,
@@ -684,8 +696,13 @@ export class Delegator {
             runId,
             onSessionId,
             writeConfinement,
+            () => this.upstream.recordHealthy(),
           );
+          this.upstream.recordHealthy();
+          return result;
         } catch (err) {
+          this.upstream.recordOutcome(err);
+          lease.release();
           const attributed = model ?? this.lookupConversationModel(req.conversationId);
           this.recordFailedSpend(attributed, err, runId, req.tool.name);
           const quota =
@@ -737,6 +754,8 @@ export class Delegator {
             throw err;
           }
           throw err;
+        } finally {
+          lease.release();
         }
       }
     }
@@ -776,6 +795,7 @@ export class Delegator {
     runId: string,
     onSessionId: (id: string) => void,
     writeConfinement?: WriteConfinementSpec,
+    onUpstreamAlive?: () => void,
   ): Promise<Delegation> {
     if (req.conversationId) await this.warm.invalidate(req.conversationId);
     this.ledger.assertWithinBudget();
@@ -801,6 +821,7 @@ export class Delegator {
         ...(req.signal ? { signal: req.signal } : {}),
         env: this.childEnv(),
         onSessionId,
+        ...(onUpstreamAlive ? { onUpstreamAlive } : {}),
         ...(req.onProgress
           ? {
               onProgress: (p) =>

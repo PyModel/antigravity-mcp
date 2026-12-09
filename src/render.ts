@@ -506,6 +506,17 @@ export function renderStatus(
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
+    ...(status.upstream
+      ? [
+          status.upstream.kind === "unauthenticated"
+            ? `upstream: ${status.upstream.failures} run(s) in a row failed authentication; ` +
+              "one run at a time checks the login, the rest fail at once (run agy to sign in)"
+            : `upstream: ${status.upstream.failures} network failure(s) in a row; ` +
+              (status.upstream.holdSec > 0
+                ? `new runs wait ${status.upstream.holdSec}s, then one probes`
+                : "the next run probes before the rest start"),
+        ]
+      : []),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced

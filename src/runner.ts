@@ -24,7 +24,7 @@ import {
   parseAgyError,
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
-import { detectQuota, QuotaError } from "./quota.js";
+import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
 import { redact } from "./egress.js";
 import {
   appendTail,
@@ -78,6 +78,11 @@ export interface RunRequest {
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
   onSessionId?: (conversationId: string) => void;
+  /**
+   * Called once, at the first conversation step: the model answered. A session id
+   * is not this signal, since agy assigns one before it reaches the server.
+   */
+  onUpstreamAlive?: () => void;
   /** Called as agy streams; enables --output-format stream-json when supported. */
   onProgress?: (p: RunProgress) => void;
 }
@@ -119,6 +124,9 @@ export interface SpawnOptions {
 
 export type SpawnAgy = (file: string, args: string[], opts: SpawnOptions) => AgyProcess;
 
+/** How long agy may sit on a 429 whose reset outlasts the run before the run is stopped. */
+const QUOTA_OUTLAST_GRACE_MS = 30_000;
+
 export interface RunTiming {
   pollMs?: number;
   graceMs?: number;
@@ -127,6 +135,10 @@ export interface RunTiming {
   retryDelayMs?: number;
   /** Overrides cfg.authStallSec, for tests. */
   authStallMs?: number;
+  /** Overrides cfg.quotaStallSec, for tests. */
+  quotaStallMs?: number;
+  /** First upstream-breaker hold after a network failure, for tests. */
+  upstreamHoldMs?: number;
 }
 
 export interface RunnerDeps {
@@ -275,7 +287,11 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.
 
 function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-json" | undefined {
   if (!caps.has("--output-format")) return undefined;
-  return req.onProgress || req.onSessionId || req.maxTokens || req.streamEvents
+  return req.onProgress ||
+    req.onSessionId ||
+    req.onUpstreamAlive ||
+    req.maxTokens ||
+    req.streamEvents
     ? "stream-json"
     : "json";
 }
@@ -324,6 +340,12 @@ export async function runAgy(
   let earlyAuthFailure: AgyFailure | undefined;
   let authLineSeen: string | undefined;
   const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
+  /** A 429 agy logged and then sat on; on 2026-12-08 one run waited out its whole hour. */
+  let earlyQuotaFailure: QuotaError | undefined;
+  let quotaStall: { at: number; events: number } | undefined;
+  let streamEvents = 0;
+  let upstreamAlive = false;
+  const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1000;
 
   const command = commandFor(
     req.confineTo,
@@ -388,6 +410,7 @@ export async function runAgy(
         const { events, rest } = parseStreamEvents(toParse);
         streamRest = rest;
         for (const ev of events) {
+          streamEvents++;
           if (ev.kind === "init") {
             if (ev.conversationId && ev.conversationId !== streamedConversationId) {
               streamedConversationId = ev.conversationId;
@@ -400,6 +423,14 @@ export async function runAgy(
             continue;
           }
           if (ev.kind !== "step") continue;
+          if (!upstreamAlive) {
+            upstreamAlive = true;
+            try {
+              req.onUpstreamAlive?.();
+            } catch {
+              // Advisory callback.
+            }
+          }
           streamedText += ev.textDelta;
           if (ev.usage) streamedUsage = ev.usage;
           report(req.onProgress, {
@@ -479,6 +510,35 @@ export async function runAgy(
             if (!exited) killChild();
             finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
             return;
+          }
+          // agy retries a 429 itself, for as long as the run lasts. A quota line, then
+          // no stream event for quotaStallMs, fails the run as quota so the bridge can
+          // fail over; so does a logged reset later than the run's own deadline. A new
+          // stream event means agy's retry worked, and the watch starts over (QUO-1:
+          // the reset is read with the same parser as every other quota error).
+          if (appended && !quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
+            quotaStall = { at: Date.now(), events: streamEvents };
+          }
+          if (quotaStall && streamEvents > quotaStall.events) quotaStall = undefined;
+          if (quotaStall && !earlyQuotaFailure) {
+            const info = detectQuota(trailingLog) ?? {};
+            const remainingMs = spawnedAt + req.timeoutSec * 1000 - Date.now();
+            const outlastsRun =
+              info.resetSeconds !== undefined && info.resetSeconds * 1000 > remainingMs;
+            // agy can still recover a 429 by itself, so even a reset past the deadline
+            // gets a short grace before the run is stopped.
+            const stallMs = outlastsRun
+              ? Math.min(QUOTA_OUTLAST_GRACE_MS, quotaStallMs)
+              : quotaStallMs;
+            if (Date.now() - quotaStall.at >= stallMs) {
+              earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
+                finishedReason: "quota_stall",
+              });
+              drainProgress(true);
+              if (!exited) killChild();
+              finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+              return;
+            }
           }
         } catch (error) {
           if (error instanceof OutputLimitError) stopForOutputLimit(error);
@@ -598,6 +658,17 @@ export async function runAgy(
     );
   }
   if (earlyAuthFailure) throw earlyAuthFailure;
+  if (earlyQuotaFailure) {
+    throw Object.assign(earlyQuotaFailure, {
+      ...(spent ? { usage: spent } : {}),
+      usageKnown: envelope?.usageKnown ?? false,
+      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+      ...(conversationId || req.conversationId
+        ? { conversationId: conversationId ?? req.conversationId }
+        : {}),
+      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+    });
+  }
   if (outputFailure) {
     throw Object.assign(outputFailure, {
       ...(spent ? { usage: spent } : {}),

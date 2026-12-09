@@ -17,7 +17,8 @@ import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.j
 import { Delegator } from "./delegation.js";
 import { ModelNotChosenError, NotRepeatedError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { join } from "node:path";
+import { AgyFailure, InvalidRequestError, recoveryFor } from "./failure.js";
 import { completedFromRunRecord } from "./live-runs.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
@@ -585,6 +586,17 @@ export function createToolHandler(
             .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
             .join("\n")
         : "";
+      const recovery =
+        cause instanceof AgyFailure || cause instanceof QuotaError
+          ? recoveryFor(cause instanceof QuotaError ? "quota" : cause.kind, {
+              ...(cause.conversationId ? { sessionId: cause.conversationId } : {}),
+              ...(cause.finishedReason ? { finishedReason: cause.finishedReason } : {}),
+            })
+          : undefined;
+      const recoveryFields = recovery
+        ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
+        : {};
+      const nextLine = recovery ? `\n[${SERVER_NAME} ${nonce}] next: ${recovery.next}` : "";
       if (
         (cause instanceof AgyFailure || cause instanceof QuotaError) &&
         (cause.partialOutput || cause.conversationId || rawErr.writeSummary)
@@ -592,7 +604,7 @@ export function createToolHandler(
         const partial = failureText(cause.partialOutput ?? "", cfg);
         return {
           ...failed(
-            `${msg}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
+            `${msg}${nextLine}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${cause.conversationId ? ` | session: ${cause.conversationId}` : ""}` +
               `${cause.finishedReason ? ` | finished reason: ${cause.finishedReason}` : ""}\n` +
               `${writeLines ? `${writeLines}\n` : ""}` +
               `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
@@ -614,10 +626,11 @@ export function createToolHandler(
             ...(cause.usage ? { reported_usage: cause.usage } : {}),
             ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
             usage_known: cause.usageKnown !== false,
+            ...recoveryFields,
           },
         };
       }
-      const bare = failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      const bare = failed(`${msg}${nextLine}${writeLines ? `\n${writeLines}` : ""}`, !invalid);
       // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
       if (cause instanceof AgyFailure || cause instanceof QuotaError) {
         return {
@@ -628,6 +641,7 @@ export function createToolHandler(
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
             usage_known: cause.usageKnown !== false,
+            ...recoveryFields,
           },
         };
       }
@@ -791,6 +805,8 @@ function makeDelegatorInstance(
     {
       confinement,
       cooldowns: new CooldownRegistry(new FileCooldownStore(cacheDir(env), legacyCacheDir(env))),
+      // A separate directory: the hold is not a model, so it never shows as a cooldown.
+      upstreamStore: new FileCooldownStore(join(cacheDir(env), "upstream")),
       preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
       runStore: new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
         retentionHours: cfg.runRetentionHours,

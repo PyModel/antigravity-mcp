@@ -274,6 +274,64 @@ export class AgyFailure extends Error {
   }
 }
 
+export interface RecoveryAdvice {
+  /** Repeating the same call could succeed without anyone changing anything first. */
+  retryable: boolean;
+  /** False only when the bridge refused the run before agy started. */
+  started: boolean;
+  /** What the caller should do next, in one sentence. */
+  next: string;
+}
+
+/**
+ * The recovery step for a failed run, so the calling agent acts on the failure
+ * instead of guessing: retry, resume the conversation, change model, or stop.
+ */
+export function recoveryFor(
+  kind: FailureKind | "quota",
+  facts: { sessionId?: string; finishedReason?: string },
+): RecoveryAdvice {
+  const started = facts.finishedReason !== "not_started";
+  if (!started) {
+    return kind === "unauthenticated"
+      ? { retryable: false, started, next: "Sign in by running agy in a terminal, then retry." }
+      : { retryable: true, started, next: "Nothing ran; retry the same call." };
+  }
+  const resume = facts.sessionId
+    ? `Check the working tree, then call follow_up with session ${facts.sessionId} ` +
+      "(and the same write setting) asking agy to continue where it stopped."
+    : "Check the working tree, then dispatch again.";
+  switch (kind) {
+    case "quota":
+      return {
+        retryable: true,
+        started,
+        next:
+          "Pass a model from another quota group (agy_status lists them), " +
+          "or retry after the reset. " +
+          resume,
+      };
+    case "network":
+      return { retryable: true, started, next: resume };
+    case "invalid_model":
+      return { retryable: false, started, next: "Pass a model agy_status lists, then retry." };
+    case "billing":
+      return { retryable: false, started, next: "Fix the account plan or billing, then retry." };
+    case "not_installed":
+      return { retryable: false, started, next: "Install agy (or set AGY_PATH), then retry." };
+    case "unauthenticated":
+      return {
+        retryable: false,
+        started,
+        next: "Sign in by running agy in a terminal, then retry.",
+      };
+    case "session_not_found":
+      return { retryable: false, started, next: "Start a new delegation; the session is gone." };
+    default:
+      return { retryable: false, started, next: resume };
+  }
+}
+
 /** A generous raw protocol/log ceiling, separate from rendered answer length. */
 export const MAX_RAW_OUTPUT_BYTES = 64 * 1024 * 1024;
 

@@ -231,6 +231,7 @@ export function buildStatusStructured(input: {
       queued: input.status.queued,
       depth: input.status.depth,
     },
+    ...(input.status.upstream ? { upstream: { ...input.status.upstream } } : {}),
     spend: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,
