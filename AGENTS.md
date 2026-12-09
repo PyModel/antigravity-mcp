@@ -4,10 +4,21 @@ description: Shared delegation guidance for coding agents using @pymodel/antigra
 
 # Antigravity MCP agent guidance
 
+## Code size limit
+
+When you write or change code in this repository, keep each code file at or under 1000 lines.
+Before a file would pass the limit, split it along a real seam (a module, a helper, a group of
+tests) instead of compressing lines. CI fails on any code file over the limit, tests included
+(`npm run check:lines`).
+
+## About Antigravity MCP
+
 Antigravity MCP connects a coding-agent host to the local Antigravity CLI (`agy`).
 Use these instructions when its tools are registered in your host. The host may
-prefix tool names with the registration name; discover the exposed names instead
-of assuming a Claude-specific prefix or discovery API.
+prefix tool names with the registration name, and an existing registration can keep
+its old name after switching to the new executable; discover the exposed names instead
+of assuming a Claude-specific prefix or discovery API. Client setup and timeouts are in
+the [multi-client guide](docs/multi-client-support.md).
 
 ## Choose a bounded task
 
@@ -33,8 +44,10 @@ Include the goal, constraints, working directory, and actual verification comman
 Call `agy_status` to inspect the available account models, the account quota
 (`agy usage`), and the saved choice. Use
 `set_model` for a choice the user has authorized, or pass a model for one call.
-Gemini 4 Neon Medium is `gemini-4-neon-medium` when listed. Availability and effort
-variants come from the account's inventory; do not infer them from a plan name.
+A model is an ID or label from that inventory, or a family selector such as
+`gemini-neon@latest-medium`, which picks the newest listed model in that family at that effort.
+Availability and effort variants come from the account's inventory; do not infer them from a
+plan name.
 
 Pass `cwd` explicitly and use `dirs` for additional roots. Keep returned session
 IDs and use `follow_up` for corrections. If the response reports `SESSION NOT

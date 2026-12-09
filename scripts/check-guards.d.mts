@@ -5,4 +5,6 @@ export function checkVersionPins(root: string): string[];
 export function checkNoBlockingStdinRead(root: string): string[];
 export function checkWorkflows(root: string): string[];
 export function checkPluginManifests(root: string): string[];
+export const AGENT_RULE_ALIASES: readonly string[];
+export function checkAgentRuleFiles(root: string): string[];
 export function runAllGuards(root?: string): string[];

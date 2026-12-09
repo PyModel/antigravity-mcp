@@ -22,7 +22,6 @@
     "scripts/install-skills.mjs",
     "scripts/launch-mcp.mjs",
     "AGENTS.md",
-    "CLAUDE.md",
     "README.md",
     "docs/multi-client-support.md",
     "assets/*.svg",
