@@ -440,26 +440,18 @@ async function drawPane($, e) {
   const needDetail = needOutput || tab === "files";
   const needLive = !needOutput && tab === "live";
   const needHistory = !needOutput && tab === "history";
-  const needSelection = needOutput || tab !== "models";
-  let outputRunId = null;
-  let selectedId = null;
-  let events = {};
-  let detail = null;
-  let historyFilter = "all";
-  let historyPage = 0;
-  let hookFaults = [];
-  if (needOutput || needSelection || needLive || needDetail || needHistory) {
-    [outputRunId, selectedId, events, detail, historyFilter, historyPage, hookFaults] =
-      await Promise.all([
-        needOutput ? readOutputRunId($) : null,
-        needSelection ? readSelectedTask($) : null,
-        needLive ? readEvents($) : {},
-        needDetail ? readRunDetail($) : null,
-        needHistory ? readHistoryFilter($) : "all",
-        needHistory ? readHistoryPage($) : 0,
-        needLive ? readHookFaults($) : [],
-      ]);
-  }
+  // Every tab reads the stored selection: the action row (Inspect, Output) acts on
+  // it, Models included; resolveSelection falls back when none is stored.
+  const [outputRunId, selectedId, events, detail, historyFilter, historyPage, hookFaults] =
+    await Promise.all([
+      needOutput ? readOutputRunId($) : null,
+      readSelectedTask($),
+      needLive ? readEvents($) : {},
+      needDetail ? readRunDetail($) : null,
+      needHistory ? readHistoryFilter($) : "all",
+      needHistory ? readHistoryPage($) : 0,
+      needLive ? readHookFaults($) : [],
+    ]);
   const tasks = buildTasks({
     snapshot,
     snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
