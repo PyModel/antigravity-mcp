@@ -19,9 +19,18 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Mint release bot token (optional GitHub App)
+        id: bot_token
+        if: vars.RELEASE_BOT_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ steps.bot_token.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
@@ -56,7 +65,7 @@ jobs:
       - name: Open or update upstream sync PR
         if: steps.diff.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.bot_token.outputs.token || secrets.GITHUB_TOKEN }}
           HUSKY: "0"
           VERSION: ${{ steps.diff.outputs.version }}
           RELEASE_URL: ${{ steps.diff.outputs.url }}

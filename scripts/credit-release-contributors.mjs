@@ -5,55 +5,44 @@
  *
  * Adds:
  *   1. Per-commit `@login` attribution next to commit links in release notes.
- *   2. A `### Contributors` thank-you section listing all human contributors
- *      whose commits landed in the release range.
- *   3. A wrapped thank-you paragraph in the release PR commit message body.
+ *   2. A `### New Contributors` callout for first-time contributors.
+ *   3. A `### Contributors` thank-you section covering code contributors,
+ *      reviewers/maintainers, and linked issue reporters.
+ *   4. A wrapped thank-you paragraph in the release PR commit message body.
  *
  * Runs with Node built-ins only (`fetch`), safe to invoke from `release.yml`
  * without `npm ci`.
  */
 import { isMain } from "./is-main.mjs";
+import {
+  collectReviewersAndReporters,
+  dedupeLogins,
+  DEFAULT_API_BASE,
+  encodeRefPath,
+  findNewContributors,
+  githubRequest,
+  isBotLogin,
+  parseClosingIssueNumbers,
+  parsePrNumberFromSubject,
+} from "./release-contributors-github.mjs";
 
-const DEFAULT_API_BASE = "https://api.github.com";
-const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+export { dedupeLogins, isBotLogin };
+
 const COMPARE_PAGES_CAP = 3;
 const COMMIT_LIST_PAGES_CAP = 20;
 const FALLBACK_COMMIT_FETCH_CAP = 50;
 const COMMIT_BODY_MAX_LINE = 90;
 const NOTES_DELIMITER = "---";
+const NEW_CONTRIBUTORS_HEADING = "### New Contributors";
 const CONTRIBUTORS_HEADING = "### Contributors";
 const THANKS_PREFIX = "Thanks to ";
-
-const BOT_LOGINS = new Set([
-  "github-actions",
-  "github-actions[bot]",
-  "release-please",
-  "release-please[bot]",
-  "dependabot",
-  "dependabot[bot]",
-  "renovate",
-  "renovate[bot]",
-  "coderabbitai",
-  "coderabbitai[bot]",
-]);
 
 const GITHUB_NOREPLY_RE =
   /^(?:\d+\+)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)@users\.noreply\.github\.com$/i;
 const CO_AUTHOR_RE = /^Co-authored-by:\s*(.+?)\s*<([^>]+)>\s*$/gim;
 const COMMIT_LINK_RE = /(\(\[[0-9a-f]{7,40}\]\([^)]+\/commit\/([0-9a-f]{7,40})\)\))/gi;
 const COMPARE_URL_RE = /\/compare\/([^\s)]+?)\.\.\.([^\s)]+)/;
-const PR_NUM_SUFFIX_RE = /\(#(\d+)\)\s*$/;
 const RELEASE_SUBJECT_RE = /^chore(?:\([^)]*\))?:\s*release\b/i;
-
-/** Returns true when a GitHub login belongs to an automated bot account. */
-export function isBotLogin(login, type) {
-  if (type && String(type).toLowerCase() === "bot") return true;
-  if (typeof login !== "string") return true;
-  const trimmed = login.trim();
-  if (!trimmed) return true;
-  const lower = trimmed.toLowerCase();
-  return lower.endsWith("[bot]") || BOT_LOGINS.has(lower);
-}
 
 /** Extracts verified human GitHub logins from `Co-authored-by:` noreply trailers. */
 export function extractCoAuthorLogins(message) {
@@ -69,34 +58,45 @@ export function extractCoAuthorLogins(message) {
   return dedupeLogins(logins);
 }
 
-/** Case-insensitively deduplicates GitHub logins while preserving first-seen casing. */
-export function dedupeLogins(logins, { sort = false } = {}) {
-  const seen = new Map();
-  for (const raw of logins) {
-    if (typeof raw !== "string") continue;
-    const login = raw.trim().replace(/^@/, "");
-    if (!login || isBotLogin(login)) continue;
-    const key = login.toLowerCase();
-    if (!seen.has(key)) seen.set(key, login);
-  }
-  const list = [...seen.values()];
-  if (sort) list.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-  return list;
+function formatMentionList(logins) {
+  const list = dedupeLogins(logins, { sort: true }).map((u) => `@${u}`);
+  if (list.length === 0) return "";
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
 }
 
 /** Formats the thank-you sentence for one or more contributors. */
 export function formatThankYouLine(contributors) {
-  const list = dedupeLogins(contributors, { sort: true }).map((u) => `@${u}`);
-  if (list.length === 0) return "";
-  if (list.length === 1) {
-    return `${THANKS_PREFIX}${list[0]} for contributing to this release!`;
+  const mentions = formatMentionList(contributors);
+  if (!mentions) return "";
+  return `${THANKS_PREFIX}${mentions} for contributing to this release!`;
+}
+
+/** Formats a `### New Contributors` markdown block for first-time contributors. */
+export function formatNewContributorsSection(newContributors) {
+  if (!Array.isArray(newContributors) || newContributors.length === 0) return "";
+  const seen = new Map();
+  for (const entry of newContributors) {
+    if (!entry?.login || isBotLogin(entry.login)) continue;
+    const key = entry.login.toLowerCase();
+    if (!seen.has(key)) {
+      seen.set(key, {
+        login: entry.login.trim().replace(/^@/, ""),
+        prNumber: typeof entry.prNumber === "number" && entry.prNumber > 0 ? entry.prNumber : null,
+      });
+    }
   }
-  if (list.length === 2) {
-    return `${THANKS_PREFIX}${list[0]} and ${list[1]} for contributing to this release!`;
-  }
-  const head = list.slice(0, -1).join(", ");
-  const last = list.at(-1);
-  return `${THANKS_PREFIX}${head}, and ${last} for contributing to this release!`;
+  if (seen.size === 0) return "";
+  const sorted = [...seen.values()].sort((a, b) =>
+    a.login.toLowerCase().localeCompare(b.login.toLowerCase()),
+  );
+  const bullets = sorted.map((item) =>
+    item.prNumber
+      ? `* @${item.login} made their first contribution in #${item.prNumber}`
+      : `* @${item.login} made their first contribution`,
+  );
+  return `${NEW_CONTRIBUTORS_HEADING}\n\n${bullets.join("\n")}`;
 }
 
 /** Wraps plain text lines to stay under commitlint's 100-char body-max-line-length rule. */
@@ -140,11 +140,32 @@ function lookupCommitAuthors(commitAuthorsBySha, sha) {
   return commitAuthorsBySha.get(lower) ?? commitAuthorsBySha.get(lower.slice(0, 7)) ?? [];
 }
 
+function buildContributorsSection(contributors, extras = {}) {
+  const lines = [];
+  const mainLine = formatThankYouLine(contributors);
+  if (mainLine) lines.push(mainLine);
+
+  const reviewerMentions = formatMentionList(extras.reviewers ?? []);
+  if (reviewerMentions) {
+    lines.push(
+      `Special thanks to ${reviewerMentions} for reviewing and merging PRs in this release.`,
+    );
+  }
+  const reporterMentions = formatMentionList(extras.reporters ?? []);
+  if (reporterMentions) {
+    lines.push(
+      `Special thanks to ${reporterMentions} for reporting issues addressed in this release.`,
+    );
+  }
+  if (lines.length === 0) return "";
+  return `${CONTRIBUTORS_HEADING}\n\n${lines.join("\n")}`;
+}
+
 /**
- * Adds per-commit `by @user` mentions and a `### Contributors` thank-you section
- * to a release-notes block. Strictly idempotent across repeated runs.
+ * Adds per-commit `by @user` mentions, optional `### New Contributors`, and a
+ * `### Contributors` thank-you section. Strictly idempotent across repeated runs.
  */
-export function enrichReleaseNotes(notes, commitAuthorsBySha, contributors) {
+export function enrichReleaseNotes(notes, commitAuthorsBySha, contributors, extras = {}) {
   const normalized = String(notes ?? "")
     .replace(/\r\n/g, "\n")
     .trim();
@@ -162,21 +183,23 @@ export function enrichReleaseNotes(notes, commitAuthorsBySha, contributors) {
   });
 
   let body = annotatedLines.join("\n").trimEnd();
-  const thankYou = formatThankYouLine(contributors);
-  if (!thankYou) return body;
+  // Strip any previously generated sections so updates stay idempotent and ordered.
+  body = body
+    .replace(/\n*### New Contributors\n[\s\S]*?(?=\n##|\n### |\s*$)/, "")
+    .replace(/\n*### Contributors\n[\s\S]*?(?=\n##|\n### |\s*$)/, "")
+    .trimEnd();
 
-  const section = `${CONTRIBUTORS_HEADING}\n\n${thankYou}`;
-  const existingRe = /\n*### Contributors\n[\s\S]*?(?=\n##|\n### |\s*$)/;
-  if (existingRe.test(body)) {
-    body = body.replace(existingRe, `\n\n${section}`);
-  } else {
-    body = `${body}\n\n${section}`;
+  const newSection = formatNewContributorsSection(extras.newContributors ?? []);
+  const contribSection = buildContributorsSection(contributors, extras);
+  const appended = [newSection, contribSection].filter(Boolean);
+  if (appended.length > 0) {
+    body = `${body}\n\n${appended.join("\n\n")}`;
   }
   return body.trim();
 }
 
 /** Enriches the notes block inside a release-please PR body while preserving `---` delimiters. */
-export function enrichPullRequestBody(prBody, commitAuthorsBySha, contributors) {
+export function enrichPullRequestBody(prBody, commitAuthorsBySha, contributors, extras = {}) {
   const raw = String(prBody ?? "").replace(/\r\n/g, "\n");
   const lines = raw.trim().split("\n");
   const first = lines.indexOf(NOTES_DELIMITER);
@@ -190,7 +213,7 @@ export function enrichPullRequestBody(prBody, commitAuthorsBySha, contributors) 
     .slice(last + 1)
     .join("\n")
     .trim();
-  const enriched = enrichReleaseNotes(content, commitAuthorsBySha, contributors);
+  const enriched = enrichReleaseNotes(content, commitAuthorsBySha, contributors, extras);
   return `${header}\n${NOTES_DELIMITER}\n\n\n${enriched}\n\n${NOTES_DELIMITER}\n${footer}`;
 }
 
@@ -198,15 +221,14 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function encodeRefPath(ref) {
-  return String(ref)
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
-}
-
 /** Enriches only the matching top version section in `CHANGELOG.md`, leaving older entries intact. */
-export function enrichChangelogTopSection(changelog, version, commitAuthorsBySha, contributors) {
+export function enrichChangelogTopSection(
+  changelog,
+  version,
+  commitAuthorsBySha,
+  contributors,
+  extras = {},
+) {
   const text = String(changelog ?? "").replace(/\r\n/g, "\n");
   if (!text || !version) return text;
   const headingRe = new RegExp(`^#{2,3}\\s+\\[?${escapeRegExp(version)}\\]?(?:\\(|\\s|$)`, "m");
@@ -219,19 +241,23 @@ export function enrichChangelogTopSection(changelog, version, commitAuthorsBySha
   const endIdx = nextMatch ? startIdx + startMatch[0].length + nextMatch.index : text.length;
 
   const section = text.slice(startIdx, endIdx);
-  const enriched = enrichReleaseNotes(section, commitAuthorsBySha, contributors);
+  const enriched = enrichReleaseNotes(section, commitAuthorsBySha, contributors, extras);
   const prefix = text.slice(0, startIdx);
   const suffix = text.slice(endIdx);
   return `${prefix}${enriched}${suffix ? `\n${suffix.replace(/^\n*/, "\n")}` : "\n"}`;
 }
 
 /** Appends or refreshes a commitlint-safe wrapped thank-you paragraph in a release commit message. */
-export function buildReleaseCommitMessage(currentMessage, contributors) {
+export function buildReleaseCommitMessage(currentMessage, contributors, extras = {}) {
   const normalized = String(currentMessage ?? "")
     .replace(/\r\n/g, "\n")
     .trim();
   if (!normalized) return normalized;
-  const thankYou = formatThankYouLine(contributors);
+  const allCredited = dedupeLogins(
+    [...contributors, ...(extras.reviewers ?? []), ...(extras.reporters ?? [])],
+    { sort: true },
+  );
+  const thankYou = formatThankYouLine(allCredited);
   if (!thankYou) return normalized;
 
   const [subject, ...rest] = normalized.split("\n");
@@ -255,58 +281,7 @@ export function parseVersionFromText(text) {
   return title ? title[1] : null;
 }
 
-async function githubRequest(
-  { apiBase = DEFAULT_API_BASE, token, fetchFn = fetch, retryDelayMs = 1_000 },
-  method,
-  apiPath,
-  body,
-) {
-  const url = `${apiBase.replace(/\/+$/, "")}${apiPath}`;
-  const headers = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": "antigravity-mcp-release-contributors",
-    "X-GitHub-Api-Version": "2022-11-28",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-  };
-
-  let lastErr;
-  for (let attempt = 0; attempt <= 2; attempt++) {
-    try {
-      const res = await fetchFn(url, {
-        method,
-        headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (res.ok) {
-        if (res.status === 204) return null;
-        return await res.json();
-      }
-      if (!TRANSIENT_STATUSES.has(res.status) || attempt === 2) {
-        const detail = await res.text().catch(() => "");
-        throw Object.assign(
-          new Error(
-            `GitHub API ${method} ${apiPath} failed (HTTP ${res.status}): ${detail.slice(0, 200)}`,
-          ),
-          { retryable: false, status: res.status },
-        );
-      }
-      await res.body?.cancel().catch(() => {});
-      lastErr = Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-    } catch (err) {
-      if (err && typeof err === "object" && err.retryable === false) throw err;
-      lastErr = err;
-      if (attempt === 2) throw err;
-    }
-    if (retryDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
-    }
-  }
-  throw lastErr;
-}
-
-/** Collects per-commit authors and the release-wide human contributor list via GitHub API. */
+/** Collects per-commit authors, first-time contributors, reviewers, and issue reporters via GitHub API. */
 export async function collectContributors({
   repo,
   baseTag,
@@ -315,21 +290,27 @@ export async function collectContributors({
   client,
   maxComparePages = COMPARE_PAGES_CAP,
   maxCommitListPages = COMMIT_LIST_PAGES_CAP,
+  includeExtras = true,
+  includeNewContributors = true,
 }) {
   const commitMap = new Map();
-  const prAuthorCache = new Map();
+  const prCache = new Map();
+  const prNumbers = [];
+  const earliestPrByAuthor = new Map();
+  const commitClosingIssues = [];
 
-  const resolvePrAuthor = async (prNumber) => {
-    if (prAuthorCache.has(prNumber)) return prAuthorCache.get(prNumber);
+  const getCachedPr = async (prNumber) => {
+    if (prCache.has(prNumber)) return prCache.get(prNumber);
     try {
       const pr = await githubRequest(client, "GET", `/repos/${repo}/pulls/${prNumber}`);
-      const login =
-        pr?.user?.login && !isBotLogin(pr.user.login, pr.user.type) ? pr.user.login : null;
-      prAuthorCache.set(prNumber, login);
-      return login;
-    } catch {
-      prAuthorCache.set(prNumber, null);
-      return null;
+      prCache.set(prNumber, pr);
+      return pr;
+    } catch (err) {
+      if (err && typeof err === "object" && (err.status === 404 || err.status === 410)) {
+        prCache.set(prNumber, null);
+        return null;
+      }
+      throw err;
     }
   };
 
@@ -339,15 +320,21 @@ export async function collectContributors({
     const message = String(commitObj?.commit?.message ?? "");
     const subject = message.split(/\r?\n/, 1)[0] ?? "";
     const isReleaseCommit = RELEASE_SUBJECT_RE.test(subject);
+    const prNumber = isReleaseCommit ? null : parsePrNumberFromSubject(subject);
+    if (prNumber) prNumbers.push(prNumber);
+    if (!isReleaseCommit) {
+      for (const issueNum of parseClosingIssueNumbers(message, repo)) {
+        commitClosingIssues.push(issueNum);
+      }
+    }
 
     const logins = [];
     if (commitObj?.author?.login && !isBotLogin(commitObj.author.login, commitObj.author.type)) {
       logins.push(commitObj.author.login);
-    } else if (!isReleaseCommit) {
-      const prMatch = PR_NUM_SUFFIX_RE.exec(subject);
-      if (prMatch) {
-        const prLogin = await resolvePrAuthor(Number(prMatch[1]));
-        if (prLogin) logins.push(prLogin);
+    } else if (prNumber) {
+      const pr = await getCachedPr(prNumber);
+      if (pr?.user?.login && !isBotLogin(pr.user.login, pr.user.type)) {
+        logins.push(pr.user.login);
       }
     }
     for (const coAuthor of extractCoAuthorLogins(message)) {
@@ -355,6 +342,13 @@ export async function collectContributors({
     }
 
     const deduped = dedupeLogins(logins);
+    if (prNumber && !isReleaseCommit) {
+      for (const login of deduped) {
+        const key = login.toLowerCase();
+        const prev = earliestPrByAuthor.get(key);
+        if (prev === undefined || prNumber < prev) earliestPrByAuthor.set(key, prNumber);
+      }
+    }
     commitMap.set(sha, { logins: deduped, isReleaseCommit });
   };
 
@@ -447,9 +441,43 @@ export async function collectContributors({
     }
   }
 
+  const contributors = dedupeLogins(allContributors, { sort: true });
+  let newContributors = [];
+  let reviewers = [];
+  let reporters = [];
+  let prMeta = new Map();
+  let issueMeta = new Map();
+
+  if (includeExtras) {
+    const [firstTimers, extraCredits] = await Promise.all([
+      includeNewContributors
+        ? findNewContributors({ repo, baseTag, contributors, earliestPrByAuthor, client })
+        : Promise.resolve([]),
+      collectReviewersAndReporters({
+        repo,
+        prNumbers,
+        commitClosingIssues,
+        codeContributors: contributors,
+        prCache,
+        client,
+      }),
+    ]);
+    newContributors = firstTimers;
+    reviewers = extraCredits.reviewers;
+    reporters = extraCredits.reporters;
+    prMeta = extraCredits.prMeta;
+    issueMeta = extraCredits.issueMeta;
+  }
+
   return {
     commitAuthorsBySha,
-    contributors: dedupeLogins(allContributors, { sort: true }),
+    contributors,
+    newContributors,
+    reviewers,
+    reporters,
+    prNumbers: [...new Set(prNumbers)].sort((a, b) => a - b),
+    prMeta,
+    issueMeta,
   };
 }
 
@@ -463,20 +491,34 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
   const baseTag = parseCompareBaseTag(currentBody);
   const referencedShas = extractReferencedCommitShas(currentBody);
 
-  const { commitAuthorsBySha, contributors } = await collectContributors({
-    repo,
-    baseTag,
-    headRef: baseBranch,
-    referencedShas,
-    client,
-  });
+  const { commitAuthorsBySha, contributors, newContributors, reviewers, reporters } =
+    await collectContributors({
+      repo,
+      baseTag,
+      headRef: baseBranch,
+      referencedShas,
+      client,
+    });
+  const extras = { newContributors, reviewers, reporters };
 
-  if (contributors.length === 0 && commitAuthorsBySha.size === 0) {
-    return { prUpdated: false, commitUpdated: false, contributors: [] };
+  if (
+    contributors.length === 0 &&
+    reviewers.length === 0 &&
+    reporters.length === 0 &&
+    commitAuthorsBySha.size === 0
+  ) {
+    return {
+      prUpdated: false,
+      commitUpdated: false,
+      contributors: [],
+      newContributors: [],
+      reviewers: [],
+      reporters: [],
+    };
   }
 
   let prUpdated = false;
-  const nextBody = enrichPullRequestBody(currentBody, commitAuthorsBySha, contributors);
+  const nextBody = enrichPullRequestBody(currentBody, commitAuthorsBySha, contributors, extras);
   if (nextBody !== currentBody) {
     await githubRequest(client, "PATCH", `/repos/${repo}/pulls/${prNumber}`, { body: nextBody });
     prUpdated = true;
@@ -497,7 +539,7 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
         `/repos/${repo}/git/commits/${headSha}`,
       );
       const currentMessage = String(commitData?.message ?? "");
-      const nextMessage = buildReleaseCommitMessage(currentMessage, contributors);
+      const nextMessage = buildReleaseCommitMessage(currentMessage, contributors, extras);
 
       let currentChangelog = null;
       let nextChangelog = null;
@@ -514,6 +556,7 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
             version,
             commitAuthorsBySha,
             contributors,
+            extras,
           );
         }
       } catch (err) {
@@ -557,10 +600,10 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
     }
   }
 
-  return { prUpdated, commitUpdated, contributors };
+  return { prUpdated, commitUpdated, contributors, newContributors, reviewers, reporters };
 }
 
-/** Ensures a published GitHub Release body contains per-commit mentions and `### Contributors`. */
+/** Ensures a published GitHub Release body contains per-commit mentions, `New Contributors`, and `Contributors`. */
 export async function creditPublishedRelease({ repo, releaseId, tagName, client }) {
   const apiPath = releaseId
     ? `/repos/${repo}/releases/${releaseId}`
@@ -578,25 +621,38 @@ export async function creditPublishedRelease({ repo, releaseId, tagName, client 
     }
   }
 
-  const { commitAuthorsBySha, contributors } = await collectContributors({
-    repo,
-    baseTag,
-    headRef: resolvedTag,
-    referencedShas: extractReferencedCommitShas(currentBody),
-    client,
-  });
+  const { commitAuthorsBySha, contributors, newContributors, reviewers, reporters } =
+    await collectContributors({
+      repo,
+      baseTag,
+      headRef: resolvedTag,
+      referencedShas: extractReferencedCommitShas(currentBody),
+      client,
+    });
+  const extras = { newContributors, reviewers, reporters };
 
-  if (contributors.length === 0 && commitAuthorsBySha.size === 0) {
-    return { releaseUpdated: false, contributors: [] };
+  if (
+    contributors.length === 0 &&
+    reviewers.length === 0 &&
+    reporters.length === 0 &&
+    commitAuthorsBySha.size === 0
+  ) {
+    return {
+      releaseUpdated: false,
+      contributors: [],
+      newContributors: [],
+      reviewers: [],
+      reporters: [],
+    };
   }
 
-  const nextBody = enrichReleaseNotes(currentBody, commitAuthorsBySha, contributors);
+  const nextBody = enrichReleaseNotes(currentBody, commitAuthorsBySha, contributors, extras);
   if (nextBody === currentBody.replace(/\r\n/g, "\n").trim()) {
-    return { releaseUpdated: false, contributors };
+    return { releaseUpdated: false, contributors, newContributors, reviewers, reporters };
   }
 
   await githubRequest(client, "PATCH", `/repos/${repo}/releases/${release.id}`, { body: nextBody });
-  return { releaseUpdated: true, contributors };
+  return { releaseUpdated: true, contributors, newContributors, reviewers, reporters };
 }
 
 async function main() {
@@ -613,7 +669,11 @@ async function main() {
     if (typeof prObj?.number === "number" && prObj.number > 0) {
       const res = await creditReleasePullRequest({ repo, prNumber: prObj.number, client });
       console.log(
-        `Credited release PR #${prObj.number}: prUpdated=${res.prUpdated} commitUpdated=${res.commitUpdated} contributors=${res.contributors.join(",") || "none"}`,
+        `Credited release PR #${prObj.number}: prUpdated=${res.prUpdated} commitUpdated=${res.commitUpdated} ` +
+          `contributors=${res.contributors.join(",") || "none"} ` +
+          `new=${res.newContributors.map((c) => c.login).join(",") || "none"} ` +
+          `reviewers=${res.reviewers.join(",") || "none"} ` +
+          `reporters=${res.reporters.join(",") || "none"}`,
       );
     }
   }
@@ -624,7 +684,9 @@ async function main() {
     if (releaseId || tagName) {
       const res = await creditPublishedRelease({ repo, releaseId, tagName, client });
       console.log(
-        `Credited GitHub Release ${tagName ?? releaseId}: releaseUpdated=${res.releaseUpdated} contributors=${res.contributors.join(",") || "none"}`,
+        `Credited GitHub Release ${tagName ?? releaseId}: releaseUpdated=${res.releaseUpdated} ` +
+          `contributors=${res.contributors.join(",") || "none"} ` +
+          `new=${res.newContributors.map((c) => c.login).join(",") || "none"}`,
       );
     }
   }
