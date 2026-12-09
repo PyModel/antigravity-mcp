@@ -672,6 +672,37 @@ describe("A11: list_runs filtering, cwd normalization, and failed-run metadata",
     );
   });
 
+  it("redacts fan-out leg errors in the saved parent, also while legs still run (PR #102 review)", async () => {
+    const store = new MemoryRunStore();
+    const mgr = new RunManager(store, true);
+    const key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const handle = mgr.start(
+      { tool: "delegate_many", lane: "read", priority: "high", cwd: "/repo", timeoutSec: 60 },
+      async (ctx) => {
+        ctx.onFanout({
+          total: 2,
+          completed: 1,
+          answered: 0,
+          legs: [
+            { label: "a", state: "failed", error: `provider said ${key}` },
+            { label: "b", state: "running" },
+          ],
+        });
+        await gate;
+        throw new Error("every leg failed");
+      },
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    const midRun = JSON.stringify(store.get(handle.runId));
+    expect(midRun).toContain("provider said");
+    expect(midRun).not.toContain(key);
+    release();
+    await handle.promise.catch(() => {});
+    expect(JSON.stringify(store.get(handle.runId))).not.toContain(key);
+  });
+
   it("preserves numTurns, deniedActions, and structuredOutput on failed runs", async () => {
     const store = new MemoryRunStore();
     const mgr = new RunManager(store);

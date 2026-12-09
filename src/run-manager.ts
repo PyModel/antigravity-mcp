@@ -160,6 +160,18 @@ export class RunManager {
       ...(rec.structuredOutput !== undefined && this.redactOutput
         ? { structuredOutput: redactDeep(rec.structuredOutput).value }
         : {}),
+      // A leg's provider error is scrubbed in its own record; the parent's copy
+      // in the fan-out summary must be scrubbed too before it reaches disk.
+      ...(rec.fanout
+        ? {
+            fanout: {
+              ...rec.fanout,
+              legs: rec.fanout.legs.map((leg) =>
+                leg.error !== undefined ? { ...leg, error: this.scrubText(leg.error)! } : leg,
+              ),
+            },
+          }
+        : {}),
     };
     this.store.save(safe);
   }

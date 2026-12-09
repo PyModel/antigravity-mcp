@@ -134,16 +134,19 @@ const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)([^\s/:@]+):([^\s/@]+)@/
 /**
  * `SECRET=<value>`, `API_KEY='<value>'`, or `"api_key": "<value>"` with a
  * long-enough value. Identifier runs are bounded so repetitive keyword streams
- * stay linear-time, and quoted values require a closing quote or line end so
- * multi-word JSON prose fields (e.g. password hints) are not falsely scrubbed.
+ * stay linear-time. A quoted value runs to its closing quote or line end, spaces
+ * included: `DB_PASSWORD="correct horse battery staple"` is one secret. Only keys
+ * named for prose (PROSE_KEY, e.g. `password_hint`) keep a multi-word value.
  */
 const SECRET_KEYWORDS =
   "(?:SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY)";
 const SECRET_KEY_NAME = `(?:[A-Za-z_][A-Za-z0-9_-]{0,47})?${SECRET_KEYWORDS}[A-Za-z0-9_-]{0,48}`;
 const ASSIGNED_SECRET = new RegExp(
-  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")([^\\s"]{8,})(?="|[\\r\\n]|$)|(')([^\\s']{8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
+  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")([^"\\r\\n]{8,})(?="|[\\r\\n]|$)|(')([^'\\r\\n]{8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
   "gi",
 );
+/** Keys whose values are sentences, not credentials. */
+const PROSE_KEY = /HINT|DESCRIPTION|LABEL|PROMPT|MESSAGE|QUESTION|HELP|TEXT/i;
 const ALREADY_REDACTED_MARKER = /^\[redacted(?: [a-z ]+)?\](?:["'\s,;)}\]]|$)/;
 
 export interface Redaction {
@@ -200,6 +203,7 @@ export function redact(text: string): Redaction {
       full: string,
     ) => {
       const val = (dval ?? sval ?? uval)!;
+      if (/\s/.test(val) && PROSE_KEY.test(qkey ?? ukey ?? "")) return match;
       if (val.startsWith("[redacted")) {
         const rest = full.slice(offset + match.length - val.length);
         if (ALREADY_REDACTED_MARKER.test(rest)) return match;

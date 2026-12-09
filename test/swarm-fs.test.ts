@@ -153,6 +153,16 @@ describe("D2: ASSIGNED_SECRET redaction", () => {
     expect(knownQuoted).toEqual({ text: '{"api_key": "[redacted openai key]"}', count: 1 });
   });
 
+  it("redacts a whole quoted credential that contains spaces (PR #102 review)", () => {
+    for (const [text, want] of [
+      ['DB_PASSWORD="correct horse battery staple"', 'DB_PASSWORD="[redacted]"'],
+      ["api_key: 'alpha beta gamma delta'", "api_key: '[redacted]'"],
+      ['{"client_secret": "two words and more"}', '{"client_secret": "[redacted]"}'],
+    ] as const) {
+      expect(redact(text), text).toEqual({ text: want, count: 1 });
+    }
+  });
+
   it("does not redact ordinary prose, short values, multi-word JSON prose, or non-secret *_key names", () => {
     const safe = [
       "The password must be rotated every 90 days.",
