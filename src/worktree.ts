@@ -30,8 +30,15 @@ export interface SnapshotOptions {
   excludeDirs?: string[];
 }
 
-const ALWAYS_SKIP = new Set([".git"]);
-const TOP_SKIP = new Set(["node_modules", ".venv", "venv", "__pycache__", ".next", "dist"]);
+export const ALWAYS_SKIP: ReadonlySet<string> = new Set([".git"]);
+export const TOP_SKIP: ReadonlySet<string> = new Set([
+  "node_modules",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".next",
+  "dist",
+]);
 const MAX_ENTRIES = 20_000;
 const IGNORED_DIR_ENTRIES = 1_000;
 const DEADLINE_MS = 10_000;

@@ -26,7 +26,6 @@ import {
   createPreRunBackup,
   diffFileManifests,
   finalizeBackup,
-  insideAny,
   pruneBackups,
   safeBackupRelPath,
   toRelativeTrackedPath,
@@ -96,15 +95,17 @@ describe("D1: win32 case-insensitive & separator-normalized directory matching",
     expect(matchesAnyDir("/repo/.scratch/a", ["/repo/.scratch"], "linux")).toBe(true);
   });
 
-  it("insideAny matches win32 paths regardless of drive/dir casing or slash style", () => {
-    expect(insideAny("c:\\work\\repo\\.scratch\\a", ["C:\\work\\repo\\.scratch"], "win32")).toBe(
+  it("matchesAnyDir matches win32 paths regardless of drive/dir casing or slash style", () => {
+    expect(
+      matchesAnyDir("c:\\work\\repo\\.scratch\\a", ["C:\\work\\repo\\.scratch"], "win32"),
+    ).toBe(true);
+    expect(matchesAnyDir("c:\\work\\repo\\.scratch\\a", ["C:/WORK/Repo/.scratch"], "win32")).toBe(
       true,
     );
-    expect(insideAny("c:\\work\\repo\\.scratch\\a", ["C:/WORK/Repo/.scratch"], "win32")).toBe(true);
-    expect(insideAny("c:\\work\\repo\\.scratch2\\a", ["C:\\work\\repo\\.scratch"], "win32")).toBe(
-      false,
-    );
-    expect(insideAny("/repo/.Scratch/a", ["/repo/.scratch"], "linux")).toBe(false);
+    expect(
+      matchesAnyDir("c:\\work\\repo\\.scratch2\\a", ["C:\\work\\repo\\.scratch"], "win32"),
+    ).toBe(false);
+    expect(matchesAnyDir("/repo/.Scratch/a", ["/repo/.scratch"], "linux")).toBe(false);
   });
 
   it("snapshotTree excludes a realpath excludeDir even when given a symlinked workspace root", async () => {
