@@ -223,6 +223,7 @@ export const testConfig: Config = {
   warmSessions: false,
   warmMax: 4,
   warmIdleSec: 300,
+  authStallSec: 60,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
   writeLock: "overlap",

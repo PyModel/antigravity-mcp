@@ -524,6 +524,17 @@ describe("egress, failure accounting and replay safety", () => {
     );
   });
 
+  it("tells the caller why a run failed even with no partial output", async () => {
+    const agy = fakeAgy({ stdout: "", stderr: "error: not logged in, please login", exitCode: 1 });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    live.push(delegator);
+    const result = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "Inspect" }),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ complete: false, reason: "unauthenticated" });
+  });
+
   it("keeps quota partial context while redacting every response field", async () => {
     const agy = fakeAgy({
       envelope: {

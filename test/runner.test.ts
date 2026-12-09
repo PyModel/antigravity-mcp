@@ -489,3 +489,40 @@ describe("assertJsonSchemaIsSendable", () => {
     expect(() => assertJsonSchemaIsSendable(schema)).toThrow(message);
   });
 });
+
+describe("R2: a startup auth failure fails the run instead of stalling it", () => {
+  const timing = { ...FAST_TIMING, authStallMs: 30 };
+
+  it("fails as unauthenticated when the log shows an auth error and nothing streams", async () => {
+    const agy = fakeAgy({ neverExit: true, log: "boot\nerror: not logged in, please login\n" });
+    const started = Date.now();
+    const err = await runAgy(
+      { prompt: "q", cwd: "/repo", timeoutSec: 30, onProgress: () => {} },
+      cfg,
+      fullCaps,
+      { spawn: agy.spawn, timing },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AgyFailure);
+    expect((err as AgyFailure).kind).toBe("unauthenticated");
+    expect((err as AgyFailure).message).toContain("not logged in");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(agy.kills.length).toBeGreaterThan(0);
+  });
+
+  it("leaves a run that streams alone, even with a 401 line in its log", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const agy = fakeAgy({ stdout: STREAM_NDJSON, hold, log: "helper: HTTP 401 Unauthorized\n" });
+    const run = runAgy(
+      { prompt: "q", cwd: "/repo", timeoutSec: 30, onProgress: () => {} },
+      cfg,
+      fullCaps,
+      { spawn: agy.spawn, timing },
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    release();
+    const result = await run;
+    expect(result.conversationId).toBe("48b2bbd8-f9b2-404f-9883-d58c7b0e6d0f");
+    expect(agy.kills).toEqual([]);
+  });
+});

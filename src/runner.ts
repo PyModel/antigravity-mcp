@@ -16,6 +16,7 @@ import {
 } from "./envelope.js";
 import {
   AgyFailure,
+  classifyMessage,
   classifyRun,
   InvalidRequestError,
   MAX_RAW_OUTPUT_BYTES,
@@ -166,6 +167,8 @@ export interface RunTiming {
   killGraceMs?: number;
   /** Backoff before a single safe retry after a transient network error. */
   retryDelayMs?: number;
+  /** Overrides cfg.authStallSec, for tests. */
+  authStallMs?: number;
 }
 
 export interface RunnerDeps {
@@ -359,6 +362,10 @@ export async function runAgy(
   let streamedText = "";
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
+  /** An auth failure agy logged before its conversation started; agy may sit on it for minutes. */
+  let earlyAuthFailure: AgyFailure | undefined;
+  let authLineSeen: string | undefined;
+  const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
 
   const command = commandFor(
     req.confineTo,
@@ -473,6 +480,7 @@ export async function runAgy(
         finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
       };
 
+      const spawnedAt = Date.now();
       const poller = setInterval(async () => {
         if (polling || settled) return;
         polling = true;
@@ -487,6 +495,33 @@ export async function runAgy(
           if (appended)
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           if (settled) return;
+          // agy can sit on a failed login for minutes before exiting. An auth error in
+          // its startup log, then no stream event for authStallMs, fails the run as
+          // unauthenticated. A stray 401 from a helper in a healthy run streams events
+          // well inside that window, so it is never stopped by this.
+          if (!authLineSeen && appended && !streamedConversationId) {
+            authLineSeen = appended
+              .split(/\r?\n/)
+              .find((l) => classifyMessage(l) === "unauthenticated");
+          }
+          if (
+            authLineSeen &&
+            !streamedConversationId &&
+            !earlyAuthFailure &&
+            Date.now() - spawnedAt >= authStallMs
+          ) {
+            const authLine = authLineSeen;
+            const shown = (cfg.redact ? redact(authLine).text : authLine).trim().slice(0, 300);
+            earlyAuthFailure = new AgyFailure(
+              "unauthenticated",
+              `agy reported an authentication failure before the run started: ${shown}`,
+              req.model,
+            );
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
         } catch (error) {
           if (error instanceof OutputLimitError) stopForOutputLimit(error);
         } finally {
@@ -604,6 +639,7 @@ export async function runAgy(
       },
     );
   }
+  if (earlyAuthFailure) throw earlyAuthFailure;
   if (outputFailure) {
     throw Object.assign(outputFailure, {
       ...(spent ? { usage: spent } : {}),

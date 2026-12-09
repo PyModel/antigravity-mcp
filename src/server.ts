@@ -621,7 +621,21 @@ export function createToolHandler(
           },
         };
       }
-      return failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      const bare = failed(writeLines ? `${msg}\n${writeLines}` : msg, !invalid);
+      // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
+      if (cause instanceof AgyFailure || cause instanceof QuotaError) {
+        return {
+          ...bare,
+          structuredContent: {
+            complete: false,
+            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
+            ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
+            usage_known: cause.usageKnown !== false,
+          },
+        };
+      }
+      return bare;
     }
   };
 
