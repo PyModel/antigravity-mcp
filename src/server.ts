@@ -460,7 +460,7 @@ export function createToolHandler(
             }),
           );
           if (outcome.kind === "input") return outcome.result;
-          const fanout = outcome.value.outcome;
+          const fanout = outcome.value;
           const updateNotice = options.updateMonitor?.consumeHeaderNotice();
           if (fanout.kind === "detached") {
             return {

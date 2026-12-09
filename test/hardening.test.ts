@@ -459,12 +459,12 @@ describe("delegation safety", () => {
   it("does not gate a fan-out whose every leg names its model", async () => {
     const agy = fakeAgy({ answer: "ok" });
     const { delegator } = makeDelegator({ spawn: agy.spawn, cfg: { askModel: true } });
-    const results = await delegator.runMany(
+    const outcome = await delegator.runMany(
       request("delegate_many", { prompt: "p" }),
       [{ model: "Gemini 3.1 Pro (High)", label: "pro" }],
       { modelsChosen: true },
     );
-    expect(results[0]!.delegation?.output).toBe("ok");
+    expect(outcome.kind === "completed" && outcome.results[0]!.delegation?.output).toBe("ok");
   });
 });
 

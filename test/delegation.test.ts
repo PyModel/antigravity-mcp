@@ -828,10 +828,12 @@ describe("Delegator.runMany", () => {
         ? { envelope: { status: "ERROR", error: "boom" }, exitCode: 1 }
         : { answer: "fine" },
     );
-    const results = await delegatorFor(agy).runMany(request("delegate_many", { prompt: "q" }), [
+    const outcome = await delegatorFor(agy).runMany(request("delegate_many", { prompt: "q" }), [
       { model: "gemini-3.8-flash-high", label: "flash" },
       { model: "gemini-3.1-pro-high", label: "pro" },
     ]);
+    expect(outcome.kind).toBe("completed");
+    const results = outcome.kind === "completed" ? outcome.results : [];
     expect(results.find((r) => r.label === "flash")?.delegation?.output).toBe("fine");
     expect(results.find((r) => r.label === "pro")?.error).toMatch(/boom/);
   });
