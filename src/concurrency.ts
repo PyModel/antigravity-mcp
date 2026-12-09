@@ -497,6 +497,12 @@ export class Admission {
   private readonly conversationMutex = new KeyedMutex();
   private readonly writeWorkspaceMutex = new OverlapMutex();
   private waiterSeq = 0;
+  /**
+   * Runs admitted past the queue-depth check that have not started yet. A run
+   * moving from the conversation lock to the write lock to the semaphore sits in
+   * no queue for a moment, so `queued` alone let a newcomer past a full cap (CON-3).
+   */
+  private pendingAdmitted = 0;
 
   constructor(limit: number, opts: SemaphoreOptions = {}) {
     this.semaphore = new Semaphore(limit, opts);
@@ -559,12 +565,22 @@ export class Admission {
       ? Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000))
       : 0;
     let admittedToQueue = false;
+    let started = false;
+    const leaveQueue = () => {
+      if (admittedToQueue && !started) this.pendingAdmitted--;
+      started = true;
+    };
     const checkQueueCapacity = () => {
       if (admittedToQueue) return;
-      if (this.maxQueueDepth !== undefined && this.queued >= this.maxQueueDepth) {
-        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.queued);
+      if (this.maxQueueDepth !== undefined && this.pendingAdmitted >= this.maxQueueDepth) {
+        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.pendingAdmitted);
       }
       admittedToQueue = true;
+      this.pendingAdmitted++;
+    };
+    const start = () => {
+      leaveQueue();
+      return fn();
     };
     const remainingWaitMs = (): number | undefined =>
       deadline !== undefined ? Math.max(0, deadline - Date.now()) : undefined;
@@ -586,7 +602,7 @@ export class Admission {
     };
     const runInSem = () => {
       const waitMs = remainingWaitMs();
-      return this.semaphore.run(fn, {
+      return this.semaphore.run(start, {
         ...(opts.lane ? { lane: opts.lane } : {}),
         ...(opts.priority ? { priority: opts.priority } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
@@ -598,8 +614,10 @@ export class Admission {
     };
     const runWithWriteLock = () =>
       writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, nextStageOpts()) : runInSem();
-    return conversationId
+    const admitted = conversationId
       ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts())
       : runWithWriteLock();
+    // A waiter that times out, aborts or is refused leaves the count too.
+    return admitted.finally(leaveQueue);
   }
 }

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RunManager } from "../src/run-manager.js";
+import { Admission, QueueFullError } from "../src/concurrency.js";
 import { FileRunStore } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
@@ -168,5 +169,25 @@ describe("ROUTE-3: the effort re-tier never lands on an excluded family", () => 
         (route as { candidates: { model?: string }[] }).candidates.map((c) => c.model),
       ).not.toContain("gemini-3-flash-high");
     }
+  });
+});
+
+describe("CON-3: the queue-depth count is released by every exit", () => {
+  it("frees the slot of a waiter that aborts or times out, so the cap admits the next one", async () => {
+    const adm = new Admission(1, { maxQueueDepth: 1 });
+    let release!: () => void;
+    const holder = adm.run(undefined, () => new Promise<void>((r) => (release = r)));
+    const ac = new AbortController();
+    const aborted = adm.run(undefined, async () => "never", { signal: ac.signal });
+    await expect(adm.run(undefined, async () => "full")).rejects.toBeInstanceOf(QueueFullError);
+    ac.abort();
+    await expect(aborted).rejects.toBeDefined();
+    const timedOut = adm.run(undefined, async () => "never", { queueWaitTimeoutMs: 5 });
+    await expect(timedOut).rejects.toBeDefined();
+    const next = adm.run(undefined, async () => "ran");
+    release();
+    await holder;
+    await expect(next).resolves.toBe("ran");
+    expect(adm.queued).toBe(0);
   });
 });

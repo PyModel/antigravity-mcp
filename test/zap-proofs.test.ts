@@ -46,8 +46,8 @@ import { testConfig } from "./support.js";
 
 /**
  * Zap Track 2 proofs: exhaustive bounded model checks and finite-domain
- * enumerations of implicit invariants, plus `it.fails` pins for refuted ones
- * (each flips to a failure once its fix lands; convert it to `it` then).
+ * enumerations of implicit invariants, plus regression tests for the rows the
+ * pass refuted (CON-3, EGR-5, EGR-2, RUN-2, RUN-3, LIVE-2, ROUTE-1), each fixed.
  * Replay: `npx vitest run test/zap-proofs.test.ts`. No randomness except the
  * seeded generators below.
  */
@@ -292,38 +292,35 @@ describe("Zap proofs: admission control", () => {
     expect(n).toBe(7 ** 5);
   });
 
-  // CON-3: refuted. Flip to `it` after Admission counts in-transit admitted runs.
-  it.fails(
-    "CON-3 AGY_MAX_QUEUE_DEPTH is a hard cap even while a run moves between admission stages",
-    async () => {
-      const adm = new Admission(2, { maxQueueDepth: 1 });
-      const gA = gate();
-      const gC = gate();
-      const A = adm.run("c", () => gA.p);
-      const C = adm.run(undefined, () => gC.p, { lane: "write", writeLockKeys: ["/r"] });
+  // CON-3: was refuted; Admission now counts in-transit admitted runs against the cap.
+  it("CON-3 AGY_MAX_QUEUE_DEPTH is a hard cap even while a run moves between admission stages", async () => {
+    const adm = new Admission(2, { maxQueueDepth: 1 });
+    const gA = gate();
+    const gC = gate();
+    const A = adm.run("c", () => gA.p);
+    const C = adm.run(undefined, () => gC.p, { lane: "write", writeLockKeys: ["/r"] });
+    await Promise.resolve();
+    const B = adm.run("c", async () => "B", { lane: "write", writeLockKeys: ["/r"] });
+    await Promise.resolve();
+    await expect(
+      adm.run(undefined, async () => 0, { lane: "write", writeLockKeys: ["/r"] }),
+    ).rejects.toBeInstanceOf(QueueFullError);
+    gA.open();
+    let D: Promise<unknown> | undefined;
+    let maxQueued = 0;
+    for (let i = 0; i < 50; i++) {
       await Promise.resolve();
-      const B = adm.run("c", async () => "B", { lane: "write", writeLockKeys: ["/r"] });
-      await Promise.resolve();
-      await expect(
-        adm.run(undefined, async () => 0, { lane: "write", writeLockKeys: ["/r"] }),
-      ).rejects.toBeInstanceOf(QueueFullError);
-      gA.open();
-      let D: Promise<unknown> | undefined;
-      let maxQueued = 0;
-      for (let i = 0; i < 50; i++) {
-        await Promise.resolve();
-        if (!D && adm.queued === 0) {
-          D = adm
-            .run(undefined, async () => "D", { lane: "write", writeLockKeys: ["/r"] })
-            .catch((e) => e);
-        }
-        maxQueued = Math.max(maxQueued, adm.queued);
+      if (!D && adm.queued === 0) {
+        D = adm
+          .run(undefined, async () => "D", { lane: "write", writeLockKeys: ["/r"] })
+          .catch((e) => e);
       }
-      gC.open();
-      await Promise.all([A, B, C, D]);
-      expect(maxQueued).toBeLessThanOrEqual(1);
-    },
-  );
+      maxQueued = Math.max(maxQueued, adm.queued);
+    }
+    gC.open();
+    await Promise.all([A, B, C, D]);
+    expect(maxQueued).toBeLessThanOrEqual(1);
+  });
 });
 
 // ---------------------------------------------------------------- redaction
@@ -489,7 +486,7 @@ describe("Zap proofs: run lifecycle", () => {
         }
   });
 
-  // RUN-2: refuted. shutdown() persists cancelled; a resolution racing it overwrites the terminal state.
+  // RUN-2: was refuted; a resolution racing shutdown() no longer overwrites its cancelled state.
   it("RUN-2 a terminal state is never overwritten", async () => {
     const store = new TraceStore();
     const rm = new RunManager(store, true, () => 1);
@@ -506,7 +503,7 @@ describe("Zap proofs: run lifecycle", () => {
     expect(store.trace.get(h.runId)).toEqual(["queued", "running", "cancelled"]);
   });
 
-  // RUN-3: refuted at the RunManager API. Reachability from runner callbacks is unproved.
+  // RUN-3: was refuted at the RunManager API; late callbacks are now ignored once terminal.
   it("RUN-3 callbacks arriving after settlement do not rewrite the persisted record", async () => {
     const store = new MemoryRunStore();
     let t = 1_000_000;
@@ -660,7 +657,7 @@ describe("Zap proofs: get_run and agy_status agree", () => {
     }
   });
 
-  // LIVE-2: refuted. A cancelled parent with one answered leg reads 'ok' in agy_status.
+  // LIVE-2: was refuted; a cancelled parent with an answered leg no longer reads 'ok'.
   it("LIVE-2 a cancelled fan-out parent is not reported 'ok' by agy_status", async () => {
     const s = await fanoutStatuses(["ok", "ok"], true);
     expect(s.rmState).toBe("cancelled");
@@ -717,7 +714,7 @@ describe("Zap proofs: routing and retry", () => {
     expect(checked).toBeGreaterThan(50);
   });
 
-  // ROUTE-1: refuted. Exclusion fails open when the listing cannot be read.
+  // ROUTE-1: was refuted; exclusion now fails closed when the listing cannot be read.
   it("ROUTE-1 family exclusion fails closed when `agy models` is unreadable", async () => {
     const models = new ModelRegistry(async () => {
       throw new Error("agy models failed");
