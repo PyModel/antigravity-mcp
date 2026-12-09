@@ -257,7 +257,10 @@ describe("install-skills", () => {
     async () => {
       const f = installerFixture();
       const env = isolatedEnv(f.root);
-      execFileSync("mkfifo", [path.join(f.source, "uncopyable-pipe")]);
+      execFileSync("mkfifo", [path.join(f.source, "uncopyable-pipe")], {
+        stdio: "ignore",
+        timeout: 10_000,
+      });
       await expect(
         run(process.execPath, [f.installer, "--dir", f.target], { env }),
       ).rejects.toMatchObject({

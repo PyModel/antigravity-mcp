@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -12,10 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PassThrough, Writable } from "node:stream";
+import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fixtureGit } from "./support.js";
+import { fixtureGit, stopChildTree } from "./support.js";
 import {
   checkConfigEnvParity,
   checkPluginManifests,
@@ -25,6 +25,7 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const temps: string[] = [];
+const liveChildren = new Set<ChildProcess>();
 
 function tempDir(prefix = "agy-swarm-e-"): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -33,6 +34,8 @@ function tempDir(prefix = "agy-swarm-e-"): string {
 }
 
 afterEach(() => {
+  for (const child of liveChildren) stopChildTree(child);
+  liveChildren.clear();
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -392,6 +395,7 @@ describe("E10: check-agy-contract.mjs schema assert & prerelease version parsing
           env: { ...process.env, AGY_PATH: fakeAgy },
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
+          timeout: 30_000,
         },
       );
       return { status: 0, stdout, stderr: "" };
@@ -517,7 +521,7 @@ describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows j
     const out = execFileSync(
       process.execPath,
       [path.join(scriptsDir, "install-skills.mjs"), "--list", "--dir", path.join(root, "out")],
-      { encoding: "utf8" },
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
     );
     expect(out).toContain("First line. Second line.");
     expect(out).not.toContain("| First line");
@@ -595,8 +599,9 @@ describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows j
       const child = spawn(
         process.execPath,
         ["--import", loader, path.join(scriptsDir, "install-skills.mjs"), "--dir", target],
-        { stdio: ["ignore", "pipe", "pipe"] },
+        { stdio: "ignore", detached: process.platform !== "win32" },
       );
+      liveChildren.add(child);
       const exited = new Promise<number | null>((resolve) =>
         child.once("close", (code) => resolve(code)),
       );
@@ -609,8 +614,10 @@ describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows j
       expect(existsSync(lockPath)).toBe(true);
       child.kill("SIGTERM");
       await exited;
+      liveChildren.delete(child);
       expect(existsSync(lockPath)).toBe(false);
     },
+    15_000,
   );
 });
 
@@ -848,6 +855,7 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
           "if (args[0] === 'run') {",
           `  fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready');`,
           "  setInterval(() => {}, 1000);",
+          "  setTimeout(() => process.exit(1), 60_000);",
           "}",
         ].join("\n"),
       );
@@ -858,9 +866,11 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
         [path.join(REPO_ROOT, "scripts", "smoke-docker.mjs"), "fake-image"],
         {
           env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: "ignore",
+          detached: true,
         },
       );
+      liveChildren.add(child);
       const exited = new Promise<number | null>((resolve) =>
         child.once("close", (code) => resolve(code)),
       );
@@ -871,13 +881,14 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
       expect(existsSync(readyFile)).toBe(true);
       child.kill("SIGTERM");
       await exited;
+      liveChildren.delete(child);
       const calls = readFileSync(logFile, "utf8")
         .trim()
         .split("\n")
         .map((l) => JSON.parse(l) as string[]);
       expect(calls.some((args) => args[0] === "rm" && args[1] === "-f")).toBe(true);
     }
-  });
+  }, 15_000);
 
   it.skipIf(process.platform === "win32")(
     "test-claude-mod.mjs surfaces claude stderr on failure and sets timeouts",
@@ -902,6 +913,7 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
           env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
+          timeout: 30_000,
         });
       } catch (err) {
         const e = err as { status?: number; stderr?: string };
@@ -974,6 +986,7 @@ describe("E16: package.json prepare tolerates missing husky without NODE_ENV/HUS
         shell: true,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
       }),
     ).not.toThrow();
 
@@ -982,6 +995,3 @@ describe("E16: package.json prepare tolerates missing husky without NODE_ENV/HUS
     expect(smokeSrc).not.toMatch(/HUSKY:\s*"0".*NODE_ENV:\s*"production"/);
   });
 });
-
-// Keep PassThrough used cleanly (sanity test for piped stderr drain helper if needed)
-void PassThrough;

@@ -340,7 +340,9 @@ describe("native plugin launcher", () => {
       const out = execFileSync(process.execPath, [link, "--version"], {
         cwd: tmp,
         encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
         timeout: 15_000,
+        windowsHide: true,
       }).trim();
       expect(out).toBe("stub-entry:--version");
     } finally {

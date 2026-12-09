@@ -1,6 +1,7 @@
 import type { AccountQuota } from "../src/account-quota.js";
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
 import type { Config } from "../src/config.js";
@@ -37,6 +38,8 @@ export function fixtureGit(
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+      windowsHide: true,
       env: {
         ...process.env,
         ...env,
@@ -45,6 +48,12 @@ export function fixtureGit(
       },
     },
   );
+}
+
+/** Reaps a detached test child and its entire process tree on teardown/timeout. */
+export function stopChildTree(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  signalAgyProcess(child, "SIGKILL");
 }
 
 /** An agy that understands every flag this bridge knows how to send. */

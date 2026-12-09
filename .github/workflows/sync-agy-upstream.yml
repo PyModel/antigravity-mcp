@@ -35,17 +35,19 @@ jobs:
         id: diff
         run: |
           set -euo pipefail
+          npx --no-install prettier --write docs/upstream/AGY_CLI_CHANGELOG.md docs/upstream/agy-cli-state.json src/upstream-agy.ts
           if [ -z "$(git status --porcelain -- docs/upstream/ src/upstream-agy.ts)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Upstream antigravity-cli changelog is already up to date."
             exit 0
           fi
-          npm run format
+          npm run format:check
           npm run check:lines
           npm run check:guards
           npm run typecheck
-          npm test
           npm run build
+          AGY_E2E_SKIP_BUILD=1 node scripts/run-ci-tests.mjs --timeout-ms 300000
+          npm run check:release
           version="$(node -p 'require("./docs/upstream/agy-cli-state.json").latestVersion')"
           url="$(node -p 'require("./docs/upstream/agy-cli-state.json").latestReleaseUrl')"
           echo "changed=true" >> "$GITHUB_OUTPUT"

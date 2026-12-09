@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -148,9 +148,17 @@ const textOf = (res: unknown): string =>
 // default, and one macOS run timed out; 20s keeps about 4x headroom.
 describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
   beforeAll(() => {
-    // Always rebuild: a stale bundle would let this suite pass against old code.
-    execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "ignore" });
-  }, 60_000);
+    // Always rebuild unless CI already ran `npm run build` before tests;
+    // a stale bundle would let local runs pass against old code.
+    if (process.env.AGY_E2E_SKIP_BUILD === "1" && existsSync(SERVER)) return;
+    execFileSync("npm", ["run", "build"], {
+      cwd: ROOT,
+      stdio: "ignore",
+      timeout: 60_000,
+      shell: process.platform === "win32",
+      windowsHide: true,
+    });
+  }, 65_000);
 
   it("handshakes with the package version and lists every tool", async () =>
     withSession(async ({ connect }) => {
@@ -216,9 +224,15 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
   );
 
   it("handles --version and --help CLI flags without entering stdio mode", () => {
-    const ver = execFileSync(process.execPath, [SERVER, "--version"], { encoding: "utf8" }).trim();
+    const cliOpts = {
+      encoding: "utf8" as const,
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      windowsHide: true,
+    };
+    const ver = execFileSync(process.execPath, [SERVER, "--version"], cliOpts).trim();
     expect(ver).toBe(VERSION);
-    const help = execFileSync(process.execPath, [SERVER, "--help"], { encoding: "utf8" });
+    const help = execFileSync(process.execPath, [SERVER, "--help"], cliOpts);
     expect(help).toContain("antigravity-mcp update");
   });
 

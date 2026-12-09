@@ -27,11 +27,29 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      - name: Mention and thank contributors in release PR, commit, and notes
+        if: steps.release.outputs.prs_created == 'true' || steps.release.outputs.release_created == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          PRS_CREATED: ${{ steps.release.outputs.prs_created }}
+          PR_JSON: ${{ steps.release.outputs.pr }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: node scripts/credit-release-contributors.mjs
 
   # npm trusted publishing (OIDC) is bound to this workflow file, release.yml:
   # renaming the file breaks publishing until the npm trusted publisher is updated.
@@ -85,8 +103,17 @@ jobs:
           [ "v$version" = "$TAG" ] || { echo "::error::$TAG does not match package.json $version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: npm run typecheck
-      - run: npm test
       - run: npm run build
+      - name: Run test suite
+        env:
+          AGY_E2E_SKIP_BUILD: "1"
+        run: |
+          set -euo pipefail
+          if [ -f scripts/run-ci-tests.mjs ]; then
+            node scripts/run-ci-tests.mjs --timeout-ms 300000
+          else
+            npm test
+          fi
       - name: Run repository cleanup guards (when declared by tag)
         run: |
           set -euo pipefail

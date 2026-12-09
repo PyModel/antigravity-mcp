@@ -739,7 +739,11 @@ describe("bounded buffers and leftover logs", () => {
     const dir = tmp("agy-sweep-");
     // A pid that certainly belonged to a process that has exited: a fixed large
     // number can be live on a host with a high pid_max.
-    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const exited = spawnSync(process.execPath, ["-e", ""], {
+      stdio: "ignore",
+      timeout: 10_000,
+      windowsHide: true,
+    }).pid;
     const dead = path.join(dir, `antigravity-mcp-${exited}-abc`);
     const oldDead = path.join(dir, `claude-agy-mcp-${exited}-abc`);
     const mine = path.join(dir, `antigravity-mcp-${process.pid}-def`);
@@ -758,7 +762,11 @@ describe("bounded buffers and leftover logs", () => {
 
   it("keeps abandoned logs when ownership cannot be verified (no uid provider, e.g. Windows)", () => {
     const dir = tmp("agy-sweep-win-");
-    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const exited = spawnSync(process.execPath, ["-e", ""], {
+      stdio: "ignore",
+      timeout: 10_000,
+      windowsHide: true,
+    }).pid;
     const dead = path.join(dir, `antigravity-mcp-${exited}-abc`);
     const mine = path.join(dir, `antigravity-mcp-${process.pid}-def`);
     mkdirSync(dead);
