@@ -110,6 +110,13 @@ export interface RunStore {
 const SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
 const DEFAULT_RETENTION_HOURS = 168;
 const DEFAULT_MAX_RECORDS = 500;
+/**
+ * Bound on the file bytes of cached parsed records. At the record cap with
+ * 50,000-char outputs an unbounded cache held 25.7 MB of heap; this holds
+ * 16.8 MB. 500 records of 2-50 KB outputs (about 13 MB) still fit whole, and
+ * records past the budget are parsed on every read.
+ */
+export const CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
 const TMP_STALE_MS = 60_000;
 const TMP_PID_RE = /\.json\.(\d+)\.[a-f0-9]+\.tmp$/i;
 
@@ -206,6 +213,15 @@ export class FileRunStore implements RunStore {
    * that per-file check.
    */
   private readonly cache = new Map<string, CachedRecord>();
+  /** File bytes behind the cached records; parsing past the budget is not cached. */
+  private cachedBytes = 0;
+
+  private dropCached(name: string): void {
+    const hit = this.cache.get(name);
+    if (!hit) return;
+    this.cachedBytes -= hit.size;
+    this.cache.delete(name);
+  }
 
   constructor(
     dir: string = runsDir(),
@@ -276,7 +292,7 @@ export class FileRunStore implements RunStore {
     try {
       st = statSync(file);
     } catch {
-      this.cache.delete(name);
+      this.dropCached(name);
       return null;
     }
     const hit = this.cache.get(name);
@@ -289,11 +305,13 @@ export class FileRunStore implements RunStore {
     ) {
       return hit.rec;
     }
-    this.cache.delete(name);
+    this.dropCached(name);
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
       if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
       const rec = deepFreeze(parsed);
+      if (this.cachedBytes + st.size > CACHE_BYTE_BUDGET) return rec;
+      this.cachedBytes += st.size;
       this.cache.set(name, {
         ino: st.ino,
         size: st.size,
@@ -313,6 +331,7 @@ export class FileRunStore implements RunStore {
       names = readdirSync(this.dir);
     } catch {
       this.cache.clear();
+      this.cachedBytes = 0;
       return [];
     }
     const present = new Set<string>();
@@ -323,7 +342,7 @@ export class FileRunStore implements RunStore {
       const rec = this.cachedRecord(name);
       if (rec) out.push(rec);
     }
-    for (const name of this.cache.keys()) if (!present.has(name)) this.cache.delete(name);
+    for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
     out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
     return out.slice(0, Math.max(1, limit)).map((rec) => {

@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { RunManager } from "../src/run-manager.js";
 import { Delegator } from "../src/delegation.js";
 import { Admission, QueueFullError } from "../src/concurrency.js";
-import { FileRunStore, PROCESS_BOOT_ID } from "../src/run-store.js";
+import { CACHE_BYTE_BUDGET, FileRunStore, PROCESS_BOOT_ID } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
@@ -278,6 +278,51 @@ describe("P2: the run-store cache never serves a record another process changed"
       const row = reader.list(10)[0]!;
       row.state = "failed";
       expect(reader.list(10)[0]!.state).toBe("completed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("S3: the run-store cache stays within its byte budget", () => {
+  it("caches up to the budget, still lists every record and frees bytes on delete", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-s3-"));
+    const idOf = (i: number) => "run_s3budget_" + String(i).padStart(2, "0");
+    try {
+      const store = new FileRunStore(dir, { bootId: PROCESS_BOOT_ID });
+      const big = "y".repeat(1024 * 1024);
+      const n = Math.ceil(CACHE_BYTE_BUDGET / big.length) + 4;
+      for (let i = 0; i < n; i++) {
+        writeFileSync(
+          path.join(dir, idOf(i) + ".json"),
+          JSON.stringify({
+            runId: idOf(i),
+            pid: process.pid,
+            bootId: PROCESS_BOOT_ID,
+            tool: "delegate",
+            lane: "read",
+            priority: "normal",
+            cwd: dir,
+            timeoutSec: 60,
+            state: "completed",
+            enqueuedAt: i,
+            output: i + ":" + big,
+          }),
+        );
+      }
+      const bytes = () => (store as unknown as { cachedBytes: number }).cachedBytes;
+      for (let round = 0; round < 2; round++) {
+        const rows = store.list(n);
+        expect(rows).toHaveLength(n);
+        expect(rows.map((r) => r.output?.split(":")[0])).toEqual(
+          Array.from({ length: n }, (_, i) => String(n - 1 - i)),
+        );
+        expect(bytes()).toBeGreaterThan(0);
+        expect(bytes()).toBeLessThanOrEqual(CACHE_BYTE_BUDGET);
+      }
+      for (let i = 0; i < n; i++) unlinkSync(path.join(dir, idOf(i) + ".json"));
+      expect(store.list(n)).toEqual([]);
+      expect(bytes()).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
