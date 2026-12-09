@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.7.1](https://github.com/PyModel/antigravity-mcp/compare/v2.7.0...v2.7.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **mod:** keep the stored selection on the Models tab ([#127](https://github.com/PyModel/antigravity-mcp/issues/127)) ([62a8ad8](https://github.com/PyModel/antigravity-mcp/commit/62a8ad8ec4fe1d6335d56899885afa8a08915073)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 for contributing to this release!
+Special thanks to @elkaix for reviewing and merging PRs in this release.
+
 ## [2.7.0](https://github.com/PyModel/antigravity-mcp/compare/v2.6.1...v2.7.0) (2026-12-09)
 
 
