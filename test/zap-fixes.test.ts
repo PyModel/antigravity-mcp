@@ -1,10 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RunManager } from "../src/run-manager.js";
 import { Admission, QueueFullError } from "../src/concurrency.js";
-import { FileRunStore } from "../src/run-store.js";
+import { FileRunStore, PROCESS_BOOT_ID } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
@@ -224,6 +224,46 @@ describe("AQ-2 and QUO-5: quota-group and cooldown lookups", () => {
     for (const name of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
       expect(reg.cooling(name)).toBe(false);
       expect(reg.describe(name)).toBe(reg.describe("never-set"));
+    }
+  });
+});
+
+describe("P2: the run-store cache never serves a record another process changed", () => {
+  it("sees rewrites, new files and deletions made through a second store on the same directory", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-p2-"));
+    try {
+      const reader = new FileRunStore(dir);
+      const writer = new FileRunStore(dir);
+      const base = {
+        pid: process.pid,
+        bootId: PROCESS_BOOT_ID,
+        tool: "delegate",
+        lane: "read" as const,
+        priority: "normal" as const,
+        cwd: dir,
+        timeoutSec: 60,
+      };
+      writer.save({ ...base, runId: "run_p2cache_a", state: "running", enqueuedAt: 1 });
+      expect(reader.list(10).map((r) => r.state)).toEqual(["running"]);
+      for (let i = 0; i < 5; i++) {
+        writer.save({
+          ...base,
+          runId: "run_p2cache_a",
+          state: "completed",
+          output: `v${i}`,
+          enqueuedAt: 1,
+        });
+        expect(reader.list(10)[0]).toMatchObject({ state: "completed", output: `v${i}` });
+      }
+      writer.save({ ...base, runId: "run_p2cache_b", state: "queued", enqueuedAt: 2 });
+      expect(reader.list(10).map((r) => r.runId)).toEqual(["run_p2cache_b", "run_p2cache_a"]);
+      unlinkSync(path.join(dir, "run_p2cache_b.json"));
+      expect(reader.list(10).map((r) => r.runId)).toEqual(["run_p2cache_a"]);
+      const row = reader.list(10)[0]!;
+      row.state = "failed";
+      expect(reader.list(10)[0]!.state).toBe("completed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

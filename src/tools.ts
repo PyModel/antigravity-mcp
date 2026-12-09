@@ -118,7 +118,7 @@ const commonShape = {
   idempotency_key: flagValue()
     .optional()
     .describe(
-      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the existing active/completed run instead of spawning a duplicate.",
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key, whatever its state except cancelled (a failed or timed-out run included), instead of spawning a duplicate. Use a new key to retry deliberately.",
     ),
   allow_duplicate: z
     .boolean()
