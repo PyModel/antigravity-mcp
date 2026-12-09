@@ -31,6 +31,7 @@ import {
   readPaneOpen,
   readRunDetail,
   readSnapshot,
+  stampUnknownCalls,
   updateEvents,
   writeConnection,
   writeRunDetail,
@@ -43,13 +44,19 @@ export const MAX_BACKOFF_MS = 30_000;
 export const LIVE_DEADLINE_MS = 5_000;
 export const FULL_DEADLINE_MS = 30_000;
 export const RUN_DEADLINE_MS = 15_000;
+/** Maximum time a timed-out raw call blocks replacement requests before expiring. */
+export const OUTSTANDING_CEILING_MS = 60_000;
 /** A snapshot older than this reads as stale. */
 export const STALE_AFTER_MS = 15_000;
 
 const TIMED_OUT = Symbol("timed-out");
 
 let timer = null;
+let scheduledDelay = null;
 let ticking = false;
+let pollGen = 0;
+let wakePending = false;
+let wakeServer = null;
 let stoppedByUser = false;
 let failures = 0;
 let epoch = 0;
@@ -59,22 +66,56 @@ const inFlight = { live: null, full: null };
 let inFlightFullForced = false;
 let pendingForcedFull = null;
 // Calls past their deadline that have not settled. `$.mcp.call` takes no
-// cancel signal, so no replacement of the same kind starts until they do.
+// cancel signal, so replacements wait until settlement, ceiling expiry, or epoch change.
 const outstanding = { live: null, full: null };
+const releaseOutstanding = { live: null, full: null };
 let detailInFlight = null;
-
-function holdUntilSettled(kind, raw) {
-  outstanding[kind] = raw;
-  const clear = () => {
-    if (outstanding[kind] === raw) outstanding[kind] = null;
-  };
-  raw.then(clear, clear);
-}
+let releaseDetailFlight = null;
 let detailToken = 0;
 
-/** Marks a session change: replies to requests sent before it are dropped. */
+function holdUntilSettled($, kind, raw) {
+  releaseOutstanding[kind]?.();
+  let done = false;
+  let ceilingTimer = null;
+  let resolveGate = () => {};
+  const gate = new Promise((resolve) => {
+    resolveGate = resolve;
+  });
+  const clear = () => {
+    if (done) return;
+    done = true;
+    ceilingTimer?.cancel();
+    if (outstanding[kind] === gate) outstanding[kind] = null;
+    if (releaseOutstanding[kind] === clear) releaseOutstanding[kind] = null;
+    resolveGate();
+  };
+  outstanding[kind] = gate;
+  releaseOutstanding[kind] = clear;
+  ceilingTimer = $.clock.after(OUTSTANDING_CEILING_MS, clear);
+  raw.then(clear, clear);
+}
+
+/** Marks a session change: drops pre-switch replies and resets in-flight coalescing. */
 export function bumpEpoch() {
   epoch += 1;
+  pollGen += 1;
+  ticking = false;
+  wakePending = false;
+  if (timer) {
+    timer.cancel();
+    timer = null;
+    scheduledDelay = null;
+  }
+  failures = 0;
+  appliedSeq = seq;
+  inFlight.live = null;
+  inFlight.full = null;
+  inFlightFullForced = false;
+  pendingForcedFull = null;
+  detailToken += 1;
+  releaseOutstanding.live?.();
+  releaseOutstanding.full?.();
+  releaseDetailFlight?.();
 }
 
 export function clearStopPause() {
@@ -86,9 +127,12 @@ export function isStoppedByUser() {
 }
 
 export function stopPoller($) {
+  pollGen += 1;
+  wakePending = false;
   if (timer) {
     timer.cancel();
     timer = null;
+    scheduledDelay = null;
   }
   try {
     $.ui.status(undefined);
@@ -103,37 +147,47 @@ export function pauseForStop($) {
 }
 
 /** Resolves the server handle `$.mcp.call` expects. */
-export async function resolveServer($, fallbackServer = null) {
+export async function resolveServer($, fallbackServer = null, callerEpoch = epoch) {
   const current = await readConnection($);
   if (current.status === "connected" && current.server) return current.server;
   try {
     const conn = await $.mcp.connect("antigravity");
     if (conn && conn.isConnected && conn.server) {
-      await writeConnection($, { status: "connected", server: conn.server });
+      if (callerEpoch === epoch) {
+        await writeConnection($, { status: "connected", server: conn.server });
+      }
       return conn.server;
     }
     if (fallbackServer) {
-      await writeConnection($, { status: "connected", server: fallbackServer });
+      if (callerEpoch === epoch) {
+        await writeConnection($, { status: "connected", server: fallbackServer });
+      }
       return fallbackServer;
     }
-    await writeConnection($, {
-      status: "unavailable",
-      server: null,
-      ...(conn?.reason ? { reason: sanitizeText(conn.reason, 40) } : {}),
-      ...(conn?.message ? { message: sanitizeText(conn.message, 160) } : {}),
-    });
+    if (callerEpoch === epoch) {
+      await writeConnection($, {
+        status: "unavailable",
+        server: null,
+        ...(conn?.reason ? { reason: sanitizeText(conn.reason, 40) } : {}),
+        ...(conn?.message ? { message: sanitizeText(conn.message, 160) } : {}),
+      });
+    }
     return null;
   } catch (err) {
     if (fallbackServer) {
-      await writeConnection($, { status: "connected", server: fallbackServer });
+      if (callerEpoch === epoch) {
+        await writeConnection($, { status: "connected", server: fallbackServer });
+      }
       return fallbackServer;
     }
-    await writeConnection($, {
-      status: "unavailable",
-      server: null,
-      reason: "failed",
-      message: sanitizeText(err?.message ?? String(err), 160),
-    });
+    if (callerEpoch === epoch) {
+      await writeConnection($, {
+        status: "unavailable",
+        server: null,
+        reason: "failed",
+        message: sanitizeText(err?.message ?? String(err), 160),
+      });
+    }
     return null;
   }
 }
@@ -156,10 +210,15 @@ const FULL_ONLY_KEYS = ["quota", "models", "routes", "agents", "skillsLine", "up
 function mergeSnapshot(prev, incoming, detail, isNewest) {
   if (!prev || typeof prev !== "object") return incoming;
   if (!isNewest) {
-    // An older reply (a slow full probe overtaken by a live poll) adds only
-    // the fields live polls never carry.
+    if (detail !== "full" || prev.detail === "full") return prev;
+    // A slow full probe overtaken by a newer live poll still contributes the
+    // full-only fields that live polls do not probe, without clobbering with null.
     const out = { ...prev };
-    for (const k of FULL_ONLY_KEYS) if (incoming[k] !== undefined) out[k] = incoming[k];
+    for (const k of FULL_ONLY_KEYS) {
+      if (incoming[k] !== undefined && (incoming[k] !== null || out[k] === undefined)) {
+        out[k] = incoming[k];
+      }
+    }
     return out;
   }
   if (detail === "full") return incoming;
@@ -183,14 +242,15 @@ export function fetchStatusSnapshot($, opts = {}) {
     // forced probe right after the current ordinary full probe (and its raw call) settles.
     if (!pendingForcedFull) {
       const queuedEpoch = epoch;
-      pendingForcedFull = inFlight.full
+      const queued = inFlight.full
         .catch(() => null)
         .then(() => (outstanding.full ? outstanding.full.catch(() => null) : null))
         .then(() => {
-          pendingForcedFull = null;
+          if (pendingForcedFull === queued) pendingForcedFull = null;
           if (queuedEpoch !== epoch) return null;
           return fetchStatusSnapshot($, { ...opts, detail: "full", forceRefresh: true });
         });
+      pendingForcedFull = queued;
     }
     return pendingForcedFull;
   }
@@ -209,12 +269,14 @@ export function fetchStatusSnapshot($, opts = {}) {
 async function runStatusRequest($, detail, opts) {
   const myEpoch = epoch;
   const mySeq = ++seq;
-  const server = await resolveServer($, opts.fallbackServer ?? null);
+  const server = await resolveServer($, opts.fallbackServer ?? null, myEpoch);
+  if (myEpoch !== epoch) return null;
   if (!server) {
     await patchFreshness($, { status: "error", error: "Antigravity MCP server not connected" });
     return null;
   }
   const startedAt = await $.clock.now();
+  if (myEpoch !== epoch) return null;
   if (outstanding[detail]) {
     // A timed-out request is still out: send no second one. The write
     // redraws readers so the last-update age keeps moving.
@@ -247,7 +309,9 @@ async function runStatusRequest($, detail, opts) {
     }
     return null;
   }
-  if (res === TIMED_OUT) holdUntilSettled(detail, raw);
+  if (res === TIMED_OUT) {
+    if (myEpoch === epoch) holdUntilSettled($, detail, raw);
+  }
   if (myEpoch !== epoch) return null;
   if (res === TIMED_OUT) {
     if (mySeq >= appliedSeq) {
@@ -280,8 +344,12 @@ async function runStatusRequest($, detail, opts) {
   const prev = await readSnapshot($);
   const merged = mergeSnapshot(prev, structured, detail, isNewest);
   await writeSnapshot($, merged);
-  if (isNewest) await updateEvents($, (ev) => foldEvents(ev, structured));
+  if (isNewest) {
+    await updateEvents($, (ev) => foldEvents(ev, structured));
+    await stampUnknownCalls($, structured, startedAt);
+  }
   const finishedAt = await $.clock.now();
+  if (myEpoch !== epoch) return null;
   // Keep response receipt time for refresh-age display, while using the request's
   // start time as the conservative observation bound for classifying dispatched runs.
   await patchFreshness($, {
@@ -322,29 +390,56 @@ function nextDelay(summary, paneOpen) {
 
 async function tick($, fallbackServer) {
   timer = null;
+  scheduledDelay = null;
   if (stoppedByUser || ticking) return;
   ticking = true;
+  wakePending = false;
+  const myGen = pollGen;
   try {
     await fetchStatusSnapshot($, { detail: "live", fallbackServer });
+    if (stoppedByUser || myGen !== pollGen) return;
     // No status-line entry: the band above the prompt carries the aggregate.
     const { summary, paneOpen } = await loopInputs($);
-    const delay = stoppedByUser ? null : nextDelay(summary, paneOpen);
+    if (stoppedByUser || myGen !== pollGen) return;
+    const delay = wakePending ? 250 : nextDelay(summary, paneOpen);
+    wakePending = false;
     if (delay !== null && !timer) {
+      scheduledDelay = delay;
       timer = $.clock.after(delay, () => {
-        void tick($, fallbackServer);
+        void tick($, fallbackServer ?? wakeServer);
       });
     }
   } finally {
-    ticking = false;
+    if (myGen === pollGen) {
+      ticking = false;
+      if (wakePending && !stoppedByUser && !timer) {
+        wakePending = false;
+        scheduledDelay = 250;
+        timer = $.clock.after(250, () => {
+          void tick($, fallbackServer ?? wakeServer);
+        });
+      }
+    }
   }
 }
 
-/** Starts the loop if it is not running; a running loop keeps its cadence. */
+/** Starts or wakes the loop; shortens slow idle/backoff waits when new work arrives. */
 export function startPoller($, fallbackServer = null) {
   stoppedByUser = false;
-  if (timer || ticking) return;
+  if (fallbackServer) wakeServer = fallbackServer;
+  if (ticking) {
+    wakePending = true;
+    return;
+  }
+  if (timer) {
+    if (scheduledDelay !== null && scheduledDelay <= ACTIVE_INTERVAL_MS) return;
+    timer.cancel();
+    timer = null;
+    scheduledDelay = null;
+  }
+  scheduledDelay = 250;
   timer = $.clock.after(250, () => {
-    void tick($, fallbackServer);
+    void tick($, fallbackServer ?? wakeServer);
   });
 }
 
@@ -355,17 +450,24 @@ export function startPoller($, fallbackServer = null) {
  * is shown neutralized. A reply for a superseded load is dropped.
  */
 async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt) {
+  let released = false;
+  let ceilingTimer = null;
   let releaseFlight = () => {};
   const gate = new Promise((resolve) => {
     releaseFlight = () => {
+      if (released) return;
+      released = true;
+      ceilingTimer?.cancel();
       if (detailInFlight === gate) detailInFlight = null;
+      if (releaseDetailFlight === releaseFlight) releaseDetailFlight = null;
       resolve();
     };
   });
   detailInFlight = gate;
+  releaseDetailFlight = releaseFlight;
   let rawAttached = false;
   try {
-    const server = await resolveServer($);
+    const server = await resolveServer($, null, myEpoch);
     const fail = async (error) => {
       if (myToken !== detailToken || myEpoch !== epoch) return;
       await writeRunDetail($, { runId, mode, status: "error", fetchedAt: startedAt, error });
@@ -384,12 +486,19 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
     } catch (err) {
       return await fail(sanitizeText(err?.message ?? String(err), 140));
     }
-    if (myToken !== detailToken || myEpoch !== epoch) return;
-    if (res === TIMED_OUT) return await fail("Loading the run timed out");
+    if (res === TIMED_OUT) {
+      if (myEpoch === epoch && !released) {
+        ceilingTimer = $.clock.after(OUTSTANDING_CEILING_MS, releaseFlight);
+      }
+      if (myToken !== detailToken || myEpoch !== epoch) return;
+      return await fail("Loading the run timed out");
+    }
+    if (myEpoch !== epoch) return;
     const text = extractTextFromResult(res);
     const header = parseNonceHeader(text);
     // get_run marks failed runs isError but still returns their record.
     if (!header || header.runId !== runId) {
+      if (myToken !== detailToken) return;
       return await fail(sanitizeText(text || "get_run returned no record", 140));
     }
     let output = null;
@@ -402,7 +511,27 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
         output = { lines: [], cutLines: 0, cutChars: 0, partial: false };
       }
     }
-    const fetchedAt = await $.clock.now();
+    // If an Output load was superseded by Inspect for the same run, preserve its
+    // freshly fetched output so Inspect does not drop it back to null.
+    if (myToken !== detailToken) {
+      if (mode === "output" && output && myEpoch === epoch) {
+        const cur = await readRunDetail($);
+        if (cur && cur.runId === runId && myEpoch === epoch) {
+          await writeRunDetail($, { ...cur, output });
+        }
+      }
+      return;
+    }
+    const [fetchedAt, latest] = await Promise.all([$.clock.now(), readRunDetail($)]);
+    if (myToken !== detailToken || myEpoch !== epoch) return;
+    const keptOutput =
+      mode === "output"
+        ? output
+        : latest?.runId === runId
+          ? (latest.output ?? prev?.output ?? null)
+          : prev?.runId === runId
+            ? (prev.output ?? null)
+            : null;
     await writeRunDetail($, {
       runId,
       mode,
@@ -414,7 +543,7 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
       files: header.files ?? null,
       ...(header.scopeViolation ? { scopeViolation: true } : {}),
-      output: mode === "output" ? output : prev?.runId === runId ? (prev.output ?? null) : null,
+      output: keptOutput,
     });
   } finally {
     if (!rawAttached) releaseFlight();
@@ -433,8 +562,11 @@ export async function fetchRunDetail($, runId, mode) {
     mode,
     status: "loading",
     fetchedAt: startedAt,
-    ...(prev && prev.runId === runId && prev.status === "ok"
-      ? { files: prev.files ?? null, output: prev.output ?? null }
+    ...(prev && prev.runId === runId
+      ? {
+          ...(prev.files !== undefined ? { files: prev.files } : {}),
+          ...(prev.output !== undefined ? { output: prev.output } : {}),
+        }
       : {}),
   });
   // Wait for any active or timed-out raw get_run call to settle so only the

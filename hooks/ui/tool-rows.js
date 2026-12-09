@@ -19,7 +19,7 @@ import {
   sanitizeText,
 } from "../parser.js";
 import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
-import { buildTasks, lookOf } from "../store.js";
+import { buildTasks, elapsedOf, lookOf } from "../store.js";
 import { progressLine, progressParts, shortRunId } from "./look.js";
 
 const SEP = " | ";
@@ -27,7 +27,10 @@ const SEP = " | ";
 export function formatCompletedTelemetry(record, fallbackHeader, sep = SEP) {
   const parts = ["agy"];
   const model = record?.model ?? fallbackHeader?.model;
-  if (model) parts.push(sanitizeText(model, 42) + (record?.effort ? ` (${record.effort})` : ""));
+  if (model) {
+    const effort = record?.effort ? ` (${sanitizeText(record.effort, 16)})` : "";
+    parts.push(sanitizeText(model, 42) + effort);
+  }
   if (record?.warm || fallbackHeader?.warm) parts.push("warm");
   const fanout = record?.fanout ?? fallbackHeader?.fanout;
   if (fanout) parts.push(`${fanout.answered}/${fanout.total} legs`);
@@ -85,6 +88,7 @@ async function loadTasks($) {
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
   return {
+    activeCalls,
     completedCalls,
     now,
     sep: info?.isScreenReader ? ", " : SEP,
@@ -116,8 +120,9 @@ function completedTelemetryParts(record, fallbackHeader) {
   const parts = [{ text: "agy", dimColor: true }];
   const model = record?.model ?? fallbackHeader?.model;
   if (model) {
+    const effort = record?.effort ? ` (${sanitizeText(record.effort, 16)})` : "";
     parts.push({
-      text: sanitizeText(model, 42) + (record?.effort ? ` (${record.effort})` : ""),
+      text: sanitizeText(model, 42) + effort,
       dimColor: true,
     });
   }
@@ -195,16 +200,45 @@ export async function renderToolUse($, e, next, opts) {
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, completedCalls, now, sep } = await loadTasks($);
+  const { tasks, activeCalls, completedCalls, now, sep } = await loadTasks($);
   let parts = null;
   if (e.props.isRunning) {
     const task = findTaskForCall(tasks, e.props.tool_use_id);
-    parts = task
-      ? [{ text: "agy", dimColor: true }, ...progressParts(task, now)]
-      : [
+    if (task) {
+      parts = [{ text: "agy", dimColor: true }, ...progressParts(task, now)];
+    } else {
+      const activeCall = activeCalls[e.props.tool_use_id];
+      const sameToolLive = activeCall
+        ? tasks.active.filter(
+            (t) => t.source === "live" && t.tool === activeCall.tool && !t.toolUseId,
+          )
+        : [];
+      if (sameToolLive.length > 0) {
+        const state = sameToolLive.some((t) => t.state === "running") ? "running" : "queued";
+        const look = lookOf(state);
+        const elapsed = elapsedOf({ state, startedAt: activeCall.startedAt }, now);
+        parts = [
+          { text: "agy", dimColor: true },
+          { text: look.word, color: look.color, bold: true },
+          ...(elapsed !== undefined
+            ? [
+                {
+                  text:
+                    state === "queued"
+                      ? `waiting ${formatElapsed(elapsed)}`
+                      : `elapsed ${formatElapsed(elapsed)}`,
+                  color: look.color,
+                },
+              ]
+            : []),
+        ];
+      } else {
+        parts = [
           { text: "agy", dimColor: true },
           { text: "starting", color: "warning" },
         ];
+      }
+    }
   } else {
     const record = completedCalls[e.props.tool_use_id] ?? null;
     if (record?.outcome === "dispatched" && record.runId) {

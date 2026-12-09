@@ -104,6 +104,11 @@ export declare function freshnessOf(
   now: number,
   staleAfterMs: number,
 ): Freshness;
+export declare function stampMissingDispatchedCalls(
+  completedCalls: Record<string, Record<string, unknown>> | null | undefined,
+  snapshot: Record<string, unknown> | null | undefined,
+  snapshotAt: number | undefined,
+): Record<string, Record<string, unknown>> | null;
 export declare function callOutcomeOf(input: {
   header: ParsedHeader | null | undefined;
   isError: boolean;
