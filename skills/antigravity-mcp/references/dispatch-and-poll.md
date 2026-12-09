@@ -97,8 +97,11 @@ What the header can carry:
 - **A denied-actions warning** when agy's tool actions were auto-denied. This appears only when the
   permission grant is off; with the default grant its absence proves nothing.
 
-**There is no `touchedFiles` list**, so establish what changed with `git status --porcelain`,
-`git diff`, and `git diff --cached`, and open untracked files directly. There _is_ a violation check:
+A `write: true` run's header carries a `write summary`: the `changed files` with SHA-256
+before/after hashes, gitignored files included. It lists every file that changed under the run's
+roots while it ran, by any process, so it says what moved, not why. Confirm with
+`git status --porcelain`, `git diff`, and `git diff --cached`, and open untracked files directly.
+For read-only runs there is a violation check:
 the bridge fingerprints the tree around every plan-mode run and adds a `READ-ONLY VIOLATION` warning
 (when running watched without confinement) or `WORKING TREE CHANGED` warning (when the tree moved
 despite macOS write confinement) to the header when it moved. No warning is only a bounded snapshot
@@ -109,9 +112,10 @@ Output is truncated at `AGY_MAX_OUTPUT_CHARS` (default 50000) to protect your co
 
 ## Waiting for completion
 
-Await the final tool response, even if the host presents a background UI. The bridge exposes no
-background-job polling API. Verify the working tree and project gates before treating the task as
-finished.
+Await the final tool response, or pass `background: true` or `wait_sec: <N>` to get a `run_id`
+back and keep your turn free. `get_run(run_id, wait_sec)` and `list_runs` return the persisted
+result, `session_id` and changed files, even after a host timeout or restart. Verify the working
+tree and project gates before treating the task as finished.
 
 Two independent timers matter. The bridge defaults to `AGY_MAX_RUNTIME=3600` **seconds**, with a
 15-second cold-run grace before its kill deadline. `AGY_TIMEOUT` overrides the common runtime;

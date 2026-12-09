@@ -1,8 +1,7 @@
 # Review and land
 
-Antigravity did the typing; you own the judgment. Verify against reality, never against the self-report
-
-- and read the diff as generated code, which fails in ways a green gate cannot see.
+Antigravity did the typing; you own the judgment. Verify against reality, never against the
+self-report, and read the diff as generated code, which fails in ways a green gate cannot see.
 
 ## Check the tests before trusting the gates
 
@@ -19,8 +18,9 @@ the run.
 
 ## Establish what actually changed
 
-The dispatch returns Antigravity's own account and nothing else - no touched-file list. Git is your
-only source of truth about the tree:
+The answer is Antigravity's own account. A `write: true` run's header adds the bridge's write
+summary: every file that changed under the run's roots while it ran, by any process, with SHA-256
+before/after hashes. It says what moved, not why. Git shows the tree itself:
 
 ```bash
 git status --porcelain     # every change, including untracked files
@@ -91,7 +91,7 @@ adversarial_review(files: ["/tmp/review.diff"], focus: "concurrency", cwd: "/pat
 ```
 
 Prefer `files` over inline `content` for a real diff: the prompt rides `agy --print` as a command-line
-argument with a ~120KB cap, and a large diff will not fit. Inline `content` is fine for a snippet or a
+argument with a 128 KiB cap, and a large diff will not fit. Inline `content` is fine for a snippet or a
 plan. Pass a `schema` string when you want ranked findings back as data. Its output is untrusted model output like any other - triage the findings against the
 code, do not forward them wholesale. It supplements your read of the diff; it does not replace it.
 
