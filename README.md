@@ -23,7 +23,7 @@
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
-**Package:** `@pymodel/antigravity-mcp@2.2.0`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
+**Package:** `@pymodel/antigravity-mcp@2.2.1`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
 ## Claude Code plugin & live monitor
 
@@ -40,7 +40,7 @@ claude plugin install antigravity-mcp@pymodel-antigravity-mcp
 
 Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live monitor (one-step `/plugin install` works on Claude Code `2.1.275+`; loading the `/agy` monitor requires `2.1.287+`, Desktop `2.1.286+`, or VS Code `2.1.299+`, while `2.1.275–2.1.286` still gets full MCP tools and skills). To enable automatic background updates from this marketplace, open `/plugin` → **Marketplaces** → `pymodel-antigravity-mcp` → **Auto-update** (or set `"autoUpdate": true` in `settings.json` — see [Auto-update & other clients](#install)).
 
-![Antigravity MCP live AGY monitor in Claude Code](assets/agy-monitor.png)
+![Claude Code using the Antigravity MCP plugin to run four parallel agy agents, with the live AGY monitor docked on the right](assets/agy-mcp-claude-plugin-demo.gif)
 
 ## Models and plan availability
 
@@ -259,7 +259,7 @@ antigravity-mcp update --now            # bypass the 24h cooldown for urgent sec
 antigravity-mcp update --now --major    # bypass cooldown and opt in to a major release together
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.2.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.2.1` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp
