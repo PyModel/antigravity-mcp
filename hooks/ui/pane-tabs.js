@@ -39,7 +39,7 @@ function isFanoutTask(task) {
 function fanoutMissingHint(ctx, task) {
   return task?.callOutcome === "answered"
     ? dim(ctx, "Leg answers were returned inline to delegate_many.")
-    : dim(ctx, "Its record was pruned or is kept by another server; list_runs may find it.");
+    : dim(ctx, "Each leg run keeps its own record.");
 }
 
 function isUnknownRunIdError(err) {
@@ -235,7 +235,73 @@ function liveFinished(ctx, count) {
  * Short panes drop events first, then metadata, then extra finished rows;
  * the selected task's name and state always stay.
  */
+/**
+ * Live on a host without body scrolling (Claude Code before 2.1.337): the list
+ * and the selected task's detail share the row budget, the selection kept.
+ */
+function liveBodyBudgeted(ctx) {
+  const { tasks, selected } = ctx;
+  const refused = Array.isArray(tasks.refused) ? tasks.refused : [];
+  if (tasks.active.length === 0 && tasks.finished.length === 0) {
+    if (refused.length > 0) {
+      const lines = [refusalSummaryLine(ctx)];
+      if (ctx.cols >= 40 && ctx.budget >= 2) {
+        lines.push(dim(ctx, "Ask Claude to delegate work to AGY; each task shows here."));
+      }
+      return lines;
+    }
+    return emptyState(ctx);
+  }
+  const sep = sepOf(ctx);
+  let avail = ctx.budget;
+  const out = [];
+  const header = headerLine(ctx.cols);
+  if (header && avail > 4) {
+    out.push(ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] }));
+    avail -= 1;
+  }
+  const primary = selected ? Math.min(2, avail) : 0;
+  const refusalRow = refused.length > 0 && avail - primary >= 2 ? refusalSummaryLine(ctx) : null;
+  if (refusalRow) avail -= 1;
+  const activeCount = Math.max(0, Math.min(tasks.active.length, avail - primary));
+  const activeRows = liveActive(ctx, activeCount);
+  avail -= activeRows.length + primary;
+  const finishedRows = liveFinished(ctx, Math.max(0, Math.min(3, avail)));
+  avail -= finishedRows.length;
+  for (const t of activeRows) out.push(taskRow(ctx, t));
+  for (const t of finishedRows) out.push(taskRow(ctx, t));
+  if (refusalRow) out.push(refusalRow);
+  if (!selected || primary === 0) return out;
+
+  if (avail >= 3) {
+    out.push(blank(ctx));
+    avail -= 1;
+  }
+  const title = titleRows(ctx, selected, avail >= 4 ? 2 : 1);
+  avail -= title.rows - 1;
+  out.push(...title.els);
+  if (primary >= 2) out.push(progressRow(ctx, selected));
+  const ws = workspaceLine(selected, ctx.cols);
+  const secondary = [...(ws ? [ws] : []), ...metaLines(selected, sep)];
+  for (const line of secondary.slice(0, Math.max(0, avail))) {
+    out.push(dim(ctx, line));
+  }
+  avail -= Math.min(secondary.length, Math.max(0, avail));
+  if (selected.error && avail > 0) {
+    const errLines = wrapToLines(
+      `error: ${sanitizeText(selected.error, 400)}`,
+      ctx.cols,
+      Math.min(3, avail),
+    );
+    for (const line of errLines) out.push(plain(ctx, line, { color: "error" }));
+    avail -= errLines.length;
+  }
+  for (const row of eventRows(ctx, selected).slice(0, Math.max(0, avail))) out.push(row);
+  return out;
+}
+
 export function liveBody(ctx) {
+  if (ctx.scrollable === false) return liveBodyBudgeted(ctx);
   const { tasks, selected } = ctx;
   const refused = Array.isArray(tasks.refused) ? tasks.refused : [];
   if (tasks.active.length === 0 && tasks.finished.length === 0) {
@@ -345,7 +411,10 @@ export function historyBody(ctx) {
   const header = headerLine(ctx.cols);
   const fixedRows =
     out.length + (header ? 1 : 0) + 1 + (showDetail ? 2 : 0) + (showRefusals ? 1 : 0);
-  const pageSize = Math.min(MAX_SCROLL_ROWS, Math.max(10, (ctx.budget ?? 20) - fixedRows));
+  const pageSize =
+    ctx.scrollable === false
+      ? Math.max(1, (ctx.budget ?? 20) - fixedRows)
+      : Math.min(MAX_SCROLL_ROWS, Math.max(10, (ctx.budget ?? 20) - fixedRows));
   const pages = Math.max(1, Math.ceil(list.length / pageSize));
   const page = Math.min(ctx.historyPage ?? 0, pages - 1);
   if (header) out.push(ctx.Text({ dimColor: true, children: [clipCols(header, ctx.cols)] }));
@@ -745,7 +814,9 @@ export function outputBody(ctx) {
   }
   const o = detail.output;
   if (!o || o.lines.length === 0) return [...out, dim(ctx, "The run has no output yet.")];
-  const lines = o.lines.slice(-MAX_SCROLL_ROWS);
+  // Without body scrolling, the newest lines that fit under the title and the notice.
+  const room = ctx.scrollable === false ? Math.max(1, (ctx.budget ?? 20) - 2) : MAX_SCROLL_ROWS;
+  const lines = o.lines.slice(-room);
   const hidden = o.lines.length - lines.length + o.cutLines;
   if (hidden > 0 || o.cutChars > 0) {
     out.push(dim(ctx, `last ${lines.length} line(s); ${hidden} earlier line(s) not shown`));

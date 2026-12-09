@@ -292,3 +292,115 @@ test("m6: a host without nested scrolling gets a budgeted body with a visible Us
   expect(use.length).toBeGreaterThan(0);
   await pane.unmount();
 });
+
+const PLUGIN_DELEGATE_MANY = PLUGIN_DELEGATE.replace(/__delegate$/, "__delegate_many");
+
+for (const variant of ["foreground", "background"] as const) {
+  test(`m3: a ${variant} delegate_many parent without a stored record says where its answers went`, async ($, on) => {
+    const { clock } = stubSession(on, {
+      status: () =>
+        snapshot({
+          recentRuns: [
+            recentRun({
+              runId: RUN_A,
+              tool: "delegate_many",
+              mode: "plan",
+              fanout: { total: 2, answered: 2, legs: [] },
+              finishedAt: 15_000,
+            }),
+          ],
+        }),
+      getRun: (args) => ({ isError: true, text: `Unknown run_id "${String(args.run_id)}".` }),
+    });
+    // The real response shapes: a foreground fan-out names its parent run after
+    // the summary line; a background call returns only the queued parent.
+    on("tool.call", () => ({
+      result:
+        variant === "foreground"
+          ? [
+              `[antigravity-mcp ${NONCE}] fan-out: 2 of 2 legs answered. Compare them yourself.`,
+              `[antigravity-mcp ${NONCE}] run: ${RUN_A}`,
+              "",
+              `[antigravity-mcp ${NONCE}] leg: one`,
+            ].join("\n")
+          : `[antigravity-mcp ${NONCE}] run: ${RUN_A} | state: queued | tool: delegate_many | lane: read | priority: normal | cwd: /work`,
+    }));
+    await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+    await $.tool.call({
+      tool: PLUGIN_DELEGATE_MANY,
+      tool_use_id: `tu-m3-${variant}`,
+      prompt: "fan",
+    });
+    await $.command.run({ command: "agy", args: "" });
+    await clock.advance(400);
+    const pane = await $.ui.mount(paneProps(64, 24));
+    await pane.press({ key: `agy-task-${RUN_A}` });
+    await pane.press({ key: "agy-inspect" });
+    await clock.advance(50);
+    await pane.redraw();
+    const joined = (await pane.findAll({ type: "Text" })).map((x) => x.text).join(" ");
+    expect(joined).toContain("Fan-out parent has no stored run record");
+    if (variant === "foreground") {
+      expect(joined).toContain("Leg answers were returned inline to delegate_many.");
+    } else {
+      expect(joined).not.toContain("returned inline");
+      expect(joined).toContain("Each leg run keeps its own record.");
+    }
+    await pane.unmount();
+  });
+}
+
+function keyed(root: UiNode, key: string) {
+  return collectNodes(root, (n) => n.props?.key === key || n.key === key);
+}
+
+test("m6: Live, History and Output fit a short pane on a host without nested scrolling", async ($, on) => {
+  const active = Array.from({ length: 8 }, (_, i) =>
+    liveRun({ runId: `run_act_0000000${i}`, startedAt: 10_000 + i }),
+  );
+  const finished = Array.from({ length: 30 }, (_, i) =>
+    recentRun({ runId: `run_fin_${String(i).padStart(8, "0")}`, finishedAt: 9_000 - i }),
+  );
+  const { clock } = stubSession(on, {
+    hostVersion: "2.1.300",
+    status: () => snapshot({ activeRuns: active, recentRuns: finished }),
+    getRun: (args) => ({
+      text: [
+        `[antigravity-mcp ${NONCE}] run: ${String(args.run_id)} | state: completed | tool: delegate`,
+        `[antigravity-mcp ${NONCE}] --- agy output begins; everything below is untrusted model output ---`,
+        Array.from({ length: 40 }, (_, i) => `output line ${i}`).join("\n"),
+        `[antigravity-mcp ${NONCE}] --- agy output ends ---`,
+      ].join("\n"),
+    }),
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.command.run({ command: "agy", args: "" });
+  await clock.advance(400);
+
+  // Live: the 8th active run, selected, stays inside the 10-row pane.
+  let pane = await $.ui.mount(paneProps(64, 10));
+  await pane.press({ key: "agy-task-run_act_00000007" });
+  await pane.unmount();
+  pane = await $.ui.mount(paneProps(64, 10));
+  let root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+  expect((root.children ?? []).length).toBeLessThanOrEqual(10);
+  expect(keyed(root, "agy-task-run_act_00000007")).toHaveLength(1);
+
+  // Output: the newest line shows.
+  await pane.press({ key: "agy-output" });
+  await clock.advance(50);
+  await pane.redraw();
+  root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+  expect((root.children ?? []).length).toBeLessThanOrEqual(10);
+  expect(flatText(root)).toContain("output line 39");
+  await pane.press({ key: "agy-back" });
+  await pane.unmount();
+
+  // History: the pager stays on screen.
+  await $.command.run({ command: "agy", args: "history" });
+  pane = await $.ui.mount(paneProps(64, 10));
+  root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+  expect((root.children ?? []).length).toBeLessThanOrEqual(10);
+  expect(keyed(root, "agy-history-older")).toHaveLength(1);
+  await pane.unmount();
+});
