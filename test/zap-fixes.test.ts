@@ -26,7 +26,7 @@ import { runAgy } from "../src/runner.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { buildStatusStructured } from "../src/status-view.js";
 import { renderRunRecord, renderWriteSummaryLines } from "../src/render.js";
-import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
+import { AGY_STATUS_OUTPUT_SCHEMA, LiveRunTracker, completedFromError } from "../src/live-runs.js";
 import { FAST_TIMING, fakeAgy, fixtureGit, fullCaps, testConfig } from "./support.js";
 
 // Regression tests for the invariants refuted by the Zap proof pass
@@ -499,5 +499,39 @@ describe("R1: a run that loses its connection mid-work says it can be resumed", 
         "n0nce",
       ),
     ).not.toContain("resumable");
+  });
+});
+
+describe("R4: finished runs split queue wait from run time", () => {
+  it("counts run time from leaving the queue and reports the wait as queuedMs", () => {
+    let clock = 1_000;
+    const live = new LiveRunTracker(false, () => clock);
+    const id = live.start({ runId: "run_r4ran", tool: "delegate", mode: "plan" });
+    clock += 30_000;
+    live.update(id, { state: "running" });
+    clock += 5_000;
+    const done = live.finish(id, {
+      ...completedFromError("delegate", "plan", new Error("boom")),
+      startedAt: 1_000,
+    });
+    expect(done).toMatchObject({ queuedMs: 30_000, durationMs: 5_000, startedAt: 31_000 });
+    expect(done.finishedReason).toBeUndefined();
+  });
+
+  it("marks a run cancelled while still queued as not_started with no run time", () => {
+    let clock = 1_000;
+    const live = new LiveRunTracker(false, () => clock);
+    const id = live.start({ runId: "run_r4queued", tool: "delegate", mode: "plan" });
+    clock += 2_530_000;
+    const done = live.finish(id, {
+      ...completedFromError("delegate", "plan", new Error("agy run cancelled by client.")),
+      startedAt: 1_000,
+    });
+    expect(done).toMatchObject({
+      durationMs: 0,
+      queuedMs: 2_530_000,
+      finishedReason: "not_started",
+      status: "error",
+    });
   });
 });

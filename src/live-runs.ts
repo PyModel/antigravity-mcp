@@ -75,6 +75,8 @@ export class LiveRunTracker {
    * O(events x length); reads (agy_status polls) are rare by comparison.
    */
   private readonly pendingPreview = new Map<string, string>();
+  /** When each active run left the queue, so finished runs split queue wait from run time. */
+  private readonly runningSince = new Map<string, number>();
 
   constructor(
     private readonly redactEnabled: boolean,
@@ -128,6 +130,9 @@ export class LiveRunTracker {
     if (patch.effort !== undefined) run.effort = patch.effort;
     if (patch.warm !== undefined) run.warm = patch.warm;
     if (patch.state !== undefined) run.state = patch.state;
+    if (patch.state === "running" && !this.runningSince.has(runId)) {
+      this.runningSince.set(runId, this.now());
+    }
     if (patch.stepIndex !== undefined) run.stepIndex = patch.stepIndex;
     if (patch.stepType !== undefined) {
       run.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
@@ -158,6 +163,9 @@ export class LiveRunTracker {
     if (patch.model !== undefined) leg.model = patch.model;
     if (patch.state !== undefined) {
       if (patch.state === "running" && leg.startedAt === undefined) leg.startedAt = ts;
+      if (patch.state === "running" && !this.runningSince.has(runId)) {
+        this.runningSince.set(runId, ts);
+      }
       if (patch.state === "done" || patch.state === "error" || patch.state === "timed_out") {
         leg.finishedAt = ts;
         leg.durationMs = leg.startedAt !== undefined ? Math.max(0, ts - leg.startedAt) : 0;
@@ -191,17 +199,27 @@ export class LiveRunTracker {
     },
   ): CompletedRunRecord {
     const existing = this.active.get(runId);
+    const ranFrom = this.runningSince.get(runId);
     this.active.delete(runId);
     this.pendingPreview.delete(runId);
+    this.runningSince.delete(runId);
     const finishedAt = record.finishedAt ?? this.now();
-    const startedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
+    const dispatchedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
+    // Run time counts from leaving the queue. A run that never left it (cancelled,
+    // refused or timed out while queued) ran for 0 ms and says so.
+    const startedAt = existing ? (ranFrom ?? finishedAt) : dispatchedAt;
+    const neverStarted = existing !== undefined && ranFrom === undefined;
     const raw: CompletedRunRecord = {
       ...(existing?.effort && record.effort === undefined ? { effort: existing.effort } : {}),
       ...record,
+      ...(neverStarted && record.status !== "ok" && !record.finishedReason
+        ? { finishedReason: "not_started" }
+        : {}),
       runId,
       startedAt,
       finishedAt,
       durationMs: Math.max(0, finishedAt - startedAt),
+      queuedMs: Math.max(0, startedAt - dispatchedAt),
     };
     const scrubbed = this.redactEnabled ? (redactDeep(raw).value as CompletedRunRecord) : raw;
     if (scrubbed.error) scrubbed.error = sanitizeUiText(scrubbed.error).slice(0, 300);
@@ -322,7 +340,10 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   status: z.enum(["ok", "error", "timed_out"]),
   startedAt: z.number(),
   finishedAt: z.number(),
+  /** Run time, from leaving the queue to finishing. */
   durationMs: z.number(),
+  /** Time spent waiting in the admission queue before the run started. */
+  queuedMs: z.number().optional(),
   numTurns: z.number(),
   sessionId: z.string().optional(),
   resumed: z.boolean().optional(),
@@ -643,8 +664,8 @@ export function completedFromFanout(
 }
 
 export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
-  const startedAt = rec.startedAt ?? rec.enqueuedAt;
-  const finishedAt = rec.finishedAt ?? startedAt;
+  const finishedAt = rec.finishedAt ?? rec.startedAt ?? rec.enqueuedAt;
+  const startedAt = rec.startedAt ?? finishedAt;
   const status =
     rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
   const denied = rec.deniedActions ?? [];
@@ -660,6 +681,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     startedAt,
     finishedAt,
     durationMs: Math.max(0, finishedAt - startedAt),
+    queuedMs: Math.max(0, startedAt - rec.enqueuedAt),
     numTurns: rec.numTurns ?? 0,
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
@@ -683,7 +705,11 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
       : {}),
     attempts: [...(rec.attempts ?? [])],
     ...(rec.note ? { note: rec.note } : {}),
-    ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+    ...(rec.finishedReason
+      ? { finishedReason: rec.finishedReason }
+      : rec.startedAt === undefined && status !== "ok"
+        ? { finishedReason: "not_started" }
+        : {}),
     ...(rec.error ? { error: rec.error } : {}),
     ...(rec.fanout
       ? {
