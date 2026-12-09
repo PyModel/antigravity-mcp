@@ -1,4 +1,5 @@
 import { MAX_STEER_CHARS, MAX_STEER_REPLACE_CHARS } from "./steering.js";
+import { WRITE_PROFILES } from "./sandbox-profiles.js";
 import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -48,12 +49,12 @@ const commonShape = {
   scratch_dir: safePath()
     .optional()
     .describe(
-      "Explicit writable scratch folder allowed even on read-only runs (carved out of macOS sandbox and excluded from read-only violation alerts).",
+      "Explicit writable scratch or external report folder allowed on both read-only runs and confined write runs (carved out of macOS sandbox, valid for `output_path`, and excluded from read-only violation alerts).",
     ),
   writable_dirs: paths()
     .optional()
     .describe(
-      "Additional writable scratch folders carved out of read-only confinement (cannot equal or enclose a read-only workspace root).",
+      "Additional writable scratch or external report folders carved out of macOS read-only and `write_scope` confinement (cannot equal or enclose a read-only workspace root).",
     ),
   model: flagValue()
     .optional()
@@ -193,12 +194,18 @@ const writeControlShape = {
     .enum(["unrestricted", "workspace", "paths"])
     .optional()
     .describe(
-      "Confine a write run to the workspace roots (`workspace`) or exact `write_paths` (`paths`) via macOS Seatbelt + post-run verification.",
+      "Confine a write run to the workspace roots (`workspace`, automatically carving out linked git worktree metadata) or exact `write_paths` (`paths`) via macOS Seatbelt + post-run verification. Use `scratch_dir`/`writable_dirs` for external report folders and `write_profiles` for build caches or Docker sockets.",
     ),
   write_paths: paths()
     .optional()
     .describe(
       'Limit a write run to these exact files or directories (e.g. ["docs/spec.md"]). Implies `write_scope: "paths"`.',
+    ),
+  write_profiles: z
+    .array(z.enum(WRITE_PROFILES))
+    .optional()
+    .describe(
+      "Opt-in capability profiles carved out of macOS write confinement without adding write locks: `go`, `node`, `rust`, `python`, `caches` (all four), or `docker` (Docker/Colima/OrbStack sockets). Merged with `AGY_WRITE_PROFILES`.",
     ),
   backup: z
     .boolean()

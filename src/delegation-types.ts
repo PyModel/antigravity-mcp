@@ -6,6 +6,7 @@ import type { Priority } from "./concurrency.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
+import type { WriteProfile } from "./sandbox-profiles.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry, CooldownStore } from "./quota.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
@@ -56,6 +57,8 @@ export interface DelegationRequest {
   writeScope?: WriteScope;
   /** Explicit files or directories allowed to be modified when `write: true`. */
   writePaths?: string[];
+  /** Opt-in capability profiles (build caches, Docker sockets) carved out under `writeScope` (`AG-15`/`AG-16`). */
+  writeProfiles?: WriteProfile[];
   /** Snapshot pre-run copies of modified/deleted files to cache before a write run. */
   backup?: boolean;
   /** Prepend an explicit brief-precedence directive over AGENTS.md / global rules. */

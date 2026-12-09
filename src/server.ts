@@ -437,6 +437,7 @@ export function createToolHandler(
         ...(routing.write !== undefined ? { write: routing.write } : {}),
         ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
         ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
+        ...(routing.write_profiles?.length ? { writeProfiles: routing.write_profiles } : {}),
         ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
         ...(routing.on_write_conflict ? { onWriteConflict: routing.on_write_conflict } : {}),
         ...(routing.brief_precedence !== undefined

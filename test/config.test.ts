@@ -46,6 +46,7 @@ describe("loadConfig", () => {
       upstreamWaitSec: 600,
       readOnlyEnforcement: "auto",
       writeConfinement: "off",
+      writeProfiles: [],
       writeLock: "overlap",
       writeBackup: false,
       briefPrecedence: false,

@@ -247,6 +247,7 @@ export const testConfig: Config = {
   upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
+  writeProfiles: [],
   writeLock: "overlap",
   writeBackup: false,
   briefPrecedence: false,

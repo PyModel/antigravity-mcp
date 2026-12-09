@@ -1,6 +1,7 @@
 import path from "node:path";
 import { TOOLS_BY_NAME } from "./tools.js";
 import { EFFORTS, type Effort } from "./models.js";
+import { isWriteProfile, WRITE_PROFILES, type WriteProfile } from "./sandbox-profiles.js";
 
 export type WriteLockMode = "overlap" | "repo" | "off";
 
@@ -95,6 +96,8 @@ export interface Config {
   readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
   /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
   writeConfinement: "off" | "workspace" | "require";
+  /** Default opt-in Seatbelt capability profiles for confined write runs (`AGY_WRITE_PROFILES`). */
+  writeProfiles: WriteProfile[];
   /**
    * How concurrent `write: true` runs serialize (`AGY_WRITE_LOCK`, defaults to `"overlap"`).
    * `"overlap"` locks only effective writable paths under enforced confinement (expanding to
@@ -281,6 +284,24 @@ function writeConfinement(raw: string | undefined): "off" | "workspace" | "requi
   return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
 }
 
+function parseWriteProfiles(raw: string | undefined): WriteProfile[] {
+  if (unset(raw)) return [];
+  const out: WriteProfile[] = [];
+  for (const part of (raw as string).split(",")) {
+    const v = part.trim().toLowerCase();
+    if (!v) continue;
+    if (!isWriteProfile(v)) {
+      throw new ConfigError(
+        "AGY_WRITE_PROFILES",
+        raw as string,
+        `comma-separated list of ${WRITE_PROFILES.join(", ")}`,
+      );
+    }
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 function writeLock(raw: string | undefined): WriteLockMode {
   if (unset(raw)) return "overlap";
   return oneOf("AGY_WRITE_LOCK", raw as string, ["overlap", "repo", "off"] as const);
@@ -396,6 +417,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
+    writeProfiles: parseWriteProfiles(env.AGY_WRITE_PROFILES),
     writeLock: writeLock(env.AGY_WRITE_LOCK),
     writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
     briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),

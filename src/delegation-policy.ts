@@ -51,6 +51,11 @@ import {
   schemaFilePath,
   truncate,
 } from "./runner-args.js";
+import {
+  resolveLinkedWorktreeCarveOuts,
+  resolveWriteProfileCarveOuts,
+  type WriteProfile,
+} from "./sandbox-profiles.js";
 import { computeRunFingerprint, type RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
@@ -211,22 +216,34 @@ export function writeConfinementPlanFor(
       allowedPaths,
     };
   }
+  const profiles: WriteProfile[] = [
+    ...new Set([...cfg.writeProfiles, ...(req.writeProfiles ?? [])]),
+  ];
+  const profileTag = profiles.length ? `; profiles: ${profiles.join(",")}` : "";
+  const worktreeCarves = resolveLinkedWorktreeCarveOuts(roots);
+  const profileCarves = resolveWriteProfileCarveOuts(profiles);
+  const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
+  const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
   if (scope === "paths") {
     const classified = classifyWriteTargets(req.writePaths!);
     return {
       spec: {
         scope: "paths",
         denyRoots: roots,
-        allowedDirs: [...classified.dirs, ...extraWritable],
-        allowedFiles: classified.files,
+        allowedDirs: [...classified.dirs, ...extraWritable, ...extraDirs],
+        allowedFiles: [...classified.files, ...extraFiles],
       },
-      label: `enforced (${req.writePaths!.length} path(s))`,
+      label: `enforced (${req.writePaths!.length} path(s)${profileTag})`,
       allowedPaths,
     };
   }
   return {
-    spec: { scope: "workspace", allowedDirs: [...roots, ...extraWritable], allowedFiles: [] },
-    label: "enforced (workspace)",
+    spec: {
+      scope: "workspace",
+      allowedDirs: [...roots, ...extraWritable, ...extraDirs],
+      allowedFiles: extraFiles,
+    },
+    label: `enforced (workspace${profileTag})`,
     allowedPaths,
   };
 }
