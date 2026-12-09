@@ -121,7 +121,15 @@ export function appendTail(
 ): { text: string; dropped: number } {
   const next = buf + chunk;
   if (next.length <= max + max / 4) return { text: next, dropped: 0 };
-  return { text: next.slice(next.length - max), dropped: next.length - max };
+  let cut = next.length - max;
+  // A cut inside a word leaves its tail at the head of the buffer. If that word
+  // was a credential, redaction no longer recognizes the shape and the suffix
+  // survives into error text (EGR-9), so drop the partial word as well.
+  if (/\S/.test(next[cut - 1] ?? "")) {
+    const partial = /^\S{1,512}(?=\s|$)/.exec(next.slice(cut, cut + 513));
+    if (partial) cut += partial[0].length;
+  }
+  return { text: next.slice(cut), dropped: cut };
 }
 
 /**

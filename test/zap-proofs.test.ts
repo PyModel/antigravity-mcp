@@ -408,24 +408,18 @@ describe("Zap proofs: egress redaction", () => {
     }
   });
 
-  // EGR-5: refuted. Streaming partials are redacted per accumulated prefix; an open PEM block passes.
-  it.fails(
-    "EGR-5 a streamed, not-yet-terminated private key block never reaches partialOutput or the live preview",
-    () => {
-      const body = "MIIEowIBAAKCAQEA7bq0secretbodysecretbody";
-      const prefix = `key:\n-----BEGIN RSA PRIVATE KEY-----\n${body}\n`;
-      expect(clipPartialOutput(prefix, true)).not.toContain(body);
-      expect(scrubPreview(prefix, true)).not.toContain(body.slice(0, 20));
-    },
-  );
+  // EGR-5: an open PEM block in a streamed prefix is redacted up to its body's end.
+  it("EGR-5 a streamed, not-yet-terminated private key block never reaches partialOutput or the live preview", () => {
+    const body = "MIIEowIBAAKCAQEA7bq0secretbodysecretbody";
+    const prefix = `key:\n-----BEGIN RSA PRIVATE KEY-----\n${body}\n`;
+    expect(clipPartialOutput(prefix, true)).not.toContain(body);
+    expect(scrubPreview(prefix, true)).not.toContain(body.slice(0, 20));
+  });
 
-  // EGR-2: refuted. URL-credential markers are re-counted; ASSIGNED_SECRET markers are not.
-  it.fails(
-    "EGR-2 redaction count is idempotent (a second pass over redacted text counts 0)",
-    () => {
-      expect(redact(redact("postgres://admin:supersecret@db/prod").text).count).toBe(0);
-    },
-  );
+  // EGR-2: a second pass over redacted text counts nothing new.
+  it("EGR-2 redaction count is idempotent (a second pass over redacted text counts 0)", () => {
+    expect(redact(redact("postgres://admin:supersecret@db/prod").text).count).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------- run state machine

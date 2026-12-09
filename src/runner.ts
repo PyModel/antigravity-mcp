@@ -24,6 +24,7 @@ import {
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
 import { detectQuota, QuotaError } from "./quota.js";
+import { redact } from "./egress.js";
 import {
   appendTail,
   applyBriefPrecedence,
@@ -634,8 +635,9 @@ export async function runAgy(
           : null;
       const quotaErr = quota ? new QuotaError(req.model, quota) : null;
       if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
-        const detail =
-          failure.message.length > 500 ? `${failure.message.slice(0, 500)}…` : failure.message;
+        // Redact before slicing: a cut through a key leaves a fragment no rule matches (EGR-9).
+        const message = cfg.redact ? redact(failure.message).text : failure.message;
+        const detail = message.length > 500 ? `${message.slice(0, 500)}…` : message;
         quotaErr.message = `${quotaErr.message} (${detail})`;
       }
       const resumable = failure.kind === "session_not_found" ? undefined : conversationId;

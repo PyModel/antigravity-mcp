@@ -112,6 +112,15 @@ const KNOWN_SECRETS: [string, RegExp][] = [
     "private key block",
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   ],
+  // A block with no END line yet: a streamed prefix, or output cut mid-key. It
+  // runs after the complete-block rule, so only unterminated blocks reach it.
+  // It takes the BEGIN line plus the PEM body that follows (whole base64 lines,
+  // `Proc-Type:`/`DEK-Info:` headers, blank lines) and stops at the first other
+  // line, so an answer that merely names the header keeps its text.
+  [
+    "private key block (incomplete)",
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[ \t]*\r?\n(?:(?:Proc-Type|DEK-Info):[^\r\n]*|[A-Za-z0-9+/=]+(?=[ \t]*(?:\r?\n|$)))?)*[ \t]*/g,
+  ],
 ];
 
 /**
@@ -168,7 +177,9 @@ export function redact(text: string): Redaction {
       return `[redacted ${label}]`;
     });
   }
-  out = out.replace(URL_CREDENTIALS, (_m, scheme: string, user: string) => {
+  out = out.replace(URL_CREDENTIALS, (match, scheme: string, user: string, pass: string) => {
+    // Already redacted on an earlier pass: keep the count idempotent (EGR-2).
+    if (pass === "[redacted]") return match;
     count++;
     return `${scheme}${user}:[redacted]@`;
   });
