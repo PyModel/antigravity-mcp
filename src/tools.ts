@@ -189,6 +189,19 @@ const writeControlShape = {
     ),
 };
 
+const fileIoShape = {
+  prompt_file: safePath()
+    .optional()
+    .describe(
+      "Path (relative to cwd or absolute, confined to workspace/allowed roots) to a UTF-8 file containing the task brief. Recorded with its SHA-256 hash on the run record. For `delegate`, `prompt` may be omitted when `prompt_file` is supplied; otherwise the file brief is prepended.",
+    ),
+  output_path: safePath()
+    .optional()
+    .describe(
+      'Path (relative to cwd or absolute) where scrubbed full run output is written atomically on completion or timeout (even if inline output is truncated; not written on early abort/max_tokens failures). On read-only runs, must sit inside an explicit `scratch_dir` or `writable_dirs`; under `write_scope: "paths"`, must sit inside `write_paths`/`writable_dirs`; never inside `.git`.',
+    ),
+};
+
 const structuredShape = {
   schema: z
     .string()
@@ -208,6 +221,7 @@ const structuredShape = {
  */
 export const ROUTING_ARGS = z.object({
   ...commonShape,
+  ...fileIoShape,
   ...structuredShape,
   ...writeControlShape,
   session_id: flagValue().optional(),
@@ -323,22 +337,39 @@ export const STATUS_SCHEMA = z.object({
     ),
 });
 
-export const GET_RUN_SCHEMA = z.object({
-  run_id: flagValue().describe("Run ID returned by a delegation tool or `list_runs`/`agy_status`."),
-  wait_sec: z
-    .number()
-    .int()
-    .min(0)
-    .max(3600)
-    .optional()
-    .describe(
-      "Optional seconds to wait if the run is still queued or running (default 0). Note: some MCP hosts move waits >120s to background and report the poll returning as 'completed' even while the run is still active - prefer wait_sec <= 90 interactively and always check `state:` in the response.",
-    ),
-  include_output: z
-    .boolean()
-    .optional()
-    .describe("Include full/partial output payload (default true)."),
-});
+export const GET_RUN_SCHEMA = z
+  .object({
+    run_id: flagValue()
+      .optional()
+      .describe(
+        "Single run ID returned by a delegation tool or `list_runs`/`agy_status`. Mutually exclusive with `run_ids`.",
+      ),
+    run_ids: z
+      .array(flagValue())
+      .min(1)
+      .max(32)
+      .optional()
+      .describe(
+        "Multiple run IDs for wait-any mode: returns as soon as ANY listed run reaches a terminal state (or `wait_sec` elapses), summarizing all runs and showing the first finished run's details. Mutually exclusive with `run_id`.",
+      ),
+    wait_sec: z
+      .number()
+      .int()
+      .min(0)
+      .max(3600)
+      .optional()
+      .describe(
+        "Optional seconds to wait if the run(s) are still queued or running (default 0). Note: some MCP hosts move waits >120s to background and report the poll returning as 'completed' even while the run is still active - prefer wait_sec <= 90 interactively and always check `state:` in the response.",
+      ),
+    include_output: z
+      .boolean()
+      .optional()
+      .describe("Include full/partial output payload (default true)."),
+  })
+  .refine(
+    (v) => Boolean(v.run_id) !== Boolean(v.run_ids?.length),
+    "Provide either `run_id` or `run_ids` (not both).",
+  );
 
 export const LIST_RUNS_SCHEMA = z.object({
   state: z
@@ -419,6 +450,7 @@ export const TOOLS: ToolDef[] = [
       files: paths().min(1).describe("File paths to analyze (relative to cwd or absolute)."),
       question: text().describe("What you want to know about these files."),
       ...commonShape,
+      ...fileIoShape,
       ...structuredShape,
     }),
     chain: FAST_CHAIN,
@@ -451,6 +483,7 @@ export const TOOLS: ToolDef[] = [
         "What to find, e.g. 'when was the auth middleware refactored and why'.",
       ),
       ...commonShape,
+      ...fileIoShape,
       ...structuredShape,
     }),
     chain: SEARCH_CHAIN,
@@ -479,6 +512,7 @@ export const TOOLS: ToolDef[] = [
     schema: z.object({
       query: text().describe("What to look up on the web."),
       ...commonShape,
+      ...fileIoShape,
       ...structuredShape,
     }),
     chain: SEARCH_CHAIN,
@@ -518,6 +552,7 @@ export const TOOLS: ToolDef[] = [
             "Session ID of the implementer run; automatically routes this review to a different model family.",
           ),
         ...commonShape,
+        ...fileIoShape,
         ...structuredShape,
       })
       .refine((a) => Boolean(a.content?.trim()) || Boolean(a.files?.length), {
@@ -570,6 +605,7 @@ export const TOOLS: ToolDef[] = [
       question: text().describe("The follow-up question."),
       ...writeControlShape,
       ...commonShape,
+      ...fileIoShape,
       ...structuredShape,
     }),
     privilege: "caller-chooses",
@@ -591,17 +627,24 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    schema: z.object({
-      prompt: text().describe("The complete task prompt for agy."),
-      ...writeControlShape,
-      sandbox: z.boolean().optional().describe("Run agy with terminal restrictions enabled."),
-      ...commonShape,
-      ...structuredShape,
-    }),
+    schema: z
+      .object({
+        prompt: text()
+          .optional()
+          .describe("The complete task prompt for agy. Optional when `prompt_file` is supplied."),
+        ...writeControlShape,
+        sandbox: z.boolean().optional().describe("Run agy with terminal restrictions enabled."),
+        ...commonShape,
+        ...fileIoShape,
+        ...structuredShape,
+      })
+      .refine((a) => Boolean(a.prompt?.trim()) || Boolean(a.prompt_file?.trim()), {
+        message: "delegate requires either `prompt` or `prompt_file`.",
+      }),
     chain: FAST_CHAIN,
     privilege: "caller-chooses",
     prompt(args) {
-      return args.prompt;
+      return args.prompt ?? "";
     },
   }),
   defineTool({
@@ -703,10 +746,10 @@ export const TOOLS: ToolDef[] = [
     name: "get_run",
     description:
       "Fetch the status, session_id, token usage, changed files, and full/partial output of any " +
-      "run by `run_id` (from live memory or persisted disk storage — survives session restarts). " +
-      "Pass `wait_sec` to block up to N seconds waiting for an active run to finish. The cap is " +
-      "3600 s to stay under host tool-call limits; for a longer run, call get_run again with the " +
-      "same run_id.",
+      "run by `run_id`, or wait for the first of several background runs to finish via `run_ids` " +
+      "(from live memory or persisted disk storage - finished records survive restarts). " +
+      "Pass `wait_sec` to block up to N seconds waiting for completion. The cap is 3600 s; for a " +
+      "longer run, call get_run again with the same run_id(s).",
     annotations: {
       title: "Get Run Result",
       readOnlyHint: true,

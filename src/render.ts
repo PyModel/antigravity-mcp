@@ -1,16 +1,11 @@
 import { droppedSteerLines, headerSafe, steeringSummary, type SteerRecord } from "./steering.js";
-import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import { formatQueueBlocker, type QueueBlocker } from "./concurrency.js";
 import type { Config } from "./config.js";
-import { Delegator } from "./delegation.js";
 import { clipFanoutLegOutputs } from "./delegation-fanout.js";
 import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { recoveryFor } from "./failure.js";
-import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
-import type { LoginStatus } from "./status-view.js";
-import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import {
@@ -20,10 +15,34 @@ import {
   type RunRecord,
   type WriteSummary,
 } from "./run-store.js";
-import type { UpstreamState } from "./upstream-breaker.js";
-import { renderBridgeSpend } from "./bridge-spend.js";
-import { TOOLS } from "./tools.js";
-import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
+import { formatAgeSec } from "./render-status.js";
+export { renderStatus } from "./render-status.js";
+
+/** Scrubs secrets BEFORE clipping via headerSafe so credential fragments never survive caps. */
+function safeField(text: string, max = 300, redactOutput = true): string {
+  const scrubbed = redactOutput ? redact(text).text : text;
+  return headerSafe(scrubbed, max);
+}
+
+function formatPromptFileMeta(
+  file: string | undefined,
+  sha256: string | undefined,
+  redactOutput = true,
+): string | undefined {
+  if (!file) return undefined;
+  const hash = sha256 ? ` (sha256:${safeField(sha256.slice(0, 12), 16, false)})` : "";
+  return `prompt-file: ${safeField(file, 200, redactOutput)}${hash}`;
+}
+
+function formatOutputFileMeta(
+  file: string | undefined,
+  bytes: number | undefined,
+  redactOutput = true,
+): string | undefined {
+  if (!file) return undefined;
+  const size = bytes !== undefined ? ` (${bytes} bytes)` : "";
+  return `output-file: ${safeField(file, 200, redactOutput)}${size}`;
+}
 
 function shortHash(hash: string | undefined): string {
   if (!hash) return "none";
@@ -48,7 +67,7 @@ function formatChangedFile(f: ChangedFile): string {
       : f.status === "deleted"
         ? `was sha256:${shortHash(f.beforeHash)}`
         : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
-  return `  ${code} ${f.path}${tag} (${hashes})`;
+  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
 }
 
 /**
@@ -59,24 +78,30 @@ export function renderWriteSummaryLines(
   summary: WriteSummary,
   maxShown = 40,
   runView = false,
+  redactOutput = true,
 ): string[] {
   const lines: string[] = [];
   if (summary.scopeViolations?.length) {
     lines.push(
-      `WRITE SCOPE VIOLATION — ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ` +
-        `${summary.scopeViolations.slice(0, 10).join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
+      `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ` +
+        `${summary.scopeViolations
+          .slice(0, 10)
+          .map((v) => safeField(v, 200, redactOutput))
+          .join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
     );
   }
   if (summary.totalChanged === 0) {
     lines.push(
-      summary.reason ? `changed files: none observed (${summary.reason})` : "changed files: none",
+      summary.reason
+        ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})`
+        : "changed files: none",
     );
     return lines;
   }
   const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
   const noteParts = [
     ...(summary.truncated ? ["list truncated"] : []),
-    ...(summary.reason ? [`scan note: ${headerSafe(summary.reason, 200)}`] : []),
+    ...(summary.reason ? [`scan note: ${safeField(summary.reason, 200, redactOutput)}`] : []),
   ];
   lines.push(
     "write summary: every file changed under the run's roots while it ran, by any process " +
@@ -130,8 +155,8 @@ export function renderDelegation(
       : d.continuation
         ? "the conversation's own (unrecorded)"
         : "agy default");
-  const meta: string[] = [`model: ${modelLabel}`];
-  if (d.runId) meta.push(`run: ${d.runId}`);
+  const meta: string[] = [`model: ${safeField(modelLabel, 160)}`];
+  if (d.runId) meta.push(`run: ${safeField(d.runId, 120, false)}`);
   if (d.warm) meta.push("warm session");
   if (d.readOnly) {
     meta.push(
@@ -139,17 +164,25 @@ export function renderDelegation(
         ? d.readOnly.mode === "strict"
           ? "read-only: enforced, writes blocked outside agy state/temp"
           : "read-only: enforced, workspace writes blocked"
-        : `read-only: watched, not enforced (${d.readOnly.reason})`,
+        : `read-only: watched, not enforced (${safeField(d.readOnly.reason ?? "", 200)})`,
     );
   }
-  if (d.writableDirs?.length) meta.push(`writable scratch: ${d.writableDirs.join(", ")}`);
-  if (d.writeSummary?.scope) meta.push(`write-scope: ${d.writeSummary.scope}`);
-  if (d.writeSummary?.backupDir) meta.push(`backup: ${d.writeSummary.backupDir}`);
+  if (d.writableDirs?.length) {
+    meta.push(`writable scratch: ${d.writableDirs.map((dir) => safeField(dir, 200)).join(", ")}`);
+  }
+  if (d.writeSummary?.scope) meta.push(`write-scope: ${safeField(d.writeSummary.scope, 160)}`);
+  if (d.writeSummary?.backupDir) meta.push(`backup: ${safeField(d.writeSummary.backupDir, 240)}`);
   if (d.briefPrecedence) meta.push("brief-precedence: enabled");
-  if (d.note) meta.push(`note: ${d.note}`);
-  if (d.attempts.length) meta.push(`failover: ${d.attempts.join("; ")}`);
-  if (d.sessionId) meta.push(`session: ${d.sessionId} (use follow_up to continue)`);
-  if (d.finishedReason) meta.push(`finished reason: ${d.finishedReason}`);
+  const promptMeta = formatPromptFileMeta(d.promptFile, d.promptSha256);
+  if (promptMeta) meta.push(promptMeta);
+  const outputMeta = formatOutputFileMeta(d.outputPath, d.outputBytes);
+  if (outputMeta) meta.push(outputMeta);
+  if (d.note) meta.push(`note: ${safeField(d.note, 300)}`);
+  if (d.attempts.length) {
+    meta.push(`failover: ${d.attempts.map((a) => safeField(a, 200)).join("; ")}`);
+  }
+  if (d.sessionId) meta.push(`session: ${safeField(d.sessionId, 160)} (use follow_up to continue)`);
+  if (d.finishedReason) meta.push(`finished reason: ${safeField(d.finishedReason, 160)}`);
   if (d.usage.totalTokens) meta.push(`tokens: ${d.usage.totalTokens}`);
   if (d.usageKnown === false)
     meta.push("complete usage unavailable; reported tokens are a lower bound");
@@ -162,6 +195,7 @@ export function renderDelegation(
   if (d.steering?.some((s) => s.status === "dropped")) {
     warnings.push(STEERING_DROPPED, ...droppedSteerLines(d.steering));
   }
+  if (d.outputError) warnings.push(`OUTPUT FILE NOT WRITTEN: ${safeField(d.outputError, 240)}`);
   if (updateNotice) warnings.push(updateNotice);
   if (d.timedOut) {
     warnings.push(
@@ -200,12 +234,16 @@ export function renderDelegation(
 
 export function structuredOf(d: Delegation): Record<string, unknown> | undefined {
   if (d.structuredOutput === undefined) {
-    if (!d.steering?.some((s) => s.status === "dropped")) return undefined;
+    const hasDropped = d.steering?.some((s) => s.status === "dropped");
+    if (!hasDropped && !d.outputError) return undefined;
     return {
       ...(d.runId ? { run_id: d.runId } : {}),
       ...(d.sessionId ? { session_id: d.sessionId } : {}),
       timed_out: d.timedOut,
-      steering: d.steering,
+      ...(hasDropped ? { steering: d.steering } : {}),
+      ...(d.promptFile ? { prompt_file: d.promptFile } : {}),
+      ...(d.promptSha256 ? { prompt_sha256: d.promptSha256 } : {}),
+      ...(d.outputError ? { output_error: d.outputError } : {}),
     };
   }
   return {
@@ -226,6 +264,11 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
     ...(d.writableDirs?.length ? { writable_dirs: d.writableDirs } : {}),
     ...(d.writeSummary ? { write_summary: d.writeSummary } : {}),
     ...(d.steering?.length ? { steering: d.steering } : {}),
+    ...(d.promptFile ? { prompt_file: d.promptFile } : {}),
+    ...(d.promptSha256 ? { prompt_sha256: d.promptSha256 } : {}),
+    ...(d.outputPath ? { output_path: d.outputPath } : {}),
+    ...(d.outputBytes !== undefined ? { output_bytes: d.outputBytes } : {}),
+    ...(d.outputError ? { output_error: d.outputError } : {}),
     ...(d.truncatedFrom !== undefined ? { truncated_from: d.truncatedFrom } : {}),
     redactions: d.redactions,
   };
@@ -259,6 +302,11 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
     ...(rec.writableDirs?.length ? { writable_dirs: rec.writableDirs } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
+    ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
+    ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
+    ...(rec.outputPath ? { output_path: rec.outputPath } : {}),
+    ...(rec.outputBytes !== undefined ? { output_bytes: rec.outputBytes } : {}),
+    ...(rec.outputError ? { output_error: rec.outputError } : {}),
     ...(rec.truncatedFrom !== undefined ? { truncated_from: rec.truncatedFrom } : {}),
     redactions: rec.redactions ?? 0,
   };
@@ -272,11 +320,15 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
 export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
   if (!isTerminalState(rec.state)) return undefined;
   if (rec.state === "completed") {
-    if (!rec.steering?.some((s) => s.status === "dropped")) return undefined;
+    const hasDropped = rec.steering?.some((s) => s.status === "dropped");
+    if (!hasDropped && !rec.outputError) return undefined;
     return {
       run_id: rec.runId,
       ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
-      steering: rec.steering,
+      ...(hasDropped ? { steering: rec.steering } : {}),
+      ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
+      ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
+      ...(rec.outputError ? { output_error: rec.outputError } : {}),
     };
   }
   const recovery = rec.failureKind
@@ -295,6 +347,11 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.usage ? { reported_usage: rec.usage } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
+    ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
+    ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
+    ...(rec.outputPath ? { output_path: rec.outputPath } : {}),
+    ...(rec.outputBytes !== undefined ? { output_bytes: rec.outputBytes } : {}),
+    ...(rec.outputError ? { output_error: rec.outputError } : {}),
     usage_known: recordUsageKnown(rec),
     ...(recovery
       ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
@@ -345,26 +402,21 @@ export function renderFanout(
   return `${intro}${parts.join("\n\n")}`;
 }
 
-function formatAgeSec(from: number, to = Date.now()): string {
-  const s = Math.max(0, Math.round((to - from) / 1000));
-  return `${s}s`;
-}
-
-function renderFanoutSummaryLines(rec: RunRecord, nonce: string): string[] {
+function renderFanoutSummaryLines(rec: RunRecord, nonce: string, redactOutput = true): string[] {
   if (!rec.fanout) return [];
   const lines = [
     `[${SERVER_NAME} ${nonce}] fan-out: ${rec.fanout.answered} of ${rec.fanout.total} legs answered (${rec.fanout.completed}/${rec.fanout.total} finished)`,
   ];
   for (const leg of rec.fanout.legs) {
     const parts = [
-      leg.model ? `model=${leg.model}` : undefined,
-      leg.runId ? `run=${leg.runId}` : undefined,
+      leg.model ? `model=${safeField(leg.model, 120, redactOutput)}` : undefined,
+      leg.runId ? `run=${safeField(leg.runId, 80, false)}` : undefined,
       leg.tokens ? `tokens=${leg.tokens}` : undefined,
-      leg.sessionId ? `session=${leg.sessionId}` : undefined,
-      leg.error ? `error=${leg.error.slice(0, 120)}` : undefined,
+      leg.sessionId ? `session=${safeField(leg.sessionId, 160, redactOutput)}` : undefined,
+      leg.error ? `error=${safeField(leg.error, 120, redactOutput)}` : undefined,
     ].filter(Boolean);
     lines.push(
-      `[${SERVER_NAME} ${nonce}]   - ${leg.label} [${leg.state}]${parts.length ? ` | ${parts.join(" | ")}` : ""}`,
+      `[${SERVER_NAME} ${nonce}]   - ${safeField(leg.label, 80, redactOutput)} [${leg.state}]${parts.length ? ` | ${parts.join(" | ")}` : ""}`,
     );
   }
   return lines;
@@ -396,17 +448,21 @@ export function renderDetachedRun(
           ? `queue: ${load.waiting} waiting${limits}`
           : undefined;
   const steered = steeringSummary(rec.steering);
+  const redactOut = opts.redact !== false;
   const meta: string[] = [
-    `run: ${rec.runId}`,
-    `state: ${rec.state}`,
-    `tool: ${rec.tool}`,
+    `run: ${safeField(rec.runId, 80, false)}`,
+    `state: ${safeField(rec.state, 30, false)}`,
+    `tool: ${safeField(rec.tool, 60, false)}`,
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
-    ...(rec.model ? [`model: ${rec.model}`] : []),
-    ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
+    ...(rec.model ? [`model: ${safeField(rec.model, 160, redactOut)}`] : []),
+    ...(rec.sessionId ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`] : []),
     ...(queueLine ? [queueLine] : []),
     ...(blockerText ? [blockerText] : []),
-    `cwd: ${rec.cwd}`,
+    `cwd: ${safeField(rec.cwd, 300, redactOut)}`,
+    ...(formatPromptFileMeta(rec.promptFile, rec.promptSha256, redactOut)
+      ? [formatPromptFileMeta(rec.promptFile, rec.promptSha256, redactOut)!]
+      : []),
     rec.startedAt
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, now)}`,
@@ -421,7 +477,7 @@ export function renderDetachedRun(
           `[${SERVER_NAME} ${nonce}] WARNING: ${blockerText} (queued even if concurrency slots are free).`,
         ]
       : []),
-    ...renderFanoutSummaryLines(rec, nonce),
+    ...renderFanoutSummaryLines(rec, nonce, redactOut),
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
   if (rec.partialOutput?.trim()) {
@@ -454,33 +510,46 @@ export function renderRunRecord(
   const steered = steeringSummary(rec.steering);
   const blockerText =
     rec.state === "queued" && opts.queueBlocker ? formatQueueBlocker(opts.queueBlocker) : undefined;
+  const redactOut = opts.redact !== false;
   const meta: string[] = [
-    `run: ${rec.runId}`,
-    `state: ${rec.state}`,
-    ...(rec.failureKind ? [`reason: ${rec.failureKind}`] : []),
-    `tool: ${rec.tool}`,
+    `run: ${safeField(rec.runId, 80, false)}`,
+    `state: ${safeField(rec.state, 30, false)}`,
+    ...(rec.failureKind ? [`reason: ${safeField(rec.failureKind, 60, false)}`] : []),
+    `tool: ${safeField(rec.tool, 60, false)}`,
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
-    ...(rec.model ? [`model: ${rec.model}`] : []),
-    ...(rec.sessionId ? [`session: ${rec.sessionId}`] : []),
+    ...(rec.model ? [`model: ${safeField(rec.model, 160, redactOut)}`] : []),
+    ...(rec.sessionId ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`] : []),
     ...(opts.queuePosition !== undefined ? [`queue position: #${opts.queuePosition}`] : []),
     ...(blockerText ? [blockerText] : []),
-    `cwd: ${rec.cwd}`,
+    `cwd: ${safeField(rec.cwd, 300, redactOut)}`,
     rec.startedAt
       ? `run time: ${formatAgeSec(rec.startedAt, end)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, end)}`,
     ...(rec.usage?.totalTokens ? [`tokens: ${rec.usage.totalTokens}`] : []),
     ...(recordUsageKnown(rec) ? [] : ["incomplete usage"]),
-    ...(rec.finishedReason ? [`finished reason: ${rec.finishedReason}`] : []),
-    ...(rec.writeSummary?.scope ? [`write-scope: ${rec.writeSummary.scope}`] : []),
-    ...(rec.writeSummary?.backupDir ? [`backup: ${rec.writeSummary.backupDir}`] : []),
+    ...(rec.finishedReason
+      ? [`finished reason: ${safeField(rec.finishedReason, 160, redactOut)}`]
+      : []),
+    ...(rec.writeSummary?.scope
+      ? [`write-scope: ${safeField(rec.writeSummary.scope, 160, redactOut)}`]
+      : []),
+    ...(rec.writeSummary?.backupDir
+      ? [`backup: ${safeField(rec.writeSummary.backupDir, 240, redactOut)}`]
+      : []),
+    ...(formatPromptFileMeta(rec.promptFile, rec.promptSha256, redactOut)
+      ? [formatPromptFileMeta(rec.promptFile, rec.promptSha256, redactOut)!]
+      : []),
+    ...(formatOutputFileMeta(rec.outputPath, rec.outputBytes, redactOut)
+      ? [formatOutputFileMeta(rec.outputPath, rec.outputBytes, redactOut)!]
+      : []),
     ...(opts.deduplicated ? ["deduplicated"] : []),
     ...(steered ? [steered] : []),
   ];
   const header: string[] = [];
   if (opts.waitedSec && opts.waitedSec > 0 && !isTerminalState(rec.state)) {
     header.push(
-      `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; state is ${rec.state}, NOT finished) - call get_run again with run_id="${rec.runId}" to continue waiting.`,
+      `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; state is ${safeField(rec.state, 30, false)}, NOT finished) - call get_run again with run_id="${safeField(rec.runId, 80, false)}" to continue waiting.`,
     );
   }
   header.push(`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`);
@@ -490,15 +559,32 @@ export function renderRunRecord(
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
-  header.push(...renderFanoutSummaryLines(rec, nonce));
-  if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
+  header.push(...renderFanoutSummaryLines(rec, nonce, redactOut));
+  if (rec.outputError) {
+    header.push(
+      `[${SERVER_NAME} ${nonce}] OUTPUT FILE NOT WRITTEN: ${safeField(rec.outputError, 240, redactOut)}`,
+    );
+  }
+  if (rec.error) {
+    const safeErr = redactOut ? redact(rec.error).text : rec.error;
+    const errLines = safeErr
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((l) =>
+        l.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trimEnd(),
+      );
+    header.push(`[${SERVER_NAME} ${nonce}] error: ${errLines[0] ?? ""}`);
+    for (const extra of errLines.slice(1)) {
+      header.push(`[${SERVER_NAME} ${nonce}]   ${extra}`);
+    }
+  }
   if (rec.failureKind && rec.state === "failed") {
     const recovery = recoveryFor(rec.failureKind, {
       ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
       ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
       ...(rec.replayRefused ? { replayRefused: true } : {}),
     });
-    header.push(`[${SERVER_NAME} ${nonce}] next: ${recovery.next}`);
+    header.push(`[${SERVER_NAME} ${nonce}] next: ${safeField(recovery.next, 400, redactOut)}`);
   }
   if (opts.unsaved) {
     header.push(
@@ -512,11 +598,16 @@ export function renderRunRecord(
     // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
     header.push(
       `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
-        `session_id ${rec.sessionId} to continue this conversation`,
+        `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`,
     );
   }
   if (rec.writeSummary) {
-    for (const line of renderWriteSummaryLines(rec.writeSummary, Number.POSITIVE_INFINITY, true)) {
+    for (const line of renderWriteSummaryLines(
+      rec.writeSummary,
+      Number.POSITIVE_INFINITY,
+      true,
+      redactOut,
+    )) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
@@ -539,6 +630,116 @@ export function renderRunRecord(
     );
   }
   return header.join("\n");
+}
+
+export function structuredRunAny(anyRes: {
+  done: boolean;
+  settledIds: string[];
+  items: { record: RunRecord }[];
+}): Record<string, unknown> {
+  return {
+    done: anyRes.done,
+    settled_run_ids: anyRes.settledIds,
+    runs: anyRes.items.map(({ record: r }) => {
+      const recRecovery =
+        r.state === "failed" && r.failureKind
+          ? recoveryFor(r.failureKind, {
+              ...(r.sessionId ? { sessionId: r.sessionId } : {}),
+              ...(r.finishedReason ? { finishedReason: r.finishedReason } : {}),
+              ...(r.replayRefused ? { replayRefused: true } : {}),
+            })
+          : undefined;
+      return {
+        run_id: r.runId,
+        state: r.state,
+        tool: r.tool,
+        ...(r.model ? { model: r.model } : {}),
+        ...(r.sessionId ? { session_id: r.sessionId } : {}),
+        ...(r.failureKind ? { failure_kind: r.failureKind } : {}),
+        ...(r.finishedReason ? { finished_reason: r.finishedReason } : {}),
+        ...(r.promptFile ? { prompt_file: r.promptFile } : {}),
+        ...(r.promptSha256 ? { prompt_sha256: r.promptSha256 } : {}),
+        ...(r.outputPath ? { output_path: r.outputPath } : {}),
+        ...(r.outputBytes !== undefined ? { output_bytes: r.outputBytes } : {}),
+        ...(r.outputError ? { output_error: r.outputError } : {}),
+        ...(recRecovery
+          ? {
+              retryable: recRecovery.retryable,
+              started: recRecovery.started,
+              next_action: recRecovery.next,
+            }
+          : {}),
+      };
+    }),
+  };
+}
+
+export function renderRunAny(
+  result: {
+    done: boolean;
+    settledIds: string[];
+    items: {
+      record: RunRecord;
+      queuePosition?: number;
+      queueBlocker?: QueueBlocker;
+      unsaved?: boolean;
+    }[];
+  },
+  nonce: string,
+  opts: { includeOutput?: boolean; waitedSec?: number; redact?: boolean } = {},
+): string {
+  const redactOut = opts.redact !== false;
+  const now = Date.now();
+  const lines: string[] = [];
+  if (!result.done && opts.waitedSec && opts.waitedSec > 0) {
+    lines.push(
+      `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; none of ${result.items.length} run(s) finished yet) - call get_run again to continue waiting.`,
+    );
+  }
+  const settledTag = result.settledIds.length
+    ? ` | settled: ${result.settledIds.map((id) => safeField(id, 80, false)).join(", ")}`
+    : "";
+  lines.push(
+    `[${SERVER_NAME} ${nonce}] wait_any: ${result.settledIds.length} of ${result.items.length} finished${settledTag}`,
+  );
+  for (const item of result.items) {
+    const r = item.record;
+    const end = r.finishedAt ?? now;
+    const elapsed = r.startedAt
+      ? `run=${formatAgeSec(r.startedAt, end)} q=${formatAgeSec(r.enqueuedAt, r.startedAt)}`
+      : `q=${formatAgeSec(r.enqueuedAt, end)}`;
+    const blocker =
+      r.state === "queued" && item.queueBlocker
+        ? ` | ${formatQueueBlocker(item.queueBlocker)}`
+        : "";
+    const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
+    const files = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${tokens}${files}${blocker}`,
+    );
+  }
+  if (result.settledIds.length > 0) {
+    const firstSettled = result.items.find((it) => it.record.runId === result.settledIds[0]);
+    if (firstSettled) {
+      if (result.settledIds.length > 1) {
+        lines.push(
+          `[${SERVER_NAME} ${nonce}] showing first finished run (${safeField(firstSettled.record.runId, 80, false)}); inspect remaining finished runs with get_run: ${result.settledIds
+            .slice(1)
+            .map((id) => safeField(id, 80, false))
+            .join(", ")}`,
+        );
+      }
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] --- first finished run ---`,
+        renderRunRecord(firstSettled.record, nonce, {
+          includeOutput: opts.includeOutput,
+          redact: opts.redact,
+          ...(firstSettled.unsaved ? { unsaved: true } : {}),
+        }),
+      );
+    }
+  }
+  return lines.join("\n");
 }
 
 export function renderRunList(records: RunRecord[], nonce: string): string {
@@ -638,193 +839,4 @@ export function renderCancelResult(res: CancelResult, nonce: string): string {
   }
   if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
   return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
-}
-
-export function renderStatus(
-  status: ReturnType<Delegator["status"]>,
-  available: { id: string; name: string }[] | null,
-  nonce: string,
-  version: string,
-  protocolLabel: string,
-  effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
-  account?: AccountQuota,
-  agents: string[] = [],
-  extraLines: readonly string[] = [],
-  diagnostics?: { modelsError?: string; login?: LoginStatus; faults?: FaultEntry[] },
-): string {
-  const now = Date.now();
-  const lines: string[] = [
-    `server: ${SERVER_NAME} ${version} (${protocolLabel})`,
-    ...extraLines,
-    `agy ${status.agyVersion}`,
-    `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
-    status.preference
-      ? `model choice (set_model): ${status.preference.model}` +
-        (status.preference.effort ? ` at ${status.preference.effort} effort` : "") +
-        ", placed ahead of every tool chain"
-      : status.askModel
-        ? "model choice (set_model): none yet — tools refuse to run until the user picks one"
-        : "model choice (set_model): none; AGY_ASK_MODEL is off, tool chains route on their own",
-    ...(status.preference?.reviewerModel || status.reviewerModel
-      ? [
-          `reviewer model (adversarial_review): ${status.preference?.reviewerModel ?? status.reviewerModel}` +
-            (status.preference?.reviewerEffort
-              ? ` at ${status.preference.reviewerEffort} effort`
-              : ""),
-        ]
-      : []),
-    ...(status.preference?.toolEfforts || Object.keys(status.perToolEfforts).length
-      ? [
-          `per-tool effort defaults: ${Object.entries({
-            ...status.perToolEfforts,
-            ...status.preference?.toolEfforts,
-          })
-            .map(([t, e]) => `${t}=${e}`)
-            .join(", ")}`,
-        ]
-      : []),
-    status.missingFlags.length
-      ? `flags this agy lacks: ${status.missingFlags.join(", ")}`
-      : "all flags this bridge uses are supported",
-    `runs: ${status.inFlight} in flight (${status.inFlightRead} read, ${status.inFlightWrite} write), ${status.queued} queued`,
-    `concurrency: max=${status.concurrency.max} (AGY_MAX_CONCURRENCY), max_write=${status.concurrency.maxWrite} (AGY_MAX_WRITE_CONCURRENCY)` +
-      (status.concurrency.maxQueueDepth !== undefined
-        ? `, max_queue=${status.concurrency.maxQueueDepth} (AGY_MAX_QUEUE_DEPTH)`
-        : "") +
-      (status.concurrency.maxQueueWaitSec !== undefined
-        ? `, max_queue_wait=${status.concurrency.maxQueueWaitSec}s (AGY_MAX_QUEUE_WAIT_SEC)`
-        : ""),
-    `delegation depth: ${status.depth}`,
-    (status.budget !== undefined
-      ? `reported tokens: ${status.spent} of ${status.budget} admission budget (in-flight/unknown usage may exceed it)`
-      : `reported tokens: ${status.spent} (no budget set)`) +
-      (status.maxTokensPerRun !== undefined
-        ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
-        : ""),
-    ...renderBridgeSpend(status.bridgeSpend),
-    ...(status.upstream ? [upstreamLine(status.upstream)] : []),
-    ...(diagnostics?.login?.status === "unauthenticated"
-      ? [
-          `login: not signed in${diagnostics.login.reason ? ` (${diagnostics.login.reason})` : ""} - run agy in a terminal to sign in`,
-        ]
-      : diagnostics?.login?.status === "unknown" && diagnostics.login.reason
-        ? [`login: unknown (${diagnostics.login.reason})`]
-        : []),
-    ...(status.runStore && status.runStore.failedWrites > 0
-      ? [
-          `run store: degraded (${status.runStore.failedWrites} failed write(s)${status.runStore.lastError ? `, last error: ${status.runStore.lastError}` : ""}) - finished runs are held in memory fallback until disk writes recover`,
-        ]
-      : []),
-    `warm sessions: ${status.warm.resident} resident`,
-    `read-only runs: ${
-      status.readOnly.enforced
-        ? status.readOnly.mode === "strict"
-          ? "enforced, writes blocked outside agy state/temp"
-          : "enforced, workspace writes blocked"
-        : status.readOnly.policy === "require" || status.readOnly.policy === "strict"
-          ? `refused, they cannot be confined — ${status.readOnly.reason}`
-          : `watched, not enforced — ${status.readOnly.reason}`
-    } (AGY_READ_ONLY_ENFORCEMENT=${status.readOnly.policy})`,
-    `write confinement default: ${status.writeConfinement} (AGY_WRITE_CONFINEMENT) | brief precedence default: ${status.briefPrecedence ? "on" : "off"} (AGY_BRIEF_PRECEDENCE)`,
-  ];
-
-  if (status.activeRuns.running.length) {
-    lines.push("", "in-flight runs:");
-    for (const r of status.activeRuns.running) {
-      const runElapsed = formatAgeSec(r.startedAt ?? r.enqueuedAt, now);
-      const qElapsed = r.startedAt ? formatAgeSec(r.enqueuedAt, r.startedAt) : "0s";
-      lines.push(
-        `  ${r.runId} | ${r.tool} (${r.lane}/${r.priority}) | model=${r.model ?? "pending"} | running=${runElapsed} (queued=${qElapsed}) | cwd=${r.cwd}${r.sessionId ? ` | session=${r.sessionId}` : ""}`,
-      );
-    }
-  }
-  if (status.activeRuns.queued.length) {
-    lines.push("", "queued runs (priority order):");
-    for (const r of status.activeRuns.queued) {
-      const blocker = r.queueBlocker ? ` | ${formatQueueBlocker(r.queueBlocker)}` : "";
-      lines.push(
-        `  #${r.queuePosition ?? "?"} ${r.runId} | ${r.tool} (${r.lane}/${r.priority}) | model=${r.model ?? "pending"} | queued=${formatAgeSec(r.enqueuedAt, now)}${blocker} | cwd=${r.cwd}`,
-      );
-    }
-  }
-  if (status.recentRuns.length) {
-    lines.push("", "recent finished runs (fetch full result via get_run):");
-    for (const r of status.recentRuns.slice(0, 5)) {
-      const end = r.finishedAt ?? now;
-      const elapsed = r.startedAt
-        ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
-        : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
-      lines.push(
-        `  ${r.runId} [${r.state}] ${r.tool} | model=${r.model ?? "unknown"} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
-      );
-    }
-  }
-
-  if (status.usage.length) {
-    lines.push("", "usage by model:");
-    for (const row of status.usage) {
-      lines.push(
-        `  ${row.model}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
-      );
-      for (const detail of row.incompleteDetails.slice(-3)) {
-        lines.push(
-          `    incomplete: ${detail.runId ?? "run"}${detail.tool ? ` (${detail.tool})` : ""} — ${detail.reason} (${detail.reportedTokens} reported tokens)`,
-        );
-      }
-    }
-  }
-  lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
-  for (const c of status.cooldowns) {
-    lines.push(`  ${c.model}: ${formatUntil(c.secondsLeft, now)}`);
-  }
-  if (account) lines.push("", ...renderAccountQuota(account));
-  lines.push("", "configured tool chains (selectors, not observed model use):");
-  for (const tool of TOOLS) {
-    if (tool.chain) lines.push(`  ${tool.name}: ${tool.chain.join(" -> ")}`);
-  }
-  lines.push("", "effective single-call routes (listed IDs, subject to cooldown):");
-  for (const row of effective) lines.push(`  ${row.tool}: ${row.error ?? row.models.join(" -> ")}`);
-  lines.push(
-    "default council policy (separate paid legs): " +
-      COUNCIL_SLOTS.map((slot) => `${slot.label} (${slot.selectors.join(" | ")})`).join(", "),
-  );
-  lines.push(
-    "",
-    available
-      ? "models agy offers:"
-      : diagnostics?.modelsError
-        ? `models agy offers: could not be listed (${diagnostics.modelsError})`
-        : "models agy offers: could not be listed",
-  );
-  for (const m of available ?? []) lines.push(`  ${m.id} — ${m.name}`);
-  if (agents.length) {
-    lines.push("", `agents available (agy agents): ${agents.join(", ")}`);
-  }
-  if (diagnostics?.faults && diagnostics.faults.length > 0) {
-    lines.push("", "recent bridge diagnostics:");
-    for (const f of diagnostics.faults.slice(0, 10)) {
-      const repeat = f.count > 1 ? ` (x${f.count})` : "";
-      const code = f.code ? ` [${f.code}]` : "";
-      lines.push(`  [${f.category}/${f.component}]${code} ${f.summary}${repeat}`);
-    }
-  }
-  return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
-}
-
-/** The breaker's state in one line, worded for what it does at this failure count. */
-function upstreamLine(u: UpstreamState): string {
-  if (u.kind === "unauthenticated") {
-    const head = `upstream: ${u.failures} run(s) in a row failed authentication; `;
-    // The breaker fails waiting runs at once only from the second sign-in failure.
-    if (u.failures >= 2)
-      return (
-        head + "one run at a time checks the login, the rest fail at once (run agy to sign in)"
-      );
-    return head + "the next run checks the login while the rest wait for it";
-  }
-  const head = u.shared
-    ? "upstream: another bridge on this machine saw network failures; "
-    : `upstream: ${u.failures} failure(s) in a row while unreachable; `;
-  if (u.holdSec > 0) return `${head}new runs wait ${u.holdSec}s, then one probes`;
-  return `${head}the next run probes before the rest start`;
 }

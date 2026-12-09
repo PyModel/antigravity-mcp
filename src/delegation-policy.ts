@@ -19,7 +19,16 @@ import {
   type WriteConfinementSpec,
 } from "./confine.js";
 import { assertWithinRoots, canonical, redact, redactDeep } from "./egress.js";
+import {
+  assertSafePathArg,
+  freezeFileScope,
+  loadPromptFile,
+  validateOutputPath,
+  type FrozenFileScope,
+  type LoadedPromptFile,
+} from "./file-io.js";
 import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
+export { assertSafePathArg } from "./file-io.js";
 import {
   isEffort,
   resolveEntry,
@@ -71,15 +80,6 @@ export interface SetPreferenceOptions {
   toolEfforts?: Record<string, Effort>;
 }
 
-export function assertSafePathArg(label: string, value: string): void {
-  if (value.includes("\0")) throw new InvalidRequestError(`${label} must not contain NUL bytes.`);
-  if (/^\s*-/.test(value)) {
-    throw new InvalidRequestError(
-      `${label} starts with '-', which agy's argument parser would read as a flag.`,
-    );
-  }
-}
-
 export function dirsForRequest(req: DelegationRequest): string[] {
   const cwd = path.resolve(req.cwd);
   const raw = [...(req.dirs ?? []), ...req.tool.extraDirs(req.args, cwd)];
@@ -93,6 +93,8 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
   for (const p of req.writePaths ?? []) assertSafePathArg("write_paths entry", p);
   if (req.agent) assertSafePathArg("agent", req.agent);
   if (req.project) assertSafePathArg("project", req.project);
+  if (req.promptFile) assertSafePathArg("prompt_file", req.promptFile);
+  if (req.outputPath) assertSafePathArg("output_path", req.outputPath);
   if (req.project && req.conversationId) {
     throw new InvalidRequestError(
       "Cannot combine `project` with `session_id`; a continued conversation already belongs to its project.",
@@ -332,8 +334,10 @@ export async function buildUpdatedPreference(
 export function finishDelegation(
   cfg: Config,
   partial: Omit<Delegation, "redactions" | "truncatedFrom">,
+  onScrubbedOutput?: (text: string) => void,
 ): Delegation {
   const scrubbed = cfg.redact ? redact(partial.output) : { text: partial.output, count: 0 };
+  onScrubbedOutput?.(scrubbed.text);
   const structured =
     cfg.redact && partial.structuredOutput !== undefined
       ? redactDeep(partial.structuredOutput)
@@ -420,6 +424,9 @@ export interface PreparedDispatch {
   briefPrecedence: boolean;
   rawPrompt: string;
   prompt: string;
+  loadedPrompt?: LoadedPromptFile;
+  outputTarget?: string;
+  outputScope?: FrozenFileScope;
   readOnly: ReadOnlyState | undefined;
   writePlan: WriteConfinementPlan;
   mode: ReturnType<typeof modeFor>;
@@ -439,16 +446,13 @@ export function prepareDispatchPlan(
 ): PreparedDispatch {
   const plan = modeFor(req.tool, req.write) === "plan";
   const roots = [req.cwd, ...dirsForRequest(req)];
+  const readRoots = [...new Set([...roots, ...(req.writableDirs ?? [])])];
   if (plan && req.writableDirs?.length && writableDirCoversRoot(req.writableDirs, roots)) {
     throw new InvalidRequestError(
       "A writable scratch directory cannot equal or enclose a read-only workspace root. " +
         "Place scratch_dir strictly inside the repo (e.g. .scratch) or outside the repo (e.g. /tmp/scratch).",
     );
   }
-  const briefPrecedence = req.briefPrecedence ?? cfg.briefPrecedence;
-  const rawPrompt = req.tool.buildPrompt(req.args, req.cwd);
-  const prompt = briefPrecedence ? applyBriefPrecedence(rawPrompt) : rawPrompt;
-  assertPromptIsSendable(prompt, { allowLeadingDash: caps.has("--print") });
 
   const readOnly = readOnlyStateFor(req, cfg, confinement);
   if (
@@ -465,6 +469,52 @@ export function prepareDispatchPlan(
     );
   }
   const writePlan = writeConfinementPlanFor(req, roots, cfg, confinement);
+
+  const promptScope = freezeFileScope({
+    cwd: req.cwd,
+    workspaceRoots: readRoots,
+    allowedRoots: cfg.allowedRoots,
+  });
+  const loadedPrompt = req.promptFile ? loadPromptFile(req.promptFile, promptScope) : undefined;
+
+  let outputScope: FrozenFileScope | undefined;
+  let outputTarget: string | undefined;
+  if (req.outputPath) {
+    let allowedOutputRoots: string[];
+    if (plan) {
+      if (!req.writableDirs?.length) {
+        throw new InvalidRequestError(
+          "output_path on a read-only run requires an explicit `scratch_dir` or `writable_dirs` " +
+            "(or set `write: true`) so read-only workspace roots remain immutable.",
+        );
+      }
+      allowedOutputRoots = req.writableDirs;
+    } else if (writePlan.spec?.scope === "paths" || req.writePaths?.length) {
+      allowedOutputRoots = writePlan.allowedPaths ?? [
+        ...(req.writePaths ?? []),
+        ...(req.writableDirs ?? []),
+      ];
+    } else {
+      allowedOutputRoots = readRoots;
+    }
+    outputScope = freezeFileScope({
+      cwd: req.cwd,
+      workspaceRoots: allowedOutputRoots,
+      allowedRoots: cfg.allowedRoots,
+    });
+    outputTarget = validateOutputPath(req.outputPath, outputScope);
+  }
+
+  const briefPrecedence = req.briefPrecedence ?? cfg.briefPrecedence;
+  const toolPrompt = req.tool.buildPrompt(req.args, req.cwd);
+  const rawPrompt = loadedPrompt
+    ? toolPrompt.trim()
+      ? `${loadedPrompt.text}\n\n${toolPrompt}`
+      : loadedPrompt.text
+    : toolPrompt;
+  const prompt = briefPrecedence ? applyBriefPrecedence(rawPrompt) : rawPrompt;
+  assertPromptIsSendable(prompt, { allowLeadingDash: caps.has("--print") });
+
   const mode = modeFor(req.tool, req.write);
   const lane: Lane = plan ? "read" : "write";
   const priority: Priority = req.priority ?? (plan ? "high" : "normal");
@@ -477,6 +527,7 @@ export function prepareDispatchPlan(
     prompt: rawPrompt,
     conversationId: req.conversationId,
     writePaths: req.writePaths,
+    outputPath: outputTarget,
   });
   return {
     plan,
@@ -484,6 +535,8 @@ export function prepareDispatchPlan(
     briefPrecedence,
     rawPrompt,
     prompt,
+    ...(loadedPrompt ? { loadedPrompt } : {}),
+    ...(outputTarget && outputScope ? { outputTarget, outputScope } : {}),
     readOnly,
     writePlan,
     mode,

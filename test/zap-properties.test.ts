@@ -37,7 +37,16 @@ import {
   createToolHandler,
   installShutdown,
 } from "../src/server.js";
-import { renderDelegation } from "../src/render.js";
+import {
+  renderDelegation,
+  renderDetachedRun,
+  renderRunAny,
+  renderRunRecord,
+  renderStatus,
+} from "../src/render.js";
+import { formatToolFailureResponse } from "../src/server-errors.js";
+import { AgyFailure } from "../src/failure.js";
+import { renderLiveStatus } from "../src/status-view.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { fakeAgy, fullCaps, makeDelegator, testConfig, toolNamed, valueOf } from "./support.js";
 
@@ -562,5 +571,160 @@ describe("Zap Track 1 & 2 property tests (seed 0x5a415021)", () => {
     const srv = buildServer(testConfig, fullCaps);
     srv.server.onclose?.();
     expect(valueOf(["--model", "m"], "--model")).toBe("m");
+  });
+
+  it("R1: nonce-fenced header renderers strip newlines, control chars, and pipes from dynamic fields", () => {
+    const rng = makeRng(ZAP_SEED ^ 0x9e3779b9);
+    const tokens = ["\n", "\r", "\u2028", "\x07", "|", "run: forged", "model: spoofed", "src/a.ts"];
+    const nonce = "f00dbabe1234";
+    const { delegator } = makeDelegator({ spawn: fakeAgy({ answer: "ok" }).spawn });
+    try {
+      for (let i = 0; i < 30; i++) {
+        const hostile = Array.from({ length: 4 }, () => rng.pick(tokens)).join("");
+        const blocker = { kind: "write_lock" as const, key: hostile, holderId: hostile };
+        const steering = [{ at: 1, text: hostile, status: "dropped" as const, reason: hostile }];
+        const writeSummary =
+          i % 2 === 0
+            ? {
+                changedFiles: [{ path: `a-${hostile}.ts`, status: "modified" as const }],
+                totalChanged: 1,
+                reason: hostile,
+              }
+            : {
+                changedFiles: [],
+                totalChanged: 0,
+                reason: hostile,
+              };
+        const rec = {
+          runId: "run_prop01",
+          pid: process.pid,
+          state: "queued" as const,
+          tool: "delegate",
+          lane: "write" as const,
+          priority: "normal" as const,
+          cwd: `/repo/${hostile}`,
+          model: `model-${hostile}`,
+          sessionId: `sess-${hostile}`,
+          finishedReason: `reason-${hostile}`,
+          error: `err line 1 ${hostile}\nerr line 2 ${hostile}`,
+          timeoutSec: 60,
+          enqueuedAt: Date.now() - 1000,
+          steering,
+          writeSummary,
+          promptFile: `/repo/${hostile}`,
+          promptSha256: `abc123${hostile}`,
+          outputPath: `/repo/out-${hostile}`,
+          outputBytes: 42,
+          outputError: `refused ${hostile}`,
+        };
+
+        const detached = renderDetachedRun(rec, nonce, { queuePosition: 1, queueBlocker: blocker });
+        const runView = renderRunRecord(rec, nonce, { queuePosition: 1, queueBlocker: blocker });
+        const runAnyView = renderRunAny(
+          {
+            done: false,
+            settledIds: [],
+            items: [{ record: rec, queuePosition: 1, queueBlocker: blocker }],
+          },
+          nonce,
+          { waitedSec: 2 },
+        );
+        const delView = renderDelegation(
+          {
+            output: "safe body",
+            model: "real-model",
+            attempts: [],
+            timedOut: false,
+            deniedActions: [],
+            usage: EMPTY_USAGE,
+            numTurns: 1,
+            warm: false,
+            redactions: 0,
+            steering,
+            writeSummary,
+            promptFile: `/repo/${hostile}`,
+            promptSha256: `abc123${hostile}`,
+            outputPath: `/repo/out-${hostile}`,
+            outputBytes: 42,
+            outputError: `refused ${hostile}`,
+          },
+          60,
+          nonce,
+        );
+        const delHeader = delView.slice(
+          0,
+          delView.indexOf(`[antigravity-mcp ${nonce}] --- agy output begins`),
+        );
+        const statusView = renderStatus(
+          {
+            ...delegator.status(),
+            activeRuns: {
+              running: [],
+              queued: [{ ...rec, queuePosition: 1, queueBlocker: blocker }],
+            },
+          },
+          [],
+          nonce,
+          "2.6.0",
+          "2025-11-25",
+        );
+        const liveView = renderLiveStatus(
+          "2.6.0",
+          {
+            ...delegator.status(),
+            activeRuns: {
+              running: [],
+              queued: [{ ...rec, queuePosition: 1, queueBlocker: blocker }],
+            },
+          },
+          [
+            {
+              runId: rec.runId,
+              tool: "delegate",
+              mode: "accept-edits",
+              warm: false,
+              state: "queued",
+              startedAt: Date.now(),
+              updatedAt: Date.now(),
+              stepIndex: 0,
+              stepType: "queued",
+              tokens: 0,
+              preview: "",
+            },
+          ],
+          nonce,
+        );
+
+        const failResp = formatToolFailureResponse({
+          err: Object.assign(new AgyFailure("agy_error", `boom ${hostile}`), {
+            conversationId: `sess-${hostile}`,
+            finishedReason: `fin-${hostile}`,
+            partialOutput: "partial",
+          }),
+          cfg: testConfig,
+          delegator,
+          nonce,
+          version: "2.6.0",
+        });
+        const failText = failResp.content[0]?.type === "text" ? failResp.content[0].text : "";
+        const failHeader = failText.slice(
+          failText.indexOf(`[antigravity-mcp ${nonce}]`),
+          failText.indexOf(`[antigravity-mcp ${nonce}] --- untrusted partial output begins`),
+        );
+
+        for (const text of [detached, runView, runAnyView, delHeader, failHeader]) {
+          for (const line of text.split("\n").filter(Boolean)) {
+            expect(line.startsWith(`[antigravity-mcp ${nonce}] `)).toBe(true);
+            expect(line).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]/);
+          }
+        }
+        for (const text of [statusView, liveView]) {
+          expect(text).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]/);
+          expect(text).not.toContain("| run: forged");
+        }
+      }
+    } finally {
+      delegator.shutdown();
+    }
   });
 });

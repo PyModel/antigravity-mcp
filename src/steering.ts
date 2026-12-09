@@ -179,7 +179,9 @@ export function steeringSummary(log: readonly SteerRecord[] | undefined): string
     count("pending") ? `${count("pending")} pending (sent when the current turn ends)` : "",
     count("dropped") ? `${count("dropped")} dropped` : "",
   ].filter(Boolean);
-  const reasons = [...new Set(log.flatMap((r) => (r.reason ? [r.reason] : [])))];
+  const reasons = [...new Set(log.flatMap((r) => (r.reason ? [headerSafe(r.reason)] : [])))].filter(
+    Boolean,
+  );
   return `steering: ${parts.join(", ")}${reasons.length ? ` (${reasons.join("; ")})` : ""}`;
 }
 
@@ -313,6 +315,8 @@ export interface SteerLoopOptions {
   secondsLeft: () => number;
   /** Persists the steer log as it changes. */
   onSteering: (log: SteerRecord[]) => void;
+  /** Called right after a steer turn is accepted and merged (never on dropped/wrong-session turns). */
+  onTurnMerged?: (turn: number, next: Delegation) => void;
   /** Runs one more turn of the same conversation. */
   runTurn: (
     prompt: string,
@@ -408,6 +412,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
       break;
     }
     acc = mergeTurns(acc, next, turn, o.maxOutputChars);
+    o.onTurnMerged?.(turn, next);
     turn += 1;
   }
   const log = o.box.log(o.runId);

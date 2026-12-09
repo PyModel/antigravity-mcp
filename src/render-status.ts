@@ -1,0 +1,217 @@
+import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
+import { renderBridgeSpend } from "./bridge-spend.js";
+import { formatQueueBlocker } from "./concurrency.js";
+import type { Delegator } from "./delegation.js";
+import type { FaultEntry } from "./fault-log.js";
+import { SERVER_NAME } from "./identity.js";
+import { COUNCIL_SLOTS } from "./routing.js";
+import type { LoginStatus } from "./status-view.js";
+import { headerSafe } from "./steering.js";
+import { TOOLS } from "./tools.js";
+import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
+import type { UpstreamState } from "./upstream-breaker.js";
+
+export function formatAgeSec(from: number, to = Date.now()): string {
+  const s = Math.max(0, Math.round((to - from) / 1000));
+  return `${s}s`;
+}
+
+/** The breaker's state in one line, worded for what it does at this failure count. */
+function upstreamLine(u: UpstreamState): string {
+  if (u.kind === "unauthenticated") {
+    const head = `upstream: ${u.failures} run(s) in a row failed authentication; `;
+    // The breaker fails waiting runs at once only from the second sign-in failure.
+    if (u.failures >= 2)
+      return (
+        head + "one run at a time checks the login, the rest fail at once (run agy to sign in)"
+      );
+    return head + "the next run checks the login while the rest wait for it";
+  }
+  const head = u.shared
+    ? "upstream: another bridge on this machine saw network failures; "
+    : `upstream: ${u.failures} failure(s) in a row while unreachable; `;
+  if (u.holdSec > 0) return `${head}new runs wait ${u.holdSec}s, then one probes`;
+  return `${head}the next run probes before the rest start`;
+}
+
+export function renderStatus(
+  status: ReturnType<Delegator["status"]>,
+  available: { id: string; name: string }[] | null,
+  nonce: string,
+  version: string,
+  protocolLabel: string,
+  effective: Awaited<ReturnType<Delegator["effectiveRoutes"]>> = [],
+  account?: AccountQuota,
+  agents: string[] = [],
+  extraLines: readonly string[] = [],
+  diagnostics?: { modelsError?: string; login?: LoginStatus; faults?: FaultEntry[] },
+): string {
+  const now = Date.now();
+  const lines: string[] = [
+    `server: ${SERVER_NAME} ${version} (${protocolLabel})`,
+    ...extraLines,
+    `agy ${status.agyVersion}`,
+    `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
+    status.preference
+      ? `model choice (set_model): ${status.preference.model}` +
+        (status.preference.effort ? ` at ${status.preference.effort} effort` : "") +
+        ", placed ahead of every tool chain"
+      : status.askModel
+        ? "model choice (set_model): none yet - tools refuse to run until the user picks one"
+        : "model choice (set_model): none; AGY_ASK_MODEL is off, tool chains route on their own",
+    ...(status.preference?.reviewerModel || status.reviewerModel
+      ? [
+          `reviewer model (adversarial_review): ${status.preference?.reviewerModel ?? status.reviewerModel}` +
+            (status.preference?.reviewerEffort
+              ? ` at ${status.preference.reviewerEffort} effort`
+              : ""),
+        ]
+      : []),
+    ...(status.preference?.toolEfforts || Object.keys(status.perToolEfforts).length
+      ? [
+          `per-tool effort defaults: ${Object.entries({
+            ...status.perToolEfforts,
+            ...status.preference?.toolEfforts,
+          })
+            .map(([t, e]) => `${t}=${e}`)
+            .join(", ")}`,
+        ]
+      : []),
+    status.missingFlags.length
+      ? `flags this agy lacks: ${status.missingFlags.join(", ")}`
+      : "all flags this bridge uses are supported",
+    `runs: ${status.inFlight} in flight (${status.inFlightRead} read, ${status.inFlightWrite} write), ${status.queued} queued`,
+    `concurrency: max=${status.concurrency.max} (AGY_MAX_CONCURRENCY), max_write=${status.concurrency.maxWrite} (AGY_MAX_WRITE_CONCURRENCY)` +
+      (status.concurrency.maxQueueDepth !== undefined
+        ? `, max_queue=${status.concurrency.maxQueueDepth} (AGY_MAX_QUEUE_DEPTH)`
+        : "") +
+      (status.concurrency.maxQueueWaitSec !== undefined
+        ? `, max_queue_wait=${status.concurrency.maxQueueWaitSec}s (AGY_MAX_QUEUE_WAIT_SEC)`
+        : ""),
+    `delegation depth: ${status.depth}`,
+    (status.budget !== undefined
+      ? `reported tokens: ${status.spent} of ${status.budget} admission budget (in-flight/unknown usage may exceed it)`
+      : `reported tokens: ${status.spent} (no budget set)`) +
+      (status.maxTokensPerRun !== undefined
+        ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
+        : ""),
+    ...renderBridgeSpend(status.bridgeSpend),
+    ...(status.upstream ? [upstreamLine(status.upstream)] : []),
+    ...(diagnostics?.login?.status === "unauthenticated"
+      ? [
+          `login: not signed in${diagnostics.login.reason ? ` (${headerSafe(diagnostics.login.reason, 200)})` : ""} - run agy in a terminal to sign in`,
+        ]
+      : diagnostics?.login?.status === "unknown" && diagnostics.login.reason
+        ? [`login: unknown (${headerSafe(diagnostics.login.reason, 200)})`]
+        : []),
+    ...(status.runStore && status.runStore.failedWrites > 0
+      ? [
+          `run store: degraded (${status.runStore.failedWrites} failed write(s)${status.runStore.lastError ? `, last error: ${headerSafe(status.runStore.lastError, 200)}` : ""}) - finished runs are held in memory fallback until disk writes recover`,
+        ]
+      : []),
+    `warm sessions: ${status.warm.resident} resident`,
+    `read-only runs: ${
+      status.readOnly.enforced
+        ? status.readOnly.mode === "strict"
+          ? "enforced, writes blocked outside agy state/temp"
+          : "enforced, workspace writes blocked"
+        : status.readOnly.policy === "require" || status.readOnly.policy === "strict"
+          ? `refused, they cannot be confined - ${headerSafe(status.readOnly.reason ?? "", 200)}`
+          : `watched, not enforced - ${headerSafe(status.readOnly.reason ?? "", 200)}`
+    } (AGY_READ_ONLY_ENFORCEMENT=${status.readOnly.policy})`,
+    `write confinement default: ${status.writeConfinement} (AGY_WRITE_CONFINEMENT) | brief precedence default: ${status.briefPrecedence ? "on" : "off"} (AGY_BRIEF_PRECEDENCE)`,
+  ];
+
+  if (status.activeRuns.running.length) {
+    lines.push("", "in-flight runs:");
+    for (const r of status.activeRuns.running) {
+      const runElapsed = formatAgeSec(r.startedAt ?? r.enqueuedAt, now);
+      const qElapsed = r.startedAt ? formatAgeSec(r.enqueuedAt, r.startedAt) : "0s";
+      lines.push(
+        `  ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | running=${runElapsed} (queued=${qElapsed}) | cwd=${headerSafe(r.cwd, 300)}${r.sessionId ? ` | session=${headerSafe(r.sessionId, 160)}` : ""}`,
+      );
+    }
+  }
+  if (status.activeRuns.queued.length) {
+    lines.push("", "queued runs (priority order):");
+    for (const r of status.activeRuns.queued) {
+      const blocker = r.queueBlocker ? ` | ${formatQueueBlocker(r.queueBlocker)}` : "";
+      lines.push(
+        `  #${r.queuePosition ?? "?"} ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | queued=${formatAgeSec(r.enqueuedAt, now)}${blocker} | cwd=${headerSafe(r.cwd, 300)}`,
+      );
+    }
+  }
+  if (status.recentRuns.length) {
+    lines.push("", "recent finished runs (fetch full result via get_run):");
+    for (const r of status.recentRuns.slice(0, 5)) {
+      const end = r.finishedAt ?? now;
+      const elapsed = r.startedAt
+        ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
+        : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
+      lines.push(
+        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
+      );
+    }
+  }
+
+  if (status.usage.length) {
+    lines.push("", "usage by model:");
+    for (const row of status.usage) {
+      lines.push(
+        `  ${headerSafe(row.model, 120)}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
+      );
+      for (const detail of row.incompleteDetails.slice(-3)) {
+        lines.push(
+          `    incomplete: ${headerSafe(detail.runId ?? "run", 80)}${detail.tool ? ` (${headerSafe(detail.tool, 60)})` : ""} - ${headerSafe(detail.reason, 200)} (${detail.reportedTokens} reported tokens)`,
+        );
+      }
+    }
+  }
+  lines.push("", status.cooldowns.length ? "quota cooldowns:" : "quota cooldowns: none");
+  for (const c of status.cooldowns) {
+    lines.push(`  ${headerSafe(c.model, 120)}: ${formatUntil(c.secondsLeft, now)}`);
+  }
+  if (account) lines.push("", ...renderAccountQuota(account));
+  lines.push("", "configured tool chains (selectors, not observed model use):");
+  for (const tool of TOOLS) {
+    if (tool.chain) lines.push(`  ${tool.name}: ${tool.chain.join(" -> ")}`);
+  }
+  lines.push("", "effective single-call routes (listed IDs, subject to cooldown):");
+  for (const row of effective) {
+    lines.push(
+      `  ${row.tool}: ${row.error ? headerSafe(row.error, 240) : row.models.map((m) => headerSafe(m, 120)).join(" -> ")}`,
+    );
+  }
+  lines.push(
+    "default council policy (separate paid legs): " +
+      COUNCIL_SLOTS.map((slot) => `${slot.label} (${slot.selectors.join(" | ")})`).join(", "),
+  );
+  lines.push(
+    "",
+    available
+      ? "models agy offers:"
+      : diagnostics?.modelsError
+        ? `models agy offers: could not be listed (${headerSafe(diagnostics.modelsError, 240)})`
+        : "models agy offers: could not be listed",
+  );
+  for (const m of available ?? []) {
+    lines.push(`  ${headerSafe(m.id, 120)} - ${headerSafe(m.name, 160)}`);
+  }
+  if (agents.length) {
+    lines.push(
+      "",
+      `agents available (agy agents): ${agents.map((a) => headerSafe(a, 80)).join(", ")}`,
+    );
+  }
+  if (diagnostics?.faults && diagnostics.faults.length > 0) {
+    lines.push("", "recent bridge diagnostics:");
+    for (const f of diagnostics.faults.slice(0, 10)) {
+      const repeat = f.count > 1 ? ` (x${f.count})` : "";
+      const code = f.code ? ` [${headerSafe(f.code, 60)}]` : "";
+      lines.push(
+        `  [${headerSafe(f.category, 40)}/${headerSafe(f.component, 40)}]${code} ${headerSafe(f.summary, 240)}${repeat}`,
+      );
+    }
+  }
+  return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
+}

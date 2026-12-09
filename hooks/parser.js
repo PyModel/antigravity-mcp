@@ -422,6 +422,7 @@ export function taskLabelFromInput(tool, input) {
   const pick = (v) => (typeof v === "string" && v.trim() ? v : null);
   const first =
     pick(e.prompt) ??
+    pick(e.prompt_file) ??
     pick(e.question) ??
     pick(e.query) ??
     pick(e.focus) ??

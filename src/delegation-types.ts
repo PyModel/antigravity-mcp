@@ -67,6 +67,10 @@ export interface DelegationRequest {
   allowDuplicate?: boolean;
   signal?: AbortSignal;
   onProgress?: (p: ProgressNotificationUpdate) => void;
+  /** Optional workspace-confined UTF-8 file containing the task brief. */
+  promptFile?: string;
+  /** Optional workspace/scratch-confined file path where full scrubbed output is saved atomically. */
+  outputPath?: string;
   /** Internal fan-out parent tracking for per-leg live progress. */
   fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
 }
@@ -140,6 +144,16 @@ export interface Delegation {
   durationMs?: number;
   /** Steering messages sent to this run with `steer_run`, and what became of each. */
   steering?: SteerRecord[];
+  /** Canonical path of `prompt_file` when the brief was loaded from disk. */
+  promptFile?: string;
+  /** SHA-256 hex digest of the exact raw bytes read from `prompt_file`. */
+  promptSha256?: string;
+  /** Canonical path where full scrubbed output was saved when `output_path` was set. */
+  outputPath?: string;
+  /** UTF-8 byte length written to `outputPath`. */
+  outputBytes?: number;
+  /** Reason `output_path` was not written (e.g. symlink planted during a write run). */
+  outputError?: string;
 }
 
 /** Thrown while AGY_ASK_MODEL is on and nobody has called `set_model` yet. */

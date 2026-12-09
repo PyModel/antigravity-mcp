@@ -100,6 +100,8 @@ export interface ManagedRunMeta {
   writableDirs?: string[];
   briefPrecedence?: boolean;
   fanoutParent?: true;
+  promptFile?: string;
+  promptSha256?: string;
 }
 
 export interface LiveRunHandle {
@@ -131,6 +133,7 @@ export function computeRunFingerprint(parts: {
   prompt: string;
   conversationId?: string;
   writePaths?: string[];
+  outputPath?: string;
 }): string {
   const hash = createHash("sha256");
   hash.update(parts.tool).update("\0");
@@ -139,6 +142,8 @@ export function computeRunFingerprint(parts: {
   hash.update(parts.conversationId ?? "").update("\0");
   hash.update((parts.writePaths ?? []).slice().sort().join(",")).update("\0");
   hash.update(parts.prompt);
+  // Preserve legacy hashes when outputPath is omitted; prompts forbid NUL bytes.
+  if (parts.outputPath) hash.update("\0output_path:").update(parts.outputPath);
   return hash.digest("hex").slice(0, 24);
 }
 
@@ -177,6 +182,7 @@ export class RunManager {
         ? { partialOutput: this.scrubText(rec.partialOutput) }
         : {}),
       ...(rec.error !== undefined ? { error: this.scrubText(rec.error) } : {}),
+      ...(rec.outputError !== undefined ? { outputError: this.scrubText(rec.outputError) } : {}),
       ...(rec.structuredOutput !== undefined && this.redactOutput
         ? { structuredOutput: redactDeep(rec.structuredOutput).value }
         : {}),
@@ -319,6 +325,8 @@ export class RunManager {
       ...(meta.writableDirs?.length ? { writableDirs: meta.writableDirs } : {}),
       ...(meta.briefPrecedence ? { briefPrecedence: true } : {}),
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
+      ...(meta.promptFile ? { promptFile: meta.promptFile } : {}),
+      ...(meta.promptSha256 ? { promptSha256: meta.promptSha256 } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);
@@ -441,6 +449,11 @@ export class RunManager {
         if (tagged.writeSummary) record.writeSummary = tagged.writeSummary;
         if (tagged.continuation) record.continuation = tagged.continuation;
         if (tagged.steering) record.steering = tagged.steering;
+        if (tagged.promptFile) record.promptFile = tagged.promptFile;
+        if (tagged.promptSha256) record.promptSha256 = tagged.promptSha256;
+        if (tagged.outputPath) record.outputPath = tagged.outputPath;
+        if (tagged.outputBytes !== undefined) record.outputBytes = tagged.outputBytes;
+        if (tagged.outputError) record.outputError = tagged.outputError;
         this.persist(record);
         this.live.delete(runId);
         return tagged;
@@ -604,6 +617,107 @@ export class RunManager {
       latest = this.get(runId) ?? latest;
     }
     return { done: isTerminalState(latest.state), record: latest };
+  }
+
+  /**
+   * Wait up to `waitSec` seconds until ANY run in `rawRunIds` reaches a terminal
+   * state. Validates every ID up front and returns fresh snapshots for all runs.
+   */
+  async waitForAny(
+    rawRunIds: readonly string[],
+    waitSec: number,
+    signal?: AbortSignal,
+  ): Promise<{ done: boolean; settledIds: string[]; records: RunRecord[] }> {
+    const ids = [...new Set(rawRunIds)];
+    if (ids.length === 0) {
+      throw new InvalidRequestError("run_ids must contain at least one run_id.");
+    }
+    const initialRecords = ids.map((id) => {
+      const rec = this.get(id);
+      if (!rec) throw new InvalidRequestError(`Unknown run_id "${id}".`);
+      return rec;
+    });
+    const lastKnown = new Map<string, RunRecord>(initialRecords.map((r) => [r.runId, r]));
+    let settledIds = initialRecords.filter((r) => isTerminalState(r.state)).map((r) => r.runId);
+    if (settledIds.length > 0 || waitSec <= 0 || signal?.aborted) {
+      return { done: settledIds.length > 0, settledIds, records: initialRecords };
+    }
+
+    const liveHandles = new Map<string, LiveRunHandle>();
+    const livePromises: Promise<void>[] = [];
+    const foreignIds: string[] = [];
+    for (const id of ids) {
+      const handle = this.live.get(id);
+      if (handle) {
+        liveHandles.set(id, handle);
+        livePromises.push(
+          handle.promise.then(
+            () => {},
+            () => {},
+          ),
+        );
+      } else {
+        foreignIds.push(id);
+      }
+    }
+
+    let timer: NodeJS.Timeout | undefined;
+    let pollTimer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    let stopForeignPoll = false;
+
+    const foreignPoll = foreignIds.length
+      ? new Promise<void>((resolve) => {
+          const tick = () => {
+            if (stopForeignPoll || signal?.aborted) {
+              resolve();
+              return;
+            }
+            for (const id of foreignIds) {
+              const rec = this.get(id);
+              if (rec) {
+                lastKnown.set(id, rec);
+                if (isTerminalState(rec.state)) {
+                  resolve();
+                  return;
+                }
+              }
+            }
+            pollTimer = setTimeout(tick, this.pollMs);
+            pollTimer.unref?.();
+          };
+          pollTimer = setTimeout(tick, this.pollMs);
+          pollTimer.unref?.();
+        })
+      : undefined;
+
+    try {
+      await Promise.race([
+        ...livePromises,
+        ...(foreignPoll ? [foreignPoll] : []),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitSec * 1000);
+          timer.unref?.();
+          if (signal) {
+            onAbort = () => resolve();
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          }
+        }),
+      ]);
+    } finally {
+      stopForeignPoll = true;
+      if (timer) clearTimeout(timer);
+      if (pollTimer) clearTimeout(pollTimer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    }
+
+    const records = ids.map((id) => {
+      const live = liveHandles.get(id);
+      return this.get(id) ?? (live ? { ...live.record } : undefined) ?? lastKnown.get(id)!;
+    });
+    settledIds = records.filter((r) => isTerminalState(r.state)).map((r) => r.runId);
+    return { done: settledIds.length > 0, settledIds, records };
   }
 
   liveHandle(runId: string): LiveRunHandle | undefined {
