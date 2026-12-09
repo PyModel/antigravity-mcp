@@ -111,6 +111,8 @@ export interface CancelResult {
     hadSideEffects: boolean;
   }[];
   alreadyFinished: { runId: string; state: RunState }[];
+  /** Queued or running in another bridge process: this one cannot stop it. */
+  otherProcess: { runId: string; state: RunState; pid: number }[];
   notFound: string[];
 }
 
@@ -539,7 +541,12 @@ export class RunManager {
     allQueued?: boolean;
     all?: boolean;
   }): Promise<CancelResult> {
-    const result: CancelResult = { cancelled: [], alreadyFinished: [], notFound: [] };
+    const result: CancelResult = {
+      cancelled: [],
+      alreadyFinished: [],
+      otherProcess: [],
+      notFound: [],
+    };
     const targets: LiveRunHandle[] = [];
 
     if (opts.runId) {
@@ -549,7 +556,10 @@ export class RunManager {
       } else {
         const saved = this.store.get(opts.runId);
         if (!saved) result.notFound.push(opts.runId);
-        else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
+        else if (!isTerminalState(saved.state)) {
+          // The store heals a dead owner's run to interrupted, so this one's owner is alive.
+          result.otherProcess.push({ runId: saved.runId, state: saved.state, pid: saved.pid });
+        } else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
       }
     } else if (opts.all) {
       targets.push(...this.live.values());

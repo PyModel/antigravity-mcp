@@ -482,6 +482,12 @@ export function renderCancelResult(res: CancelResult, nonce: string): string {
         res.alreadyFinished.map((f) => `${f.runId} (${f.state})`).join(", "),
     );
   }
+  for (const o of res.otherProcess) {
+    lines.push(
+      `not cancelled: ${o.runId} is ${o.state} in another bridge process (pid ${o.pid}); ` +
+        "cancel it from the session that started it",
+    );
+  }
   if (res.notFound.length) {
     lines.push(`not found: ${res.notFound.join(", ")}`);
   }
