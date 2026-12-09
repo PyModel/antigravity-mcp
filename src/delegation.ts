@@ -26,12 +26,12 @@ import {
   schemaFilePath,
 } from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
-import { isTerminalState, MemoryRunStore, type RunRecord } from "./run-store.js";
+import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
-import { continueWithSteers, SteerBox, type SteerOutcome } from "./steering.js";
+import { continueWithSteers, SteerBox, steerRecord, type SteerOutcome } from "./steering.js";
 import {
   completedFromDelegation,
   completedFromError,
@@ -87,6 +87,7 @@ export class Delegator {
   private readonly conversationModels = new Map<string, string>();
   private readonly inventory: QuotaInventory;
   private readonly upstream: UpstreamBreaker;
+  private readonly steers: SteerBox;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
@@ -116,6 +117,7 @@ export class Delegator {
         : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+    this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -166,31 +168,7 @@ export class Delegator {
     if (this.depth >= this.cfg.maxDelegationDepth) {
       throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
     }
-    const record = this.runs.get(runId);
-    if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
-    if (record.fanoutParent || record.fanout) {
-      const legs = (record.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []));
-      return {
-        accepted: false,
-        reason:
-          "a delegate_many parent has no conversation of its own; steer one of its legs" +
-          (legs.length ? `: ${legs.join(", ")}` : " once they start"),
-        record,
-      };
-    }
-    if (!isTerminalState(record.state) && !this.steers.has(runId)) {
-      return {
-        accepted: false,
-        reason:
-          `this server process does not run it (it belongs to process ${record.pid}, or to ` +
-          "one that has since stopped); steer it from the session that started it",
-        record,
-      };
-    }
-    const outcome = this.steers.submit(runId, message);
-    const log = this.steers.log(runId);
-    if (outcome.accepted && log) this.runs.noteSteering(runId, log);
-    return { ...outcome, record: this.runs.get(runId) ?? record };
+    return steerRecord(this.steers, this.runs, runId, message);
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
