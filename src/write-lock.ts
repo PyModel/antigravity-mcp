@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathsOverlap } from "./concurrency.js";
+import type { WriteLockMode } from "./config.js";
+import type { WriteConfinementPlan } from "./delegation-policy.js";
 import { canonical } from "./egress.js";
 
 const GIT_TOPLEVEL_TIMEOUT_MS = 2_000;
@@ -46,19 +48,48 @@ function isStrictlyInside(child: string, parent: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+function minimalCanonicalKeys(paths: readonly string[]): string[] {
+  const deduped = [...new Set(paths)].sort();
+  // Drop any root strictly enclosed by another root already in this run's lock set.
+  return deduped.filter(
+    (candidate) =>
+      !deduped.some((other) => other !== candidate && isStrictlyInside(candidate, other)),
+  );
+}
+
 /**
  * Resolves the minimal canonical write-lock root set for a write delegation.
  *
- * Inside a git repository, every subdirectory resolves to the canonical git
- * toplevel so concurrent writes in sibling subdirectories serialize. Outside a
- * git repository, each canonical root (and any write_paths target outside them)
- * is kept so `OverlapMutex` serializes overlapping parent/child or shared roots.
+ * - `mode === "off"`: disables write locking (`[]`).
+ * - `mode === "overlap"` (default) with an enforced confinement plan (`writePlan.spec`):
+ *   locks only the canonical `allowedPaths` (`write_paths + writable_dirs` for `"paths"`,
+ *   or `roots + writable_dirs` for `"workspace"`) without git-toplevel expansion, so
+ *   disjoint confined writes inside the same git repository run in parallel.
+ * - `mode === "repo"`, unrestricted runs, or unenforced confinement: conservatively
+ *   expands each target to its canonical git toplevel (falling back to the canonical
+ *   path outside git) so concurrent writes in the same repository serialize.
  */
 export async function resolveWriteLockKeys(
   roots: readonly string[],
   writePaths?: readonly string[],
+  writePlan?: Pick<WriteConfinementPlan, "spec" | "allowedPaths">,
+  mode: WriteLockMode = "overlap",
 ): Promise<string[]> {
-  const rawTargets = [...roots, ...(writePaths ?? [])].map((p) => canonical(p));
+  if (mode === "off") return [];
+
+  if (mode === "overlap" && writePlan?.spec) {
+    const allowed = writePlan.allowedPaths ?? [
+      ...writePlan.spec.allowedDirs,
+      ...writePlan.spec.allowedFiles,
+    ];
+    if (allowed.length > 0) {
+      return minimalCanonicalKeys(allowed.map((p) => canonical(p)));
+    }
+  }
+
+  const rawTargets = [...roots, ...(writePaths ?? []), ...(writePlan?.allowedPaths ?? [])].map(
+    (p) => canonical(p),
+  );
   const uniqueTargets = [...new Set(rawTargets)];
   const toplevelCache = new Map<string, Promise<string | undefined>>();
 
@@ -75,12 +106,7 @@ export async function resolveWriteLockKeys(
     }),
   );
 
-  const deduped = [...new Set(resolved)].sort();
-  // Drop any root strictly enclosed by another root already in this run's lock set.
-  return deduped.filter(
-    (candidate) =>
-      !deduped.some((other) => other !== candidate && isStrictlyInside(candidate, other)),
-  );
+  return minimalCanonicalKeys(resolved);
 }
 
 export { pathsOverlap };

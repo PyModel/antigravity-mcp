@@ -94,6 +94,13 @@
           "name": "AGY_SETTINGS"
         },
         {
+          "description": "Write lock mode for concurrent write runs: `overlap` (default, serialize only overlapping writable paths under enforced confinement, or git toplevel otherwise), `repo` (always expand to the git toplevel), or `off` (disable write locking)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_WRITE_LOCK"
+        },
+        {
           "description": "Background npm update check mode: `notify` (default, non-blocking post-handshake check) or `off`",
           "isRequired": false,
           "format": "string",
