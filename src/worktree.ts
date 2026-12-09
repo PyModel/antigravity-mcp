@@ -90,6 +90,36 @@ function hashGitDigest(cwd: string, args: string[]): Promise<string | undefined>
   });
 }
 
+const MAX_LISTING_BYTES = 64 * 1024 * 1024;
+
+/** Collects `git <args>` stdout; resolves undefined on failure, timeout, or past 64 MiB. */
+function gitStdout(cwd: string, args: string[]): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    const child = spawn("git", ["--no-optional-locks", ...args], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    timer.unref();
+    child.stdout.on("data", (d: Buffer) => {
+      bytes += d.length;
+      if (bytes > MAX_LISTING_BYTES) child.kill("SIGKILL");
+      else chunks.push(d);
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve(code === 0 && signal === null ? Buffer.concat(chunks).toString("utf8") : undefined);
+    });
+  });
+}
+
 interface Budget {
   seen: number;
   max: number;
@@ -261,15 +291,6 @@ export function gitExclusions(
   return specs.length ? ["--", ".", ...specs] : [];
 }
 
-async function listOthers(root: string, selectors: string[]): Promise<string[]> {
-  const { stdout } = await exec(
-    "git",
-    ["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z", ...selectors],
-    { cwd: root, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
-  );
-  return stdout.split("\0").filter(Boolean);
-}
-
 function hashContentsDigest(root: string, files: string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     const hash = createHash("sha256");
@@ -312,8 +333,12 @@ async function gitSnapshot(
     const root = path.resolve(top.trim());
     const skip = gitExclusions(root, excludedDirs);
 
-    // Wave 1: independent git queries run in parallel instead of 4 serial spawns.
-    const [head, statusDigest, untracked, ignored] = await Promise.all([
+    // Wave 1: one status walk lists tracked changes, untracked files (`??`) and
+    // ignored paths (`!!`, a matching directory collapsed to `dir/`), replacing
+    // the separate status and two ls-files walks. `diff HEAD` starts at once too;
+    // only an unborn HEAD needs the `--cached` form, rerun below.
+    const diffTail = ["--binary", "--no-ext-diff", "--no-color", ...skip];
+    const [head, statusOut, headDiff] = await Promise.all([
       exec("git", ["rev-parse", "HEAD"], {
         cwd: root,
         timeout: GIT_TIMEOUT_MS,
@@ -321,11 +346,40 @@ async function gitSnapshot(
       })
         .then((r) => r.stdout)
         .catch(() => ""),
-      hashGitDigest(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", ...skip]),
-      listOthers(root, skip),
-      listOthers(root, ["--ignored", "--directory", ...skip]),
+      gitStdout(root, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+        ...skip,
+      ]),
+      hashGitDigest(root, ["diff", "HEAD", ...diffTail]),
     ]);
-    if (statusDigest === undefined) return undefined;
+    if (statusOut === undefined) return undefined;
+    // Ignored entries stay out of the status digest: git does not apply the
+    // exclude pathspecs to them, and they are hashed by metadata below, where
+    // excluded directories are dropped.
+    const status = createHash("sha256");
+    const untracked: string[] = [];
+    const ignored: string[] = [];
+    const fields = statusOut.split("\0");
+    for (let i = 0; i < fields.length; i++) {
+      const entry = fields[i]!;
+      if (entry.length < 4) continue;
+      const xy = entry.slice(0, 2);
+      if (xy === "!!") {
+        ignored.push(entry.slice(3));
+        continue;
+      }
+      status.update(entry).update("\0");
+      if (xy === "??") untracked.push(entry.slice(3));
+      else if (xy.includes("R") || xy.includes("C")) {
+        // rename/copy: the next field is the source path
+        status.update(fields[++i] ?? "").update("\0");
+      }
+    }
+    const statusDigest = status.digest("hex");
 
     // Route directories, control-char / leading-quote paths (which git hash-object
     // tries to C-unquote even with core.quotePath=false), symlinks, and non-regular
@@ -360,14 +414,11 @@ async function gitSnapshot(
     }
     byMeta.sort();
 
-    const diffArgs = head
-      ? ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-color", ...skip]
-      : ["diff", "--cached", "--binary", "--no-ext-diff", "--no-color", ...skip];
-
-    // Wave 2: diff + untracked content hashing + metadata walks run in parallel.
+    // Wave 2: untracked content hashing + metadata walks run in parallel (the
+    // diff already ran in wave 1 unless HEAD is unborn).
     const metaHash = createHash("sha256");
     const [diffDigest, contentDigest, metaStop] = await Promise.all([
-      hashGitDigest(root, diffArgs),
+      head ? Promise.resolve(headDiff) : hashGitDigest(root, ["diff", "--cached", ...diffTail]),
       byContent.length ? hashContentsDigest(root, byContent) : Promise.resolve(""),
       (async (): Promise<Stop | undefined> => {
         const s1 = await hashListed(metaHash, root, byMeta, budget, excludedDirs);

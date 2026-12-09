@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,7 +21,8 @@ import { groupSiblingsFor } from "../src/account-quota.js";
 import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
-import { FAST_TIMING, fakeAgy, fullCaps, testConfig } from "./support.js";
+import { snapshotTree, treeChanged } from "../src/worktree.js";
+import { FAST_TIMING, fakeAgy, fixtureGit, fullCaps, testConfig } from "./support.js";
 
 // Regression tests for the invariants refuted by the Zap proof pass
 // (test/zap-proofs.test.ts holds the proofs themselves).
@@ -266,4 +275,48 @@ describe("P2: the run-store cache never serves a record another process changed"
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("P3: one status walk still sees every kind of change", () => {
+  const mutations: [string, (root: string) => void, boolean][] = [
+    ["tracked edit", (r) => writeFileSync(path.join(r, "a.txt"), "changed\n"), true],
+    ["staged rename", (r) => fixtureGit(r, ["mv", "a.txt", "renamed.txt"]), true],
+    ["new untracked file", (r) => writeFileSync(path.join(r, "new.txt"), "x"), true],
+    [
+      "new file in an ignored dir",
+      (r) => writeFileSync(path.join(r, "build", "out.bin"), "x"),
+      true,
+    ],
+    ["new ignored dir", (r) => mkdirSync(path.join(r, "build2")), true],
+    [
+      "excluded scratch dir created during the run",
+      (r) => {
+        mkdirSync(path.join(r, "scratch"));
+        writeFileSync(path.join(r, "scratch", "s"), "x");
+      },
+      false,
+    ],
+    ["no change", () => undefined, false],
+  ];
+
+  for (const [name, mutate, changed] of mutations) {
+    it(`${name} -> changed=${changed}`, async () => {
+      const root = mkdtempSync(path.join(tmpdir(), "agy-p3-"));
+      try {
+        fixtureGit(root, ["init", "-q"]);
+        writeFileSync(path.join(root, ".gitignore"), "build/\nbuild2/\nscratch/\n");
+        writeFileSync(path.join(root, "a.txt"), "a\n");
+        mkdirSync(path.join(root, "build"));
+        fixtureGit(root, ["add", "."]);
+        fixtureGit(root, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"]);
+        const opts = { excludeDirs: [path.join(root, "scratch")] };
+        const before = await snapshotTree(root, opts);
+        expect(before.method).toBe("git");
+        mutate(root);
+        expect(treeChanged(before, await snapshotTree(root, opts))).toBe(changed);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });
