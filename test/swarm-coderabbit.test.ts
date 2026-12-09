@@ -16,14 +16,14 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "../src/cli-update.js";
 import { InvalidRequestError } from "../src/failure.js";
+import { runAgy } from "../src/runner.js";
 import {
   MAX_WINDOWS_COMMAND_LINE_CHARS,
   MAX_WINDOWS_PROMPT_CHARS,
-  runAgy,
   sweepStaleLogs,
   windowsCommandLineLength,
   windowsQuotedArgLength,
-} from "../src/runner.js";
+} from "../src/runner-args.js";
 import { gitExclusions, matchesAnyDir, snapshotTree, treeChanged } from "../src/worktree.js";
 import {
   captureFileManifest,

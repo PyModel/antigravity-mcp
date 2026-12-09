@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
+import { runAgy } from "../src/runner.js";
 import {
   buildArgs,
   truncate,
-  runAgy,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
   assertPromptIsSendable,
   MAX_PROMPT_BYTES,
   MAX_WINDOWS_PROMPT_CHARS,
-} from "../src/runner.js";
+} from "../src/runner-args.js";
 import { QuotaError } from "../src/quota.js";
 import { AgyFailure, InvalidRequestError } from "../src/failure.js";
 import type { Config } from "../src/config.js";

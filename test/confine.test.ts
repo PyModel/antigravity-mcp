@@ -16,9 +16,9 @@ import {
   sandboxProfile,
   unavailableConfinement,
 } from "../src/confine.js";
-import { READ_ONLY_TREE_MOVED, READ_ONLY_VIOLATION } from "../src/delegation.js";
-import { commandFor } from "../src/runner.js";
-import { renderDelegation } from "../src/server.js";
+import { READ_ONLY_TREE_MOVED, READ_ONLY_VIOLATION } from "../src/delegation-types.js";
+import { commandFor } from "../src/runner-args.js";
+import { renderDelegation } from "../src/render.js";
 import { WarmSessions, type SessionProcess } from "../src/warm.js";
 import {
   envelopeJson,

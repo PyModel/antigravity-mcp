@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Config } from "../src/config.js";
-import { DelegationDepthError } from "../src/delegation.js";
+import { DelegationDepthError } from "../src/delegation-types.js";
 import { PathNotAllowedError } from "../src/egress.js";
 import { BudgetExceededError } from "../src/usage.js";
 import {

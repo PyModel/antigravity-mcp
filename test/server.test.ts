@@ -9,14 +9,14 @@ import {
   createServerRuntime,
   createToolHandler,
   installShutdown,
-  makeNonce,
   MODEL_ELICIT_KEY,
-  renderDelegation,
   VERSION,
   type ToolResponse,
 } from "../src/server.js";
+import { makeNonce } from "../src/status-view.js";
+import { renderDelegation } from "../src/render.js";
 import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
-import { type Delegation } from "../src/delegation.js";
+import { type Delegation } from "../src/delegation-types.js";
 import type { Config } from "../src/config.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { FileUpdateCache, UpdateMonitor } from "../src/update.js";

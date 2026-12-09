@@ -1,10 +1,11 @@
 import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import type { Config } from "./config.js";
-import { Delegator, treeMovedWarning, type Delegation } from "./delegation.js";
+import { Delegator } from "./delegation.js";
+import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import { COUNCIL_SLOTS } from "./routing.js";
-import { truncate } from "./runner.js";
+import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
 import { TOOLS } from "./tools.js";

@@ -18,14 +18,13 @@ import { QuotaInventory } from "./delegation-quota.js";
 import { CooldownRegistry, formatDuration, QuotaError } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
 import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
+import { runAgy, type AgyProcess } from "./runner.js";
 import {
   applyBriefPrecedence,
   assertJsonSchemaIsSendable,
   assertPromptIsSendable,
-  runAgy,
   schemaFilePath,
-  type AgyProcess,
-} from "./runner.js";
+} from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
@@ -59,28 +58,12 @@ import {
   DelegationDepthError,
   ModelNotChosenError,
   NotRepeatedError,
-  READ_ONLY_TREE_MOVED,
-  READ_ONLY_VIOLATION,
   treeMovedWarning,
   waitRetryBackoff,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
 } from "./delegation-types.js";
-
-export {
-  DelegationDepthError,
-  ModelNotChosenError,
-  NotRepeatedError,
-  READ_ONLY_TREE_MOVED,
-  READ_ONLY_VIOLATION,
-  treeMovedWarning,
-  type Delegation,
-  type DelegationDeps,
-  type DelegationRequest,
-  type ReadOnlyState,
-} from "./delegation-types.js";
-export type { DispatchOutcome, SetPreferenceOptions } from "./delegation-policy.js";
 
 const DEFAULT_RETRY_DELAY_MS = 500;
 

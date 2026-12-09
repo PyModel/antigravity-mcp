@@ -22,7 +22,7 @@ import {
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
 import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
-import { truncate } from "./runner.js";
+import { truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
 import type { RunRecord, WriteSummary } from "./run-store.js";
 import { modeFor, TOOLS_BY_NAME } from "./tools.js";

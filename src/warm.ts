@@ -6,14 +6,14 @@ import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
 import type { Confinement, ReadOnlyWrapOptions } from "./confine.js";
 import type { Config } from "./config.js";
+import { type RunMode } from "./runner.js";
 import {
   appendTail,
   clipPartialOutput,
   commandFor,
   makeLogPath,
   permissionArgs,
-  type RunMode,
-} from "./runner.js";
+} from "./runner-args.js";
 import {
   AgyFailure,
   InvalidRequestError,

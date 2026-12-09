@@ -25,7 +25,7 @@ import {
   resolveDefaultChoice,
   resolveRoute,
 } from "../src/routing.js";
-import { buildArgs } from "../src/runner.js";
+import { buildArgs } from "../src/runner-args.js";
 import { TOOLS } from "../src/tools.js";
 import { UPSTREAM_AGY_URL, UPSTREAM_AGY_VERSION } from "../src/upstream-agy.js";
 

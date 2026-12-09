@@ -14,8 +14,6 @@ import type { ModelPreference } from "./preferences.js";
 import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
-export { failureText, renderDelegation, renderFanout, structuredOf } from "./render.js";
-
 /** A per-call fence so a delegated payload cannot forge this server's own metadata. */
 export function makeNonce(): string {
   return randomBytes(6).toString("hex");

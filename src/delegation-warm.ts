@@ -3,7 +3,7 @@ import type { Confinement } from "./confine.js";
 import { EMPTY_USAGE } from "./envelope.js";
 import { AgyFailure, classifyRun, parseAgyError } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
-import { clipPartialOutput } from "./runner.js";
+import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
 import { confineTargetsFor, dirsForRequest } from "./delegation-policy.js";
