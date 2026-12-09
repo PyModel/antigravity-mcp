@@ -8,7 +8,7 @@ Use **Node.js 20+** (Node.js 24 recommended to match CI).
 
 ```bash
 npm ci
-npm run check:lines      # enforces <= 1000 lines per source file
+npm run check:lines      # enforces <= 1000 lines per code file, tests included
 npm run check:guards     # enforces doc links, env parity, plugin manifests, workflow & stdin safety
 npm run format:check     # Prettier formatting check
 npm run typecheck        # strict TypeScript check
@@ -29,7 +29,7 @@ npx vitest run test/agy.live.test.ts
 
 Every change must uphold these invariants. Reviewers and CI reject PRs that weaken them.
 
-1. **Single-file length cap (`<= 1000` lines):** Every file in `src/`, `scripts/`, and `skills/` must stay at or below 1,000 lines (`npm run check:lines`). Split cohesive modules before adding code that would cross the limit.
+1. **Single-file length cap (`<= 1000` lines):** Every code file in the repository, tests included, must stay at or below 1,000 lines (`npm run check:lines`). Split cohesive modules before adding code that would cross the limit.
 2. **Fail-closed authority & path containment:**
    - Explicit restrictions (`--mode plan`, explicit `--sandbox`, `AGY_READ_ONLY_ENFORCEMENT=require` or `strict`) must fail closed if the installed `agy` or OS cannot honor them.
    - Normalize `cwd`, `dirs`, `files`, and non-JSON `schema` file paths against `req.cwd` and validate them with `assertWithinRoots` before spawning any child process.

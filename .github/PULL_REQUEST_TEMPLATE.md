@@ -20,7 +20,7 @@ Refs PYM-456
 
 ## Engineering Guardrails Checklist
 
-- [ ] Every file in `src/`, `scripts/`, and `skills/` is `<= 1000` lines (`npm run check:lines`)
+- [ ] Every code file, tests included, is `<= 1000` lines (`npm run check:lines`)
 - [ ] Security & confinement invariants preserved (fail-closed flags, `allowedRoots`, nonce fencing, redact-before-truncate, no blind whole-turn replay)
 - [ ] New behavior and bug fixes have tests (regression tests fail before fix, pass after)
 - [ ] No new unreviewed runtime dependencies (or justified in Summary above)
