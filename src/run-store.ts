@@ -256,11 +256,17 @@ export function dropPendingSteers(
   return log.map((s) => (s.status === "pending" ? { ...s, status: "dropped", reason } : s));
 }
 
-/** Normalizes active records left behind by a dead MCP server process. */
+/**
+ * Normalizes active records left behind by a dead MCP server process. The
+ * owner's death time is unknown, so `finishedAt` is the moment this process
+ * noticed it; `FileRunStore` writes the healed record back once, so the stamp
+ * does not drift across reads (`AG-17`).
+ */
 function healStaleRecord(
   rec: RunRecord,
   currentBootId: string = PROCESS_BOOT_ID,
   readPidStart?: (pid: number) => ProcessStartLookup,
+  now: number = Date.now(),
 ): RunRecord {
   if (isTerminalState(rec.state)) return rec;
   const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
@@ -300,6 +306,7 @@ function healStaleRecord(
           ? `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished (PID was recycled by another process).`
           : `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`),
       finishedReason: rec.finishedReason ?? "server_exited",
+      finishedAt: rec.finishedAt ?? Math.max(now, rec.startedAt ?? rec.enqueuedAt),
     };
   }
   return rec;
@@ -343,6 +350,8 @@ export class FileRunStore implements RunStore {
   private readonly bootId: string;
   private readonly renameOpts: RenameAtomicOptions | undefined;
   private writesSincePrune = 0;
+  /** Set while writing a healed record back, so that write cannot start a nested prune. */
+  private persistingHeal = false;
   /**
    * Parsed records keyed by file name, validated against the file's identity on
    * every list. Writers replace a record by renaming a new temp file over it,
@@ -437,7 +446,7 @@ export class FileRunStore implements RunStore {
         writeOnce();
       }
       this.saveFailureReported = false;
-      if (++this.writesSincePrune >= 25) {
+      if (!this.persistingHeal && ++this.writesSincePrune >= 25) {
         this.writesSincePrune = 0;
         this.prune();
       }
@@ -462,13 +471,31 @@ export class FileRunStore implements RunStore {
     }
   }
 
+  /**
+   * Heals a record whose owning server is gone and writes the terminal
+   * `interrupted` state back, so the file on disk agrees with what readers see.
+   * Healing only fires once the owner is provably dead, so no live writer races
+   * this save. A failed save still returns the healed record.
+   */
+  private heal(rec: RunRecord): RunRecord {
+    const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
+    if (healed === rec) return rec;
+    this.persistingHeal = true;
+    try {
+      this.save(healed);
+    } finally {
+      this.persistingHeal = false;
+    }
+    return healed;
+  }
+
   get(runId: string): RunRecord | null {
     const file = this.fileFor(runId);
     if (!file) return null;
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
       if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      return healStaleRecord(parsed, this.bootId, this.lookupPidStart);
+      return this.heal(parsed);
     } catch {
       return null;
     }
@@ -537,7 +564,7 @@ export class FileRunStore implements RunStore {
     out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
     return out.slice(0, Math.max(1, limit)).map((rec) => {
-      const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
+      const healed = this.heal(rec);
       return healed === rec ? { ...rec } : healed;
     });
   }
