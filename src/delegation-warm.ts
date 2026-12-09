@@ -149,7 +149,9 @@ export async function runWarmAttempt(
     );
   } catch (err) {
     if (err instanceof WarmTimeout) {
-      ctx.ledger.record(knownModel, err.usage ?? EMPTY_USAGE, Boolean(err.usage), {
+      // Streamed steps can carry only some counters: a timed-out turn's usage is
+      // never complete, so it must not pass a budget check as known.
+      ctx.ledger.record(knownModel, err.usage ?? EMPTY_USAGE, false, {
         runId,
         tool: req.tool.name,
         reason: "warm session turn timed out before complete usage",
@@ -163,7 +165,7 @@ export async function runWarmAttempt(
         finishedReason: err.finishedReason ?? "print_timeout",
         deniedActions: err.deniedActions ?? [],
         usage: err.usage ?? EMPTY_USAGE,
-        usageKnown: Boolean(err.usage),
+        usageKnown: false,
         numTurns: err.numTurns ?? 0,
         warm: true,
       });

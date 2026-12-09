@@ -615,20 +615,22 @@ describe("A9: delegate_many supports background and wait_sec via parent run reco
 
 describe("A10: adversarial_review renders both content and files, ignoring whitespace-only content", () => {
   it("includes both content and files sections when both are passed", () => {
+    const cwd = path.resolve("/repo");
     const prompt = toolNamed("adversarial_review").buildPrompt(
       { content: "architecture note", files: ["src/server.ts"] },
-      "/repo",
+      cwd,
     );
     expect(prompt).toContain("architecture note");
-    expect(prompt).toContain("/repo/src/server.ts");
+    expect(prompt).toContain(path.join(cwd, "src", "server.ts"));
   });
 
   it("renders files when content is whitespace-only", () => {
+    const cwd = path.resolve("/repo");
     const prompt = toolNamed("adversarial_review").buildPrompt(
       { content: "   \n\t ", files: ["src/server.ts"] },
-      "/repo",
+      cwd,
     );
-    expect(prompt).toContain("/repo/src/server.ts");
+    expect(prompt).toContain(path.join(cwd, "src", "server.ts"));
     expect(prompt).not.toContain("Review the following:");
   });
 });
@@ -670,6 +672,37 @@ describe("A11: list_runs filtering, cwd normalization, and failed-run metadata",
     expect(normalizeCwdKey("C:\\Repo\\App\\", "win32")).toBe(
       normalizeCwdKey("c:/repo/sub/../app", "win32"),
     );
+  });
+
+  it("redacts fan-out leg errors in the saved parent, also while legs still run (PR #102 review)", async () => {
+    const store = new MemoryRunStore();
+    const mgr = new RunManager(store, true);
+    const key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const handle = mgr.start(
+      { tool: "delegate_many", lane: "read", priority: "high", cwd: "/repo", timeoutSec: 60 },
+      async (ctx) => {
+        ctx.onFanout({
+          total: 2,
+          completed: 1,
+          answered: 0,
+          legs: [
+            { label: "a", state: "failed", error: `provider said ${key}` },
+            { label: "b", state: "running" },
+          ],
+        });
+        await gate;
+        throw new Error("every leg failed");
+      },
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    const midRun = JSON.stringify(store.get(handle.runId));
+    expect(midRun).toContain("provider said");
+    expect(midRun).not.toContain(key);
+    release();
+    await handle.promise.catch(() => {});
+    expect(JSON.stringify(store.get(handle.runId))).not.toContain(key);
   });
 
   it("preserves numTurns, deniedActions, and structuredOutput on failed runs", async () => {
@@ -714,10 +747,12 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
       );
     }
     const staleDeadTmp = path.join(dir, "run_prune_0001.json.999999999.deadbeef.tmp");
-    const staleOldTmp = path.join(dir, "run_prune_0002.json.12345.cafebabe.tmp");
+    const staleOldTmp = path.join(dir, `run_prune_0002.json.${process.pid}.cafebabe.tmp`);
     writeFileSync(staleDeadTmp, "partial", "utf8");
     writeFileSync(staleOldTmp, "partial", "utf8");
+    // A dead-looking owner may live in another PID namespace, so its file must be old too.
     const oldDate = new Date(base - 300_000);
+    utimesSync(staleDeadTmp, oldDate, oldDate);
     utimesSync(staleOldTmp, oldDate, oldDate);
 
     store.prune(base + 10_000);
@@ -744,6 +779,62 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
     );
     const healed = store.get(runId);
     expect(healed?.state).toBe("interrupted");
+  });
+
+  it("heals the unfinished legs of an interrupted fan-out parent (PR #102 review)", () => {
+    const dir = tempDir("agy-heal-legs-");
+    const store = new FileRunStore(dir);
+    const runId = "run_healfan_1234";
+    writeFileSync(
+      path.join(dir, `${runId}.json`),
+      JSON.stringify(
+        sampleRecord({
+          runId,
+          pid: process.pid,
+          state: "running",
+          finishedAt: undefined,
+          fanout: {
+            total: 3,
+            completed: 1,
+            answered: 1,
+            legs: [
+              { label: "a", state: "completed", tokens: 5 },
+              { label: "b", state: "running" },
+              { label: "c", state: "queued" },
+            ],
+          },
+        }),
+      ),
+      "utf8",
+    );
+    const healed = store.get(runId)!;
+    expect(healed.state).toBe("interrupted");
+    expect(healed.fanout).toMatchObject({ total: 3, completed: 3, answered: 1 });
+    expect(healed.fanout!.legs.map((l) => l.state)).toEqual(["completed", "failed", "failed"]);
+    expect(healed.fanout!.legs[1]!.error).toMatch(/Interrupted/);
+    expect(store.list(10).find((r) => r.runId === runId)?.fanout?.completed).toBe(3);
+  });
+
+  it("reaps only save's own stale temp files, never a live writer's (PR #102 review)", () => {
+    const dir = tempDir("agy-tmp-reap-");
+    const store = new FileRunStore(dir);
+    const old = new Date(Date.now() - 3_600_000);
+    const names = {
+      liveOther: `run_a_1.json.${process.ppid}.0123abcd.tmp`,
+      own: `run_b_1.json.${process.pid}.0123abcd.tmp`,
+      deadOther: "run_c_1.json.999999.0123abcd.tmp",
+      unrelated: "notes.tmp",
+    };
+    for (const name of Object.values(names)) {
+      writeFileSync(path.join(dir, name), "{}");
+      utimesSync(path.join(dir, name), old, old);
+    }
+    store.prune();
+    const left = readdirSync(dir);
+    expect(left).toContain(names.liveOther);
+    expect(left).toContain(names.unrelated);
+    expect(left).not.toContain(names.own);
+    expect(left).not.toContain(names.deadOther);
   });
 
   it("MemoryRunStore.prune removes expired terminal records", () => {

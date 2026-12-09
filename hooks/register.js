@@ -42,6 +42,7 @@ import {
   readCompletedCalls,
   readConnection,
   readFreshness,
+  readPaneOpen,
   readSnapshot,
   recordCallFinish,
   recordCallStart,
@@ -157,6 +158,9 @@ export function register(on, rawOptions) {
       await writeOutputRunId($, null);
       await writeRunDetail($, null);
       await hydratePrefsFromStore($);
+      // bumpEpoch cancelled the pending poll: an open monitor needs its loop back,
+      // as session.start gives it, unless the user stopped polling (PR #102 review).
+      if (!isStoppedByUser() && (await readPaneOpen($))) startPoller($);
     }
     return settled;
   }).catch(($, e, next) => next(e));

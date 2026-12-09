@@ -7,8 +7,33 @@ import type { WriteConfinementPlan } from "./delegation-policy.js";
 import { canonical } from "./egress.js";
 
 const GIT_TOPLEVEL_TIMEOUT_MS = 2_000;
+/**
+ * Server-wide cap on concurrent `git rev-parse` probes. One request may name
+ * hundreds of directories before admission checks anything; this is separate
+ * from the agy slots, so waiting for a lock never holds one (PR #102 review).
+ */
+export const MAX_GIT_PROBES = 8;
+let activeProbes = 0;
+const probeWaiters: (() => void)[] = [];
+
+async function withProbeSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeProbes >= MAX_GIT_PROBES) await new Promise<void>((r) => probeWaiters.push(r));
+  else activeProbes++;
+  try {
+    return await fn();
+  } finally {
+    // Hand the slot straight to the next waiter, or give it back.
+    const next = probeWaiters.shift();
+    if (next) next();
+    else activeProbes--;
+  }
+}
 
 function gitToplevel(dir: string): Promise<string | undefined> {
+  return withProbeSlot(() => probeToplevel(dir));
+}
+
+function probeToplevel(dir: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     const child = execFile(
       "git",

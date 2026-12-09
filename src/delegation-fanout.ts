@@ -1,4 +1,5 @@
 import path from "node:path";
+import { AbortError } from "./concurrency.js";
 import type { DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
 import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
@@ -184,8 +185,22 @@ async function awaitFanoutHandle(params: {
     if (signal.aborted) onClientAbort();
     else signal.addEventListener("abort", onClientAbort, { once: true });
   }
+  // A retry attached to someone else's fan-out must not cancel it, but its own
+  // caller's cancel still ends this wait (as awaitDispatchHandle does).
+  let stopWaiting: (() => void) | undefined;
+  const settled =
+    signal && !abortHandleOnSignal
+      ? Promise.race([
+          handle.promise,
+          new Promise<never>((_, reject) => {
+            stopWaiting = () => reject(new AbortError());
+            if (signal.aborted) stopWaiting();
+            else signal.addEventListener("abort", stopWaiting, { once: true });
+          }),
+        ])
+      : handle.promise;
   try {
-    await handle.promise;
+    await settled;
     const results = legsPromise ? await legsPromise : undefined;
     if (!results) {
       const latest = runs.get(handle.runId) ?? { ...handle.record };
@@ -199,6 +214,7 @@ async function awaitFanoutHandle(params: {
     return { kind: "completed", runId: handle.runId, results, ...dupTag };
   } finally {
     if (onClientAbort && signal) signal.removeEventListener("abort", onClientAbort);
+    if (stopWaiting && signal) signal.removeEventListener("abort", stopWaiting);
   }
 }
 
@@ -262,12 +278,13 @@ export async function executeFanout(params: {
   if (!background && waitSec === undefined && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
-  const prepared = await prepareFanoutLegs(legs, req.effort, models);
-
+  // Replay before resolving models: a saved answer stays retrievable even if a
+  // model it used has since left the inventory (PR #102 review).
   if (runs) {
     const dup = runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
       lane: "read",
+      fanoutParent: true,
     });
     if (dup?.kind === "reuse-saved") {
       return {
@@ -290,6 +307,7 @@ export async function executeFanout(params: {
       });
     }
   }
+  const prepared = await prepareFanoutLegs(legs, req.effort, models);
 
   const runPreparedLegs = async (
     fanoutRunId: string,
@@ -358,14 +376,23 @@ export async function executeFanout(params: {
               delegation = delegationFromSettledRecord(dispatched.record);
             } else {
               const legRunId = dispatched.record.runId;
+              const legHandle = runs.liveHandle(legRunId);
               if (legRecords) {
+                // The child may have been admitted after dispatch took its snapshot:
+                // read its live record and install the observer in the same step.
+                const live = legHandle?.record ?? dispatched.record;
                 legRecords[legIndex]!.runId = legRunId;
-                legRecords[legIndex]!.state =
-                  dispatched.record.state === "running" ? "running" : "queued";
-                if (dispatched.record.model) legRecords[legIndex]!.model = dispatched.record.model;
+                legRecords[legIndex]!.state = live.state === "running" ? "running" : "queued";
+                if (live.model) legRecords[legIndex]!.model = live.model;
+                if (legHandle) {
+                  legHandle.onRunning = (model) => {
+                    legRecords[legIndex]!.state = "running";
+                    if (model) legRecords[legIndex]!.model = model;
+                    syncParent?.();
+                  };
+                }
                 syncParent?.();
               }
-              const legHandle = runs.liveHandle(legRunId);
               if (!legHandle) {
                 const settled = runs.get(legRunId);
                 if (
@@ -381,13 +408,6 @@ export async function executeFanout(params: {
                   );
                 }
               } else {
-                if (legRecords) {
-                  legHandle.onRunning = (model) => {
-                    legRecords[legIndex]!.state = "running";
-                    if (model) legRecords[legIndex]!.model = model;
-                    syncParent?.();
-                  };
-                }
                 const onAbort = () => legHandle.controller.abort(legSignal?.reason);
                 if (legSignal) {
                   if (legSignal.aborted) onAbort();
@@ -472,6 +492,7 @@ export async function executeFanout(params: {
       timeoutSec: req.timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+      fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
     },
     async (ctx) => {

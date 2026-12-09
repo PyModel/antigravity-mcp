@@ -579,6 +579,15 @@ export class Admission {
       this.pendingAdmitted++;
     };
     const start = () => {
+      // A lock or slot granted after this run's queue deadline (its timer not yet
+      // fired) must not start it. Rejecting here releases the slot it was handed.
+      // An uncontended run never queued, so it always starts (PR #102 review).
+      if (admittedToQueue && deadline !== undefined && Date.now() >= deadline) {
+        leaveQueue();
+        return Promise.reject(
+          new QueueWaitTimeoutError(configuredWaitSec, this.inFlight, this.queued),
+        );
+      }
       leaveQueue();
       return fn();
     };

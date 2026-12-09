@@ -159,8 +159,22 @@ export async function renderToolUse($, e, next, opts) {
             (t) => t.source === "live" && t.tool === activeCall.tool && !t.toolUseId,
           )
         : [];
-      if (sameToolLive.length > 0) {
-        const state = sameToolLive.some((t) => t.state === "running") ? "running" : "queued";
+      // Runs of this tool not tied to a call. When they disagree, which one is this
+      // call's is unknown: show a neutral word, not another call's state (PR #102 review).
+      const states = new Set(
+        sameToolLive.map((t) => (t.state === "running" ? "running" : "queued")),
+      );
+      if (sameToolLive.length > 0 && states.size > 1) {
+        const elapsed = elapsedOf({ state: "running", startedAt: activeCall.startedAt }, now);
+        parts = [
+          { text: "agy", dimColor: true },
+          { text: "in progress", dimColor: true },
+          ...(elapsed !== undefined
+            ? [{ text: `elapsed ${formatElapsed(elapsed)}`, dimColor: true }]
+            : []),
+        ];
+      } else if (sameToolLive.length > 0) {
+        const state = states.has("running") ? "running" : "queued";
         const look = lookOf(state);
         const elapsed = elapsedOf({ state, startedAt: activeCall.startedAt }, now);
         parts = [

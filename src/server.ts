@@ -476,25 +476,39 @@ export function createToolHandler(
             };
           }
           if (fanout.kind === "saved") {
+            const saved = fanout.record;
+            // Still running under another server sharing the run store: a caller that
+            // asked to detach gets the run id and get_run instructions, not a snapshot.
+            if (routing.background && (saved.state === "queued" || saved.state === "running")) {
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: renderDetachedRun(saved, nonce, {
+                      deduplicated: true,
+                      updateNotice,
+                      redact: cfg.redact,
+                    }),
+                  },
+                ],
+              };
+            }
             const savedRecord =
-              delegator.recentRuns().find((r) => r.runId === fanout.record.runId) ??
-              completedFromRunRecord(fanout.record);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: renderRunRecord(fanout.record, nonce, {
-                    deduplicated: true,
-                    redact: cfg.redact,
-                  }),
-                },
-              ],
-              _meta: buildDelegationPluginMeta(savedRecord, cfg.redact),
-              isError:
-                fanout.record.state === "failed" ||
-                fanout.record.state === "timed_out" ||
-                undefined,
-            };
+              delegator.recentRuns().find((r) => r.runId === saved.runId) ??
+              completedFromRunRecord(saved);
+            const text = renderRunRecord(saved, nonce, { deduplicated: true, redact: cfg.redact });
+            const meta = buildDelegationPluginMeta(savedRecord, cfg.redact);
+            // A replay of a run that did not succeed is an error, with the same
+            // strict-mode instructions as the first reply.
+            if (
+              saved.state === "failed" ||
+              saved.state === "timed_out" ||
+              saved.state === "interrupted" ||
+              saved.state === "cancelled"
+            ) {
+              return { ...failed(text), _meta: meta };
+            }
+            return { content: [{ type: "text", text }], _meta: meta };
           }
           const results = fanout.results;
           const parentRecord = delegator.recentRuns().find((r) => r.runId === fanout.runId);

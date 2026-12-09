@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.3.0](https://github.com/PyModel/antigravity-mcp/compare/v2.2.1...v2.3.0) (2026-12-09)
+
+
+### Features
+
+* add experimental Windows support and process-tree teardown ([#72](https://github.com/PyModel/antigravity-mcp/issues/72)) ([3781a14](https://github.com/PyModel/antigravity-mcp/commit/3781a14727bdea0d6a2680b5c8b58bb51c82cb99))
+
+
+### Bug Fixes
+
+* review-swarm fixes for Windows support, write lock and monitor ([#102](https://github.com/PyModel/antigravity-mcp/issues/102)) ([e3b233f](https://github.com/PyModel/antigravity-mcp/commit/e3b233f2199630935c79ebb79fc87129e9fea768))
+
 ## [2.2.1](https://github.com/PyModel/antigravity-mcp/compare/v2.2.0...v2.2.1) (2026-12-08)
 
 

@@ -330,17 +330,25 @@ export async function startWriteTracking(opts: {
   backup: boolean;
   scopeLabel?: string;
   allowedPaths?: string[];
+  /**
+   * The sandbox confines this run to `allowedPaths`, and the write lock lets a
+   * disjoint writer share its checkout: attribute and back up only that scope,
+   * or the other writer's files show up as this run's changes (PR #102 review).
+   */
+  scopeOnly?: boolean;
   onSummary: (summary: WriteSummary) => void;
 }): Promise<() => Promise<WriteSummary | undefined>> {
-  const beforeManifest: FileManifest = await captureFileManifest(opts.roots, {
-    includePaths: opts.writePaths,
-  });
+  const scoped = opts.scopeOnly === true && (opts.allowedPaths?.length ?? 0) > 0;
+  const manifestOpts = scoped
+    ? { includePaths: opts.allowedPaths, includeOnly: true }
+    : { includePaths: opts.writePaths };
+  const beforeManifest: FileManifest = await captureFileManifest(opts.roots, manifestOpts);
   const backupHandle: BackupHandle | undefined = opts.backup
     ? await createPreRunBackup(opts.runId, beforeManifest)
     : undefined;
   return async () => {
     const afterManifest = await captureFileManifest(opts.roots, {
-      includePaths: opts.writePaths,
+      ...manifestOpts,
       previous: beforeManifest,
     });
     const summary = await diffFileManifests(beforeManifest, afterManifest, {

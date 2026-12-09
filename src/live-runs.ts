@@ -693,7 +693,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },
-    usageKnown: rec.usageKnown !== false,
+    usageKnown: rec.usageKnown ?? rec.state === "completed",
     deniedActions: denied.length,
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
     redactions: rec.redactions ?? 0,

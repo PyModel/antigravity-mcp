@@ -128,6 +128,9 @@ export function isStoppedByUser() {
 
 export function stopPoller($) {
   pollGen += 1;
+  // The invalidated tick skips its own reset (its generation is stale), so clear
+  // the flag here or a reopened monitor only ever sets wakePending (PR #102 review).
+  ticking = false;
   wakePending = false;
   if (timer) {
     timer.cancel();
@@ -528,7 +531,7 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       mode === "output"
         ? output
         : latest?.runId === runId
-          ? (latest.output ?? prev?.output ?? null)
+          ? (latest.output ?? (prev?.runId === runId ? prev.output : null) ?? null)
           : prev?.runId === runId
             ? (prev.output ?? null)
             : null;

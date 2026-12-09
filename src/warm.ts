@@ -467,7 +467,8 @@ export class WarmSessions {
     const onAbort = () => {
       const pending = session.pending;
       pending?.reject(
-        pending.sent
+        // Output before the write callback still proves agy received the turn.
+        pending.sent || pending.usage || pending.text
           ? Object.assign(new AgyFailure("agy_error", "agy run cancelled by client."), {
               ...(pending.usage ? { usage: pending.usage } : {}),
               usageKnown: false,

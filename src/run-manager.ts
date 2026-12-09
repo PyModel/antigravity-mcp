@@ -12,6 +12,7 @@ import {
   PROCESS_BOOT_ID,
   type FanoutSummary,
   type RunRecord,
+  sameRunRole,
   type RunState,
   type RunStore,
   type WriteSummary,
@@ -88,6 +89,7 @@ export interface ManagedRunMeta {
   maxTokens?: number;
   writableDirs?: string[];
   briefPrecedence?: boolean;
+  fanoutParent?: true;
 }
 
 export interface LiveRunHandle {
@@ -160,6 +162,18 @@ export class RunManager {
       ...(rec.structuredOutput !== undefined && this.redactOutput
         ? { structuredOutput: redactDeep(rec.structuredOutput).value }
         : {}),
+      // A leg's provider error is scrubbed in its own record; the parent's copy
+      // in the fan-out summary must be scrubbed too before it reaches disk.
+      ...(rec.fanout
+        ? {
+            fanout: {
+              ...rec.fanout,
+              legs: rec.fanout.legs.map((leg) =>
+                leg.error !== undefined ? { ...leg, error: this.scrubText(leg.error)! } : leg,
+              ),
+            },
+          }
+        : {}),
     };
     this.store.save(safe);
   }
@@ -174,17 +188,24 @@ export class RunManager {
     fingerprint?: string;
     lane: Lane;
     allowDuplicate?: boolean;
+    /** Replay only a delegate_many parent (true) or only a single delegation (default). */
+    fanoutParent?: boolean;
   }):
     | { kind: "reuse-live"; handle: LiveRunHandle }
     | { kind: "reuse-saved"; record: RunRecord }
     | null {
     if (opts.idempotencyKey) {
+      const role = opts.fanoutParent === true;
       for (const h of this.live.values()) {
-        if (h.record.idempotencyKey === opts.idempotencyKey && h.record.state !== "cancelled") {
+        if (
+          h.record.idempotencyKey === opts.idempotencyKey &&
+          h.record.state !== "cancelled" &&
+          sameRunRole(h.record, role)
+        ) {
           return { kind: "reuse-live", handle: h };
         }
       }
-      const saved = this.store.findByIdempotencyKey(opts.idempotencyKey);
+      const saved = this.store.findByIdempotencyKey(opts.idempotencyKey, role);
       if (saved) return { kind: "reuse-saved", record: saved };
     }
     if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
@@ -231,6 +252,7 @@ export class RunManager {
       ...(meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
       ...(meta.writableDirs?.length ? { writableDirs: meta.writableDirs } : {}),
       ...(meta.briefPrecedence ? { briefPrecedence: true } : {}),
+      ...(meta.fanoutParent ? { fanoutParent: true } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);
