@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { Delegator } from "../src/delegation.js";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MemoryRunStore, type RunRecord } from "../src/run-store.js";
@@ -181,6 +181,38 @@ describe("C15: the bridge reports the caller's client_ref on its run", () => {
       await res;
     });
   }
+
+  it("R6: refuses a client_ref that redaction would rewrite", async () => {
+    const { cfg, delegator } = makeDelegator({ spawn: fakeAgy({ answer: "ok" }).spawn });
+    live.push(delegator);
+    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator);
+    // Token-shaped, built at run time so no fixture looks like a credential.
+    const tokenShaped = ["ghp", "_", "a".repeat(36)].join("");
+    const res = (await handler({ prompt: "do it", client_ref: tokenShaped })) as CallToolResult;
+    expect(res.isError).toBe(true);
+  });
+
+  it("R5: a cancelled write-lock probe leaves no live run behind", async () => {
+    const bin = mkdtempSync(path.join(tmpdir(), "agy-fu-hang-"));
+    writeFileSync(path.join(bin, "git"), "#!/bin/sh\nsleep 5\n");
+    chmodSync(path.join(bin, "git"), 0o755);
+    const old = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${old ?? ""}`;
+    const agy = fakeAgy({ answer: "ok" });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, cfg: { writeLock: "repo" } });
+    live.push(delegator);
+    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator);
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 100);
+    try {
+      await handler({ prompt: "edit it", write: true, cwd: bin }, { signal: ac.signal } as never);
+      expect(delegator.activeRuns()).toHaveLength(0);
+      expect(agy.runs).toHaveLength(0);
+    } finally {
+      process.env.PATH = old;
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   it("refuses a client_ref that is not a plain token", async () => {
     const { cfg, delegator } = makeDelegator({ spawn: fakeAgy({ answer: "ok" }).spawn });

@@ -136,14 +136,15 @@ const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]{0,30}:\/\/)([^\s/:@]+):([^\s/@]+)@/
  * long-enough value. Identifier runs are bounded so repetitive keyword streams
  * stay linear-time. A quoted value runs to its closing quote or line end, spaces
  * included: `DB_PASSWORD="correct horse battery staple"` is one secret, and an
- * escaped quote inside it does not end it. Only keys named for prose (PROSE_KEY,
+ * escaped quote inside it does not end it, nor does a lone backslash where the
+ * line or stream is cut. Only keys named for prose (PROSE_KEY,
  * e.g. `password_hint`) keep a multi-word value.
  */
 const SECRET_KEYWORDS =
   "(?:SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY)";
 const SECRET_KEY_NAME = `(?:[A-Za-z_][A-Za-z0-9_-]{0,47})?${SECRET_KEYWORDS}[A-Za-z0-9_-]{0,48}`;
 const ASSIGNED_SECRET = new RegExp(
-  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")((?:[^"\\\\\\r\\n]|\\\\.){8,})(?="|[\\r\\n]|$)|(')((?:[^'\\\\\\r\\n]|\\\\.){8,})(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
+  `(?:(["'])(${SECRET_KEY_NAME})\\1|\\b(${SECRET_KEY_NAME}))(\\s*[:=]\\s*)(?:(")((?:[^"\\\\\\r\\n]|\\\\.){8,}\\\\?)(?="|[\\r\\n]|$)|(')((?:[^'\\\\\\r\\n]|\\\\.){8,}\\\\?)(?='|[\\r\\n]|$)|([^\\s"']{8,}))`,
   "gi",
 );
 /**

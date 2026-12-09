@@ -440,10 +440,10 @@ export class Delegator {
           ctx.onSessionId(id);
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
-        if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
         // Opened before the first await, so before anyone can learn the run id.
         this.steers.open(ctx.runId);
         try {
+          if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
           const finished = await this.admission.run(
             req.conversationId,
             async () => {

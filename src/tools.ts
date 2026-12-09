@@ -2,6 +2,7 @@ import { MAX_STEER_CHARS } from "./steering.js";
 import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redact } from "./egress.js";
 import { EFFORTS } from "./models.js";
 import { AGY_STATUS_OUTPUT_SCHEMA, SET_MODEL_OUTPUT_SCHEMA } from "./live-runs.js";
 import { ADVERSARIAL_CHAIN, COUNCIL_CHAIN, FAST_CHAIN, SEARCH_CHAIN } from "./routing.js";
@@ -130,6 +131,8 @@ const commonShape = {
   client_ref: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,128}$/, "letters, digits, '_' and '-' only, at most 128")
+    // Reported back verbatim: a value redaction would rewrite could never be matched.
+    .refine((v) => redact(v).text === v, "must not look like a credential")
     .optional()
     .describe(
       "Set by a client such as the AGY monitor to find this call's run in agy_status (as `clientRef`). Leave unset.",

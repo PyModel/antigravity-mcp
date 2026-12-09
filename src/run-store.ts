@@ -267,6 +267,7 @@ export function runsDir(env: Record<string, string | undefined> = process.env): 
  */
 export class FileRunStore implements RunStore {
   private readonly dir: string;
+  private saveFailureReported = false;
   private readonly retentionMs: number;
   private readonly maxRecords: number;
   private readonly bootId: string;
@@ -321,20 +322,36 @@ export class FileRunStore implements RunStore {
       } catch {
         // best effort on non-POSIX filesystems
       }
-      const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+      const writeOnce = () => {
+        const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+        try {
+          writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });
+          renameAtomicSync(tmp, file, this.renameOpts);
+        } catch (err) {
+          rmSync(tmp, { force: true });
+          throw err;
+        }
+      };
       try {
-        writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });
-        renameAtomicSync(tmp, file, this.renameOpts);
+        writeOnce();
       } catch (err) {
-        rmSync(tmp, { force: true });
-        throw err;
+        // A writer stopped between its write and rename for longer than
+        // TMP_LIVE_OWNER_STALE_MS can find its temporary file reaped: write again.
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        writeOnce();
       }
       if (++this.writesSincePrune >= 25) {
         this.writesSincePrune = 0;
         this.prune();
       }
-    } catch {
-      // Read-only cache directory degrades cleanly without breaking delegation.
+    } catch (err) {
+      // Read-only cache directory degrades cleanly without breaking delegation,
+      // but says so once rather than losing records without a word.
+      if (!this.saveFailureReported) {
+        this.saveFailureReported = true;
+        const code = (err as NodeJS.ErrnoException).code ?? String(err);
+        console.error(`antigravity-mcp: run records are not being saved in ${this.dir} (${code}).`);
+      }
     }
   }
 

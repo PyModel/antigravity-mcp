@@ -151,8 +151,10 @@ export async function resolveWriteLockKeys(
   const uniqueTargets = [...new Set(rawTargets)].sort((a, b) => a.length - b.length);
   const probes = new Map<string, Promise<string | undefined>>();
   const toplevelOf = async (dir: string): Promise<string | undefined> => {
-    for (const [probed, pending] of probes) {
-      if (dir !== probed && !isStrictlyInside(dir, probed)) continue;
+    // A snapshot: the live map gains this target's own probe once this call
+    // returns, and awaiting that from here would never settle.
+    for (const [probed, pending] of [...probes]) {
+      if (!isStrictlyInside(dir, probed)) continue;
       const top = await pending;
       if (top && (dir === top || isStrictlyInside(dir, top))) return top;
     }

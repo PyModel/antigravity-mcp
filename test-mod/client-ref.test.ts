@@ -83,3 +83,20 @@ test("C15: the hook sends the call's id as client_ref and keeps a caller's own",
   await clock.advance(10);
   expect(seen).toEqual(["toolu_ref_1", "mine"]);
 });
+
+test("R1: a reference sent by two calls ties neither to a run", () => {
+  const tasks = tasksFor(
+    [
+      liveRun({ runId: RUN_A, startedAt: 25_200, clientRef: "mine" }),
+      liveRun({ runId: RUN_B, startedAt: 25_300, clientRef: "mine" }),
+    ],
+    [
+      { toolUseId: "toolu_d1", clientRef: "mine", label: "first", startedAt: 25_000 },
+      { toolUseId: "toolu_d2", clientRef: "mine", label: "second", startedAt: 25_100 },
+    ],
+  );
+  expect(tasks.byId.get(RUN_A)?.toolUseId).toBeUndefined();
+  expect(tasks.byId.get(RUN_B)?.toolUseId).toBeUndefined();
+  expect(tasks.byId.get("call:toolu_d1")?.state).toBe("starting");
+  expect(tasks.byId.get("call:toolu_d2")?.state).toBe("starting");
+});

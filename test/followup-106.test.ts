@@ -1,6 +1,14 @@
 // Regressions for the PR #106 review findings fixed after it merged.
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { bridgeSpend } from "../src/bridge-spend.js";
@@ -11,7 +19,7 @@ import { redact } from "../src/egress.js";
 import { completedFromRunRecord } from "../src/live-runs.js";
 import { structuredOfRecord } from "../src/render.js";
 import { RunManager } from "../src/run-manager.js";
-import { MemoryRunStore, type RunRecord } from "../src/run-store.js";
+import { FileRunStore, MemoryRunStore, type RunRecord } from "../src/run-store.js";
 import { resolveWriteLockKeys } from "../src/write-lock.js";
 import { captureFileManifest } from "../src/write-tracker.js";
 
@@ -282,5 +290,59 @@ describe("C4: an include-only manifest", () => {
     writeFileSync(path.join(root, "other.txt"), "o");
     const m = await captureFileManifest([root], { includeOnly: true, includePaths: ["sub"] });
     expect([...m.files.keys()]).toEqual([path.join(root, "sub", "b.txt")]);
+  });
+});
+
+describe("PR #112 review", () => {
+  it("R2: redacts a quoted secret cut after a lone backslash", () => {
+    const value = ["abcd", "efgh", "ijkl"].join("");
+    for (const q of ['"', "'"]) {
+      for (const end of ["", "\n", "\r\n"]) {
+        const out = redact(`PASSWORD=${q}${value}\\${end}`).text;
+        expect(out).not.toContain(value);
+      }
+    }
+    // An escaped quote still stays inside the value.
+    expect(redact(`PASSWORD="${value}\\"tail end"`).text).not.toContain("tail end");
+  });
+
+  it("R4: nested targets outside git resolve instead of waiting on themselves", async () => {
+    const root = tempDir("agy-fu-nogit-");
+    const nested = [path.join(root, "a"), path.join(root, "a", "b")];
+    for (const d of nested) mkdirSync(d, { recursive: true });
+    const bin = tempDir("agy-fu-nogit-bin-");
+    writeFileSync(path.join(bin, "git"), "#!/bin/sh\nsleep 0.1\nexit 128\n");
+    chmodSync(path.join(bin, "git"), 0o755);
+    const old = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${old ?? ""}`;
+    try {
+      const keys = await Promise.race([
+        resolveWriteLockKeys([root, ...nested], undefined, undefined, "repo"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 5_000)),
+      ]);
+      expect(keys).not.toBe("hung");
+      expect(keys).toHaveLength(1);
+    } finally {
+      process.env.PATH = old;
+    }
+  }, 20_000);
+
+  it("R3: a save whose temporary file was reaped writes it again", () => {
+    const dir = tempDir("agy-fu-reaped-");
+    let first = true;
+    const store = new FileRunStore(dir, {
+      renameOpts: {
+        rename: (from: string, to: string) => {
+          if (first) {
+            first = false;
+            rmSync(from);
+            throw Object.assign(new Error("gone"), { code: "ENOENT" });
+          }
+          renameSync(from, to);
+        },
+      },
+    });
+    store.save(rec({ runId: "run_reaped000001" }));
+    expect(store.get("run_reaped000001")?.state).toBe("completed");
   });
 });

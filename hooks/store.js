@@ -286,8 +286,19 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     const unmatchedCalls = [];
     // Calls whose own run the bridge has not listed yet: never matched by timing.
     const awaitingOwnRun = [];
+    // A reference ties a call to a run only when it names exactly one of each: a
+    // caller that sent one reference twice gets neither run.
+    const refCount = (items) => {
+      const n = new Map();
+      for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
+      return n;
+    };
+    const callsByRef = refCount(list);
+    const runsByRef = refCount(toolRuns);
     for (const c of list) {
-      const own = c.clientRef ? toolRuns.find((t) => t.clientRef === c.clientRef) : undefined;
+      const unique =
+        c.clientRef && callsByRef.get(c.clientRef) === 1 && runsByRef.get(c.clientRef) === 1;
+      const own = unique ? toolRuns.find((t) => t.clientRef === c.clientRef) : undefined;
       if (own) attach(c, own);
       else if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
       else unmatchedCalls.push(c);
