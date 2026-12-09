@@ -740,7 +740,8 @@ export const TOOLS: ToolDef[] = [
       "so the message is sent when the current turn ends, as the next turn of the same " +
       "conversation inside the same run: same write mode, slot, write lock and token budget. " +
       "Whoever awaits the run gets the steered answer. Steering a finished run is refused; " +
-      "use follow_up with its session_id. For delegate_many, steer a leg's run_id.",
+      "use follow_up with its session_id. For delegate_many, steer a leg's run_id. Start the " +
+      "run with background: true or wait_sec to keep your turn free to steer it.",
     annotations: {
       title: "Steer Run",
       readOnlyHint: false,

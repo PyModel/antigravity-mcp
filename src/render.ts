@@ -144,10 +144,7 @@ export function renderDelegation(
 
   const warnings: string[] = [];
   if (d.steering?.some((s) => s.status === "dropped")) {
-    warnings.push(
-      "STEERING NOT APPLIED — a message sent with steer_run never reached agy (reason above). " +
-        "The answer below does not reflect it; send it with follow_up if it still matters.",
-    );
+    warnings.push(STEERING_DROPPED);
   }
   if (updateNotice) warnings.push(updateNotice);
   if (d.timedOut) {
@@ -374,8 +371,12 @@ export function renderRunRecord(
     ...(rec.writeSummary?.scope ? [`write-scope: ${rec.writeSummary.scope}`] : []),
     ...(rec.writeSummary?.backupDir ? [`backup: ${rec.writeSummary.backupDir}`] : []),
     ...(opts.deduplicated ? ["deduplicated"] : []),
+    ...(steeringSummary(rec.steering) ? [steeringSummary(rec.steering)!] : []),
   ];
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
+  if (rec.steering?.some((s) => s.status === "dropped")) {
+    header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
+  }
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
   if (
@@ -431,6 +432,11 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
 }
+
+const STEERING_DROPPED =
+  "STEERING NOT APPLIED — a message sent with steer_run never reached agy, or agy answered it " +
+  "without this run's context (reason above). The answer does not reflect it; send it with " +
+  "follow_up if it still matters.";
 
 export function renderSteerResult(
   res: { accepted: boolean; reason?: string; position?: number; record: RunRecord },

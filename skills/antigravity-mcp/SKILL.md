@@ -122,7 +122,8 @@ Use `cancel_run(run_id)` to dequeue a waiting run or terminate an in-flight one 
 `steer_run(run_id, message)` to correct a queued or running one without cancelling it: agy cannot
 take input mid-turn, so the message is sent when the current turn ends, as the next turn of the
 same conversation inside the same run, and the caller gets the steered answer. `get_run` shows
-each steer as pending, delivered, or dropped with a reason. The
+each steer as pending, delivered, or dropped with a reason. Steering needs a detached run
+(`background: true` or `wait_sec`): a blocking call holds your turn until the run ends. The
 execution timeout starts when a run actually acquires a slot (not while queued); `max_queue_wait_sec`
 and `AGY_MAX_QUEUE_DEPTH` cap queueing separately. The default bridge ceiling is 3600 seconds, with
 a 15-second cold-run grace. Give the host at least 3660 seconds for a blocking single turn, using the

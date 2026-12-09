@@ -53,6 +53,16 @@ interface Box {
   sealed: boolean;
 }
 
+/** A reason fit for one header field: one line, no control characters, no `|`. */
+export function headerSafe(text: string, max = 300): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/\|/g, "/")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
 /** Per-run steer queues for the runs this process is executing. */
 export class SteerBox {
   private readonly boxes = new Map<string, Box>();
@@ -61,6 +71,11 @@ export class SteerBox {
     private readonly now: () => number = Date.now,
     private readonly redactText = true,
   ) {}
+
+  /** True while this process is executing the run. */
+  has(runId: string): boolean {
+    return this.boxes.has(runId);
+  }
 
   /** Opens a run's box. Called before anyone can learn the run id. */
   open(runId: string): void {
@@ -106,9 +121,10 @@ export class SteerBox {
 
   /** Marks a taken batch as never sent, with the reason. */
   drop(batch: Entry[], reason: string): void {
+    const safe = headerSafe(reason);
     for (const e of batch) {
       e.record.status = "dropped";
-      e.record.reason = reason;
+      e.record.reason = safe;
     }
   }
 
@@ -173,11 +189,15 @@ function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
 
 /** One run's result from two turns: both answers kept, usage and actions summed. */
 export function mergeTurns(a: Delegation, b: Delegation, turn: number): Delegation {
+  // The run's own continuation stands: a steer turn's is bookkeeping, not the caller's ask.
+  const { continuation: _steerContinuation, ...rest } = b;
   return {
-    ...b,
+    ...rest,
+    ...(a.continuation ? { continuation: a.continuation } : {}),
     output: `${a.output}\n\n--- turn ${turn + 1}, after the orchestrator's steering ---\n\n${b.output}`,
     model: b.model ?? a.model,
-    sessionId: b.sessionId ?? a.sessionId,
+    // A steer turn continues the run's own conversation (checked by the caller).
+    sessionId: a.sessionId,
     attempts: [...a.attempts, ...b.attempts],
     deniedActions: [...a.deniedActions, ...b.deniedActions],
     usage: addUsage(a.usage, b.usage),
@@ -185,9 +205,6 @@ export function mergeTurns(a: Delegation, b: Delegation, turn: number): Delegati
     numTurns: a.numTurns + b.numTurns,
     redactions: a.redactions + b.redactions,
     ...(a.note || b.note ? { note: [a.note, b.note].filter(Boolean).join(" ") } : {}),
-    ...((b.continuation ?? a.continuation)
-      ? { continuation: (b.continuation ?? a.continuation)! }
-      : {}),
   };
 }
 
@@ -249,13 +266,30 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
       });
     } catch (err) {
       if (o.signal.aborted) throw err;
-      const message = redact(err instanceof Error ? err.message : String(err)).text.slice(0, 300);
+      const message = redact(err instanceof Error ? err.message : String(err)).text;
       const reason = `the steering turn failed: ${message}`;
       o.box.drop(batch, reason);
       o.box.seal(o.runId, reason);
       acc = {
         ...acc,
-        note: [acc.note, `Steering was not applied: ${reason}`].filter(Boolean).join(" "),
+        note: [acc.note, `Steering was not applied: ${headerSafe(reason)}.`]
+          .filter(Boolean)
+          .join(" "),
+      };
+      break;
+    }
+    if (next.sessionId && next.sessionId !== acc.sessionId) {
+      // agy started a fresh conversation: its answer never saw this run's work.
+      const reason =
+        `agy answered the steer from a different conversation (${next.sessionId}), ` +
+        "without this run's context";
+      o.box.drop(batch, reason);
+      o.box.seal(o.runId, reason);
+      acc = {
+        ...acc,
+        note: [acc.note, `Steering was not applied: ${headerSafe(reason)}.`]
+          .filter(Boolean)
+          .join(" "),
       };
       break;
     }

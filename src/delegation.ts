@@ -26,7 +26,7 @@ import {
   schemaFilePath,
 } from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
-import { MemoryRunStore, type RunRecord } from "./run-store.js";
+import { isTerminalState, MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
@@ -167,6 +167,15 @@ export class Delegator {
         reason:
           "a delegate_many parent has no conversation of its own; steer one of its legs" +
           (legs.length ? `: ${legs.join(", ")}` : " once they start"),
+        record,
+      };
+    }
+    if (!isTerminalState(record.state) && !this.steers.has(runId)) {
+      return {
+        accepted: false,
+        reason:
+          `this server process does not run it (it belongs to process ${record.pid}, or to ` +
+          "one that has since stopped); steer it from the session that started it",
         record,
       };
     }
@@ -513,8 +522,9 @@ export class Delegator {
                 throw err;
               }
               // Steers sent while the turn ran: further turns of the same conversation,
-              // on the model that answered, still under this slot, lock and tracking.
-              const answeredBy = result.model;
+              // still under this slot, lock and tracking. Like follow_up, a steer turn
+              // names no model: the conversation keeps its own.
+              const { model: _model, effort: _effort, ...steerBase } = managedReq;
               result = await continueWithSteers({
                 runId: ctx.runId,
                 box: this.steers,
@@ -527,15 +537,18 @@ export class Delegator {
                 runTurn: (steerText, sessionId, budget) =>
                   this.attemptWithInventoryRefresh(
                     {
-                      ...managedReq,
+                      ...steerBase,
                       conversationId: sessionId,
                       timeoutSec: budget.timeoutSec,
                       ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
                     },
                     steerText,
-                    { candidates: [{ model: answeredBy, effort: initialEffort }] },
+                    { candidates: [{}] },
                     ctx.runId,
-                    onSessionId,
+                    // Only the run's own conversation may name the run's session.
+                    (id) => {
+                      if (id === sessionId) onSessionId(id);
+                    },
                     plan,
                     Boolean(readOnly?.enforced),
                     beforeSnap,
