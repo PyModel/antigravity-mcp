@@ -1,3 +1,4 @@
+import type { SteerRecord } from "./steering.js";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -102,6 +103,8 @@ export interface RunRecord {
    * can share the key and tool name but is not the parent (PR #102 review).
    */
   fanoutParent?: true;
+  /** Steering messages sent with `steer_run`: scrubbed text and whether each reached agy. */
+  steering?: SteerRecord[];
 }
 
 /** True when `rec` plays the role a lookup asked for. */

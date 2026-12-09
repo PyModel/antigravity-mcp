@@ -1,3 +1,4 @@
+import { MAX_STEER_CHARS } from "./steering.js";
 import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -207,7 +208,14 @@ export const ROUTING_ARGS = z.object({
 type ToolSchema = z.ZodObject<z.ZodRawShape>;
 export type Privilege = "read-only" | "caller-chooses";
 export type ToolKind =
-  "delegate" | "fanout" | "status" | "configure" | "get_run" | "list_runs" | "cancel_run";
+  | "delegate"
+  | "fanout"
+  | "status"
+  | "configure"
+  | "get_run"
+  | "list_runs"
+  | "cancel_run"
+  | "steer_run";
 
 export interface ToolDef {
   name: string;
@@ -352,6 +360,19 @@ export const CANCEL_RUN_SCHEMA = z
   .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
     message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
   });
+
+export const STEER_RUN_SCHEMA = z.object({
+  run_id: flagValue().describe("The run to steer: a queued or running run_id."),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_STEER_CHARS)
+    .describe(
+      "What to tell the running agent: a correction, a narrower scope, a new constraint. " +
+        "Sent as the next turn of the same conversation when the current turn ends.",
+    ),
+});
 
 export const TOOLS: ToolDef[] = [
   defineTool({
@@ -707,6 +728,29 @@ export const TOOLS: ToolDef[] = [
     schema: CANCEL_RUN_SCHEMA,
     privilege: "read-only",
     kind: "cancel_run",
+    prompt() {
+      return "";
+    },
+  }),
+  defineTool({
+    name: "steer_run",
+    description:
+      "Send a message to a queued or running delegation (a correction, a narrower scope, a " +
+      "new constraint) without cancelling it. agy cannot take input in the middle of a turn, " +
+      "so the message is sent when the current turn ends, as the next turn of the same " +
+      "conversation inside the same run: same write mode, slot, write lock and token budget. " +
+      "Whoever awaits the run gets the steered answer. Steering a finished run is refused; " +
+      "use follow_up with its session_id. For delegate_many, steer a leg's run_id.",
+    annotations: {
+      title: "Steer Run",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    schema: STEER_RUN_SCHEMA,
+    privilege: "read-only",
+    kind: "steer_run",
     prompt() {
       return "";
     },

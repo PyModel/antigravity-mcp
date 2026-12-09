@@ -31,6 +31,7 @@ import { modeFor, TOOLS } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
+import { continueWithSteers, SteerBox, type SteerOutcome } from "./steering.js";
 import {
   completedFromDelegation,
   completedFromError,
@@ -84,6 +85,7 @@ export class Delegator {
   private readonly live = new Set<AgyProcess>();
   private readonly conversationModels = new Map<string, string>();
   private readonly inventory: QuotaInventory;
+  private readonly steers: SteerBox;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
@@ -106,6 +108,7 @@ export class Delegator {
     this.runs = new RunManager(deps.runStore ?? new MemoryRunStore(), cfg.redact, deps.now);
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
+    this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -143,6 +146,34 @@ export class Delegator {
 
   cancelRun(opts: { runId?: string; allQueued?: boolean; all?: boolean }): Promise<CancelResult> {
     return this.runs.cancel(opts);
+  }
+
+  /**
+   * Queues a message for a queued or running run. It reaches agy when the run's
+   * current turn ends, as a further turn of the same conversation in the same run.
+   */
+  steerRun(runId: string, message: string): SteerOutcome & { record: RunRecord } {
+    // A delegated agy reaches this server's tools too: the depth that stops it
+    // from delegating also stops it from steering.
+    if (this.depth >= this.cfg.maxDelegationDepth) {
+      throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
+    }
+    const record = this.runs.get(runId);
+    if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
+    if (record.fanoutParent || record.fanout) {
+      const legs = (record.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []));
+      return {
+        accepted: false,
+        reason:
+          "a delegate_many parent has no conversation of its own; steer one of its legs" +
+          (legs.length ? `: ${legs.join(", ")}` : " once they start"),
+        record,
+      };
+    }
+    const outcome = this.steers.submit(runId, message);
+    const log = this.steers.log(runId);
+    if (outcome.accepted && log) this.runs.noteSteering(runId, log);
+    return { ...outcome, record: this.runs.get(runId) ?? record };
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
@@ -413,6 +444,8 @@ export class Delegator {
           if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
         };
         if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
+        // Opened before the first await, so before anyone can learn the run id.
+        this.steers.open(ctx.runId);
         try {
           const finished = await this.admission.run(
             req.conversationId,
@@ -422,6 +455,7 @@ export class Delegator {
               if (parent && req.signal?.aborted) throw new AbortError();
               this.ledger.assertWithinBudget();
               ctx.markRunning(initialModel);
+              const turnStartedAt = this.deps.now?.() ?? Date.now();
               if (parent) {
                 this.liveRuns.updateFanoutLeg(parent.runId, parent.legIndex, { state: "running" });
               } else {
@@ -478,6 +512,37 @@ export class Delegator {
                 }
                 throw err;
               }
+              // Steers sent while the turn ran: further turns of the same conversation,
+              // on the model that answered, still under this slot, lock and tracking.
+              const answeredBy = result.model;
+              result = await continueWithSteers({
+                runId: ctx.runId,
+                box: this.steers,
+                first: result,
+                signal: ctx.signal,
+                ...(maxTokens !== undefined ? { maxTokens } : {}),
+                secondsLeft: () =>
+                  req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
+                onSteering: (log) => ctx.onSteering(log),
+                runTurn: (steerText, sessionId, budget) =>
+                  this.attemptWithInventoryRefresh(
+                    {
+                      ...managedReq,
+                      conversationId: sessionId,
+                      timeoutSec: budget.timeoutSec,
+                      ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
+                    },
+                    steerText,
+                    { candidates: [{ model: answeredBy, effort: initialEffort }] },
+                    ctx.runId,
+                    onSessionId,
+                    plan,
+                    Boolean(readOnly?.enforced),
+                    beforeSnap,
+                    fingerprintTree,
+                    writePlan.spec,
+                  ),
+              });
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - startedAt);
               if (plan) {
                 const wrote = treeChanged(beforeSnap, await fingerprintTree());
@@ -510,6 +575,7 @@ export class Delegator {
               ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
             },
           );
+          this.steers.close(ctx.runId, "the run finished");
           if (!parent) {
             this.liveRuns.finish(ctx.runId, {
               ...completedFromDelegation(req.tool.name, mode, finished),
@@ -518,6 +584,11 @@ export class Delegator {
           }
           return finished;
         } catch (err) {
+          const dropped = this.steers.close(
+            ctx.runId,
+            ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended",
+          );
+          if (dropped) ctx.onSteering(dropped);
           if (!parent) {
             this.liveRuns.finish(ctx.runId, {
               ...completedFromError(req.tool.name, mode, err, {

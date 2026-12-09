@@ -44,8 +44,8 @@ Choose the available dispatch path, then apply the review loop below:
 ## Prerequisites (check once)
 
 1. **Discover the tools through the host.** Locate `delegate`, `follow_up`,
-   `adversarial_review`, `delegate_many`, `agy_status`, `set_model`, `get_run`, `list_runs`, and
-   `cancel_run`. Use the host's
+   `adversarial_review`, `delegate_many`, `agy_status`, `set_model`, `get_run`, `list_runs`,
+   `cancel_run`, and `steer_run`. Use the host's
    exposed names: prefixes follow its registration, and there is no shared discovery API.
    If the host defers tools, load the needed tools together through its discovery mechanism.
    The examples below use logical names; map them to the discovered tools before calling.
@@ -118,7 +118,11 @@ Await the tool's final response, or pass `background: true` / `wait_sec: <N>` to
 receive a durable `run_id` immediately. Every run is persisted under
 `$XDG_CACHE_HOME/antigravity-mcp/runs/` so `get_run(run_id, wait_sec)` and `list_runs` recover full
 output, partial streamed output, `session_id`, and write diffs even after a timeout or host restart.
-Use `cancel_run(run_id)` to dequeue a waiting run or terminate an in-flight one cleanly. The
+Use `cancel_run(run_id)` to dequeue a waiting run or terminate an in-flight one cleanly, or
+`steer_run(run_id, message)` to correct a queued or running one without cancelling it: agy cannot
+take input mid-turn, so the message is sent when the current turn ends, as the next turn of the
+same conversation inside the same run, and the caller gets the steered answer. `get_run` shows
+each steer as pending, delivered, or dropped with a reason. The
 execution timeout starts when a run actually acquires a slot (not while queued); `max_queue_wait_sec`
 and `AGY_MAX_QUEUE_DEPTH` cap queueing separately. The default bridge ceiling is 3600 seconds, with
 a 15-second cold-run grace. Give the host at least 3660 seconds for a blocking single turn, using the

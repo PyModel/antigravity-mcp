@@ -10,7 +10,7 @@
  * Invariants:
  * - No Node.js APIs, no timers outside `$.clock`, no `$.fs`/`$.process`/`$.http`/`$.env`,
  *   no `classic.*` hooks (clean under `cc-plugin-sec-default@builtin`).
- * - `tool.call` is matched to the 12 Antigravity MCP tools only and never
+ * - `tool.call` is matched to the 13 Antigravity MCP tools only and never
  *   changes a tool's input.
  * - `$.mcp.call` reaches read-only `agy_status` and `get_run`, plus `set_model`
  *   on a person's press. The mod never starts, cancels or retries agy work.
@@ -196,14 +196,18 @@ export function register(on, rawOptions) {
   on(
     "tool.call",
     {
-      tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/,
+      tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/,
     },
     async ($, e, next) => {
       const parsedTool = parseAgyToolName(e.tool);
       if (!parsedTool) return next(e);
       if (!TASK_TOOLS.has(parsedTool.tool)) {
         const out = await next(e);
-        if (parsedTool.tool === "cancel_run" || parsedTool.tool === "set_model") {
+        if (
+          parsedTool.tool === "cancel_run" ||
+          parsedTool.tool === "steer_run" ||
+          parsedTool.tool === "set_model"
+        ) {
           swallow(
             fetchStatusSnapshot($, {
               detail: parsedTool.tool === "set_model" ? "full" : "live",
@@ -332,7 +336,7 @@ export function register(on, rawOptions) {
     {
       component: "ToolUse",
       props: {
-        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run)$/,
+        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/,
       },
     },
     ($, e, next) => renderToolUse($, e, next, opts),
