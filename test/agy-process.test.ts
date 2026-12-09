@@ -1,11 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
   agyProcessOptions,
   agyProcessOptionsFor,
   resolveWindowsSystemRoot,
+  runWithTreeTimeout,
   signalAgyProcess,
 } from "../src/agy-process.js";
 
@@ -243,7 +245,7 @@ describe("signalAgyProcess", () => {
       expect(signalled.killMock).not.toHaveBeenCalled();
     });
 
-    it("retries taskkill on escalation after a failed first attempt even if the leader exited", () => {
+    it("does not retry taskkill by PID once the leader exited, as the PID may be reused", () => {
       const child = fakeChild({ pid: 9005 });
       const runTaskkill = vi
         .fn<() => number | null>()
@@ -259,32 +261,19 @@ describe("signalAgyProcess", () => {
       expect(runTaskkill).toHaveBeenCalledTimes(1);
       expect(child.killMock).toHaveBeenCalledWith("SIGTERM");
 
-      // Leader exits between first signal and escalation while descendants may remain.
+      // The leader exits: Windows may hand its PID to an unrelated process.
       (child as { exitCode: number | null }).exitCode = 1;
 
-      // Escalation must still run taskkill /PID <pid> /T /F to reap descendants.
-      signalAgyProcess(child, "SIGKILL", {
-        platform: "win32",
-        env: { SystemRoot: "C:\\Windows" },
-        runTaskkill,
-      });
-      expect(runTaskkill).toHaveBeenCalledTimes(2);
-      expect(runTaskkill).toHaveBeenLastCalledWith("C:\\Windows\\System32\\taskkill.exe", [
-        "/PID",
-        "9005",
-        "/T",
-        "/F",
-      ]);
-      // Leader already exited, so fallback child.kill is not called again.
+      // Escalation must not run taskkill /PID <pid> /T /F against that PID (PR #102 review).
+      expect(
+        signalAgyProcess(child, "SIGKILL", {
+          platform: "win32",
+          env: { SystemRoot: "C:\\Windows" },
+          runTaskkill,
+        }),
+      ).toBe(false);
+      expect(runTaskkill).toHaveBeenCalledTimes(1);
       expect(child.killMock).toHaveBeenCalledTimes(1);
-
-      // Once taskkill succeeds, subsequent calls must not repeat it.
-      signalAgyProcess(child, "SIGKILL", {
-        platform: "win32",
-        env: { SystemRoot: "C:\\Windows" },
-        runTaskkill,
-      });
-      expect(runTaskkill).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -312,5 +301,60 @@ describe("signalAgyProcess", () => {
       });
       expect(child.killMock).toHaveBeenCalledWith("SIGTERM");
     });
+  });
+});
+
+describe("PR #102 review: runWithTreeTimeout reports what it really stopped", () => {
+  function fakeChild(exitCode: number | null) {
+    return Object.assign(new EventEmitter(), {
+      pid: 4321,
+      exitCode,
+      signalCode: null,
+      killed: false,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => true,
+    });
+  }
+
+  it("M4: a timeout after the Windows leader exited is unconfirmed, not a kill", async () => {
+    const runTaskkill = vi.fn(() => 0);
+    const child = fakeChild(0);
+    const err = (await runWithTreeTimeout(
+      "npm.cmd",
+      [],
+      { timeoutMs: 20 },
+      {
+        platform: "win32",
+        runTaskkill,
+        spawnFn: (() => child) as unknown as typeof spawn,
+      },
+    ).catch((e: unknown) => e)) as {
+      code?: string;
+      killed?: boolean;
+      treeKillUnconfirmed?: boolean;
+    };
+    expect(err.code).toBe("ETIMEDOUT");
+    expect(err.killed).toBe(false);
+    expect(err.treeKillUnconfirmed).toBe(true);
+    // M3: the exited leader's PID is never handed to taskkill.
+    expect(runTaskkill).not.toHaveBeenCalled();
+  });
+
+  it("M4: a confirmed tree kill on timeout is still reported as killed", async () => {
+    const runTaskkill = vi.fn(() => 0);
+    const err = (await runWithTreeTimeout(
+      "npm.cmd",
+      [],
+      { timeoutMs: 20 },
+      {
+        platform: "win32",
+        runTaskkill,
+        spawnFn: (() => fakeChild(null)) as unknown as typeof spawn,
+      },
+    ).catch((e: unknown) => e)) as { killed?: boolean; treeKillUnconfirmed?: boolean };
+    expect(err.killed).toBe(true);
+    expect(err.treeKillUnconfirmed).toBeUndefined();
+    expect(runTaskkill).toHaveBeenCalledTimes(1);
   });
 });

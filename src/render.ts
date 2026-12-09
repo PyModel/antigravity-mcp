@@ -202,8 +202,13 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
 
 export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
   if (rec.structuredOutput === undefined) return undefined;
+  // A run that did not finish keeps the shape of its first reply: partial, not a result.
+  const unfinished =
+    rec.state === "failed" || rec.state === "interrupted" || rec.state === "cancelled";
   return {
-    result: rec.structuredOutput,
+    ...(unfinished
+      ? { complete: false, partial_result: rec.structuredOutput }
+      : { result: rec.structuredOutput }),
     run_id: rec.runId,
     ...(rec.model ? { model: rec.model } : {}),
     ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
@@ -237,7 +242,8 @@ export function renderFanout(
       ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce)}`
       : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
   );
-  const answered = results.filter((r) => r.delegation).length;
+  // A timed-out leg's partial output is still shown, but it is not an answer.
+  const answered = results.filter((r) => r.delegation && !r.delegation.timedOut).length;
   const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}\n` : "";
   const runLine = runId ? `\n[${SERVER_NAME} ${nonce}] run: ${runId}` : "";
   return (

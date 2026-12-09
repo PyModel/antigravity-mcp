@@ -280,6 +280,19 @@ function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-
     : "json";
 }
 
+/**
+ * The envelope's usage when it reported one; otherwise the last streamed step's
+ * counters. A result without a usage block parses as all zeros, which must not
+ * replace what the steps already measured (PR #102 review).
+ */
+function spentUsage(
+  envelope: { usage: AgyUsage; usageKnown: boolean } | null,
+  streamed: AgyUsage | undefined,
+): AgyUsage | undefined {
+  if (envelope?.usageKnown) return envelope.usage;
+  return streamed ?? envelope?.usage;
+}
+
 export async function runAgy(
   req: RunRequest,
   cfg: Config,
@@ -509,7 +522,7 @@ export async function runAgy(
         drainProgress(true);
         const envelope = outputFormat ? parseEnvelope(proc.stdout()) : null;
         const partial = answerOf(envelope, proc.stdout(), outputFormat, streamedText);
-        const spent = envelope?.usage ?? streamedUsage;
+        const spent = spentUsage(envelope, streamedUsage);
         finish(() =>
           reject(
             Object.assign(new AgyFailure("agy_error", "agy run cancelled by client.", req.model), {
@@ -566,7 +579,7 @@ export async function runAgy(
 
   const envelope = outputFormat ? parseEnvelope(finished.stdout) : null;
   const answer = answerOf(envelope, finished.stdout, outputFormat, streamedText);
-  const spent = envelope?.usage ?? streamedUsage;
+  const spent = spentUsage(envelope, streamedUsage);
   const details = parseAgyError(finished.stderr);
   const conversationId = envelope?.conversationId ?? streamedConversationId;
   if (conversationId) {

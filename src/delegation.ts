@@ -1,5 +1,5 @@
 import type { Capabilities } from "./capabilities.js";
-import { Admission, type Lane, type Priority } from "./concurrency.js";
+import { AbortError, Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots } from "./egress.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
@@ -336,7 +336,13 @@ export class Delegator {
     // kept and thrown inside the run, where it is recorded like any other.
     const writeLockKeys: { keys?: string[]; error?: unknown } = plan
       ? {}
-      : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock).then(
+      : await resolveWriteLockKeys(
+          // writable_dirs are workspaces too, even when no confinement plan names them.
+          [...roots, ...(req.writableDirs ?? [])],
+          req.writePaths,
+          writePlan,
+          this.cfg.writeLock,
+        ).then(
           (keys) => ({ keys }),
           (error: unknown) => ({ error }),
         );
@@ -411,6 +417,9 @@ export class Delegator {
           const finished = await this.admission.run(
             req.conversationId,
             async () => {
+              // A fan-out leg is dispatched detached: its parent's cancel reaches the
+              // child's controller only after dispatch returns. Check it here too.
+              if (parent && req.signal?.aborted) throw new AbortError();
               this.ledger.assertWithinBudget();
               ctx.markRunning(initialModel);
               if (parent) {
@@ -429,6 +438,7 @@ export class Delegator {
                     backup: req.backup ?? this.cfg.writeBackup,
                     scopeLabel: writePlan.label,
                     allowedPaths: writePlan.allowedPaths,
+                    scopeOnly: writePlan.spec?.scope === "paths",
                     onSummary: (summary) => ctx.onWriteSummary(summary),
                   });
               const managedReq: DelegationRequest = {

@@ -153,6 +153,16 @@ describe("D2: ASSIGNED_SECRET redaction", () => {
     expect(knownQuoted).toEqual({ text: '{"api_key": "[redacted openai key]"}', count: 1 });
   });
 
+  it("redacts a whole quoted credential that contains spaces (PR #102 review)", () => {
+    for (const [text, want] of [
+      ['DB_PASSWORD="correct horse battery staple"', 'DB_PASSWORD="[redacted]"'],
+      ["api_key: 'alpha beta gamma delta'", "api_key: '[redacted]'"],
+      ['{"client_secret": "two words and more"}', '{"client_secret": "[redacted]"}'],
+    ] as const) {
+      expect(redact(text), text).toEqual({ text: want, count: 1 });
+    }
+  });
+
   it("does not redact ordinary prose, short values, multi-word JSON prose, or non-secret *_key names", () => {
     const safe = [
       "The password must be rotated every 90 days.",
@@ -513,6 +523,7 @@ describe("D10: createPreRunBackup degrades cleanly on read-only cache and prunes
     for (let i = 0; i < 5; i++) {
       const d = path.join(backupsRoot, `run_recent_${i}`);
       mkdirSync(d);
+      writeFileSync(path.join(d, "manifest.json"), "{}");
       const t = new Date(now - (5 - i) * 1_000);
       utimesSync(d, t, t);
     }
@@ -529,6 +540,35 @@ describe("D10: createPreRunBackup degrades cleanly on read-only cache and prunes
     });
     expect(pruned).toBe(3);
     expect(readdirSync(backupsRoot).sort()).toEqual(["run_active", "run_recent_3", "run_recent_4"]);
+  });
+
+  it("never cuts another run's unfinalized backup by count, and reports no deleted dir (PR #102 review)", async () => {
+    const backupsRoot = tempDir("agy-m13-");
+    const now = Date.now();
+    const active = path.join(backupsRoot, "run_other_active");
+    mkdirSync(active);
+    const oldT = new Date(now - 60_000);
+    utimesSync(active, oldT, oldT);
+    for (let i = 0; i < 4; i++) {
+      const d = path.join(backupsRoot, `run_done_${i}`);
+      mkdirSync(d);
+      writeFileSync(path.join(d, "manifest.json"), "{}");
+      const t = new Date(now - (4 - i) * 1_000);
+      utimesSync(d, t, t);
+    }
+    await pruneBackups(backupsRoot, { maxBackups: 2, retentionMs: 24 * 60 * 60 * 1000, now });
+    expect(readdirSync(backupsRoot).sort()).toEqual([
+      "run_done_2",
+      "run_done_3",
+      "run_other_active",
+    ]);
+
+    rmSync(active, { recursive: true, force: true });
+    const dir = await finalizeBackup(
+      { dir: active, copied: new Map() },
+      { changedFiles: [{ path: "a.txt", status: "modified" }], totalChanged: 1 },
+    );
+    expect(dir).toBeUndefined();
   });
 });
 

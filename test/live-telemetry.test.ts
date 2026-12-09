@@ -216,7 +216,13 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
         seen.push({ stepIndex: p.stepIndex, stepType: p.stepType, tokens: p.tokens }),
     });
     try {
-      await sess.written;
+      await Promise.race([
+        sess.written,
+        runPromise.then(
+          () => Promise.reject(new Error("the run settled before writing its turn")),
+          (err: unknown) => Promise.reject(err),
+        ),
+      ]);
       sess.emit(
         JSON.stringify({
           event: "step_update",

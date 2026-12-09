@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { Admission, KeyedMutex, Semaphore } from "../src/concurrency.js";
+import {
+  AbortError,
+  Admission,
+  KeyedMutex,
+  QueueFullError,
+  QueueWaitTimeoutError,
+  Semaphore,
+} from "../src/concurrency.js";
 
 /** A job that reports when it starts and finishes, and finishes on demand. */
 function job(log: string[], name: string) {
@@ -57,8 +64,11 @@ describe("Semaphore", () => {
         completed++;
       });
 
+    // Bounded: a dropped handoff must fail this test, not spin the microtask
+    // queue so Vitest's own timeout never runs (PR #102 review).
     const waitForGate = async () => {
-      while (gates.length === 0) await Promise.resolve();
+      for (let i = 0; i < 10_000 && gates.length === 0; i++) await Promise.resolve();
+      if (gates.length === 0) throw new Error("no gate arrived within 10000 microtasks");
     };
 
     const running = [hold(), hold()];
@@ -138,5 +148,74 @@ describe("Admission", () => {
     jobs[1]!.finish();
     await Promise.all(running);
     expect(admission.inFlight).toBe(0);
+  });
+});
+
+describe("PR #102 review: admission handoff", () => {
+  it("m9: a write lock granted after the queue deadline does not start the run", async () => {
+    const admission = new Admission(2);
+    let releaseA!: () => void;
+    const a = admission.run(undefined, () => new Promise<void>((r) => (releaseA = r)), {
+      writeLockKeys: ["/repo/a"],
+    });
+    let bStarted = false;
+    const b = admission.run(
+      undefined,
+      async () => {
+        bStarted = true;
+      },
+      { writeLockKeys: ["/repo/a"], queueWaitTimeoutMs: 30 },
+    );
+    const outcome = b.then(
+      () => "started",
+      (e: unknown) => e,
+    );
+    // Hold the event loop past B's deadline, then release A in the same tick, so
+    // the lock is handed to B before B's own timeout callback can run.
+    await new Promise<void>((r) =>
+      setTimeout(() => {
+        const until = Date.now() + 50;
+        while (Date.now() < until) {
+          // spin past the deadline
+        }
+        releaseA();
+        r();
+      }, 5),
+    );
+    await a;
+    expect(await outcome).toBeInstanceOf(QueueWaitTimeoutError);
+    expect(bStarted).toBe(false);
+    expect(admission.inFlight).toBe(0);
+  });
+
+  it("m9: an uncontended run with a queue deadline still starts at once", async () => {
+    const admission = new Admission(1);
+    await expect(
+      admission.run(undefined, async () => "ok", { queueWaitTimeoutMs: 1 }),
+    ).resolves.toBe("ok");
+  });
+
+  it("m10: a run granted its lock keeps its queue reservation through the handoff", async () => {
+    const admission = new Admission(1, { maxQueueDepth: 2 });
+    let releaseX!: () => void;
+    const x = admission.run(undefined, () => new Promise<void>((r) => (releaseX = r)), {
+      writeLockKeys: ["/repo/a"],
+    });
+    const ac = new AbortController();
+    const w1 = admission
+      .run(undefined, async () => {}, { writeLockKeys: ["/repo/a", "/repo/b"], signal: ac.signal })
+      .catch((e: unknown) => e);
+    const w2 = admission.run(undefined, async () => {}, { writeLockKeys: ["/repo/b"] });
+    ac.abort();
+    expect(await w1).toBeInstanceOf(AbortError);
+    // W2 now holds /b and waits for the one slot: it still counts against the cap.
+    const w3 = admission.run(undefined, async () => {}, { writeLockKeys: ["/repo/c"] });
+    const w4 = admission
+      .run(undefined, async () => {}, { writeLockKeys: ["/repo/d"] })
+      .catch((e: unknown) => e);
+    expect(await w4).toBeInstanceOf(QueueFullError);
+    expect(admission.queued).toBeLessThanOrEqual(2);
+    releaseX();
+    await Promise.all([x, w2, w3]);
   });
 });

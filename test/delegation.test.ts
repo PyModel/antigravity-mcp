@@ -498,8 +498,12 @@ describe("Delegator guards", () => {
       });
     const running = [call(), call()];
     await firstStarted;
-    // Give call 2 a macrotask to race into spawn if the conversation mutex failed.
-    await new Promise((r) => setTimeout(r, 15));
+    // Release call 1 only once call 2 is parked behind it.
+    const deadline = Date.now() + 5000;
+    while (delegator.status().queued < 1) {
+      if (Date.now() > deadline) throw new Error("second follow-up never queued");
+      await new Promise((r) => setTimeout(r, 2));
+    }
     expect(live).toBe(1);
     expect(order).toEqual(["start 1"]);
     releaseFirst();

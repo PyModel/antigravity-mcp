@@ -517,6 +517,10 @@ test("F12: wrapping long unbroken emoji tokens slices by grapheme cells without 
   expect(head).toBe("🦊🦊");
   expect(rest).toBe("🦊");
   expect(loneSurrogate.test(head)).toBe(false);
+  // A grapheme of two code points (e + combining acute) stays whole at one column.
+  const [accented, after] = split!("e\u0301x", 1);
+  expect(accented).toBe("e\u0301");
+  expect(after).toBe("x");
 });
 
 test("F13: tall Models pane renders models beyond index 8 and shows notice past the 200-model hard cap", async ($, on) => {

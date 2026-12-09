@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
 import { fixtureGit } from "./support.js";
+import { pathToFileURL } from "node:url";
 
 const RELAY = path.join(
   import.meta.dirname,
@@ -696,6 +697,42 @@ describe.concurrent("standalone relay swarm fixes (E2, E3, E4, E6, E7)", () => {
         expect(code).toBe(143);
         expect(existsSync(path.join(f.out, ".relay-lock"))).toBe(false);
         expect(result).toMatchObject({ status: "aborted", signal: "SIGTERM", exitCode: 143 });
+      }),
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "E3: a preflight signal releases .relay-lock once, so a lock another relay takes survives",
+    async () =>
+      withFixture(async (f) => {
+        // Count removals of the lock path inside the relay process.
+        const rmLog = path.join(f.dir, "rm-log");
+        const preload = path.join(f.dir, "count-rm.mjs");
+        writeFileSync(
+          preload,
+          [
+            'import fs, { appendFileSync } from "node:fs";',
+            'import { syncBuiltinESMExports } from "node:module";',
+            "const rmSync = fs.rmSync;",
+            "fs.rmSync = (p, o) => {",
+            '  if (String(p).endsWith(".relay-lock")) appendFileSync(process.env.RM_LOG, "rm\\n");',
+            "  return rmSync(p, o);",
+            "};",
+            "syncBuiltinESMExports();",
+          ].join("\n"),
+        );
+        const versionReady = path.join(f.dir, "version-ready");
+        const run = f.launch([], {
+          RELAY_FIXTURE_VERSION_READY: versionReady,
+          RELAY_FIXTURE_VERSION_SLEEP_MS: "10000",
+          RM_LOG: rmLog,
+          NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+        });
+        await until(() => existsSync(versionReady));
+        f.trackPid(Number(readFileSync(versionReady, "utf8")));
+        run.child.kill("SIGTERM");
+        const { code } = await run.done;
+        expect(code).toBe(143);
+        expect(readFileSync(rmLog, "utf8")).toBe("rm\n");
       }),
   );
 

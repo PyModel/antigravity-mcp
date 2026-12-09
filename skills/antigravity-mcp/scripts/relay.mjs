@@ -814,7 +814,7 @@ async function main() {
         error: `the relay was stopped by ${sig} during preflight; no task was dispatched`,
       });
       printSummary(result, run.resultPath);
-      rmSync(run.lockPath, { recursive: true, force: true });
+      // The exit handler releases the lock, once.
       process.exit(exitCode);
     };
     preflightHandlers.push([sig, handler]);
