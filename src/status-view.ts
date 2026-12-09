@@ -171,6 +171,25 @@ function capStatusStructured(payload: AgyStatusStructured): AgyStatusStructured 
   if (out.quota !== null && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
     out.quota = null;
   }
+  // The queue has no default depth, so the run list alone can pass the cap.
+  // Keep running runs first and say how many were left out; `server.inFlight`
+  // and `server.queued` still carry the totals.
+  if (out.activeRuns.length > 0 && jsonByteLength(out) > MAX_STRUCTURED_STATUS_BYTES) {
+    const ordered = [
+      ...out.activeRuns.filter((r) => r.state === "running"),
+      ...out.activeRuns.filter((r) => r.state !== "running"),
+    ];
+    let keep = ordered.length;
+    const fits = (n: number) =>
+      jsonByteLength({
+        ...out,
+        activeRuns: ordered.slice(0, n),
+        activeRunsOmitted: ordered.length - n,
+      }) <= MAX_STRUCTURED_STATUS_BYTES;
+    while (keep > 0 && !fits(keep)) keep = Math.floor(keep / 2);
+    out.activeRuns = ordered.slice(0, keep);
+    out.activeRunsOmitted = ordered.length - keep;
+  }
   return out;
 }
 

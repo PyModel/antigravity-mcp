@@ -517,6 +517,8 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
     }),
   ),
   activeRuns: z.array(LIVE_RUN_SCHEMA),
+  /** Active runs left out of `activeRuns` to keep the payload under the size cap. */
+  activeRunsOmitted: z.number().int().nonnegative().optional(),
   recentRuns: z.array(COMPLETED_RUN_SCHEMA),
   quota: ACCOUNT_QUOTA_SCHEMA.nullable(),
   routes: z

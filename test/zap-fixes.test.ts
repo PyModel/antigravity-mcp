@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RunManager } from "../src/run-manager.js";
+import { Delegator } from "../src/delegation.js";
 import { Admission, QueueFullError } from "../src/concurrency.js";
 import { FileRunStore, PROCESS_BOOT_ID } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
@@ -22,6 +23,8 @@ import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
+import { buildStatusStructured } from "../src/status-view.js";
+import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { FAST_TIMING, fakeAgy, fixtureGit, fullCaps, testConfig } from "./support.js";
 
 // Regression tests for the invariants refuted by the Zap proof pass
@@ -316,6 +319,68 @@ describe("P3: one status walk still sees every kind of change", () => {
         expect(treeChanged(before, await snapshotTree(root, opts))).toBe(changed);
       } finally {
         rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+describe("F-HEAD-1: agy_status stays under its byte cap however long the queue", () => {
+  const now = 1_765_000_000_000;
+  const run = (i: number, state: "queued" | "running") => ({
+    runId: `run_mf3k2a9x_${String(i).padStart(6, "0")}`,
+    tool: "delegate_many",
+    mode: "plan" as const,
+    warm: false,
+    state,
+    startedAt: now,
+    updatedAt: now,
+    stepIndex: 0,
+    stepType: "",
+    tokens: 0,
+    preview: state === "running" ? "step ".repeat(40) : "",
+    fanout: {
+      total: 4,
+      completed: 0,
+      legs: [0, 1, 2, 3].map((j) => ({
+        label: `leg${j}`,
+        model: `gemini-4-neon-high-${j}`,
+        state: "queued" as const,
+        stepIndex: 0,
+        stepType: "",
+        tokens: 0,
+      })),
+    },
+  });
+  const status = new Delegator(
+    { ...testConfig, askModel: false },
+    new ModelRegistry(async () => ""),
+    fullCaps,
+  ).status();
+
+  for (const queued of [0, 60, 73, 200, 1000]) {
+    it(`${queued} queued fan-out runs behind 4 running ones`, () => {
+      const activeRuns = [
+        ...Array.from({ length: queued }, (_, i) => run(i, "queued")),
+        ...[0, 1, 2, 3].map((i) => run(100_000 + i, "running")),
+      ];
+      const out = buildStatusStructured({
+        detail: "live",
+        version: "2.2.0",
+        protocolLabel: "2026-07-28",
+        status,
+        activeRuns,
+        recentRuns: [],
+        quota: null,
+        now,
+      });
+      expect(Buffer.byteLength(JSON.stringify(out), "utf8")).toBeLessThanOrEqual(48_000);
+      expect(() => AGY_STATUS_OUTPUT_SCHEMA.parse(out)).not.toThrow();
+      expect(out.activeRuns.length + (out.activeRunsOmitted ?? 0)).toBe(activeRuns.length);
+      if (out.activeRunsOmitted) {
+        // Trimmed: the running runs a monitor is watching are kept first.
+        expect(out.activeRuns.slice(0, 4).every((r) => r.state === "running")).toBe(true);
+      } else {
+        expect(out.activeRuns.map((r) => r.runId)).toEqual(activeRuns.map((r) => r.runId));
       }
     });
   }
