@@ -1,8 +1,8 @@
 import type { Capabilities } from "./capabilities.js";
-import { AbortError, Admission, type Lane, type Priority } from "./concurrency.js";
+import { AbortError, Admission, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
-import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
+import type { WriteConfinementSpec } from "./confine.js";
 import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { AgyFailure, InvalidRequestError, markNotStarted, type FailureKind } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
@@ -18,18 +18,20 @@ import { CooldownRegistry, formatDuration, QuotaError } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
 import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
 import { runAgy, type AgyProcess } from "./runner.js";
-import {
-  applyBriefPrecedence,
-  assertJsonSchemaIsSendable,
-  assertPromptIsSendable,
-} from "./runner-args.js";
-import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
+import { assertJsonSchemaIsSendable } from "./runner-args.js";
+import { RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { modeFor } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
-import { continueWithSteers, SteerBox, steerRecord, type SteerOutcome } from "./steering.js";
+import {
+  continueWithSteers,
+  foldQueuedSteersForStart,
+  SteerBox,
+  steerRecord,
+  type SteerOutcome,
+} from "./steering.js";
 import {
   completedFromDelegation,
   completedFromError,
@@ -42,18 +44,17 @@ import {
   assertDepthAllowed,
   awaitDispatchHandle,
   buildDelegatorStatus,
+  buildRunAgyRequest,
   buildUpdatedPreference,
   computeEffectiveRoutes,
-  confineTargetsFor,
   dirsForRequest,
   finishDelegation,
   normalizeDelegationRequest,
-  readOnlyStateFor,
+  prepareDispatchPlan,
   recordFailedAttemptSpend,
   rememberSessionModel,
   startWriteTracking,
   tryReprobeCapabilities,
-  writeConfinementPlanFor,
   type DispatchOutcome,
   type SetPreferenceOptions,
 } from "./delegation-policy.js";
@@ -111,7 +112,13 @@ export class Delegator {
     this.ledger = new UsageLedger(cfg.budgetTokens);
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
-    this.runs = new RunManager(deps.runStore ?? new MemoryRunStore(), cfg.redact, deps.now);
+    this.runs = new RunManager(
+      deps.runStore ?? new MemoryRunStore(),
+      cfg.redact,
+      deps.now,
+      500,
+      cfg.maxOutputChars,
+    );
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
     this.upstream = new UpstreamBreaker(deps.upstreamStore, {
@@ -163,14 +170,27 @@ export class Delegator {
   getRun(
     runId: string,
     opts?: { waitSec?: number; signal?: AbortSignal },
-  ): Promise<{ done: boolean; record: RunRecord; queuePosition?: number; unsaved?: boolean }> {
-    return this.runs.waitFor(runId, opts?.waitSec ?? 0, opts?.signal).then((res) => ({
-      ...res,
-      ...(res.record.state === "queued"
-        ? { queuePosition: this.admission.queuePosition(runId) }
-        : {}),
-      ...(this.runs.isUnsaved(runId) ? { unsaved: true } : {}),
-    }));
+  ): Promise<{
+    done: boolean;
+    record: RunRecord;
+    queuePosition?: number;
+    queueBlocker?: QueueBlocker;
+    unsaved?: boolean;
+  }> {
+    return this.runs.waitFor(runId, opts?.waitSec ?? 0, opts?.signal).then((res) => {
+      const queueBlocker =
+        res.record.state === "queued" ? this.admission.queueBlocker(runId) : undefined;
+      return {
+        ...res,
+        ...(res.record.state === "queued"
+          ? {
+              queuePosition: this.admission.queuePosition(runId),
+              ...(queueBlocker ? { queueBlocker } : {}),
+            }
+          : {}),
+        ...(this.runs.isUnsaved(runId) ? { unsaved: true } : {}),
+      };
+    });
   }
 
   listRuns(opts?: {
@@ -303,19 +323,20 @@ export class Delegator {
     await this.maybeReprobeCapabilities();
     assertDelegationAllowed(req, this.cfg, this.depth, this.ledger);
 
-    const plan = modeFor(req.tool, req.write) === "plan";
-    const roots = [req.cwd, ...dirsForRequest(req)];
-    if (plan && req.writableDirs?.length && writableDirCoversRoot(req.writableDirs, roots)) {
-      throw new InvalidRequestError(
-        "A writable scratch directory cannot equal or enclose a read-only workspace root. " +
-          "Place scratch_dir strictly inside the repo (e.g. .scratch) or outside the repo (e.g. /tmp/scratch).",
-      );
-    }
-
-    const briefPrecedence = req.briefPrecedence ?? this.cfg.briefPrecedence;
-    const rawPrompt = req.tool.buildPrompt(req.args, req.cwd);
-    const prompt = briefPrecedence ? applyBriefPrecedence(rawPrompt) : rawPrompt;
-    assertPromptIsSendable(prompt, { allowLeadingDash: this.caps.has("--print") });
+    const {
+      plan,
+      roots,
+      briefPrecedence,
+      prompt,
+      readOnly,
+      writePlan,
+      mode,
+      lane,
+      priority,
+      maxTokens,
+      queueWaitSec,
+      fingerprint,
+    } = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
 
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
@@ -338,46 +359,18 @@ export class Delegator {
       { ...req, ...(excludeFamilies.length ? { excludeModelFamilies: excludeFamilies } : {}) },
       pref,
     );
-    const readOnly = readOnlyStateFor(req, this.cfg, this.deps.confinement);
-    if (
-      readOnly &&
-      !readOnly.enforced &&
-      (this.cfg.readOnlyEnforcement === "require" || this.cfg.readOnlyEnforcement === "strict")
-    ) {
-      throw markNotStarted(
-        new AgyFailure(
-          "agy_error",
-          `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-            `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
-        ),
-      );
-    }
-    const writePlan = writeConfinementPlanFor(req, roots, this.cfg, this.deps.confinement);
-    const mode = modeFor(req.tool, req.write);
     const parent = req.fanoutParent;
-    const lane: Lane = plan ? "read" : "write";
-    const priority: Priority = req.priority ?? (plan ? "high" : "normal");
-    const maxTokens = req.maxTokens ?? this.cfg.maxTokensPerRun;
-    const queueWaitSec = req.maxQueueWaitSec ?? this.cfg.maxQueueWaitSec;
-    const fingerprint = computeRunFingerprint({
-      tool: req.tool.name,
-      cwd: req.cwd,
-      lane,
-      prompt: rawPrompt,
-      conversationId: req.conversationId,
-      writePaths: req.writePaths,
-    });
 
     // Resolved up front so a queued write run is parked for its queue position; errors rethrow in-run.
     const writeLockKeys: { keys?: string[]; error?: unknown } = plan
       ? {}
       : await resolveWriteLockKeys(
-          // writable_dirs are workspaces too, even when no confinement plan names them.
-          [...roots, ...(req.writableDirs ?? [])],
+          roots,
           req.writePaths,
           writePlan,
           this.cfg.writeLock,
           req.signal,
+          req.writableDirs,
         ).then(
           (keys) => ({ keys }),
           (error: unknown) => ({ error }),
@@ -475,6 +468,7 @@ export class Delegator {
                     roots,
                     cwd: req.cwd,
                     writePaths: req.writePaths,
+                    writableDirs: req.writableDirs,
                     backup: req.backup ?? this.cfg.writeBackup,
                     scopeLabel: writePlan.label,
                     allowedPaths: writePlan.allowedPaths,
@@ -490,11 +484,23 @@ export class Delegator {
                   trackedProgress(p);
                 },
               };
+              const folded = foldQueuedSteersForStart({
+                runId: ctx.runId,
+                box: this.steers,
+                prompt,
+                allowLeadingDash: this.caps.has("--print"),
+                onSteering: (log) => ctx.onSteering(log),
+              });
+              let childSpawned = false;
+              const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
+                childSpawned = true;
+                ctx.onChildSpawn(info);
+              };
               let result: Delegation;
               try {
                 result = await this.attemptWithInventoryRefresh(
                   managedReq,
-                  prompt,
+                  folded.prompt,
                   route,
                   ctx.runId,
                   onSessionId,
@@ -503,13 +509,18 @@ export class Delegator {
                   beforeSnap,
                   fingerprintTree,
                   writePlan.spec,
-                  ctx.onChildSpawn,
+                  onTurnSpawn,
                 );
               } catch (err) {
                 // A run that never started neither moved the tree nor wrote: other
                 // processes' edits during the wait are not this call's.
                 const neverStarted =
                   (err as { finishedReason?: string }).finishedReason === "not_started";
+                if (neverStarted || !childSpawned || ctx.signal.aborted) {
+                  folded.rollback(
+                    ctx.signal.aborted ? "the run was cancelled" : "the run failed before starting",
+                  );
+                }
                 if (
                   !neverStarted &&
                   plan &&
@@ -561,7 +572,7 @@ export class Delegator {
                     ctx.onChildSpawn,
                   ),
               });
-              const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - startedAt);
+              const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
               if (plan) {
                 const wrote = treeChanged(beforeSnap, await fingerprintTree());
                 return {
@@ -606,7 +617,10 @@ export class Delegator {
             ctx.runId,
             ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended",
           );
-          if (dropped) ctx.onSteering(dropped);
+          if (dropped) {
+            ctx.onSteering(dropped);
+            if (err instanceof Error) Object.assign(err, { steering: dropped });
+          }
           if (!parent) {
             this.liveRuns.finish(ctx.runId, {
               ...completedFromError(req.tool.name, mode, err, {
@@ -703,7 +717,12 @@ export class Delegator {
       );
     } catch (err) {
       const cause = err instanceof NotRepeatedError ? err.cause : err;
-      if (cause instanceof AgyFailure && cause.kind === "invalid_model") this.models.invalidate();
+      if (
+        cause instanceof AgyFailure &&
+        (cause.kind === "invalid_model" || cause.kind === "unauthenticated")
+      ) {
+        this.models.invalidate();
+      }
       throw err;
     }
   }
@@ -754,7 +773,10 @@ export class Delegator {
         lease.release();
       }
       if (warmResult) {
-        if (!warmResult.timedOut) this.upstream.recordHealthy();
+        if (!warmResult.timedOut) {
+          this.upstream.recordHealthy();
+          if (warmResult.model) this.inventory.clearModelCooldown(warmResult.model);
+        }
         return warmResult;
       }
     }
@@ -857,10 +879,12 @@ export class Delegator {
       }
     }
 
-    throw new Error(
-      `All candidate models are quota-exhausted or cooling down:\n` +
-        `${attempts.map((a) => `- ${a}`).join("\n")}\n` +
-        `Retry after the quota resets, or pass an explicit \`model\`.`,
+    throw markNotStarted(
+      new Error(
+        `All candidate models are quota-exhausted or cooling down:\n` +
+          `${attempts.map((a) => `- ${a}`).join("\n")}\n` +
+          `Retry after the quota resets, or pass an explicit \`model\`.`,
+      ),
     );
   }
 
@@ -888,43 +912,20 @@ export class Delegator {
   ): Promise<Delegation> {
     if (req.conversationId) await this.warm.invalidate(req.conversationId);
     this.ledger.assertWithinBudget();
-    const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
-    const { confineTo, confineOpts } = confineTargetsFor(req, this.cfg, this.deps.confinement);
     const result = await runAgy(
-      {
+      buildRunAgyRequest({
+        req,
         prompt,
-        cwd: req.cwd,
-        ...(dirs.length ? { dirs } : {}),
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-        mode: modeFor(req.tool, req.write),
-        ...(req.sandbox !== undefined ? { sandbox: req.sandbox } : {}),
-        ...(req.slashCommands !== undefined ? { slashCommands: req.slashCommands } : {}),
-        ...(req.agent ? { agent: req.agent } : {}),
-        ...(req.project ? { project: req.project } : {}),
-        ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
-        ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
-        ...(req.conversationId ? { conversationId: req.conversationId } : {}),
-        timeoutSec: req.timeoutSec,
-        ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
-        ...(req.signal ? { signal: req.signal } : {}),
+        model,
+        effort,
+        cfg: this.cfg,
+        confinement: this.deps.confinement,
         env: this.childEnv(),
         onSessionId,
-        ...(onChildSpawn ? { onSpawn: onChildSpawn } : {}),
-        ...(onUpstreamAlive ? { onUpstreamAlive } : {}),
-        ...(req.onProgress
-          ? {
-              onProgress: (p) =>
-                req.onProgress?.({
-                  ...p,
-                  ...(model ? { model } : {}),
-                }),
-            }
-          : {}),
-        ...(confineTo ? { confineTo } : {}),
-        ...(confineOpts ? { confineOpts } : {}),
-        ...(writeConfinement ? { writeConfinement } : {}),
-      },
+        writeConfinement,
+        onUpstreamAlive,
+        onChildSpawn,
+      }),
       this.cfg,
       this.caps,
       {
@@ -950,6 +951,7 @@ export class Delegator {
         : (result.finishedReason ?? "agy did not return complete usage fields"),
     });
     this.rememberConversationModel(result.conversationId ?? req.conversationId, attributedModel);
+    if (!result.timedOut && attributedModel) this.inventory.clearModelCooldown(attributedModel);
     return this.finish({
       output: result.output,
       ...(attributedModel ? { model: attributedModel } : {}),
@@ -987,6 +989,8 @@ export class Delegator {
       runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
       dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
+      maxOutputChars: this.cfg.maxOutputChars,
+      redact: this.cfg.redact,
       background: opts.background,
       waitSec: opts.waitSec,
     });

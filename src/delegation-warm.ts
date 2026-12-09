@@ -88,14 +88,19 @@ export async function runWarmAttempt(
     usageRecorded = true;
     const warmStderr = envelope.stderr ?? "";
     const isPrintTimeout = envelope.finishedReason === "print_timeout";
+    const warmText = envelope.response.trim() || envelope.streamedText?.trim() || "";
     const classified = isPrintTimeout
-      ? classifyTimedOutCause({ envelope, stderr: warmStderr, trailingLog: envelope.quotaLog })
+      ? classifyTimedOutCause({
+          envelope,
+          stderr: warmStderr,
+          ...((envelope.streamedSteps ?? 0) > 0 ? {} : { trailingLog: envelope.quotaLog }),
+        })
       : classifyRun({ envelope, exitCode: 0, stderr: warmStderr });
     if (!classified) {
       const sid = envelope.conversationId ?? conversationId;
       ctx.onSessionId(sid);
       return ctx.finish({
-        output: envelope.response.trim(),
+        output: warmText,
         ...(knownModel ? { model: knownModel } : {}),
         attempts,
         sessionId: sid,
@@ -128,9 +133,7 @@ export async function runWarmAttempt(
       usage: envelope.usage,
       usageKnown: envelope.usageKnown,
       ...(details ? { details } : {}),
-      ...(envelope.response
-        ? { partialOutput: clipPartialOutput(envelope.response, ctx.cfg.redact) }
-        : {}),
+      ...(warmText ? { partialOutput: clipPartialOutput(warmText, ctx.cfg.redact) } : {}),
       ...(classified.kind !== "session_not_found"
         ? { conversationId: envelope.conversationId ?? conversationId }
         : {}),
@@ -162,7 +165,7 @@ export async function runWarmAttempt(
       const cause = classifyTimedOutCause({
         envelope: null,
         stderr: err.stderr ?? "",
-        trailingLog: err.log,
+        ...((err.steps ?? 0) > 0 ? {} : { trailingLog: err.log }),
       });
       if (cause) {
         const quotaInfo =

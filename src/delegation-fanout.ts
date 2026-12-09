@@ -1,12 +1,13 @@
 import path from "node:path";
 import { raceWithAbort, type DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
+import { redact } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { completedFromFanout, type LiveRunTracker } from "./live-runs.js";
 import type { ModelRegistry } from "./models.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import { prepareFanoutLegs, type FanoutLeg } from "./routing.js";
-import type { LiveRunHandle, RunManager } from "./run-manager.js";
+import { computeRunFingerprint, type LiveRunHandle, type RunManager } from "./run-manager.js";
 import type { FanoutLegRecord, FanoutSummary, RunRecord } from "./run-store.js";
 
 export interface FanoutLegResult {
@@ -39,27 +40,120 @@ function buildFanoutSummary(legs: FanoutLegRecord[]): FanoutSummary {
   };
 }
 
-function formatFanoutOutput(results: FanoutLegResult[]): string {
-  return results
-    .map((r) => {
-      if (r.delegation) {
-        const d = r.delegation;
-        const meta = [
-          d.model ? `model: ${d.model}` : undefined,
-          d.runId ? `run: ${d.runId}` : undefined,
-          d.sessionId ? `session: ${d.sessionId}` : undefined,
-          d.timedOut ? "timed out" : undefined,
-        ]
-          .filter(Boolean)
-          .join(" | ");
-        return `=== leg: ${r.label}${meta ? ` (${meta})` : ""} ===\n${d.output}`;
-      }
-      return `=== leg: ${r.label} (failed) ===\n${r.error ?? "Unknown failure"}`;
-    })
+/**
+ * Fairly caps fan-out leg outputs (both answers and errors) using water-filling
+ * so aggregate multi-leg replies stay within `maxOutputChars` without starving
+ * short legs or overflowing host MCP token limits. Legs under cap stay unchanged.
+ */
+export function clipFanoutLegOutputs(
+  results: readonly FanoutLegResult[],
+  maxOutputChars: number,
+  framingChars?: number,
+  redactErrors = true,
+): FanoutLegResult[] {
+  if (!Number.isFinite(maxOutputChars) || maxOutputChars <= 0 || results.length === 0) {
+    return [...results];
+  }
+  const safeErrors = results.map((r) =>
+    r.error !== undefined ? (redactErrors ? redact(r.error).text : r.error) : undefined,
+  );
+  const lengths = results.map((r, i) =>
+    r.delegation ? r.delegation.output.length : (safeErrors[i]?.length ?? 0),
+  );
+  const total = lengths.reduce((a, b) => a + b, 0);
+  const reserved = framingChars ?? results.length * 220;
+  if (total + reserved <= maxOutputChars) return [...results];
+
+  const bodyBudget = Math.max(0, maxOutputChars - reserved);
+  const budgets = new Array<number>(results.length).fill(0);
+  const indexed = lengths.map((len, i) => ({ len, i })).sort((a, b) => a.len - b.len);
+  let remaining = bodyBudget;
+  for (let k = 0; k < indexed.length; k++) {
+    const left = indexed.length - k;
+    const share = Math.floor(remaining / left);
+    const { len, i } = indexed[k]!;
+    if (len <= share) {
+      budgets[i] = len;
+      remaining -= len;
+    } else {
+      budgets[i] = share;
+      remaining -= share;
+    }
+  }
+
+  return results.map((r, i) => {
+    const limit = budgets[i]!;
+    if (r.delegation && r.delegation.output.length > limit) {
+      const d = r.delegation;
+      const fetchHint = d.runId ? `; fetch full leg output via get_run(run_id="${d.runId}")` : "";
+      const note = `\n[clipped for fan-out budget from ${d.output.length} chars${fetchHint}]`;
+      const keep = Math.max(0, limit - note.length);
+      return {
+        ...r,
+        delegation: {
+          ...d,
+          output:
+            keep > 0 ? `${d.output.slice(0, keep)}${note}` : note.slice(0, Math.max(0, limit)),
+          truncatedFrom: Math.max(d.truncatedFrom ?? 0, d.output.length),
+        },
+      };
+    }
+    const errText = safeErrors[i];
+    if (!r.delegation && errText !== undefined && errText.length > limit) {
+      const note = ` [clipped from ${errText.length} chars]`;
+      const keep = Math.max(0, limit - note.length);
+      return {
+        ...r,
+        error: keep > 0 ? `${errText.slice(0, keep)}${note}` : errText.slice(0, Math.max(0, limit)),
+      };
+    }
+    return r;
+  });
+}
+
+function fanoutLegHeader(r: FanoutLegResult): string {
+  if (r.delegation) {
+    const d = r.delegation;
+    const meta = [
+      d.model ? `model: ${d.model}` : undefined,
+      d.runId ? `run: ${d.runId}` : undefined,
+      d.sessionId ? `session: ${d.sessionId}` : undefined,
+      d.timedOut ? "timed out" : undefined,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    return `=== leg: ${r.label}${meta ? ` (${meta})` : ""} ===\n`;
+  }
+  return `=== leg: ${r.label} (failed) ===\n`;
+}
+
+function formatFanoutOutput(
+  results: FanoutLegResult[],
+  maxOutputChars?: number,
+  redactErrors = true,
+): string {
+  const framing = results.reduce(
+    (sum, r, i) => sum + (i > 0 ? 2 : 0) + fanoutLegHeader(r).length,
+    0,
+  );
+  const bounded =
+    maxOutputChars !== undefined
+      ? clipFanoutLegOutputs(results, maxOutputChars, framing, redactErrors)
+      : results;
+  return bounded
+    .map(
+      (r) =>
+        `${fanoutLegHeader(r)}${r.delegation ? r.delegation.output : (r.error ?? "Unknown failure")}`,
+    )
     .join("\n\n");
 }
 
-function aggregateFanoutDelegation(runId: string, results: FanoutLegResult[]): Delegation {
+function aggregateFanoutDelegation(
+  runId: string,
+  results: FanoutLegResult[],
+  maxOutputChars?: number,
+  redactErrors = true,
+): Delegation {
   const usage: AgyUsage = { ...EMPTY_USAGE };
   let usageKnown = true;
   let numTurns = 0;
@@ -85,7 +179,7 @@ function aggregateFanoutDelegation(runId: string, results: FanoutLegResult[]): D
     results.length > 0 && results.every((r) => r.delegation?.timedOut && !r.error);
   return {
     runId,
-    output: formatFanoutOutput(results),
+    output: formatFanoutOutput(results, maxOutputChars, redactErrors),
     attempts: [],
     timedOut: allTimedOut,
     deniedActions,
@@ -258,19 +352,51 @@ export async function executeFanout(params: {
   now: () => number;
   dispatchLeg?: (legReq: DelegationRequest) => Promise<DispatchOutcome>;
   runLeg?: (legReq: DelegationRequest) => Promise<Delegation>;
+  maxOutputChars?: number;
+  redact?: boolean;
   background?: boolean;
   waitSec?: number;
 }): Promise<FanoutOutcome> {
-  const { req, legs, models, liveRuns, runs, now, dispatchLeg, runLeg, background, waitSec } =
-    params;
+  const {
+    req,
+    legs,
+    models,
+    liveRuns,
+    runs,
+    now,
+    dispatchLeg,
+    runLeg,
+    maxOutputChars,
+    redact: redactErrors = true,
+    background,
+    waitSec,
+  } = params;
   if (!background && waitSec === undefined && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
+  const resolvedCwd = path.resolve(req.cwd);
+  const normCwd = process.platform === "win32" ? resolvedCwd.toLowerCase() : resolvedCwd;
+  const rawPrompt = (req.args as { prompt?: unknown } | undefined)?.prompt;
+  const semanticPrompt = typeof rawPrompt === "string" ? rawPrompt : "";
+  const fanoutFingerprint = computeRunFingerprint({
+    tool: req.tool.name,
+    cwd: normCwd,
+    lane: "read",
+    prompt: JSON.stringify({
+      prompt: semanticPrompt,
+      legs,
+      model: req.model ?? "",
+      effort: req.effort ?? "",
+      dirs: [...(req.dirs ?? [])].sort(),
+    }),
+    conversationId: req.conversationId,
+  });
   // Replay before resolving models: a saved answer stays retrievable even if a
   // model it used has since left the inventory (PR #102 review).
   if (runs) {
     const dup = runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
+      fingerprint: fanoutFingerprint,
       lane: "read",
       fanoutParent: true,
     });
@@ -478,6 +604,7 @@ export async function executeFanout(params: {
       ...(req.model ? { model: req.model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
       ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
+      fingerprint: fanoutFingerprint,
       timeoutSec: req.timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
@@ -524,7 +651,7 @@ export async function executeFanout(params: {
       if (ctx.signal.aborted) {
         throw new Error(`Run ${fanoutRunId} cancelled.`);
       }
-      return aggregateFanoutDelegation(fanoutRunId, results);
+      return aggregateFanoutDelegation(fanoutRunId, results, maxOutputChars, redactErrors);
     },
   );
   liveFanoutResults.set(handle, legsPromise);

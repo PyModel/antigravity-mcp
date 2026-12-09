@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { AccountQuota } from "./account-quota.js";
+import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator, DelegatorStatus } from "./delegation.js";
 import { redactDeep } from "./egress.js";
 import { classifyMessage } from "./failure.js";
@@ -103,10 +104,20 @@ export function renderLiveStatus(
     `server: ${SERVER_NAME} ${version} | agy ${status.agyVersion}`,
     `runs: ${status.inFlight} in flight, ${status.queued} queued | tokens: ${status.spent}${status.budget !== undefined ? `/${status.budget}` : ""} | warm: ${status.warm.resident}`,
   ];
+  const now = Date.now();
+  const queuedBlockers = new Map(
+    status.activeRuns.queued
+      .filter((q) => q.queueBlocker)
+      .map((q) => [q.runId, formatQueueBlocker(q.queueBlocker!)]),
+  );
   for (const run of activeRuns) {
-    const elapsedSec = Math.max(0, Math.round((Date.now() - run.startedAt) / 1000));
+    const timing =
+      run.state === "queued"
+        ? `queued ${Math.max(0, Math.round((now - run.startedAt) / 1000))}s`
+        : `run ${Math.max(0, Math.round((now - (run.runningAt ?? run.startedAt)) / 1000))}s`;
+    const blocker = run.state === "queued" ? queuedBlockers.get(run.runId) : undefined;
     lines.push(
-      `  active: ${run.tool} [${run.model ?? "routing"} · ${run.state} · step ${run.stepIndex} · ${run.tokens} tok · ${elapsedSec}s]${run.preview ? ` ${run.preview}` : ""}`,
+      `  active: ${run.tool} [${run.model ?? "routing"} · ${run.state} · step ${run.stepIndex} · ${run.tokens} tok · ${timing}${blocker ? ` · ${blocker}` : ""}]${run.preview ? ` ${run.preview}` : ""}`,
     );
   }
   return `[${SERVER_NAME} ${nonce}] live status\n${lines.join("\n")}`;
@@ -399,13 +410,14 @@ export async function handleStatusTool(input: {
     };
   }
   if (forceRefresh) await delegator.maybeReprobeCapabilities(true);
-  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
   const [available, account, agents, effective] = await Promise.all([
     delegator.availableModels(),
     delegator.accountQuota(forceRefresh),
     delegator.availableAgents(forceRefresh),
     delegator.effectiveRoutes(),
   ]);
+  // Read status after accountQuota so reconciled cooldowns appear immediately.
+  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
   const modelsErr = available === null ? delegator.modelsLastError() : undefined;
   if (modelsErr) {
     input.faultLog?.record({

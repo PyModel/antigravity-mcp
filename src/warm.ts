@@ -75,6 +75,10 @@ export interface WarmTurnEnvelope extends AgyEnvelope {
   stderr?: string;
   /** Bounded run-log tail captured during this warm turn, when available. */
   quotaLog?: string;
+  /** Streamed step text accumulated during this turn (fallback when timed-out response is empty). */
+  streamedText?: string;
+  /** Number of model steps streamed during this turn. */
+  streamedSteps?: number;
 }
 
 export interface SessionSpawnOptions {
@@ -240,6 +244,7 @@ export class WarmTimeout extends Error {
     readonly usage?: AgyUsage,
     readonly stderr?: string,
     readonly log?: string,
+    readonly steps?: number,
   ) {
     super("resident agy session exceeded the turn timeout");
     this.name = "WarmTimeout";
@@ -469,6 +474,8 @@ export class WarmSessions {
     let deadline: NodeJS.Timeout | undefined;
     let poller: NodeJS.Timeout | undefined;
     let turnLog = "";
+    let capturedText = "";
+    let capturedSteps = 0;
     const clearWait = () => {
       if (deadline) {
         clearTimeout(deadline);
@@ -502,6 +509,8 @@ export class WarmSessions {
     try {
       const envelope = await new Promise<AgyEnvelope>((rawResolve, rawReject) => {
         const resolve = (env: AgyEnvelope) => {
+          capturedText = session.pending?.text ?? "";
+          capturedSteps = session.pending?.steps ?? 0;
           clearWait();
           rawResolve(env);
         };
@@ -587,7 +596,13 @@ export class WarmSessions {
         deadline = setTimeout(() => {
           reject(
             Object.assign(
-              new WarmTimeout(pending.text, pending.usage, session.proc.stderr?.() ?? "", turnLog),
+              new WarmTimeout(
+                pending.text,
+                pending.usage,
+                session.proc.stderr?.() ?? "",
+                turnLog,
+                pending.steps,
+              ),
               {
                 conversationId: session.key,
               },
@@ -645,12 +660,16 @@ export class WarmSessions {
           usage,
           ...(turnStderr ? { stderr: turnStderr } : {}),
           ...(turnLog ? { quotaLog: turnLog } : {}),
+          ...(capturedText ? { streamedText: capturedText } : {}),
+          ...(capturedSteps ? { streamedSteps: capturedSteps } : {}),
         };
       }
       return {
         ...envelope,
         ...(turnStderr ? { stderr: turnStderr } : {}),
         ...(turnLog ? { quotaLog: turnLog } : {}),
+        ...(capturedText ? { streamedText: capturedText } : {}),
+        ...(capturedSteps ? { streamedSteps: capturedSteps } : {}),
       };
     } finally {
       clearWait();

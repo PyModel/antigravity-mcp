@@ -32,6 +32,8 @@ export interface AgyEnvelope {
   response: string;
   error?: string;
   numTurns: number;
+  /** True when agy explicitly emitted a numeric `num_turns` field in the envelope. */
+  numTurnsKnown?: boolean;
   durationSeconds: number;
   usage: AgyUsage;
   /** False when usage was absent or malformed; zero counters are only placeholders then. */
@@ -112,6 +114,7 @@ function shape(o: Record<string, unknown>): AgyEnvelope | null {
     response: str(o.response),
     ...(str(o.error) ? { error: str(o.error) } : {}),
     numTurns: num(o.num_turns),
+    numTurnsKnown: typeof o.num_turns === "number",
     durationSeconds: num(o.duration_seconds),
     usage: usageOf(o.usage),
     usageKnown: hasUsage(o.usage),

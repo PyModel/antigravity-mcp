@@ -4,13 +4,14 @@ import type { ModelRegistry } from "./models.js";
 import {
   exhaustedGroupFor,
   formatUntil,
+  fullQuotaModels,
   groupSiblingsFor,
   readAccountQuota,
   USAGE_MIN_VERSION,
   versionAtLeast,
   type AccountQuota,
 } from "./account-quota.js";
-import type { CooldownRegistry } from "./quota.js";
+import { MIN_COOLDOWN_SEC, type CooldownRegistry } from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
@@ -52,6 +53,7 @@ export class QuotaInventory {
     if (this.deps.accountQuota) {
       const value = await this.deps.accountQuota();
       this.quotaCache = { value, freshUntil: this.now() + ACCOUNT_QUOTA_TTL_MS };
+      await this.reconcileWithQuota(value);
       return value;
     }
     if (this.caps.notInstalled) {
@@ -63,7 +65,33 @@ export class QuotaInventory {
     }
     const value = await readAccountQuota(this.cfg.agyPath, this.caps.version);
     this.quotaCache = { value, freshUntil: this.now() + ACCOUNT_QUOTA_TTL_MS };
+    await this.reconcileWithQuota(value);
     return value;
+  }
+
+  /**
+   * Clears stale multi-minute cooldowns when fresh `agy usage` shows a model's
+   * quota group has refreshed to ~100%, while leaving short transient burst
+   * backoffs (<= MIN_COOLDOWN_SEC) intact until they expire or a call succeeds.
+   */
+  private async reconcileWithQuota(quota: AccountQuota): Promise<void> {
+    if (!quota.available) return;
+    const active = this.cooldowns.active();
+    if (active.length === 0) return;
+    const available = await this.models.available();
+    if (!available) return;
+    const full = new Set(fullQuotaModels(available, quota, this.now()));
+    const stale = active
+      .filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model))
+      .map((entry) => entry.model);
+    if (stale.length > 0) {
+      this.cooldowns.clear(stale, { minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1000 });
+    }
+  }
+
+  /** Clears a model ID's own cooldown after a live success (leaves legacy display-label overrides to quota reconciliation). */
+  clearModelCooldown(model: string): void {
+    this.cooldowns.clear([model]);
   }
 
   /** Zero-spawn read of the last cached account quota snapshot (for live UI polling). */
@@ -143,12 +171,22 @@ export class QuotaInventory {
     resetSeconds: number | undefined,
     errorMessage: string,
   ): Promise<void> {
-    this.cooldowns.set(model, resetSeconds);
+    // Apply an immediate short provisional cooldown synchronously before awaiting
+    // `agy usage` so concurrent requests cannot stampede into the throttled model.
+    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC);
     const available = await this.models.available();
-    if (!available) return;
-    const quota = await this.cachedAccountQuota(true);
-    if (!quota?.available) return;
-    const group = groupSiblingsFor(model, available, quota, this.now());
+    const quota = available ? await this.cachedAccountQuota(true) : undefined;
+    const group =
+      available && quota?.available
+        ? groupSiblingsFor(model, available, quota, this.now())
+        : undefined;
+    // A 429 without a reset time while `agy usage` reports every group at ~100%
+    // is a transient burst/RPM limit, not bucket exhaustion: keep the brief
+    // single-model backoff instead of locking all group siblings for 15 minutes (I16).
+    if (group && !group.exhausted && group.full && resetSeconds === undefined) {
+      return;
+    }
+    if (resetSeconds === undefined) this.cooldowns.set(model, undefined);
     if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
       const duration = resetSeconds ?? group.resetSeconds;
       for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);

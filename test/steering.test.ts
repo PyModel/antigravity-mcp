@@ -147,7 +147,7 @@ describe("steer_run on a live run", () => {
     expect(record.steering?.every((s) => s.status === "delivered")).toBe(true);
   });
 
-  it("delivers a steer sent while the run is still queued after its first turn", async () => {
+  it("folds a steer sent while the run is still queued into its first turn prompt", async () => {
     const blocker = gate();
     const agy = fakeAgy((args) =>
       promptOf(args).includes("blocker") ? { answer: "b", hold: blocker.opened } : { answer: "x" },
@@ -160,11 +160,11 @@ describe("steer_run on a live run", () => {
     expect(delegator.steerRun(runId, "while queued").accepted).toBe(true);
     blocker.open();
     const { record } = await delegator.getRun(runId, { waitSec: 5 });
-    expect(record.steering?.[0]).toMatchObject({ status: "delivered", afterTurn: 1 });
-    // The steer is a further turn: the run's own prompt is unchanged.
+    expect(record.steering?.[0]).toMatchObject({ status: "delivered", afterTurn: 0 });
+    // Folded directly into turn 1 so no second round-trip turn is needed.
     const own = agy.runs.filter((r) => !promptOf(r).includes("blocker"));
-    expect(promptOf(own[0]!)).not.toContain("while queued");
-    expect(promptOf(own[1]!)).toContain("while queued");
+    expect(own).toHaveLength(1);
+    expect(promptOf(own[0]!)).toContain("while queued");
   });
 
   it("refuses a finished run and points at follow_up", async () => {

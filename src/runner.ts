@@ -281,7 +281,14 @@ function answerOf(
   format: "json" | "stream-json" | undefined,
   streamed: string,
 ): string {
-  if (envelope) return envelope.response.trim();
+  if (envelope) {
+    const body = envelope.response.trim();
+    if (body) return body;
+    // A timed-out or interrupted stream-json envelope can carry response: ""
+    // even though earlier steps already streamed useful partial text (I2).
+    if (format === "stream-json" && streamed.trim()) return streamed.trim();
+    return "";
+  }
   if (format === "stream-json") {
     if (streamed || stdout.trimStart().startsWith('{"event":')) return streamed.trim();
   }
@@ -365,6 +372,8 @@ export async function runAgy(
   let quotaStall: { at: number; steps: number } | undefined;
   /** Model steps streamed: agy's own init and prompt echo do not show a retry worked. */
   let modelSteps = 0;
+  /** Any non-user step (including silent tool calls with no text/usage) rules out zero-turn replay. */
+  let anyNonUserStep = false;
   let upstreamAlive = false;
   const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1000;
 
@@ -455,8 +464,10 @@ export async function runAgy(
             continue;
           }
           if (ev.kind !== "step") continue;
-          // The first step is agy's local echo of the prompt; only a model step,
-          // with text or usage, shows the upstream answered.
+          // Any non-user step (including a silent tool call without text/usage)
+          // means the model may already have taken effect; only a step with
+          // text or usage proves the upstream answered meaningfully.
+          if (ev.stepType && ev.stepType !== "user_input") anyNonUserStep = true;
           const modelStep = ev.stepType !== "user_input" && Boolean(ev.textDelta || ev.usage);
           if (modelStep) modelSteps++;
           if (!upstreamAlive && modelStep) {
@@ -522,10 +533,16 @@ export async function runAgy(
           if (settled) return;
           // Headless agy prints an interactive OAuth URL on stderr and ignores
           // `--print-timeout`, hanging 60s on closed stdin. Abort immediately.
+          // Note: agy emits a local `init` event (with conversation_id) before
+          // reaching the auth server, so gate on model steps, not conversation_id.
+          const noModelOutputYet =
+            !upstreamAlive &&
+            modelSteps === 0 &&
+            !streamedText &&
+            (outputFormat === "stream-json" || !proc.stdout().trim());
           if (
-            !streamedConversationId &&
+            noModelOutputYet &&
             !earlyAuthFailure &&
-            !proc.stdout().trim() &&
             INTERACTIVE_AUTH_PROMPT_RE.test(proc.stderr())
           ) {
             earlyAuthFailure = new AgyFailure(
@@ -539,17 +556,18 @@ export async function runAgy(
             return;
           }
           // agy can sit on a failed login for minutes before exiting. An auth error in
-          // its startup log, then no stream event for authStallMs, fails the run as
-          // unauthenticated. A stray 401 from a helper in a healthy run streams events
-          // well inside that window, so it is never stopped by this.
-          if (!authLineSeen && appended && !streamedConversationId) {
+          // its startup log, then no model step for authStallMs, fails the run as
+          // unauthenticated. A stray 401 from a helper in a healthy run streams model
+          // steps well inside that window, so it is never stopped by this.
+          if (!authLineSeen && appended && !upstreamAlive && modelSteps === 0) {
             authLineSeen = appended
               .split(/\r?\n/)
               .find((l) => classifyMessage(l) === "unauthenticated");
           }
           if (
             authLineSeen &&
-            !streamedConversationId &&
+            !upstreamAlive &&
+            modelSteps === 0 &&
             !earlyAuthFailure &&
             Date.now() - spawnedAt >= authStallMs
           ) {
@@ -715,15 +733,35 @@ export async function runAgy(
     );
   }
   if (earlyAuthFailure) throw earlyAuthFailure;
+  const envelopeZeroTurn =
+    envelope !== null &&
+    envelope.numTurnsKnown === true &&
+    envelope.numTurns === 0 &&
+    !anyNonUserStep &&
+    !answer &&
+    (!spent || spent.totalTokens === 0);
+  const earlyQuotaZeroTurn =
+    envelope === null &&
+    outputFormat === "stream-json" &&
+    !upstreamAlive &&
+    !anyNonUserStep &&
+    modelSteps === 0 &&
+    !answer &&
+    (!spent || spent.totalTokens === 0);
   if (earlyQuotaFailure) {
+    const zeroTurn = envelopeZeroTurn || earlyQuotaZeroTurn;
     throw Object.assign(earlyQuotaFailure, {
       ...(spent ? { usage: spent } : {}),
-      usageKnown: envelope?.usageKnown ?? false,
+      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
       ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
       ...(conversationId || req.conversationId
         ? { conversationId: conversationId ?? req.conversationId }
         : {}),
-      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+      ...(envelope
+        ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
+        : zeroTurn
+          ? { numTurns: 0 }
+          : {}),
     });
   }
   if (outputFailure) {
@@ -761,7 +799,7 @@ export async function runAgy(
     throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
       ...(spent ? { usage: spent } : {}),
       ...(details ? { details } : {}),
-      usageKnown: envelope?.usageKnown ?? false,
+      usageKnown: Boolean(envelope?.usageKnown) || envelopeZeroTurn,
       ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
       ...(resumable ? { conversationId: resumable } : {}),
       ...(finishedReason ? { finishedReason } : {}),
@@ -773,10 +811,13 @@ export async function runAgy(
   };
 
   if (timedOut) {
+    // Only scan the historical run log for a timeout cause when no model step
+    // ever arrived; an active run that hit its deadline must not be hijacked by
+    // an older recovered network/429 blip in trailingLog.
     const timeoutCause = classifyTimedOutCause({
       envelope,
       stderr: finished.stderr,
-      trailingLog,
+      ...(upstreamAlive ? {} : { trailingLog }),
     });
     if (timeoutCause) throwClassified(timeoutCause);
   } else {
