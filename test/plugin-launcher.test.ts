@@ -195,15 +195,19 @@ describe("native plugin launcher", () => {
           PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
         };
         const start = Date.now();
-        const ver = probeGlobalBinaryVersion(stub, env, 250);
+        // 1.5 s lets node boot the stub under host load (250 ms did not, at load 12);
+        // the stub ignores SIGTERM and sleeps 30 s, so a probe that waited for it
+        // would take 30 s, far past the 10 s bound.
+        const ver = probeGlobalBinaryVersion(stub, env, 1_500);
         const elapsed = Date.now() - start;
         expect(existsSync(started)).toBe(true);
         expect(ver).toBeUndefined();
-        expect(elapsed).toBeLessThan(3_000);
+        expect(elapsed).toBeLessThan(10_000);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
     },
+    15_000,
   );
 
   it.skipIf(process.platform === "win32")(
