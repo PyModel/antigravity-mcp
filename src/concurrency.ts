@@ -50,6 +50,13 @@ export type Priority = "high" | "normal" | "low";
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, normal: 1, low: 2 };
 
+/**
+ * Default wait after which a queued run is promoted one priority class (`AG-18`).
+ * Ten minutes lets a fresh `high` run jump a `normal` one, while a `normal` run
+ * that has waited longer than that is no longer passed by later `high` arrivals.
+ */
+export const DEFAULT_PRIORITY_AGING_MS = 10 * 60_000;
+
 /** A call that was cancelled before it ever started running. */
 export class AbortError extends Error {
   constructor(message = "agy run cancelled by client.") {
@@ -96,6 +103,8 @@ export interface AcquireOptions {
   signal?: AbortSignal;
   queueWaitTimeoutMs?: number;
   id?: string;
+  /** When the run entered admission (defaults to now); aging counts from here. */
+  enqueuedAt?: number;
   /** Optional custom queue-depth check (used by Admission to account for mutex waiters). */
   checkQueueCapacity?: () => void;
   /** Optional custom timeout snapshot (used by Admission to report total queued & original wait). */
@@ -107,6 +116,7 @@ interface Waiter {
   readonly lane: Lane;
   readonly priority: Priority;
   readonly seq: number;
+  readonly enqueuedAt: number;
   readonly wake: () => void;
 }
 
@@ -188,6 +198,12 @@ function park<W>(
 export interface SemaphoreOptions {
   maxWriteConcurrency?: number;
   maxQueueDepth?: number;
+  /**
+   * Wait after which a queued run counts one priority class higher, repeatedly,
+   * so `normal` and `low` runs cannot starve behind steady `high` traffic.
+   * `0` keeps strict priority order. Defaults to `DEFAULT_PRIORITY_AGING_MS`.
+   */
+  priorityAgingMs?: number;
 }
 
 /**
@@ -198,7 +214,9 @@ export interface SemaphoreOptions {
  *  - 0 <= activeWrite <= writeLimit <= limit
  *  - When limit >= 2 and writeLimit < limit, at least (limit - writeLimit) slots
  *    remain available to read-only runs even under an unbounded write backlog.
- *  - Eligible waiters wake in strict (priority, FIFO seq) order.
+ *  - Eligible waiters wake in (effective priority, admission time, FIFO seq)
+ *    order, where effective priority rises one class per `priorityAgingMs`
+ *    waited, so no waiter starves behind a steady stream of higher priorities.
  *  - Slot handover is atomic inside release(): a woken waiter already owns its slot.
  */
 export class Semaphore {
@@ -208,6 +226,7 @@ export class Semaphore {
   private readonly waiting: Waiter[] = [];
   readonly writeLimit: number;
   readonly maxQueueDepth: number | undefined;
+  readonly priorityAgingMs: number;
 
   constructor(
     readonly limit: number,
@@ -216,6 +235,24 @@ export class Semaphore {
     const rawWrite = opts.maxWriteConcurrency ?? limit;
     this.writeLimit = Math.max(1, Math.min(limit, rawWrite));
     this.maxQueueDepth = opts.maxQueueDepth;
+    this.priorityAgingMs = Math.max(0, opts.priorityAgingMs ?? DEFAULT_PRIORITY_AGING_MS);
+  }
+
+  /** Priority rank after aging: 0 is `high`; never below 0. */
+  private effectiveRank(w: Waiter, now: number): number {
+    const base = PRIORITY_RANK[w.priority];
+    if (this.priorityAgingMs <= 0) return base;
+    const promoted = Math.floor(Math.max(0, now - w.enqueuedAt) / this.priorityAgingMs);
+    return Math.max(0, base - promoted);
+  }
+
+  /** Negative when `a` should start before `b`. */
+  private compareWaiters(a: Waiter, b: Waiter, now: number): number {
+    return (
+      this.effectiveRank(a, now) - this.effectiveRank(b, now) ||
+      a.enqueuedAt - b.enqueuedAt ||
+      a.seq - b.seq
+    );
   }
 
   get inFlight(): number {
@@ -236,8 +273,9 @@ export class Semaphore {
 
   /** Ordered list of queued waiter IDs in execution priority order. */
   queuedOrder(): { id?: string; lane: Lane; priority: Priority }[] {
+    const now = Date.now();
     return [...this.waiting]
-      .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.seq - b.seq)
+      .sort((a, b) => this.compareWaiters(a, b, now))
       .map(({ id, lane, priority }) => ({ ...(id ? { id } : {}), lane, priority }));
   }
 
@@ -258,16 +296,13 @@ export class Semaphore {
   }
 
   private pickNextWaiterIndex(): number {
+    const now = Date.now();
     let bestIdx = -1;
     let best: Waiter | undefined;
     for (let i = 0; i < this.waiting.length; i++) {
       const w = this.waiting[i]!;
       if (w.lane === "write" && this.activeWrite >= this.writeLimit) continue;
-      if (
-        !best ||
-        PRIORITY_RANK[w.priority] < PRIORITY_RANK[best.priority] ||
-        (PRIORITY_RANK[w.priority] === PRIORITY_RANK[best.priority] && w.seq < best.seq)
-      ) {
+      if (!best || this.compareWaiters(w, best, now) < 0) {
         best = w;
         bestIdx = i;
       }
@@ -302,6 +337,7 @@ export class Semaphore {
         lane,
         priority,
         seq: ++this.seq,
+        enqueuedAt: opts.enqueuedAt ?? Date.now(),
         wake,
       }),
       opts,
@@ -652,7 +688,8 @@ export class Admission {
         ? [opts.writeLockKey]
         : undefined;
     const hasTimeout = opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0;
-    const deadline = hasTimeout ? Date.now() + opts.queueWaitTimeoutMs! : undefined;
+    const enqueuedAt = Date.now();
+    const deadline = hasTimeout ? enqueuedAt + opts.queueWaitTimeoutMs! : undefined;
     const configuredWaitSec = hasTimeout
       ? Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000))
       : 0;
@@ -707,6 +744,7 @@ export class Admission {
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(waitMs !== undefined ? { queueWaitTimeoutMs: waitMs } : {}),
         ...(opts.id ? { id: opts.id } : {}),
+        enqueuedAt,
         checkQueueCapacity,
         ...(hasTimeout ? { timeoutContext } : {}),
       });

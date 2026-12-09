@@ -231,6 +231,7 @@ export const testConfig: Config = {
   maxConcurrency: 4,
   maxWriteConcurrency: undefined,
   maxQueueDepth: undefined,
+  priorityAgingSec: 600,
   maxQueueWaitSec: undefined,
   budgetTokens: undefined,
   maxTokensPerRun: undefined,

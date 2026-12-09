@@ -103,6 +103,7 @@ export class Delegator {
     this.admission = new Admission(cfg.maxConcurrency, {
       maxWriteConcurrency: cfg.maxWriteConcurrency ?? defaultWriteCap,
       ...(cfg.maxQueueDepth !== undefined ? { maxQueueDepth: cfg.maxQueueDepth } : {}),
+      priorityAgingMs: cfg.priorityAgingSec * 1000,
     });
     this.ledger = new UsageLedger(cfg.budgetTokens);
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });

@@ -59,6 +59,8 @@ export interface Config {
   maxWriteConcurrency: number | undefined;
   /** Hard cap on queued runs waiting for admission (`AGY_MAX_QUEUE_DEPTH`). */
   maxQueueDepth: number | undefined;
+  /** Seconds of queue wait per one-class priority promotion; 0 keeps strict order (`AGY_PRIORITY_AGING_SEC`). */
+  priorityAgingSec: number;
   /** Maximum seconds a run may wait in the admission queue before failing fast. */
   maxQueueWaitSec: number | undefined;
   /** Hard stop once this many tokens have been spent since startup. */
@@ -364,6 +366,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_MAX_WRITE_CONCURRENCY,
     ),
     maxQueueDepth: optionalPositiveInt("AGY_MAX_QUEUE_DEPTH", env.AGY_MAX_QUEUE_DEPTH),
+    priorityAgingSec: nonNegativeInt(
+      "AGY_PRIORITY_AGING_SEC",
+      env.AGY_PRIORITY_AGING_SEC,
+      600,
+      MAX_DURATION_SEC,
+    ),
     maxQueueWaitSec: optionalPositiveInt(
       "AGY_MAX_QUEUE_WAIT_SEC",
       env.AGY_MAX_QUEUE_WAIT_SEC,
