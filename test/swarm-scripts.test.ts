@@ -145,6 +145,33 @@ describe("E1: relay Windows process-tree kill and windowsHide", () => {
     expect(kill5).toHaveBeenCalledWith("SIGTERM");
   });
 
+  it("retries the tree kill after a failed taskkill even once the leader has exited", async () => {
+    const { killChild } = await importScript<KillTreeModule>(
+      "skills/antigravity-mcp/scripts/kill-tree.mjs",
+    );
+    const kill = vi.fn(() => true);
+    const child = { pid: 4106, exitCode: null as number | null, signalCode: null, kill };
+    const runTaskkill = vi
+      .fn<() => number | null>()
+      .mockReturnValueOnce(128)
+      .mockReturnValueOnce(0);
+    const deps = { platform: "win32" as const, env: { SystemRoot: "C:\\Windows" }, runTaskkill };
+    killChild(child, "SIGTERM", deps);
+    expect(kill).toHaveBeenCalledWith("SIGTERM");
+    child.exitCode = 1;
+    killChild(child, "SIGKILL", deps);
+    expect(runTaskkill).toHaveBeenCalledTimes(2);
+    expect(runTaskkill).toHaveBeenLastCalledWith("C:\\Windows\\System32\\taskkill.exe", [
+      "/PID",
+      "4106",
+      "/T",
+      "/F",
+    ]);
+    expect(kill).toHaveBeenCalledTimes(1);
+    killChild(child, "SIGKILL", deps);
+    expect(runTaskkill).toHaveBeenCalledTimes(2);
+  });
+
   it("sets windowsHide: true on all relay/kill-tree/model-selection/workspace subprocess spawns", () => {
     let totalSpawns = 0;
     for (const rel of [
