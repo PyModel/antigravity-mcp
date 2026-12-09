@@ -452,7 +452,7 @@ describe("C9: async stdin EPIPE reports WarmUnavailable (not WarmTurnUncertain)"
         "closeSync(0);",
         "const usage = { input_tokens: 1, output_tokens: 1, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 2 };",
         'process.stdout.write(JSON.stringify({ event: "result", result: { conversation_id: "conv-epipe", status: "SUCCESS", response: "first", num_turns: 1, usage } }) + "\\n");',
-        "setInterval(() => {}, 1000);",
+        "setInterval(() => {}, 1000); setTimeout(() => process.exit(1), 60_000);",
       ].join("\n"),
     );
     chmodSync(script, 0o755);

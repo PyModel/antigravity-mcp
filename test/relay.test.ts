@@ -67,10 +67,11 @@ const FAKE = [
   "else if (scenario === 'wait') {",
   "  fs.writeFileSync(target, 'ready');",
   "  const timer = setInterval(() => { if (fs.existsSync(target + '.release')) { clearInterval(timer); finish(); } }, 10);",
+  "  setTimeout(() => process.exit(1), 60_000);",
   "} else if (scenario === 'descendant') {",
-  "  const child = cp.spawn(process.execPath, ['-e', \"process.on('SIGTERM',()=>{});process.stdout.write('ready');setInterval(()=>{},1000)\"], {stdio:['ignore','pipe','ignore']});",
+  "  const child = cp.spawn(process.execPath, ['-e', \"process.on('SIGTERM',()=>{});process.stdout.write('ready');setInterval(()=>{},1000);setTimeout(()=>process.exit(1),60_000)\"], {stdio:['ignore','pipe','ignore']});",
   "  child.stdout.once('data', () => { child.stdout.destroy(); fs.writeFileSync(target, String(child.pid)); });",
-  "  process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);",
+  "  process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000); setTimeout(() => process.exit(1), 60_000);",
   "} else finish();",
 ].join("\n");
 

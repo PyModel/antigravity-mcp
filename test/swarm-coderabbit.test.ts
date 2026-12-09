@@ -194,7 +194,11 @@ describe("H1: Windows serialized command-line length validation", () => {
 describe("H2: sweepStaleLogs requires established current-user ownership", () => {
   const fixture = (prefix: string) => {
     const dir = tempDir(prefix);
-    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const exited = spawnSync(process.execPath, ["-e", ""], {
+      stdio: "ignore",
+      timeout: 10_000,
+      windowsHide: true,
+    }).pid;
     const dead = path.join(dir, `antigravity-mcp-${exited}-abc`);
     const mine = path.join(dir, `antigravity-mcp-${process.pid}-def`);
     mkdirSync(dead);

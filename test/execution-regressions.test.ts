@@ -256,6 +256,7 @@ describe("bounded raw output", () => {
         `renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)});`,
         "process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 120));",
         "setInterval(() => {}, 1000);",
+        "setTimeout(() => process.exit(1), 60_000);",
       ].join("\n") + "\n",
       { mode: 0o755 },
     );
@@ -452,6 +453,7 @@ it("stops a SIGTERM-ignoring descendant when a canceled cold leader exits", asyn
     `fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)},String(process.pid));`,
     `fs.renameSync(${JSON.stringify(`${marker}.tmp`)},${JSON.stringify(marker)});`,
     `setInterval(()=>fs.writeFileSync(${JSON.stringify(heartbeat)},String(++n)),10);`,
+    "setTimeout(()=>process.exit(1),60_000);",
   ].join("");
   writeFileSync(
     script,
@@ -463,6 +465,7 @@ it("stops a SIGTERM-ignoring descendant when a canceled cold leader exits", asyn
       `renameSync(${JSON.stringify(`${leaderPidFile}.tmp`)}, ${JSON.stringify(leaderPidFile)});`,
       `spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: ["ignore", "inherit", "inherit"] });`,
       "setInterval(() => {}, 1000);",
+      "setTimeout(() => process.exit(1), 60_000);",
     ].join("\n") + "\n",
     { mode: 0o755 },
   );

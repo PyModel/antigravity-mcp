@@ -1,0 +1,225 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  collectDescendants,
+  parseProcessTable,
+  parseRunnerArgs,
+  runWithWatchdog,
+  signalProcessTree,
+  snapshotProcessTree,
+} from "../scripts/run-ci-tests.mjs";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const temps: string[] = [];
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function waitUntilDead(pid: number, maxMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) return true;
+    await delay(25);
+  }
+  return !isAlive(pid);
+}
+
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("scripts/run-ci-tests.mjs", () => {
+  it("parses runner arguments and rejects invalid timeout values", () => {
+    expect(
+      parseRunnerArgs(["--timeout-ms", "120000", "--grace-ms", "2000", "test/a.test.ts"]),
+    ).toEqual({
+      timeoutMs: 120_000,
+      graceMs: 2_000,
+      command: null,
+      args: ["test/a.test.ts"],
+    });
+    expect(parseRunnerArgs(["--command", "/bin/echo", "--", "--timeout-ms", "literal"])).toEqual({
+      timeoutMs: 300_000,
+      graceMs: 5_000,
+      command: "/bin/echo",
+      args: ["--timeout-ms", "literal"],
+    });
+    expect(() => parseRunnerArgs(["--timeout-ms", "0"])).toThrow(/integer >= 1/);
+    expect(() => parseRunnerArgs(["--grace-ms", "-1"])).toThrow(/integer >= 0/);
+    expect(() => parseRunnerArgs(["--command"])).toThrow(/requires an executable/);
+  });
+
+  it("collects process-group and detached descendant trees without including unrelated processes", () => {
+    const table = parseProcessTable(
+      [
+        "  100    1   100 S    01:00 node runner.mjs",
+        "  200  100   200 S    00:10 node vitest.mjs run",
+        "  201  200   200 S    00:09 node vitest-worker",
+        "  202  201   202 S    00:08 node detached-agy",
+        "  203  202   202 S    00:08 node detached-grandchild",
+        "  999    1   999 S    05:00 unrelated-daemon",
+      ].join("\n"),
+    );
+    const descendants = collectDescendants(table, 200);
+    expect(descendants.map((p) => p.pid)).toEqual([200, 201, 202, 203]);
+
+    const killed: Array<[number, string]> = [];
+    const groups: Array<[number, string]> = [];
+    signalProcessTree(
+      { pid: 200, exitCode: null, signalCode: null, kill: () => true },
+      { descendants, selfPgid: 100 },
+      "SIGKILL",
+      {
+        platform: "linux",
+        selfPid: 100,
+        killGroup: (pid, sig) => groups.push([pid, sig]),
+        killPid: (pid, sig) => killed.push([pid, sig]),
+      },
+    );
+    expect(groups).toEqual([[200, "SIGKILL"]]);
+    expect(killed).toContainEqual([-202, "SIGKILL"]);
+    expect(killed).toContainEqual([203, "SIGKILL"]);
+    expect(killed.some(([pid]) => pid === 100 || pid === -100 || pid === 999)).toBe(false);
+  });
+
+  it("retains reparented detached survivors by pid/pgid/command while ignoring reused pids", () => {
+    const prior = parseProcessTable(
+      [
+        "  202  201   202 S    00:08 node detached-agy",
+        "  204  201   204 S    00:08 node short-lived",
+      ].join("\n"),
+    );
+    const snap = snapshotProcessTree(200, {
+      platform: "linux",
+      selfPid: 100,
+      priorDescendants: prior,
+      runPs: () => ({
+        status: 0,
+        stdout: [
+          "  100    1   100 S    01:00 node runner.mjs",
+          "  202    1   202 S    00:10 node detached-agy",
+          "  204    1   204 S    00:01 unrelated-reused-pid",
+        ].join("\n"),
+      }),
+    });
+    expect(snap.selfPgid).toBe(100);
+    expect(snap.descendants.map((p) => p.pid)).toEqual([202]);
+  });
+
+  it("returns exit code 0 and forwards stdout/stderr for a passing command", async () => {
+    let stdout = "";
+    let stderr = "";
+    const res = await runWithWatchdog({
+      command: process.execPath,
+      args: ["-e", "console.log('ok-out'); console.error('ok-err');"],
+      timeoutMs: 10_000,
+      graceMs: 500,
+      onStdout: (c) => (stdout += c.toString()),
+      onStderr: (c) => (stderr += c.toString()),
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.timedOut).toBe(false);
+    expect(stdout).toContain("ok-out");
+    expect(stderr).toContain("ok-err");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "dumps process tree, escalates to SIGKILL, reaps SIGTERM-ignoring detached grandchildren, and exits 124 on timeout",
+    async () => {
+      const dir = tempDir("agy-watchdog-");
+      const grandchildPidFile = path.join(dir, "grandchild.pid");
+      const readyFile = path.join(dir, "ready");
+      const leaderScript = path.join(dir, "hung-leader.mjs");
+      writeFileSync(
+        leaderScript,
+        [
+          'import { spawn } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          `const gc = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); process.stdout.write('GC_READY'); setInterval(() => {}, 1000); setTimeout(() => process.exit(1), 60_000);"], { detached: true, stdio: ["ignore", "pipe", "inherit"] });`,
+          "gc.stdout.once('data', () => {",
+          "  gc.stdout.destroy();",
+          `  writeFileSync(${JSON.stringify(grandchildPidFile)}, String(gc.pid));`,
+          `  writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+          "});",
+          "setInterval(() => {}, 1000);",
+          "setTimeout(() => process.exit(1), 60_000);",
+        ].join("\n"),
+      );
+
+      let stderr = "";
+      const started = Date.now();
+      const res = await runWithWatchdog({
+        command: process.execPath,
+        args: [leaderScript],
+        cwd: dir,
+        timeoutMs: 2_000,
+        graceMs: 300,
+        onStdout: () => {},
+        onStderr: (c) => (stderr += c.toString()),
+      });
+      const elapsed = Date.now() - started;
+
+      expect(res.exitCode).toBe(124);
+      expect(res.timedOut).toBe(true);
+      expect(elapsed).toBeLessThan(10_000);
+      expect(stderr).toContain("[ci-watchdog]");
+      expect(stderr).toContain("Escalating to SIGKILL");
+      expect(existsSync(readyFile)).toBe(true);
+
+      const gcPid = Number(readFileSync(grandchildPidFile, "utf8").trim());
+      expect(Number.isInteger(gcPid) && gcPid > 0).toBe(true);
+      try {
+        expect(await waitUntilDead(gcPid)).toBe(true);
+      } finally {
+        if (isAlive(gcPid)) {
+          try {
+            process.kill(-gcPid, "SIGKILL");
+          } catch {
+            // already dead
+          }
+        }
+      }
+    },
+    15_000,
+  );
+});
+
+describe("CI and upstream-sync workflow invariants", () => {
+  it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
+    const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+    const buildIdx = ci.indexOf("npm run build");
+    const runTestsIdx = ci.indexOf("scripts/run-ci-tests.mjs");
+    expect(buildIdx).toBeGreaterThan(-1);
+    expect(runTestsIdx).toBeGreaterThan(buildIdx);
+    expect(ci).toContain("AGY_E2E_SKIP_BUILD");
+  });
+
+  it("sync-agy-upstream.yml formats synced files before checking git status", () => {
+    const sync = readFileSync(
+      path.join(REPO_ROOT, ".github/workflows/sync-agy-upstream.yml"),
+      "utf8",
+    );
+    const formatIdx = sync.indexOf("prettier --write");
+    const statusIdx = sync.indexOf("git status --porcelain");
+    expect(formatIdx).toBeGreaterThan(-1);
+    expect(statusIdx).toBeGreaterThan(formatIdx);
+    expect(sync).toContain("scripts/run-ci-tests.mjs");
+    expect(sync).toContain("npm run check:release");
+  });
+});

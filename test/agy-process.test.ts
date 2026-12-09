@@ -13,9 +13,10 @@ import {
 
 const PARENT_SCRIPT = `
 import { spawn } from "node:child_process";
-const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { windowsHide: true });
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000); setTimeout(() => process.exit(1), 60_000)"], { stdio: "ignore", windowsHide: true });
 console.log(child.pid);
 setInterval(() => {}, 1000);
+setTimeout(() => process.exit(1), 60_000);
 `;
 
 function isRunning(pid: number): boolean {
@@ -96,6 +97,7 @@ describe("signalAgyProcess", () => {
   it("stops a process together with the helper it started", async () => {
     const parent = spawn(process.execPath, ["--input-type=module", "-e", PARENT_SCRIPT], {
       ...agyProcessOptions,
+      stdio: ["ignore", "pipe", "ignore"],
     });
     let helperPid: number | undefined;
     try {

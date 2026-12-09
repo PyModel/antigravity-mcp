@@ -1,5 +1,5 @@
 // Regressions for the Open Code Review findings on steering (PR #107).
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,8 +23,15 @@ import {
 } from "./support.js";
 
 const live: Delegator[] = [];
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 afterEach(() => {
   for (const d of live.splice(0)) d.shutdown();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function gate() {
@@ -162,7 +169,7 @@ describe("C3: a drop is persisted before the run settles", () => {
 // ---------------------------------------------------------------- C5
 describe("C5: a pending steer on a run that can never take it", () => {
   it("shutdown (signal path: process dies right after) leaves no pending steer on a cancelled record", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "ocr-c5-"));
+    const dir = tempDir("ocr-c5-");
     const store = new FileRunStore(dir);
     const release = gate();
     const started = gate();
@@ -183,7 +190,7 @@ describe("C5: a pending steer on a run that can never take it", () => {
   });
 
   it("shutdown with the process living on: the steer is persisted as dropped", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "ocr-c5-"));
+    const dir = tempDir("ocr-c5-");
     const store = new FileRunStore(dir);
     const release = gate();
     const started = gate();
@@ -206,7 +213,7 @@ describe("C5: a pending steer on a run that can never take it", () => {
   });
 
   it("a healed interrupted record does not render a pending steer", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "ocr-c5-"));
+    const dir = tempDir("ocr-c5-");
     const store = new FileRunStore(dir);
     const rec: RunRecord = {
       runId: "run_20261208000000_abcdef",

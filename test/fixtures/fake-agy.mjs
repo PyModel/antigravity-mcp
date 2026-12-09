@@ -83,6 +83,7 @@ if (prompt.includes("@@SLEEP")) {
   }
   process.on("SIGTERM", () => {});
   setInterval(() => {}, 1000);
+  setTimeout(() => process.exit(1), 60_000);
 } else if (prompt.includes("@@FORK")) {
   console.log(envelope("answered from a new conversation", "forked-new"));
 } else {
