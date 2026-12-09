@@ -46,6 +46,7 @@ describe("Semaphore", () => {
     const sem = new Semaphore(1);
     let live = 0;
     let peak = 0;
+    let completed = 0;
     const gates: (() => void)[] = [];
     const hold = () =>
       sem.run(async () => {
@@ -53,16 +54,24 @@ describe("Semaphore", () => {
         peak = Math.max(peak, live);
         await new Promise<void>((resolve) => gates.push(resolve));
         live--;
+        completed++;
       });
+
+    const waitForGate = async () => {
+      while (gates.length === 0) await Promise.resolve();
+    };
 
     const running = [hold(), hold()];
     for (let hops = 0; hops < 4; hops++) {
-      gates.shift()?.();
+      await waitForGate();
+      const release = gates.shift();
+      expect(release).toBeDefined();
+      release!();
       for (let i = 0; i < hops; i++) await Promise.resolve();
       running.push(hold());
     }
-    while (gates.length) {
-      gates.shift()?.();
+    while (completed < running.length) {
+      if (gates.length > 0) gates.shift()!();
       await new Promise((r) => setTimeout(r, 0));
     }
     await Promise.all(running);

@@ -341,14 +341,32 @@ describe("runAgy", () => {
   });
 
   it("keeps the envelope a child prints while dying at the deadline", async () => {
-    let release: () => void = () => {};
-    const hold = new Promise<void>((r) => (release = r));
-    const agy = fakeAgy({ hold, answer: "finished on SIGTERM\n" });
-    const p = run({ prompt: "q", cwd: "/repo", timeoutSec: 0.05 }, agy);
-    await new Promise((r) => setTimeout(r, 80));
-    expect(agy.kills).toContain("SIGTERM");
-    release();
-    const r = await p;
+    let out = "";
+    let release!: () => void;
+    const exited = new Promise<void>((r) => (release = r));
+    const kills: string[] = [];
+    const r = await runAgy({ prompt: "q", cwd: "/repo", timeoutSec: 0.05 }, cfg, fullCaps, {
+      spawn: () => ({
+        stdout: () => out,
+        stderr: () => "",
+        wait: async () => {
+          await exited;
+          return { code: 0 };
+        },
+        kill: (signal) => {
+          kills.push(signal);
+          if (signal === "SIGTERM") {
+            // Child prints its final envelope only after receiving SIGTERM, then exits.
+            setTimeout(() => {
+              out = envelopeJson({ response: "finished on SIGTERM\n" });
+              release();
+            }, 5);
+          }
+        },
+      }),
+      timing: { ...FAST_TIMING, graceMs: 20, killGraceMs: 200 },
+    });
+    expect(kills).toEqual(["SIGTERM"]);
     expect(r.timedOut).toBe(true);
     expect(r.output).toBe("finished on SIGTERM");
     expect(r.usage.totalTokens).toBe(15);
@@ -422,11 +440,26 @@ describe("runAgy", () => {
   });
 
   it("removes its run log when the run finishes", async () => {
-    const agy = fakeAgy({ answer: "answer" });
-    await run({ prompt: "q", cwd: "/repo", timeoutSec: 600 }, agy);
-    const logPath = valueOf(agy.runs[0]!, "--log-file")!;
-    expect(logPath).toMatch(/antigravity-mcp-\d+-/);
     const { existsSync } = await import("node:fs");
+    let logPath = "";
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => (markStarted = r));
+    const hold = new Promise<void>((r) => (release = r));
+    const agy = fakeAgy((args) => {
+      logPath = valueOf(args, "--log-file")!;
+      markStarted();
+      return { answer: "answer", log: "run log entry\n", hold };
+    });
+    const pending = run({ prompt: "q", cwd: "/repo", timeoutSec: 600 }, agy);
+    try {
+      await started;
+      expect(logPath).toMatch(/antigravity-mcp-\d+-/);
+      expect(existsSync(logPath)).toBe(true);
+    } finally {
+      release();
+    }
+    await pending;
     expect(existsSync(logPath)).toBe(false);
   });
 

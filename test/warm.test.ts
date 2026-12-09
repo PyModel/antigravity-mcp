@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import type { Config } from "../src/config.js";
 import { InvalidRequestError } from "../src/failure.js";
 import {
@@ -14,14 +14,22 @@ const TURN = { timeoutMs: 60_000 };
 import { fullCaps, oldCaps, testConfig } from "./support.js";
 
 const cfg: Config = { ...testConfig, warmSessions: true, warmMax: 2, warmIdleSec: 300 };
+const livePools: WarmSessions[] = [];
+function trackPool(pool: WarmSessions): WarmSessions {
+  livePools.push(pool);
+  return pool;
+}
+afterEach(() => {
+  for (const pool of livePools.splice(0)) pool.shutdown();
+});
 
 /** A resident agy that answers whatever the driver writes to it. */
 function fakeSession() {
   const spawned: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
   const written: string[] = [];
   const kills: string[] = [];
-  let emit: (chunk: string) => void = () => {};
-  let exit: () => void = () => {};
+  let activeEmit: (chunk: string) => void = () => {};
+  let activeExit: () => void = () => {};
 
   const spawnSession = (
     _file: string,
@@ -29,10 +37,22 @@ function fakeSession() {
     opts: { cwd: string; env?: Record<string, string> },
   ): SessionProcess => {
     spawned.push({ args, ...opts });
+    let procEmit: (chunk: string) => void = () => {};
+    let procExit: () => void = () => {};
     return {
-      write: (line) => written.push(line),
-      onData: (cb) => (emit = cb),
-      onExit: (cb) => (exit = cb),
+      write: (line) => {
+        activeEmit = procEmit;
+        activeExit = procExit;
+        written.push(line);
+      },
+      onData: (cb) => {
+        procEmit = cb;
+        activeEmit = cb;
+      },
+      onExit: (cb) => {
+        procExit = cb;
+        activeExit = cb;
+      },
       kill: (signal) => kills.push(signal),
     };
   };
@@ -66,17 +86,18 @@ function fakeSession() {
       },
     })}\n`;
 
-  // `emit` must forward through the closure: capturing the variable's value here
-  // would freeze the initial no-op before onData replaced it.
+  // `activeEmit` forwards through the closure to whichever resident received the
+  // latest write, so reusing an earlier session in multi-session tests answers it.
   return {
     spawnSession,
     spawned,
     written,
     kills,
-    answer: (r: string, totalTokens?: number) => emit(result(r, "conv-1", totalTokens)),
-    emit: (chunk: string) => emit(chunk),
+    answer: (r: string, totalTokens?: number) => activeEmit(result(r, "conv-1", totalTokens)),
+    emit: (chunk: string) => activeEmit(chunk),
+    result,
     step,
-    die: () => exit(),
+    die: () => activeExit(),
   };
 }
 
@@ -153,13 +174,18 @@ describe("WarmSessions", () => {
 
   it("survives an NDJSON line split across two chunks", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
-    const p = warm.turn("conv-1", "/repo", "q", TURN);
-    const line = s.step("hello");
-    s.emit(line.slice(0, 20));
-    s.emit(line.slice(20));
-    s.answer("hello");
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
+    const seen: string[] = [];
+    const p = warm.turn("conv-1", "/repo", "q", { ...TURN, onProgress: (t) => seen.push(t) });
+    const stepLine = s.step("hello");
+    s.emit(stepLine.slice(0, 20));
+    s.emit(stepLine.slice(20));
+    const resultLine = s.result("hello");
+    const cut = Math.floor(resultLine.length / 2);
+    s.emit(resultLine.slice(0, cut));
+    s.emit(resultLine.slice(cut));
     expect(await p).toMatchObject({ response: "hello" });
+    expect(seen).toEqual(["hello"]);
     warm.shutdown();
   });
 
@@ -167,16 +193,17 @@ describe("WarmSessions", () => {
     // The prompt reached agy's stdin, so it may have run. A cold re-run could
     // apply its effects a second time; the caller has to be told instead.
     const s = fakeSession();
-    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
     const p = warm.turn("conv-1", "/repo", "q", TURN);
     s.die();
     await expect(p).rejects.toThrow(WarmTurnUncertain);
     expect(warm.stats().resident).toBe(0);
+    warm.shutdown();
   });
 
   it("refuses a second concurrent turn on one session instead of interleaving them", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
     const first = warm.turn("conv-1", "/repo", "one", TURN);
     await expect(warm.turn("conv-1", "/repo", "two", TURN)).rejects.toThrow(InvalidRequestError);
     s.answer("done");
@@ -186,20 +213,29 @@ describe("WarmSessions", () => {
 
   it("evicts the least recently used session once the cap is reached", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions({ ...cfg, warmMax: 2 }, fullCaps, {
-      spawnSession: s.spawnSession,
-    });
+    let clock = 1_000;
+    const warm = trackPool(
+      new WarmSessions({ ...cfg, warmMax: 2 }, fullCaps, {
+        spawnSession: s.spawnSession,
+        now: () => (clock += 100),
+      }),
+    );
     for (const id of ["a", "b"]) {
       const p = warm.turn(id, "/repo", "q", TURN);
       s.answer("ok");
       await p;
     }
+    // Re-touch "a" so "b" is strictly the least recently used resident.
+    const touchA = warm.turn("a", "/repo", "q2", TURN);
+    s.answer("ok-a2");
+    await touchA;
+
     expect(warm.stats().resident).toBe(2);
     const p = warm.turn("c", "/repo", "q", TURN);
     s.answer("ok");
     await p;
     expect(warm.stats().resident).toBe(2);
-    expect(warm.stats().keys).toContain("c");
+    expect(warm.stats().keys.sort()).toEqual(["a", "c"]);
     expect(s.kills).toContain("SIGTERM");
     warm.shutdown();
   });
@@ -310,7 +346,7 @@ describe("WarmSessions", () => {
 
   it("drops the session and reports the streamed text when a turn times out", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
     const p = warm.turn("conv-1", "/repo", "q", { timeoutMs: 10 });
     s.emit(s.step("half an"));
     const err = (await p.catch((e: Error) => e)) as WarmTimeout;
@@ -318,23 +354,27 @@ describe("WarmSessions", () => {
     expect(err.text).toBe("half an");
     expect(warm.stats().resident).toBe(0);
     expect(s.kills).toContain("SIGTERM");
+    warm.shutdown();
   });
 
   it("drops the session and rejects as cancelled when the signal fires", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
     const ac = new AbortController();
     const p = warm.turn("conv-1", "/repo", "q", { ...TURN, signal: ac.signal });
     ac.abort();
     await expect(p).rejects.toThrow(/cancelled/);
     expect(warm.stats().resident).toBe(0);
+    warm.shutdown();
   });
 
   it("runs cold instead of exceeding the cap when every resident session is busy", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions({ ...cfg, warmMax: 1 }, fullCaps, {
-      spawnSession: s.spawnSession,
-    });
+    const warm = trackPool(
+      new WarmSessions({ ...cfg, warmMax: 1 }, fullCaps, {
+        spawnSession: s.spawnSession,
+      }),
+    );
     const first = warm.turn("a", "/repo", "q", TURN);
     await expect(warm.turn("b", "/repo", "q", TURN)).rejects.toThrow(WarmUnavailable);
     expect(warm.stats().resident).toBe(1);
@@ -345,15 +385,18 @@ describe("WarmSessions", () => {
 
   it("drops an idle session once its TTL expires", async () => {
     const s = fakeSession();
-    const warm = new WarmSessions({ ...cfg, warmIdleSec: 0.01 }, fullCaps, {
-      spawnSession: s.spawnSession,
-    });
+    const warm = trackPool(
+      new WarmSessions({ ...cfg, warmIdleSec: 0.01 }, fullCaps, {
+        spawnSession: s.spawnSession,
+      }),
+    );
     const p = warm.turn("conv-1", "/repo", "q", TURN);
     s.answer("ok");
     await p;
     await new Promise((r) => setTimeout(r, 30));
     expect(warm.stats().resident).toBe(0);
     expect(s.kills).toContain("SIGTERM");
+    warm.shutdown();
   });
 });
 

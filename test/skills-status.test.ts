@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { VERSION } from "../src/server.js";
 import {
+  BUNDLED_SKILL_NAMES,
   SKILL_VERSION_FILE,
   formatSkillsStatusLine,
   inspectInstalledSkills,
@@ -20,6 +21,15 @@ function tempDir(): string {
   temps.push(dir);
   return dir;
 }
+function isolatedEnv(home = tempDir()): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    CLAUDE_CONFIG_DIR: "",
+    CODEX_HOME: "",
+  };
+}
 afterEach(() => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
@@ -27,7 +37,8 @@ afterEach(() => {
 describe("skill version stamping and drift inspection", () => {
   it("stamps .antigravity-mcp-version on install and detects current vs stale vs symlink", async () => {
     const dir = tempDir();
-    await run(process.execPath, [INSTALLER, "--dir", dir]);
+    const canonical = path.join(tempDir(), ".agents", "skills");
+    await run(process.execPath, [INSTALLER, "--dir", dir], { env: isolatedEnv() });
 
     const stamp = JSON.parse(
       readFileSync(path.join(dir, "antigravity-mcp", SKILL_VERSION_FILE), "utf8"),
@@ -35,25 +46,28 @@ describe("skill version stamping and drift inspection", () => {
     expect(stamp.package).toBe("@pymodel/antigravity-mcp");
     expect(stamp.version).toBe(VERSION);
 
-    const currentReports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }]);
+    const currentReports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }], canonical);
+    expect(currentReports).toHaveLength(BUNDLED_SKILL_NAMES.length);
     expect(currentReports.every((r) => r.state === "current")).toBe(true);
     expect(formatSkillsStatusLine(currentReports, VERSION)).toBe(
       `bundled skills: up to date (${VERSION})`,
     );
 
-    const staleReports = inspectInstalledSkills("9.9.9", [{ name: "Test", dir }]);
+    const staleReports = inspectInstalledSkills("9.9.9", [{ name: "Test", dir }], canonical);
+    expect(staleReports).toHaveLength(BUNDLED_SKILL_NAMES.length);
     expect(staleReports.every((r) => r.state === "stale")).toBe(true);
     expect(formatSkillsStatusLine(staleReports, "9.9.9")).toContain("stale vs server 9.9.9");
   });
 
   it("reports symlinks and untracked copies without modifying either", () => {
     const dir = tempDir();
+    const canonical = path.join(tempDir(), ".agents", "skills");
     symlinkSync(path.join(SKILLS, "antigravity-mcp"), path.join(dir, "antigravity-mcp"), "dir");
     const untracked = path.join(dir, "antigravity-mcp-routing");
     mkdirSync(untracked);
     writeFileSync(path.join(untracked, "SKILL.md"), "---\nname: antigravity-mcp-routing\n---\n");
 
-    const reports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }]);
+    const reports = inspectInstalledSkills(VERSION, [{ name: "Test", dir }], canonical);
     expect(reports).toEqual([
       { target: "Test", skill: "antigravity-mcp", state: "symlink" },
       { target: "Test", skill: "antigravity-mcp-routing", state: "untracked" },
@@ -70,7 +84,7 @@ describe("skill version stamping and drift inspection", () => {
     mkdirSync(external, { recursive: true });
     writeFileSync(path.join(external, "SKILL.md"), "---\nname: antigravity-mcp-routing\n---\n");
 
-    await run(process.execPath, [INSTALLER, "--dir", canonical]);
+    await run(process.execPath, [INSTALLER, "--dir", canonical], { env: isolatedEnv(root) });
     // Managed symlink pointing to canonical ~/.agents/skills/antigravity-mcp
     symlinkSync(
       path.relative(claudeSkills, path.join(canonical, "antigravity-mcp")),

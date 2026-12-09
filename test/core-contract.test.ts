@@ -244,8 +244,10 @@ describe("current model selection and stored choices", () => {
     const agy = fakeAgy((args) => {
       if (valueOf(args, "--model") === "gemini-4-neon-high") {
         geminiExhausted = true;
+        // Generic quota error that does NOT match GROUP_LIMIT_RE so sibling cooling
+        // proves the accountQuota group.exhausted path ran against the injected clock.
         return {
-          envelope: { status: "ERROR", error: "5-hour usage limit reached" },
+          envelope: { status: "ERROR", error: "RESOURCE_EXHAUSTED" },
           exitCode: 1,
         };
       }
@@ -296,16 +298,28 @@ describe("current model selection and stored choices", () => {
     );
     expect(first.model).toBe("claude-opus-5-5-high");
     expect(first.attempts.some((a) => a.includes("gemini-4-neon-high"))).toBe(true);
+    expect(
+      first.attempts.some((a) => a.includes("gemini-4-carbon-high") && a.includes("2h left")),
+    ).toBe(true);
     expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
       "gemini-4-neon-high",
       "claude-opus-5-5-high",
     ]);
+    const cooldownsByModel = new Map(
+      delegator.status().cooldowns.map((c) => [c.model, c.secondsLeft]),
+    );
+    expect(cooldownsByModel.get("gemini-4-neon-high")).toBe(7200);
+    expect(cooldownsByModel.get("gemini-4-carbon-high")).toBe(7200);
+    expect(cooldownsByModel.get("gemini-4-hydrogen-high")).toBe(7200);
 
     // Next independent adversarial_review skips all cooled Gemini siblings immediately.
     const next = await delegator.run(
       request({ tool: toolNamed("adversarial_review"), args: { content: "independent review" } }),
     );
     expect(next.model).toBe("claude-opus-5-5-high");
+    expect(
+      next.attempts.some((a) => a.includes("gemini-4-neon-high") && a.includes("2h left")),
+    ).toBe(true);
     expect(agy.runs.map((a) => valueOf(a, "--model"))).toEqual([
       "gemini-4-neon-high",
       "claude-opus-5-5-high",

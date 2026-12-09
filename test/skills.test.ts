@@ -51,8 +51,10 @@ describe("bundled skills", () => {
   it.each(names)("%s references only files it actually ships", (name) => {
     const dir = path.join(SKILLS, name);
     const text = readFileSync(path.join(dir, "SKILL.md"), "utf8");
-    for (const [, rel] of text.matchAll(/\]\((references\/[^)]+|scripts\/[^)]+)\)/g)) {
-      expect(existsSync(path.join(dir, rel)), `${name} links missing ${rel}`).toBe(true);
+    const links = [...text.matchAll(/\]\((references\/[^)]+|scripts\/[^)]+)\)/g)];
+    if (name === "antigravity-mcp") expect(links.length).toBeGreaterThan(0);
+    for (const [, rel] of links) {
+      expect(existsSync(path.join(dir, rel!)), `${name} links missing ${rel}`).toBe(true);
     }
   });
 });
@@ -64,6 +66,19 @@ function tempDir() {
   const dir = mkdtempSync(path.join(tmpdir(), "agy-skills-"));
   temporary.push(dir);
   return dir;
+}
+function isolatedEnv(
+  home = tempDir(),
+  extra: Record<string, string | undefined> = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    CLAUDE_CONFIG_DIR: "",
+    CODEX_HOME: "",
+    ...extra,
+  };
 }
 afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -101,7 +116,7 @@ describe("install-skills", () => {
     const f = installerFixture();
     const xdgConfig = path.join(f.root, "xdg config");
     const target = path.join(xdgConfig, "opencode", "skills");
-    const env = { ...process.env, XDG_CONFIG_HOME: xdgConfig };
+    const env = isolatedEnv(f.root, { XDG_CONFIG_HOME: xdgConfig });
 
     const absent = await run(process.execPath, [f.installer, "--list"], { env });
     expect(absent.stdout).not.toContain(`${target} (OpenCode)`);
@@ -122,14 +137,15 @@ describe("install-skills", () => {
 
   it("refuses to replace a symlinked skill, and replaces it under --force", async () => {
     const dir = tempDir();
+    const env = isolatedEnv();
     const linked = path.join(dir, "antigravity-mcp");
     symlinkSync(path.join(SKILLS, "antigravity-mcp"), linked, "dir");
 
-    const guarded = await run(process.execPath, [INSTALLER, "--dir", dir]);
+    const guarded = await run(process.execPath, [INSTALLER, "--dir", dir], { env });
     expect(guarded.stdout).toContain("skipped antigravity-mcp");
     expect(lstatSync(linked).isSymbolicLink()).toBe(true);
 
-    const forced = await run(process.execPath, [INSTALLER, "--dir", dir, "--force"]);
+    const forced = await run(process.execPath, [INSTALLER, "--dir", dir, "--force"], { env });
     expect(forced.stdout).toContain("installed antigravity-mcp");
     expect(lstatSync(linked).isSymbolicLink()).toBe(false);
   });
@@ -170,12 +186,13 @@ describe("install-skills", () => {
         expect(stdout).toContain("avoid loading duplicate skills");
       };
 
-      const preview = await run(process.execPath, [INSTALLER, ...args, "--list"]);
+      const env = isolatedEnv();
+      const preview = await run(process.execPath, [INSTALLER, ...args, "--list"], { env });
       assertNotice(preview.stdout);
       assertLegacyUnchanged();
       expect(readdirSync(target).sort()).toEqual(["agy-delegate", "agy-delegation"]);
 
-      const installed = await run(process.execPath, [INSTALLER, ...args]);
+      const installed = await run(process.execPath, [INSTALLER, ...args], { env });
       assertNotice(installed.stdout);
       assertLegacyUnchanged();
       for (const name of ["antigravity-mcp", "antigravity-mcp-routing"]) {
@@ -198,14 +215,13 @@ describe("install-skills", () => {
     mkdirSync(target);
     symlinkSync(missing, previous, "dir");
 
+    const env = isolatedEnv();
     for (const preview of [true, false]) {
-      const { stdout } = await run(process.execPath, [
-        INSTALLER,
-        "--dir",
-        target,
-        "--force",
-        ...(preview ? ["--list"] : []),
-      ]);
+      const { stdout } = await run(
+        process.execPath,
+        [INSTALLER, "--dir", target, "--force", ...(preview ? ["--list"] : [])],
+        { env },
+      );
       expect(stdout).toContain("agy-delegate → antigravity-mcp");
       expect(lstatSync(previous).isSymbolicLink()).toBe(true);
       expect(readlinkSync(previous)).toBe(missing);
@@ -217,7 +233,9 @@ describe("install-skills", () => {
 
   it("installs every bundled skill into a directory that has none", async () => {
     const dir = tempDir();
-    const { stdout } = await run(process.execPath, [INSTALLER, "--dir", dir]);
+    const env = isolatedEnv();
+    expect(names.length).toBeGreaterThan(0);
+    const { stdout } = await run(process.execPath, [INSTALLER, "--dir", dir], { env });
     for (const name of names) {
       expect(stdout).toContain(`installed ${name}`);
       expect(existsSync(path.join(dir, name, "SKILL.md"))).toBe(true);
@@ -226,8 +244,9 @@ describe("install-skills", () => {
 
   it("publishes a complete replacement and removes obsolete files after copying", async () => {
     const f = installerFixture();
+    const env = isolatedEnv(f.root);
     writeFileSync(path.join(f.source, "new.txt"), "new supporting file");
-    await run(process.execPath, [f.installer, "--dir", f.target]);
+    await run(process.execPath, [f.installer, "--dir", f.target], { env });
     expect(readFileSync(path.join(f.old, "new.txt"), "utf8")).toBe("new supporting file");
     expect(existsSync(path.join(f.old, "old-only.txt"))).toBe(false);
     expect(readdirSync(f.target)).toEqual(["antigravity-mcp"]);
@@ -237,8 +256,11 @@ describe("install-skills", () => {
     "preserves the installed skill when copying the replacement fails",
     async () => {
       const f = installerFixture();
+      const env = isolatedEnv(f.root);
       execFileSync("mkfifo", [path.join(f.source, "uncopyable-pipe")]);
-      await expect(run(process.execPath, [f.installer, "--dir", f.target])).rejects.toMatchObject({
+      await expect(
+        run(process.execPath, [f.installer, "--dir", f.target], { env }),
+      ).rejects.toMatchObject({
         code: 1,
       });
       expect(readFileSync(path.join(f.old, "SKILL.md"), "utf8")).toBe("previous skill");
@@ -267,7 +289,9 @@ describe("install-skills", () => {
       ].join("\n"),
     );
     await expect(
-      run(process.execPath, ["--import", loader, f.installer, "--dir", f.target]),
+      run(process.execPath, ["--import", loader, f.installer, "--dir", f.target], {
+        env: isolatedEnv(f.root),
+      }),
     ).rejects.toMatchObject({ code: 1 });
     expect(readFileSync(path.join(f.old, "SKILL.md"), "utf8")).toBe("previous skill");
     expect(existsSync(path.join(f.old, "old-only.txt"))).toBe(true);
@@ -292,7 +316,9 @@ describe("install-skills", () => {
       ].join("\n"),
     );
     await expect(
-      run(process.execPath, ["--import", loader, f.installer, "--dir", f.target]),
+      run(process.execPath, ["--import", loader, f.installer, "--dir", f.target], {
+        env: isolatedEnv(f.root),
+      }),
     ).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining("the previous skill is preserved at"),
@@ -314,13 +340,17 @@ describe("install-skills", () => {
     ["--list", "--dir", "/first", "--dir", "/second"],
   ])("rejects malformed arguments before any installation: %j", async (...args) => {
     // --list also keeps older buggy installer versions from writing an auto-detected home.
-    await expect(run(process.execPath, [INSTALLER, ...args])).rejects.toMatchObject({ code: 2 });
+    await expect(
+      run(process.execPath, [INSTALLER, ...args], { env: isolatedEnv() }),
+    ).rejects.toMatchObject({ code: 2 });
   });
 
   it("refuses to install over its own source", async () => {
     const f = installerFixture();
     await expect(
-      run(process.execPath, [f.installer, "--dir", path.dirname(f.source)]),
+      run(process.execPath, [f.installer, "--dir", path.dirname(f.source)], {
+        env: isolatedEnv(f.root),
+      }),
     ).rejects.toMatchObject({ code: 1 });
     expect(readFileSync(path.join(f.source, "SKILL.md"), "utf8")).toContain("new skill");
   });
@@ -441,7 +471,7 @@ describe("install-skills", () => {
   it("supports --agent, --copy, and --project flags and rejects conflicting flag combinations", async () => {
     const projectDir = tempDir();
     const home = tempDir();
-    const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
+    const env = isolatedEnv(home);
 
     const proj = await run(
       process.execPath,
@@ -656,6 +686,7 @@ describe("install-skills", () => {
       // Close the read end after receiving the first chunk to trigger EPIPE mid-install.
       const { spawn } = await import("node:child_process");
       const child = spawn(process.execPath, [INSTALLER, "--dir", dir], {
+        env: isolatedEnv(),
         stdio: ["ignore", "pipe", "pipe"],
       });
       child.stdout.once("data", () => {
@@ -665,6 +696,7 @@ describe("install-skills", () => {
         child.on("close", (code) => resolve(code));
       });
       expect(exitCode).toBe(0);
+      expect(names.length).toBeGreaterThan(0);
       for (const name of names) {
         expect(existsSync(path.join(dir, name, "SKILL.md"))).toBe(true);
       }
@@ -690,7 +722,9 @@ describe("documented install command", () => {
       .filter((line) => line.startsWith("npx") && line.includes("install-skills"));
 
   it.each(["README.md", "scripts/install-skills.mjs"])("%s never invokes a broken form", (rel) => {
-    for (const line of invocations(rel)) {
+    const lines = invocations(rel);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
       expect(line).not.toMatch(
         /^npx\s+(?:-y\s+)?@pymodel\/(?:antigravity-mcp|claude-agy-mcp)-install-skills/,
       );

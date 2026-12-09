@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -177,14 +178,26 @@ describe("native plugin launcher", () => {
       const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-hang-"));
       try {
         const stub = path.join(tmp, "antigravity-mcp");
+        const started = path.join(tmp, "started");
         writeFileSync(
           stub,
-          `#!${process.execPath}\nprocess.on("SIGTERM", () => {});\nsetTimeout(() => {}, 30_000);\n`,
+          [
+            "#!/usr/bin/env node",
+            'const { writeFileSync } = require("node:fs");',
+            `writeFileSync(${JSON.stringify(started)}, "1");`,
+            'process.on("SIGTERM", () => {});',
+            "setTimeout(() => {}, 30_000);",
+          ].join("\n") + "\n",
         );
         chmodSync(stub, 0o755);
+        const env = {
+          ...process.env,
+          PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+        };
         const start = Date.now();
-        const ver = probeGlobalBinaryVersion(stub, process.env, 250);
+        const ver = probeGlobalBinaryVersion(stub, env, 250);
         const elapsed = Date.now() - start;
+        expect(existsSync(started)).toBe(true);
         expect(ver).toBeUndefined();
         expect(elapsed).toBeLessThan(3_000);
       } finally {
@@ -214,7 +227,7 @@ describe("native plugin launcher", () => {
         writeFileSync(
           fakeGlobal,
           [
-            `#!${process.execPath}`,
+            "#!/usr/bin/env node",
             'if (process.argv.includes("--version")) { console.log("9.9.9"); process.exit(0); }',
             'process.on("SIGINT", () => { console.log("GOT_SIGINT"); });',
             'process.on("SIGHUP", () => { console.log("GOT_SIGHUP"); });',
@@ -228,7 +241,10 @@ describe("native plugin launcher", () => {
         // Dedicated process group ensures teardown terminates both the launcher
         // and its spawned fake global binary if an assertion fails mid-test.
         const child = spawn(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
-          env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+          env: {
+            ...process.env,
+            PATH: `${binDir}:${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+          },
           stdio: ["ignore", "pipe", "pipe"],
           detached: true,
         });
@@ -264,7 +280,17 @@ describe("native plugin launcher", () => {
               // Process group already exited.
             }
           }
-          await Promise.race([exited, new Promise((r) => setTimeout(r, 2_000))]);
+          let waitTimer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([
+              exited,
+              new Promise<void>((r) => {
+                waitTimer = setTimeout(r, 2_000);
+              }),
+            ]);
+          } finally {
+            if (waitTimer) clearTimeout(waitTimer);
+          }
         }
       } finally {
         rmSync(tmp, { recursive: true, force: true });

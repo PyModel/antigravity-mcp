@@ -28,12 +28,32 @@ if (argv[0] === "--help") {
   process.exit(0);
 }
 if (argv[0] === "models") {
-  console.log("gemini-3.8-flash-high\tGemini 3.8 Flash (High)");
+  console.log(
+    [
+      "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+      "gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
+    ].join("\n"),
+  );
   process.exit(0);
 }
 if (argv[0] === "agents") {
   console.log("Available agents:\nresearch-agent\nreview-agent");
   process.exit(0);
+}
+
+// Simulate a real CLI flag parser: `-p --version` or `--print --version` parses
+// the leading-dash token as a flag rather than a prompt value. Only `--print=<prompt>`
+// passes leading-dash prompts safely.
+for (const flag of ["-p", "--print"]) {
+  const idx = argv.indexOf(flag);
+  if (idx !== -1 && argv[idx + 1]?.startsWith("-")) {
+    if (argv[idx + 1] === "--version") {
+      console.log("1.2.2");
+      process.exit(0);
+    }
+    console.error(`flag needs an argument: ${flag} (got flag ${argv[idx + 1]})`);
+    process.exit(2);
+  }
 }
 
 const printEq = argv.find((a) => a.startsWith("--print="));

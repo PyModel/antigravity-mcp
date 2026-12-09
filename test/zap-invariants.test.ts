@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -99,6 +100,33 @@ function referenceRedact(text: string): { text: string; count: number } {
 
 /** Independent split-based reference oracle for parseEnvelope(). */
 function referenceParseEnvelope(stdout: string) {
+  const numOrZero = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  const project = (r: Record<string, unknown>) => {
+    if (typeof r.status !== "string") return null;
+    const u = (
+      r.usage && typeof r.usage === "object" && !Array.isArray(r.usage) ? r.usage : undefined
+    ) as Record<string, unknown> | undefined;
+    const usageKnown = Boolean(
+      u &&
+      [
+        "input_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "cache_read_tokens",
+        "total_tokens",
+      ].every((k) => typeof u[k] === "number" && Number.isFinite(u[k]) && (u[k] as number) >= 0),
+    );
+    return {
+      status: r.status,
+      response: typeof r.response === "string" ? r.response : "",
+      error: typeof r.error === "string" && r.error ? r.error : undefined,
+      conversationId:
+        typeof r.conversation_id === "string" && r.conversation_id ? r.conversation_id : undefined,
+      numTurns: numOrZero(r.num_turns),
+      usageKnown,
+      totalTokens: numOrZero(u?.total_tokens),
+    };
+  };
   const lines = stdout.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const trimmed = lines[i]!.trim();
@@ -106,11 +134,14 @@ function referenceParseEnvelope(stdout: string) {
     try {
       const o = JSON.parse(trimmed) as Record<string, unknown>;
       if (o && typeof o === "object") {
-        if (o.event === "result" && o.result && typeof o.result === "object") {
-          const r = o.result as Record<string, unknown>;
-          if (typeof r.status === "string") return r.status;
-        } else if (typeof o.status === "string") {
-          return o.status;
+        if (typeof o.event === "string" && o.event) {
+          if (o.event === "result" && o.result && typeof o.result === "object") {
+            const env = project(o.result as Record<string, unknown>);
+            if (env) return env;
+          }
+        } else {
+          const env = project(o);
+          if (env) return env;
         }
       }
     } catch {
@@ -134,39 +165,50 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
       let peakWrite = 0;
       let cancelledExecuted = 0;
 
-      const jobs = Array.from({ length: 25 }, (_, i) => {
-        const lane = rng.bool() ? ("read" as const) : ("write" as const);
-        const priority = rng.pick(["high", "normal", "low"] as const);
-        const ac = new AbortController();
-        const shouldAbort = i > limit && rng.int(0, 5) === 0;
-        const waitMs = i > limit && rng.int(0, 6) === 0 ? 5 : undefined;
+      const abortTimers: NodeJS.Timeout[] = [];
+      try {
+        const jobs = Array.from({ length: 25 }, (_, i) => {
+          const lane = rng.bool() ? ("read" as const) : ("write" as const);
+          const priority = rng.pick(["high", "normal", "low"] as const);
+          const ac = new AbortController();
+          const shouldAbort = i > limit && rng.int(0, 5) === 0;
+          const waitMs = i > limit && rng.int(0, 6) === 0 ? 5 : undefined;
 
-        if (shouldAbort) setTimeout(() => ac.abort(), rng.int(0, 4));
+          if (shouldAbort) abortTimers.push(setTimeout(() => ac.abort(), rng.int(0, 4)));
 
-        return sem
-          .run(
-            async () => {
-              if (ac.signal.aborted) cancelledExecuted++;
-              if (lane === "write") activeWrite++;
-              else activeRead++;
-              peakTotal = Math.max(peakTotal, activeRead + activeWrite);
-              peakWrite = Math.max(peakWrite, activeWrite);
-              expect(activeRead + activeWrite).toBeLessThanOrEqual(limit);
-              expect(activeWrite).toBeLessThanOrEqual(writeLimit);
-              expect(activeRead + activeWrite).toBeLessThanOrEqual(sem.inFlight);
-              expect(sem.inFlight).toBeLessThanOrEqual(limit);
-              await new Promise((r) => setTimeout(r, rng.int(1, 6)));
-              if (lane === "write") activeWrite--;
-              else activeRead--;
-            },
-            { lane, priority, signal: ac.signal, queueWaitTimeoutMs: waitMs, id: `j-${i}` },
-          )
-          .catch((err) => {
-            expect(err.name === "AbortError" || err instanceof QueueWaitTimeoutError).toBe(true);
-          });
-      });
+          return sem
+            .run(
+              async () => {
+                if (ac.signal.aborted) cancelledExecuted++;
+                if (lane === "write") activeWrite++;
+                else activeRead++;
+                peakTotal = Math.max(peakTotal, activeRead + activeWrite);
+                peakWrite = Math.max(peakWrite, activeWrite);
+                expect(activeRead + activeWrite).toBeLessThanOrEqual(limit);
+                expect(activeWrite).toBeLessThanOrEqual(writeLimit);
+                expect(activeRead + activeWrite).toBeLessThanOrEqual(sem.inFlight);
+                expect(sem.inFlight).toBeLessThanOrEqual(limit);
+                await new Promise((r) => setTimeout(r, rng.int(1, 6)));
+                if (lane === "write") activeWrite--;
+                else activeRead--;
+              },
+              { lane, priority, signal: ac.signal, queueWaitTimeoutMs: waitMs, id: `j-${i}` },
+            )
+            .catch((err: unknown) => {
+              if (
+                err instanceof QueueWaitTimeoutError ||
+                (err instanceof Error && err.name === "AbortError")
+              ) {
+                return;
+              }
+              throw err;
+            });
+        });
 
-      await Promise.all(jobs);
+        await Promise.all(jobs);
+      } finally {
+        for (const t of abortTimers) clearTimeout(t);
+      }
       expect(peakTotal).toBeLessThanOrEqual(limit);
       expect(peakWrite).toBeLessThanOrEqual(writeLimit);
       expect(sem.inFlight).toBe(0);
@@ -261,9 +303,9 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
       "plain stderr or log line",
       "{bad json",
       '{"event":"step_update","step_update":{"step_index":1}}',
-      '{"status":"SUCCESS","response":"direct","num_turns":1}',
-      '{"status":"ERROR","error":"boom"}',
-      '{"event":"result","result":{"status":"SUCCESS","response":"streamed"}}',
+      '{"status":"SUCCESS","response":"direct","conversation_id":"c-direct","num_turns":2,"usage":{"input_tokens":3,"output_tokens":4,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":7}}',
+      '{"status":"ERROR","error":"boom","conversation_id":"c-err","num_turns":1}',
+      '{"event":"result","result":{"status":"SUCCESS","response":"streamed","conversation_id":"c-stream","num_turns":3,"usage":{"input_tokens":5,"output_tokens":6,"thinking_tokens":1,"cache_read_tokens":0,"total_tokens":12}}}',
       '{"not_an_envelope":true}',
     ];
     for (let i = 0; i < 250; i++) {
@@ -271,9 +313,20 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
       const sep = rng.bool() ? "\n" : "\r\n";
       const trailing = rng.bool() ? sep : "";
       const stdout = Array.from({ length: n }, () => rng.pick(linePool)).join(sep) + trailing;
-      const actual = parseEnvelope(stdout)?.status ?? null;
+      const parsed = parseEnvelope(stdout);
+      const actual = parsed
+        ? {
+            status: parsed.status,
+            response: parsed.response,
+            error: parsed.error,
+            conversationId: parsed.conversationId,
+            numTurns: parsed.numTurns,
+            usageKnown: parsed.usageKnown,
+            totalTokens: parsed.usage.totalTokens,
+          }
+        : null;
       const expected = referenceParseEnvelope(stdout);
-      expect(actual).toBe(expected);
+      expect(actual).toEqual(expected);
     }
   });
 
@@ -319,7 +372,26 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
   });
 
   it("INV-5: FileRunStore rejects path traversal IDs and heals orphaned active runs from dead PIDs", () => {
-    const dir = tempDir("agy-store-inv-");
+    const parent = tempDir("agy-store-inv-");
+    const dir = path.join(parent, "runs");
+    mkdirSync(path.join(dir, "run_a"), { recursive: true });
+    // Plant valid decoy records at each traversal target so store.get(bad) must fail
+    // because of run-id validation rather than ENOENT.
+    const decoy = JSON.stringify({
+      runId: "run_decoy_0001",
+      pid: process.pid,
+      state: "completed",
+      tool: "delegate",
+      lane: "read",
+      priority: "normal",
+      cwd: dir,
+      timeoutSec: 60,
+      enqueuedAt: Date.now() - 1000,
+    });
+    writeFileSync(path.join(parent, "escape.json"), decoy);
+    writeFileSync(path.join(dir, "run_a", "b.json"), decoy);
+    writeFileSync(path.join(dir, "not-a-run.json"), decoy);
+
     const store = new FileRunStore(dir);
     for (const bad of ["../escape", "run_../../etc", "run_a/b", "", "run_a\0b", "not-a-run"]) {
       expect(isValidRunId(bad)).toBe(false);
@@ -436,17 +508,31 @@ describe("Zap Track 2: Formal invariant proofs & fuzzing (seed 0x5a415099)", () 
 
   it("Track 1 Historical Property (5838e36): optimized parallel snapshotTree catches ignored-dir writes & excludes scratch dirs", async () => {
     const root = tempDir("agy-hist-");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd: root,
+        stdio: "ignore",
+      });
+    git("init", "-q");
+    writeFileSync(path.join(root, ".gitignore"), "ignored-dir/\nscratch/\n");
+    writeFileSync(path.join(root, "tracked.txt"), "base\n");
+    git("add", ".gitignore", "tracked.txt");
+    git("commit", "-qm", "init");
+
     mkdirSync(path.join(root, "ignored-dir"));
     mkdirSync(path.join(root, "scratch"));
     writeFileSync(path.join(root, "ignored-dir/a.txt"), "v1");
 
     const s1 = await snapshotTree(root, { excludeDirs: [path.join(root, "scratch")] });
+    expect(s1.method).toBe("git");
     writeFileSync(path.join(root, "scratch/temp.txt"), "allowed");
     const s2 = await snapshotTree(root, { excludeDirs: [path.join(root, "scratch")] });
+    expect(s2.method).toBe("git");
     expect(treeChanged(s1, s2)).toBe(false);
 
     writeFileSync(path.join(root, "ignored-dir/a.txt"), "v2-longer");
     const s3 = await snapshotTree(root, { excludeDirs: [path.join(root, "scratch")] });
+    expect(s3.method).toBe("git");
     expect(treeChanged(s2, s3)).toBe(true);
   });
 });
