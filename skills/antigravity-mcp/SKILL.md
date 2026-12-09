@@ -13,8 +13,6 @@ compatibility: >-
   MCP, OpenCode, Codex, and Claude Code. Hosts without MCP fall back to the bundled
   `scripts/relay.mjs`, which requires Node.js, git, and a supported authenticated AGY environment.
   The MCP package supports macOS and Linux; use WSL only where the required Linux CLI is available.
-metadata:
-  version: 0.9.1
 ---
 
 # Antigravity MCP
@@ -149,9 +147,10 @@ don't accept:**
   for a pre-run snapshot).
 - **Re-run the project's gates yourself** - the test/lint/build commands from step 1.
 - **Read the diff against the brief:** did Antigravity do what was asked, nothing more and nothing less?
-- **Get a second opinion:** pass the diff to `adversarial_review` with a `focus` when one applies.
-  Check its resolved model in `agy_status`; choose a different listed family when independence
-  matters. Its answer supplements your own review.
+- **Get a second opinion on a risky change** (security, concurrency, a data migration, or a diff
+  too large to check fully by reading): pass it to `adversarial_review` with a `focus`. Each review
+  is another model run. Check its resolved model in `agy_status`; choose a different listed family
+  when independence matters. Its answer supplements your own review.
 - **Run the relevant guard skills** on the diff if you have them installed.
 - For schema/migration changes, round-trip them; for removals, grep for dangling references.
 

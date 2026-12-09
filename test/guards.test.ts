@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  checkAgentRuleFiles,
   checkConfigEnvParity,
   checkMarkdownLinks,
   checkNoBlockingStdinRead,
@@ -473,5 +474,40 @@ describe("repository cleanup guards", () => {
     expect(() => readLocalGitCommits("HEAD", "--format=raw", REPO_ROOT)).toThrow(
       /invalid git ref/i,
     );
+  });
+});
+
+describe("agent rule files", () => {
+  function ruleRoot(): string {
+    const root = tempDir();
+    writeFileSync(path.join(root, "AGENTS.md"), "# rules\n");
+    return root;
+  }
+
+  it("accepts CLAUDE.md and GEMINI.md as symlinks to AGENTS.md", () => {
+    const root = ruleRoot();
+    symlinkSync("AGENTS.md", path.join(root, "CLAUDE.md"));
+    symlinkSync("AGENTS.md", path.join(root, "GEMINI.md"));
+    expect(checkAgentRuleFiles(root)).toEqual([]);
+  });
+
+  it("rejects a regular file, a wrong link target, and a missing alias", () => {
+    const root = ruleRoot();
+    writeFileSync(path.join(root, "CLAUDE.md"), "AGENTS.md");
+    writeFileSync(path.join(root, "OTHER.md"), "# other\n");
+    symlinkSync("OTHER.md", path.join(root, "GEMINI.md"));
+    const errs = checkAgentRuleFiles(root);
+    expect(errs).toHaveLength(2);
+    expect(errs[0]).toMatch(/^CLAUDE\.md: must be a symlink to AGENTS\.md, found a regular file/);
+    expect(errs[1]).toMatch(/^GEMINI\.md: must link to "AGENTS\.md", links to "OTHER\.md"/);
+
+    rmSync(path.join(root, "GEMINI.md"));
+    expect(checkAgentRuleFiles(root)[1]).toMatch(
+      /^GEMINI\.md: missing; run `ln -sf AGENTS\.md GEMINI\.md`/,
+    );
+  });
+
+  it("reports a missing AGENTS.md", () => {
+    expect(checkAgentRuleFiles(tempDir())).toEqual(["AGENTS.md: missing shared agent rule file"]);
   });
 });

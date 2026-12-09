@@ -14,18 +14,20 @@ Pi 0.99 or later has built-in MCP support; OpenCode, Codex, and Claude Code can 
 connect over local stdio. The MCP server is `antigravity-mcp`; its local registration
 name may differ. Each host still needs access to an installed, authenticated `agy`.
 
-| Situation                                    | Tool                                      |
-| -------------------------------------------- | ----------------------------------------- |
-| File >200 lines, logs, dumps, generated code | `analyze_files`                           |
-| >3 files in one task                         | `analyze_files`                           |
-| Git history / repo-wide search               | `deep_search`                             |
-| Docs or external knowledge                   | `web_lookup`                              |
-| Plan critique, code review                   | `adversarial_review`                      |
-| Follow-up on a prior delegation              | `follow_up` (use the returned session id) |
-| Anything else heavy                          | `delegate`                                |
+| Situation                        | Tool                                      |
+| -------------------------------- | ----------------------------------------- |
+| Long logs, dumps, generated code | `analyze_files`                           |
+| A question that spans many files | `analyze_files`                           |
+| Git history / repo-wide search   | `deep_search`                             |
+| Docs or external knowledge       | `web_lookup`                              |
+| Plan critique, code review       | `adversarial_review`                      |
+| Follow-up on a prior delegation  | `follow_up` (use the returned session id) |
+| Anything else heavy              | `delegate`                                |
 
 Do **not** delegate small single-file edits, questions you can already answer from
-loaded context, or work needing tools only you have.
+loaded context, work needing tools only you have, or files you will edit or must quote
+exactly: read those yourself. Each delegation is a separate model run that re-reads the
+material and spends quota, so it pays when the material would otherwise crowd your context.
 
 For the full delegate-and-review workflow - writing a brief agy can execute blind,
 then reviewing its diff and landing it yourself - use the `antigravity-mcp` skill.

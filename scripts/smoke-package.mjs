@@ -65,7 +65,6 @@ try {
     "dist/index.js",
     "README.md",
     "AGENTS.md",
-    "CLAUDE.md",
     "docs/multi-client-support.md",
     "assets/banner.svg",
     "assets/benchmarks.svg",

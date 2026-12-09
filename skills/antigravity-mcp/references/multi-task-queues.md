@@ -21,7 +21,7 @@ sacrifices the clean-tree-per-task property and makes review harder. Default to 
 ## `delegate_many` is for research, not for a write queue
 
 `delegate_many(tasks: [...])` fans several prompts out at once, queued behind `AGY_MAX_CONCURRENCY`
-(default 2). That is the right tool for independent **read-only** work - surveying several modules,
+(default 4). That is the right tool for independent **read-only** work - surveying several modules,
 gathering facts for a plan, or `prompt` + `models` for a council with a disagreement report on one
 design question.
 

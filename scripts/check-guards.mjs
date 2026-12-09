@@ -12,9 +12,10 @@
  *      `fetch-depth: 0` in `ci.yml`, and no large inline `node -e` scripts).
  *   6. Native Claude Code & Codex plugin/marketplace manifest and Claude mod
  *      sandbox hygiene integrity.
+ *   7. `CLAUDE.md` and `GEMINI.md` stay symlinks to `AGENTS.md`, the one shared rule file.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -755,6 +756,35 @@ export function checkPluginManifests(root) {
   return errors;
 }
 
+/**
+ * Host-specific rule files are symlinks to `AGENTS.md`, so the hosts never drift apart. A copy is
+ * not equivalent: agy loads a copied `GEMINI.md` as a second rule file, but a symlink only once.
+ */
+export const AGENT_RULE_ALIASES = ["CLAUDE.md", "GEMINI.md"];
+
+export function checkAgentRuleFiles(root) {
+  const errors = [];
+  if (!existsSync(path.join(root, "AGENTS.md")))
+    return ["AGENTS.md: missing shared agent rule file"];
+  for (const alias of AGENT_RULE_ALIASES) {
+    const full = path.join(root, alias);
+    const fix = `run \`ln -sf AGENTS.md ${alias}\` (Windows: enable git core.symlinks and re-checkout)`;
+    let stat;
+    try {
+      stat = lstatSync(full);
+    } catch {
+      errors.push(`${alias}: missing; ${fix}`);
+      continue;
+    }
+    if (!stat.isSymbolicLink()) {
+      errors.push(`${alias}: must be a symlink to AGENTS.md, found a regular file; ${fix}`);
+    } else if (readlinkSync(full) !== "AGENTS.md") {
+      errors.push(`${alias}: must link to "AGENTS.md", links to "${readlinkSync(full)}"; ${fix}`);
+    }
+  }
+  return errors;
+}
+
 export function runAllGuards(root = REPO_ROOT) {
   return [
     ...checkMarkdownLinks(root),
@@ -764,6 +794,7 @@ export function runAllGuards(root = REPO_ROOT) {
     ...checkNoBlockingStdinRead(root),
     ...checkWorkflows(root),
     ...checkPluginManifests(root),
+    ...checkAgentRuleFiles(root),
   ];
 }
 
@@ -774,6 +805,6 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   console.log(
-    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins).",
+    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins, agent rules).",
   );
 }
