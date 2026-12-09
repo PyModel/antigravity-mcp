@@ -336,7 +336,13 @@ export class Delegator {
     // kept and thrown inside the run, where it is recorded like any other.
     const writeLockKeys: { keys?: string[]; error?: unknown } = plan
       ? {}
-      : await resolveWriteLockKeys(roots, req.writePaths, writePlan, this.cfg.writeLock).then(
+      : await resolveWriteLockKeys(
+          // writable_dirs are workspaces too, even when no confinement plan names them.
+          [...roots, ...(req.writableDirs ?? [])],
+          req.writePaths,
+          writePlan,
+          this.cfg.writeLock,
+        ).then(
           (keys) => ({ keys }),
           (error: unknown) => ({ error }),
         );
@@ -432,6 +438,7 @@ export class Delegator {
                     backup: req.backup ?? this.cfg.writeBackup,
                     scopeLabel: writePlan.label,
                     allowedPaths: writePlan.allowedPaths,
+                    scopeOnly: writePlan.spec?.scope === "paths",
                     onSummary: (summary) => ctx.onWriteSummary(summary),
                   });
               const managedReq: DelegationRequest = {

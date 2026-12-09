@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import {
 import { ConfigError, loadConfig, type Config } from "../src/config.js";
 import type { Delegator } from "../src/delegation.js";
 import { canonical } from "../src/egress.js";
-import { resolveWriteLockKeys } from "../src/write-lock.js";
+import { MAX_GIT_PROBES, resolveWriteLockKeys } from "../src/write-lock.js";
 import { fakeAgy, FAST_TIMING, fixtureGit, makeDelegator, toolNamed } from "./support.js";
 
 const temps: string[] = [];
@@ -422,4 +422,94 @@ describe("resolveWriteLockKeys and AGY_WRITE_LOCK config parsing", () => {
     // Off mode: empty key set (no lock).
     expect(await resolveWriteLockKeys([repo], [nested], undefined, "off")).toEqual([]);
   });
+});
+
+describe("PR #102 review: write lock and tracking", () => {
+  it("M6: parallel enforced path writers report only their own changes", async () => {
+    const repo = initGitRepo();
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "a.ts"), "a\n");
+    writeFileSync(path.join(repo, "src", "b.ts"), "b\n");
+    let started = 0;
+    let wrote = 0;
+    let bothStarted!: () => void;
+    let bothWrote!: () => void;
+    const startedP = new Promise<void>((r) => (bothStarted = r));
+    const wroteP = new Promise<void>((r) => (bothWrote = r));
+    const agy = fakeAgy((args) => {
+      const file = args.join(" ").includes("edit a") ? "a.ts" : "b.ts";
+      if (++started === 2) bothStarted();
+      const hold = startedP.then(() => {
+        writeFileSync(path.join(repo, "src", file), `changed ${file}\n`);
+        if (++wrote === 2) bothWrote();
+        return wroteP;
+      });
+      return { answer: "ok", hold };
+    });
+    const { delegator } = makeDelegator({
+      spawn: agy.spawn,
+      confinement: fakeEnforcedConfinement(),
+      cfg: { maxConcurrency: 4, maxWriteConcurrency: 4 },
+    });
+    liveDelegators.push(delegator);
+    const run = (prompt: string, writePath: string) =>
+      delegator.run({
+        tool: toolNamed("delegate"),
+        args: { prompt },
+        cwd: repo,
+        writePaths: [writePath],
+        write: true,
+        backup: true,
+        timeoutSec: 60,
+      });
+    const [a, b] = await Promise.all([run("edit a", "src/a.ts"), run("edit b", "src/b.ts")]);
+    const names = (d: typeof a) => d.writeSummary?.changedFiles.map((f) => path.basename(f.path));
+    expect(names(a)).toEqual(["a.ts"]);
+    expect(names(b)).toEqual(["b.ts"]);
+    expect(a.writeSummary?.scopeViolations ?? []).toEqual([]);
+    expect(b.writeSummary?.scopeViolations ?? []).toEqual([]);
+  });
+
+  it("m7: unrestricted writers in separate repos that share writable_dirs serialize", async () => {
+    const repoA = initGitRepo();
+    const repoB = initGitRepo();
+    const scratch = tempDir("agy-shared-scratch-");
+    const peak = await measurePeakWriteConcurrency(
+      [
+        { cwd: repoA, prompt: "a", writeScope: "unrestricted", writableDirs: [scratch] },
+        { cwd: repoB, prompt: "b", writeScope: "unrestricted", writableDirs: [scratch] },
+      ],
+      { confinement: fakeEnforcedConfinement() },
+    );
+    expect(peak).toBe(1);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "M12: git toplevel probes are capped server-wide",
+    async () => {
+      const bin = tempDir("agy-fake-git-");
+      const log = path.join(tempDir("agy-probe-log-"), "probes.log");
+      writeFileSync(log, "");
+      const fakeGit = path.join(bin, "git");
+      writeFileSync(fakeGit, `#!/bin/sh\necho + >> "${log}"\nsleep 0.2\necho - >> "${log}"\npwd\n`);
+      chmodSync(fakeGit, 0o755);
+      const dirs = Array.from({ length: MAX_GIT_PROBES * 3 }, () => tempDir("agy-probe-dir-"));
+      const oldPath = process.env.PATH;
+      process.env.PATH = `${bin}${path.delimiter}${oldPath ?? ""}`;
+      try {
+        await resolveWriteLockKeys(dirs, undefined, undefined, "repo");
+      } finally {
+        process.env.PATH = oldPath;
+      }
+      let running = 0;
+      let peak = 0;
+      for (const line of readFileSync(log, "utf8").split("\n")) {
+        if (line === "+") peak = Math.max(peak, ++running);
+        if (line === "-") running--;
+      }
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(MAX_GIT_PROBES);
+    },
+    20_000,
+  );
 });

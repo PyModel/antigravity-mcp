@@ -45,6 +45,11 @@ export interface ManifestOptions {
   excludeDirs?: string[];
   /** Previous manifest; skips re-hashing unchanged files when file count exceeds REHASH_ALWAYS_LIMIT. */
   previous?: FileManifest;
+  /**
+   * Scan only `includePaths`; `roots` then only anchor relative paths. For an
+   * enforced path-scoped run, which may share its checkout with a parallel writer.
+   */
+  includeOnly?: boolean;
 }
 
 /**
@@ -165,7 +170,7 @@ export async function captureFileManifest(
     }
   };
 
-  for (const root of roots) {
+  for (const root of opts.includeOnly ? [] : roots) {
     if (confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))) continue;
     await walkDir(root, true);
   }
@@ -567,6 +572,9 @@ async function copyRegularFileBounded(
 /**
  * Prunes backup directories under `backupsRoot` that exceed `retentionMs` or
  * `maxBackups` (keeping the newest entries plus any explicitly protected `keepNames`).
+ * Only finalized backups (those with `manifest.json`) count toward and are cut by
+ * `maxBackups`: a backup without one belongs to a run still going, possibly in
+ * another server, and only age removes it (PR #102 review).
  */
 export async function pruneBackups(
   backupsRoot: string,
@@ -586,7 +594,7 @@ export async function pruneBackups(
   }
 
   let protectedCount = 0;
-  const candidates: { full: string; mtimeMs: number }[] = [];
+  const candidates: { full: string; mtimeMs: number; active: boolean }[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     if (keepNames?.has(entry.name)) {
@@ -596,13 +604,24 @@ export async function pruneBackups(
     const full = path.join(backupsRoot, entry.name);
     const st = await lstat(full).catch(() => null);
     if (!st || !st.isDirectory()) continue;
-    candidates.push({ full, mtimeMs: st.mtimeMs });
+    const finalized = await lstat(path.join(full, "manifest.json")).then(
+      () => true,
+      () => false,
+    );
+    candidates.push({ full, mtimeMs: st.mtimeMs, active: !finalized });
   }
 
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
   let kept = protectedCount;
   let pruned = 0;
   for (const item of candidates) {
+    if (item.active) {
+      if (item.mtimeMs < cutoff) {
+        await rm(item.full, { recursive: true, force: true }).catch(() => {});
+        pruned++;
+      }
+      continue;
+    }
     if (item.mtimeMs < cutoff || kept >= maxBackups) {
       await rm(item.full, { recursive: true, force: true }).catch(() => {});
       pruned++;
@@ -699,10 +718,14 @@ export async function finalizeBackup(
       await rm(dest, { force: true }).catch(() => {});
     }
   }
-  await writeFile(
+  // A directory something else removed is not a backup: never report its path.
+  const saved = await writeFile(
     path.join(backup.dir, "manifest.json"),
     JSON.stringify({ changedFiles: recorded ?? summary.changedFiles, backups: kept }, null, 2),
     { encoding: "utf8", mode: 0o600 },
-  ).catch(() => {});
-  return backup.dir;
+  ).then(
+    () => true,
+    () => false,
+  );
+  return saved ? backup.dir : undefined;
 }
