@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Delegator } from "../src/delegation.js";
+import { executeFanout } from "../src/delegation-fanout.js";
+import type { Delegation, DelegationRequest } from "../src/delegation-types.js";
+import { EMPTY_USAGE } from "../src/envelope.js";
+import { LiveRunTracker } from "../src/live-runs.js";
+import { RunManager } from "../src/run-manager.js";
 import { ModelRegistry } from "../src/models.js";
 import { MemoryRunStore, type RunRecord } from "../src/run-store.js";
 import { createToolHandler } from "../src/server.js";
@@ -38,10 +43,14 @@ function parent(over: Partial<RunRecord>): RunRecord {
   };
 }
 
-function setup(records: RunRecord[], cfgOver: Partial<Config> = {}) {
+function setup(
+  records: RunRecord[],
+  cfgOver: Partial<Config> = {},
+  plan: Parameters<typeof fakeAgy>[0] = (args) => ({ answer: `fresh ${args.length}` }),
+) {
   const store = new MemoryRunStore();
   for (const r of records) store.save(r);
-  const agy = fakeAgy((args) => ({ answer: `fresh ${args.length}` }));
+  const agy = fakeAgy(plan);
   const cfg: Config = { ...testConfig, askModel: false, warmSessions: false, ...cfgOver };
   const delegator = new Delegator(cfg, new ModelRegistry(async () => LISTING), fullCaps, {
     spawn: agy.spawn,
@@ -51,7 +60,7 @@ function setup(records: RunRecord[], cfgOver: Partial<Config> = {}) {
   });
   live.push(delegator);
   const many = createToolHandler(toolNamed("delegate_many"), cfg, delegator);
-  return { agy, many };
+  return { agy, many, delegator };
 }
 
 const models = ["gemini-3.8-flash-high", "gemini-3.1-pro-high"];
@@ -111,5 +120,113 @@ describe("PR #102 review: fan-out replay", () => {
     expect(agy.runs).toHaveLength(0);
     expect(res.isError).toBeUndefined();
     expect(textOf(res)).toContain("saved fan-out answer");
+  });
+});
+
+const waitUntil = async (cond: () => boolean) => {
+  for (let i = 0; i < 400 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+};
+
+describe("PR #102 review: fan-out legs", () => {
+  it("m18: a leg whose parent already cancelled never starts", async () => {
+    const { agy, delegator } = setup([]);
+    const ac = new AbortController();
+    ac.abort();
+    const out = await delegator.dispatch(
+      {
+        tool: toolNamed("delegate"),
+        args: { prompt: "leg" },
+        cwd: process.cwd(),
+        timeoutSec: 60,
+        signal: ac.signal,
+        fanoutParent: { runId: "run_pr102_parent", legIndex: 0, legLabel: "a", totalLegs: 1 },
+      },
+      { background: true },
+    );
+    expect(out.kind).toBe("detached");
+    const runId = out.kind === "detached" ? out.record.runId : "";
+    const { done, record } = await delegator.getRun(runId, { waitSec: 5 });
+    expect(done).toBe(true);
+    expect(record.state).not.toBe("completed");
+    expect(record.startedAt).toBeUndefined();
+    expect(agy.runs).toHaveLength(0);
+  });
+
+  it("m17: cancelling a retry stops its wait without cancelling the shared fan-out", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const { agy, many } = setup([], {}, () => ({ answer: "leg answer", hold }));
+    const first = many({ prompt: "q", models, idempotency_key: "k-retry" });
+    await waitUntil(() => agy.runs.length >= 2);
+    const ac = new AbortController();
+    const retry = many({ prompt: "q", models, idempotency_key: "k-retry" }, { signal: ac.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    ac.abort();
+    const settled = await Promise.race([
+      retry.then(
+        () => "settled",
+        () => "settled",
+      ),
+      new Promise((r) => setTimeout(() => r("still waiting"), 1_000)),
+    ]);
+    expect(settled).toBe("settled");
+    release();
+    const res = asCall(await first);
+    expect(res.isError).toBeUndefined();
+    expect(textOf(res)).toContain("leg answer");
+    expect(agy.runs).toHaveLength(2);
+  });
+});
+
+describe("PR #102 review: leg state", () => {
+  it("m15: a leg admitted before the parent observes it is published as running", async () => {
+    const runs = new RunManager(new MemoryRunStore(), true);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const done: Delegation = {
+      output: "leg done",
+      attempts: [],
+      timedOut: false,
+      deniedActions: [],
+      usage: { ...EMPTY_USAGE },
+      numTurns: 1,
+      warm: false,
+      redactions: 0,
+    };
+    let parentId = "";
+    const fanout = executeFanout({
+      req: {
+        tool: { name: "delegate_many" },
+        args: {},
+        cwd: process.cwd(),
+        timeoutSec: 60,
+      } as unknown as DelegationRequest,
+      legs: [{ label: "a", prompt: "p" }],
+      models: new ModelRegistry(async () => ""),
+      liveRuns: new LiveRunTracker(true),
+      runs,
+      now: () => Date.now(),
+      dispatchLeg: async (legReq) => {
+        parentId = legReq.fanoutParent!.runId;
+        const child = runs.start(
+          { tool: "delegate", lane: "read", priority: "high", cwd: "/repo", timeoutSec: 60 },
+          async (ctx) => {
+            ctx.markRunning("gemini-3.8-flash-high");
+            await gate;
+            return done;
+          },
+        );
+        // dispatch took its snapshot while the child was queued; the child then started.
+        const snapshot = { ...child.record, state: "queued" as const };
+        await Promise.resolve();
+        return { kind: "detached", runId: child.runId, record: snapshot };
+      },
+    });
+    for (let i = 0; i < 100 && runs.get(parentId)?.fanout?.legs[0]?.runId === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    expect(runs.get(parentId)?.fanout?.legs[0]?.state).toBe("running");
+    release();
+    await fanout;
   });
 });

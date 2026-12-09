@@ -1,5 +1,5 @@
 import type { Capabilities } from "./capabilities.js";
-import { Admission, type Lane, type Priority } from "./concurrency.js";
+import { AbortError, Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { assertWithinRoots } from "./egress.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
@@ -411,6 +411,9 @@ export class Delegator {
           const finished = await this.admission.run(
             req.conversationId,
             async () => {
+              // A fan-out leg is dispatched detached: its parent's cancel reaches the
+              // child's controller only after dispatch returns. Check it here too.
+              if (parent && req.signal?.aborted) throw new AbortError();
               this.ledger.assertWithinBudget();
               ctx.markRunning(initialModel);
               if (parent) {
