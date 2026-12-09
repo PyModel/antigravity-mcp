@@ -124,9 +124,6 @@ export interface SpawnOptions {
 
 export type SpawnAgy = (file: string, args: string[], opts: SpawnOptions) => AgyProcess;
 
-/** How long agy may sit on a 429 whose reset outlasts the run before the run is stopped. */
-const QUOTA_OUTLAST_GRACE_MS = 30_000;
-
 export interface RunTiming {
   pollMs?: number;
   graceMs?: number;
@@ -423,7 +420,9 @@ export async function runAgy(
             continue;
           }
           if (ev.kind !== "step") continue;
-          if (!upstreamAlive) {
+          // The first step is agy's local echo of the prompt; only a model step,
+          // with text or usage, shows the upstream answered.
+          if (!upstreamAlive && ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) {
             upstreamAlive = true;
             try {
               req.onUpstreamAlive?.();
@@ -516,29 +515,25 @@ export async function runAgy(
           // fail over; so does a logged reset later than the run's own deadline. A new
           // stream event means agy's retry worked, and the watch starts over (QUO-1:
           // the reset is read with the same parser as every other quota error).
-          if (appended && !quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
+          const watchQuota = outputFormat === "stream-json";
+          if (
+            watchQuota &&
+            appended &&
+            !quotaStall &&
+            appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))
+          ) {
             quotaStall = { at: Date.now(), events: streamEvents };
           }
           if (quotaStall && streamEvents > quotaStall.events) quotaStall = undefined;
-          if (quotaStall && !earlyQuotaFailure) {
+          if (quotaStall && !earlyQuotaFailure && Date.now() - quotaStall.at >= quotaStallMs) {
             const info = detectQuota(trailingLog) ?? {};
-            const remainingMs = spawnedAt + req.timeoutSec * 1000 - Date.now();
-            const outlastsRun =
-              info.resetSeconds !== undefined && info.resetSeconds * 1000 > remainingMs;
-            // agy can still recover a 429 by itself, so even a reset past the deadline
-            // gets a short grace before the run is stopped.
-            const stallMs = outlastsRun
-              ? Math.min(QUOTA_OUTLAST_GRACE_MS, quotaStallMs)
-              : quotaStallMs;
-            if (Date.now() - quotaStall.at >= stallMs) {
-              earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
-                finishedReason: "quota_stall",
-              });
-              drainProgress(true);
-              if (!exited) killChild();
-              finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
-              return;
-            }
+            earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
+              finishedReason: "quota_stall",
+            });
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
           }
         } catch (error) {
           if (error instanceof OutputLimitError) stopForOutputLimit(error);

@@ -289,6 +289,16 @@ export interface RecoveryAdvice {
  */
 export function recoveryFor(
   kind: FailureKind | "quota",
+  facts: { sessionId?: string; finishedReason?: string; replayRefused?: boolean },
+): RecoveryAdvice {
+  const advice = adviceFor(kind, facts);
+  // A run the bridge would not replay may already have taken effect: resuming
+  // or redispatching is a deliberate choice, never a plain retry.
+  return facts.replayRefused ? { ...advice, retryable: false } : advice;
+}
+
+function adviceFor(
+  kind: FailureKind | "quota",
   facts: { sessionId?: string; finishedReason?: string },
 ): RecoveryAdvice {
   const started = facts.finishedReason !== "not_started";

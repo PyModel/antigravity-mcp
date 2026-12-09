@@ -83,6 +83,30 @@ describe("upstream breaker: no run starts into an outage", () => {
     });
   });
 
+  it("does not spin when a probe that already answered is still running", async () => {
+    const b = new UpstreamBreaker(new MemoryCooldownStore(), { maxWaitMs: 200, baseHoldMs: 0 });
+    b.recordOutcome(network());
+    const probe = await b.admit();
+    expect(probe.probe).toBe(true);
+    b.recordHealthy(); // the model answered; the probe run keeps going
+    b.recordOutcome(network()); // another run fails meanwhile
+    const t0 = Date.now();
+    const next = await b.admit();
+    expect(next.probe).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(150);
+    probe.release();
+  });
+
+  it("holds through sign-in failures that arrive during an outage", async () => {
+    const b = breaker();
+    b.recordOutcome(network());
+    b.recordOutcome(auth());
+    b.recordOutcome(auth());
+    expect(b.state()).toMatchObject({ kind: "network", failures: 3 });
+    const lease = await b.admit();
+    expect(lease.probe).toBe(true);
+  });
+
   it("treats a quota error as proof the upstream answered", () => {
     const b = breaker();
     b.recordOutcome(network());
@@ -105,7 +129,8 @@ describe("quota stall: agy sitting on a 429 is stopped so the bridge can fail ov
     const agy = fakeAgy({ neverExit: true, log: `${LOG_429}\n` });
     const t0 = Date.now();
     const err = (await runAgy(
-      { prompt: "q", cwd: "/repo", model: "M", timeoutSec: 600 },
+      // Only a streaming run is watched: without events, silence proves nothing.
+      { prompt: "q", cwd: "/repo", model: "M", timeoutSec: 600, onSessionId: () => {} },
       testConfig,
       fullCaps,
       { spawn: agy.spawn, timing: { ...FAST_TIMING, quotaStallMs: 50 } },
@@ -160,6 +185,12 @@ describe("recovery advice names the next step", () => {
     const advice = recoveryFor("network", { sessionId: "s-1" });
     expect(advice.retryable).toBe(true);
     expect(advice.started).toBe(true);
+    expect(advice.next).toMatch(/follow_up with session s-1/);
+  });
+
+  it("never calls a run the bridge refused to replay retryable", () => {
+    const advice = recoveryFor("network", { sessionId: "s-1", replayRefused: true });
+    expect(advice.retryable).toBe(false);
     expect(advice.next).toMatch(/follow_up with session s-1/);
   });
 

@@ -698,7 +698,8 @@ export class Delegator {
             writeConfinement,
             () => this.upstream.recordHealthy(),
           );
-          this.upstream.recordHealthy();
+          // A run cut off at its deadline says nothing about the upstream.
+          if (!result.timedOut) this.upstream.recordHealthy();
           return result;
         } catch (err) {
           this.upstream.recordOutcome(err);

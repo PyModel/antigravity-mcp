@@ -151,7 +151,7 @@ before agy ran, so repeating it is safe.
   longer than `AGY_UPSTREAM_WAIT_SEC` fails unstarted. After two sign-in failures in a row,
   waiting runs fail at once; sign in with `agy`, then retry. `agy_status` shows the hold.
 - **agy sitting on a 429:** a run that logged a quota error and then streamed nothing for
-  `AGY_QUOTA_STALL_SEC` (180s; 30s when the reset is later than the run's deadline) is stopped
+  `AGY_QUOTA_STALL_SEC` (180s) is stopped
   and fails as quota, so the bridge can fail over instead of waiting out the hour.
 - **Quota exhausted:** for read-only runs (with no tree move or partial output) and zero-turn
   pre-execution failures, the bridge automatically records the cooldown and fails over to the next

@@ -591,6 +591,7 @@ export function createToolHandler(
           ? recoveryFor(cause instanceof QuotaError ? "quota" : cause.kind, {
               ...(cause.conversationId ? { sessionId: cause.conversationId } : {}),
               ...(cause.finishedReason ? { finishedReason: cause.finishedReason } : {}),
+              replayRefused: err instanceof NotRepeatedError,
             })
           : undefined;
       const recoveryFields = recovery

@@ -135,7 +135,11 @@ export class UpstreamBreaker {
     this.networkFailures = 0;
     this.authFailures = 0;
     this.ownHoldUntil = 0;
-    this.probe?.resolve();
+    // Clear it too: a resolved probe left installed would make every later
+    // waiter loop on an already-settled promise.
+    const probe = this.probe;
+    this.probe = undefined;
+    probe?.resolve();
   }
 
   /** Feeds a run's error to the breaker; errors that say nothing about the upstream are ignored. */
@@ -147,7 +151,11 @@ export class UpstreamBreaker {
     if (!(err instanceof AgyFailure)) return;
     // A failure this breaker raised itself is not new evidence.
     if (err.finishedReason === "not_started") return;
-    if (err.kind === "network") {
+    // On 2026-12-08 the sign-in failures came from the same outage as the network
+    // ones. While a network failure is outstanding, an auth failure extends the
+    // hold instead of failing every waiting run as signed out.
+    const duringOutage = this.networkFailures > 0 || this.holdUntil() > this.now();
+    if (err.kind === "network" || (err.kind === "unauthenticated" && duringOutage)) {
       this.networkFailures++;
       const base = this.opts.baseHoldMs ?? BASE_HOLD_MS;
       const span = Math.min(
