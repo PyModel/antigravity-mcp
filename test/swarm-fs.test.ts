@@ -51,12 +51,18 @@ afterEach(() => {
   }
 });
 
-const CAN_SANDBOX =
-  process.platform === "darwin" &&
-  spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], {
-    stdio: "ignore",
-    timeout: 10_000,
-  }).status === 0;
+const CAN_SANDBOX = (() => {
+  if (process.platform !== "darwin") return false;
+  const probe = spawnSync(
+    "/usr/bin/sandbox-exec",
+    ["-p", "(version 1)(allow default)", "/usr/bin/true"],
+    { stdio: "ignore", timeout: 10_000 },
+  );
+  if (probe.error && (probe.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+    throw new Error("sandbox-exec probe timed out after 10000ms");
+  }
+  return probe.status === 0;
+})();
 
 const runCmd = (file: string, args: string[]) =>
   new Promise<{ code: number }>((resolve) =>

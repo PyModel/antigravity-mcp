@@ -17,6 +17,7 @@ import { isMain } from "./is-main.mjs";
 const DEFAULT_API_BASE = "https://api.github.com";
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
 const COMPARE_PAGES_CAP = 3;
+const COMMIT_LIST_PAGES_CAP = 20;
 const FALLBACK_COMMIT_FETCH_CAP = 50;
 const COMMIT_BODY_MAX_LINE = 90;
 const NOTES_DELIMITER = "---";
@@ -255,7 +256,7 @@ export function parseVersionFromText(text) {
 }
 
 async function githubRequest(
-  { apiBase = DEFAULT_API_BASE, token, fetchFn = fetch },
+  { apiBase = DEFAULT_API_BASE, token, fetchFn = fetch, retryDelayMs = 1_000 },
   method,
   apiPath,
   body,
@@ -288,23 +289,33 @@ async function githubRequest(
           new Error(
             `GitHub API ${method} ${apiPath} failed (HTTP ${res.status}): ${detail.slice(0, 200)}`,
           ),
-          { retryable: false },
+          { retryable: false, status: res.status },
         );
       }
       await res.body?.cancel().catch(() => {});
-      lastErr = new Error(`HTTP ${res.status}`);
+      lastErr = Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     } catch (err) {
       if (err && typeof err === "object" && err.retryable === false) throw err;
       lastErr = err;
       if (attempt === 2) throw err;
     }
-    await new Promise((r) => setTimeout(r, 1_000 * (attempt + 1)));
+    if (retryDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+    }
   }
   throw lastErr;
 }
 
 /** Collects per-commit authors and the release-wide human contributor list via GitHub API. */
-export async function collectContributors({ repo, baseTag, headRef, referencedShas = [], client }) {
+export async function collectContributors({
+  repo,
+  baseTag,
+  headRef,
+  referencedShas = [],
+  client,
+  maxComparePages = COMPARE_PAGES_CAP,
+  maxCommitListPages = COMMIT_LIST_PAGES_CAP,
+}) {
   const commitMap = new Map();
   const prAuthorCache = new Map();
 
@@ -348,15 +359,62 @@ export async function collectContributors({ repo, baseTag, headRef, referencedSh
   };
 
   if (baseTag && headRef) {
-    for (let page = 1; page <= COMPARE_PAGES_CAP; page++) {
+    let totalCommits = null;
+    let baseCommitSha = null;
+    let comparedCount = 0;
+    let compareTruncated = false;
+
+    for (let page = 1; page <= maxComparePages; page++) {
       const data = await githubRequest(
         client,
         "GET",
         `/repos/${repo}/compare/${encodeRefPath(baseTag)}...${encodeRefPath(headRef)}?per_page=100&page=${page}`,
       );
+      if (page === 1) {
+        if (typeof data?.total_commits === "number") totalCommits = data.total_commits;
+        const mergeBase = data?.merge_base_commit?.sha ?? data?.base_commit?.sha;
+        if (typeof mergeBase === "string" && mergeBase) baseCommitSha = mergeBase.toLowerCase();
+      }
       const commits = Array.isArray(data?.commits) ? data.commits : [];
+      comparedCount += commits.length;
       for (const c of commits) await recordCommit(c);
       if (commits.length < 100) break;
+      if (page === maxComparePages) compareTruncated = true;
+    }
+
+    if (totalCommits !== null && comparedCount < totalCommits) {
+      compareTruncated = true;
+    }
+
+    if (compareTruncated) {
+      if (!baseCommitSha) {
+        throw new Error(
+          `Compare range ${baseTag}...${headRef} was truncated (${comparedCount}/${totalCommits ?? "unknown"} commits) and merge-base SHA is unavailable`,
+        );
+      }
+      let reachedBase = false;
+      for (let page = 1; page <= maxCommitListPages; page++) {
+        const batch = await githubRequest(
+          client,
+          "GET",
+          `/repos/${repo}/commits?sha=${encodeURIComponent(headRef)}&per_page=100&page=${page}`,
+        );
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        for (const c of batch) {
+          const sha = typeof c?.sha === "string" ? c.sha.toLowerCase() : "";
+          if (sha === baseCommitSha) {
+            reachedBase = true;
+            break;
+          }
+          await recordCommit(c);
+        }
+        if (reachedBase || batch.length < 100) break;
+      }
+      if (!reachedBase) {
+        throw new Error(
+          `Contributor range ${baseTag}...${headRef} exceeded ${maxCommitListPages} commit-list pages without reaching base commit ${baseCommitSha.slice(0, 7)}`,
+        );
+      }
     }
   }
 
@@ -458,8 +516,9 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
             contributors,
           );
         }
-      } catch {
-        // CHANGELOG.md may not exist in an initial release.
+      } catch (err) {
+        if (!(err && typeof err === "object" && err.status === 404)) throw err;
+        // CHANGELOG.md may not exist yet on an initial release.
       }
 
       const changelogChanged =

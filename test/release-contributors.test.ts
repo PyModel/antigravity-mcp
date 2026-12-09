@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildReleaseCommitMessage,
+  collectContributors,
   creditPublishedRelease,
   creditReleasePullRequest,
   enrichChangelogTopSection,
@@ -297,6 +298,158 @@ describe("scripts/credit-release-contributors.mjs", () => {
     expect(res).toEqual({ releaseUpdated: true, contributors: ["elkaix"] });
     expect(patchedBody).toContain("by @elkaix");
     expect(patchedBody).toContain("Thanks to @elkaix for contributing to this release!");
+  });
+
+  it("falls back to commit-list pagination when Compare API truncates, and throws if still truncated", async () => {
+    const fetchTruncatedComplete: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/compare/v2.4.0...main")) {
+        return jsonResponse({
+          total_commits: 2,
+          merge_base_commit: { sha: "0000000000000000000000000000000000000000" },
+          commits: [
+            {
+              sha: "1111111111111111111111111111111111111111",
+              author: { login: "alice", type: "User" },
+              commit: { message: "feat: first" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/commits?sha=main") && url.includes("page=1")) {
+        return jsonResponse([
+          {
+            sha: "2222222222222222222222222222222222222222",
+            author: { login: "late-docs-author", type: "User" },
+            commit: { message: "docs: beyond compare cap" },
+          },
+          {
+            sha: "1111111111111111111111111111111111111111",
+            author: { login: "alice", type: "User" },
+            commit: { message: "feat: first" },
+          },
+          {
+            sha: "0000000000000000000000000000000000000000",
+            author: { login: "base-owner", type: "User" },
+            commit: { message: "chore(main): release 2.4.0" },
+          },
+        ]);
+      }
+      return jsonResponse({ message: `unexpected ${url}` }, 404);
+    };
+
+    const full = await collectContributors({
+      repo: "PyModel/antigravity-mcp",
+      baseTag: "v2.4.0",
+      headRef: "main",
+      client: { token: "t", fetchFn: fetchTruncatedComplete, retryDelayMs: 0 },
+    });
+    expect(full.contributors).toEqual(["alice", "late-docs-author"]);
+
+    // Exceeding commit-list cap without reaching merge-base throws instead of returning partial list.
+    const fetchNeverReachesBase: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/compare/v2.4.0...main")) {
+        return jsonResponse({
+          total_commits: 500,
+          merge_base_commit: { sha: "0000000000000000000000000000000000000000" },
+          commits: [
+            {
+              sha: "1111111111111111111111111111111111111111",
+              author: { login: "alice", type: "User" },
+              commit: { message: "feat: one" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/commits?sha=main")) {
+        return jsonResponse(
+          Array.from({ length: 100 }, (_, i) => ({
+            sha: `${String(i).padStart(40, "a")}`,
+            author: { login: "alice", type: "User" },
+            commit: { message: `fix: item ${i}` },
+          })),
+        );
+      }
+      return jsonResponse({ message: `unexpected ${url}` }, 404);
+    };
+
+    await expect(
+      collectContributors({
+        repo: "PyModel/antigravity-mcp",
+        baseTag: "v2.4.0",
+        headRef: "main",
+        client: { token: "t", fetchFn: fetchNeverReachesBase, retryDelayMs: 0 },
+        maxComparePages: 1,
+        maxCommitListPages: 1,
+      }),
+    ).rejects.toThrow(/exceeded 1 commit-list pages/);
+  });
+
+  it("propagates transient 503 when reading CHANGELOG.md instead of silently skipping it, while allowing 404", async () => {
+    const makeFetch =
+      (changelogStatus: number): typeof fetch =>
+      async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const notes =
+          "## [2.4.2](https://github.com/PyModel/antigravity-mcp/compare/v2.4.1...v2.4.2) (2026-12-09)\n\n* fix ([aaaaaaa](https://github.com/PyModel/antigravity-mcp/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))";
+        if (method === "GET" && url.endsWith("/pulls/120")) {
+          return jsonResponse({
+            number: 120,
+            title: "chore(main): release 2.4.2",
+            body: `:robot:\n---\n\n\n${notes}\n\n---\nFooter`,
+            head: { ref: "release-please--branches--main" },
+            base: { ref: "main" },
+          });
+        }
+        if (method === "GET" && url.includes("/compare/v2.4.1...main")) {
+          return jsonResponse({
+            total_commits: 1,
+            commits: [
+              {
+                sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                author: { login: "alice", type: "User" },
+                commit: { message: "fix: one" },
+              },
+            ],
+          });
+        }
+        if (method === "PATCH" && url.endsWith("/pulls/120")) return jsonResponse({ number: 120 });
+        if (method === "GET" && url.includes("/git/ref/heads/"))
+          return jsonResponse({ object: { sha: "head111" } });
+        if (method === "GET" && url.endsWith("/git/commits/head111")) {
+          return jsonResponse({
+            sha: "head111",
+            message: "chore(main): release 2.4.2",
+            tree: { sha: "tree111" },
+            parents: [{ sha: "main000" }],
+          });
+        }
+        if (method === "GET" && url.includes("/contents/CHANGELOG.md")) {
+          return jsonResponse({ message: `status ${changelogStatus}` }, changelogStatus);
+        }
+        if (method === "POST" && url.endsWith("/git/commits"))
+          return jsonResponse({ sha: "commit222" });
+        if (method === "PATCH" && url.includes("/git/refs/heads/"))
+          return jsonResponse({ object: { sha: "commit222" } });
+        return jsonResponse({ message: `unexpected ${method} ${url}` }, 404);
+      };
+
+    await expect(
+      creditReleasePullRequest({
+        repo: "PyModel/antigravity-mcp",
+        prNumber: 120,
+        client: { token: "t", fetchFn: makeFetch(503), retryDelayMs: 0 },
+      }),
+    ).rejects.toThrow(/HTTP 503/);
+
+    const missingRes = await creditReleasePullRequest({
+      repo: "PyModel/antigravity-mcp",
+      prNumber: 120,
+      client: { token: "t", fetchFn: makeFetch(404), retryDelayMs: 0 },
+    });
+    expect(missingRes.commitUpdated).toBe(true);
   });
 
   it("wires release.yml to run credit-release-contributors.mjs and build before tests", () => {

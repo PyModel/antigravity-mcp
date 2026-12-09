@@ -9,6 +9,8 @@
  * SIGKILL across the process group and any detached descendants, and exits 124.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +22,7 @@ const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_GRACE_MS = 5_000;
 const FINAL_DRAIN_MS = 500;
 const TIMEOUT_EXIT_CODE = 124;
+const WATCHDOG_TOKEN_ENV = "CI_WATCHDOG_TOKEN";
 
 function parseBoundedInt(flag, raw, min) {
   if (raw === undefined || !/^\d+$/.test(raw)) {
@@ -100,7 +103,63 @@ export function collectDescendants(table, rootPid) {
   return table.filter((entry) => selected.has(entry.pid)).sort((a, b) => a.pid - b.pid);
 }
 
-/** Captures the live POSIX process table and filters to descendants of `rootPid` (plus still-live tracked survivors). */
+/** Finds POSIX PIDs carrying `CI_WATCHDOG_TOKEN=<runToken>` in their OS environment (catches reparented detached helpers). */
+export function findTaggedPids(runToken, deps = {}) {
+  if (!runToken) return [];
+  const platform = deps.platform ?? process.platform;
+  if (platform === "win32") return [];
+  const selfPid = deps.selfPid ?? process.pid;
+  const needle = `${WATCHDOG_TOKEN_ENV}=${runToken}`;
+
+  if (platform === "linux") {
+    const readProcDir = deps.readProcDir ?? (() => readdirSync("/proc"));
+    const readProcEnviron =
+      deps.readProcEnviron ?? ((pid) => readFileSync(`/proc/${pid}/environ`, "utf8"));
+    let names;
+    try {
+      names = readProcDir();
+    } catch {
+      return [];
+    }
+    const matched = [];
+    for (const name of names) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      if (pid === selfPid || pid <= 1) continue;
+      try {
+        const envText = readProcEnviron(pid);
+        if (envText.split("\0").includes(needle)) matched.push(pid);
+      } catch {
+        // Process exited or belongs to another user.
+      }
+    }
+    return matched.sort((a, b) => a - b);
+  }
+
+  const runPsEnv =
+    deps.runPsEnv ??
+    (() =>
+      spawnSync("ps", ["-ww", "-e", "-E", "-o", "pid=,command="], {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }));
+  const res = runPsEnv();
+  if (!res || res.status !== 0 || typeof res.stdout !== "string") return [];
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const tokenRe = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`);
+  const matched = [];
+  for (const raw of res.stdout.split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(raw);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (pid === selfPid || pid <= 1) continue;
+    if (tokenRe.test(m[2])) matched.push(pid);
+  }
+  return matched.sort((a, b) => a - b);
+}
+
+/** Captures the live POSIX process table and filters to descendants of `rootPid` (plus env-tagged & tracked survivors). */
 export function snapshotProcessTree(rootPid, deps = {}) {
   const platform = deps.platform ?? process.platform;
   if (platform === "win32" || !Number.isInteger(rootPid) || rootPid <= 1) {
@@ -122,6 +181,13 @@ export function snapshotProcessTree(rootPid, deps = {}) {
   const selfPid = deps.selfPid ?? process.pid;
   const selfPgid = table.find((entry) => entry.pid === selfPid)?.pgid ?? null;
   const byPid = new Map(collectDescendants(table, rootPid).map((e) => [e.pid, e]));
+  if (deps.runToken) {
+    for (const taggedPid of findTaggedPids(deps.runToken, deps)) {
+      for (const entry of collectDescendants(table, taggedPid)) {
+        if (entry.pid !== selfPid) byPid.set(entry.pid, entry);
+      }
+    }
+  }
   for (const prev of deps.priorDescendants ?? []) {
     if (byPid.has(prev.pid)) continue;
     const live = table.find(
@@ -180,7 +246,7 @@ export function signalProcessTree(child, snapshot, signal, deps = {}) {
   }
 }
 
-/** Runs a command under a wall-clock watchdog with piped stdio and full tree cleanup on timeout. */
+/** Runs a command under a wall-clock watchdog with piped stdio and full tree cleanup on timeout or signal. */
 export function runWithWatchdog({
   command,
   args = [],
@@ -192,9 +258,11 @@ export function runWithWatchdog({
   onStderr = (chunk) => process.stderr.write(chunk),
 }) {
   return new Promise((resolve, reject) => {
+    const runToken = randomBytes(12).toString("hex");
+    const childEnv = { ...env, [WATCHDOG_TOKEN_ENV]: runToken };
     const child = spawn(command, args, {
       cwd,
-      env,
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -202,14 +270,27 @@ export function runWithWatchdog({
 
     let settled = false;
     let timedOut = false;
+    let externalSignal = null;
+    let externalExitCode = null;
     let graceTimer = null;
     let drainTimer = null;
-    let firstSnapshot = { descendants: [], selfPgid: null };
+    const trackedByPid = new Map();
     let diagnostics = "";
 
     const emitErr = (text) => {
       diagnostics += text;
       onStderr(text);
+    };
+
+    const captureTree = () => {
+      const snap = child.pid
+        ? snapshotProcessTree(child.pid, {
+            runToken,
+            priorDescendants: [...trackedByPid.values()],
+          })
+        : { descendants: [], selfPgid: null };
+      for (const entry of snap.descendants) trackedByPid.set(entry.pid, entry);
+      return snap;
     };
 
     const sigHandlers = [];
@@ -228,19 +309,51 @@ export function runWithWatchdog({
       resolve(result);
     };
 
+    const escalateKill = () => {
+      if (settled) return;
+      graceTimer = null;
+      const snap = captureTree();
+      emitErr(
+        `[ci-watchdog] Escalating to SIGKILL after ${graceMs}ms grace period.\n` +
+          formatProcessTree(snap.descendants),
+      );
+      signalProcessTree(child, snap, "SIGKILL");
+      if (!drainTimer) {
+        drainTimer = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          child.unref();
+          finish({
+            exitCode: externalExitCode ?? TIMEOUT_EXIT_CODE,
+            timedOut,
+            signal: externalSignal ?? "SIGKILL",
+            diagnostics,
+          });
+        }, FINAL_DRAIN_MS);
+      }
+    };
+
+    const armEscalation = () => {
+      if (!graceTimer && !drainTimer) {
+        graceTimer = setTimeout(escalateKill, graceMs);
+      }
+    };
+
     const forwardSignals =
       process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
     for (const sig of forwardSignals) {
       const fn = () => {
-        const snap = child.pid
-          ? snapshotProcessTree(child.pid)
-          : { descendants: [], selfPgid: null };
+        if (settled) return;
+        externalSignal = sig;
+        externalExitCode = 128 + (osConstants.signals[sig] || 15);
+        clearTimeout(watchdog);
+        const snap = captureTree();
+        emitErr(
+          `\n[ci-watchdog] Received ${sig}; forwarding to process tree and awaiting shutdown.\n` +
+            formatProcessTree(snap.descendants),
+        );
         signalProcessTree(child, snap, sig);
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        child.unref();
-        const code = 128 + (osConstants.signals[sig] || 15);
-        finish({ exitCode: code, timedOut: false, signal: sig, diagnostics });
+        armEscalation();
       };
       sigHandlers.push([sig, fn]);
       process.on(sig, fn);
@@ -249,36 +362,16 @@ export function runWithWatchdog({
     child.stdout.on("data", (chunk) => onStdout(chunk));
     child.stderr.on("data", (chunk) => onStderr(chunk));
 
-    const escalateKill = () => {
-      if (settled) return;
-      const secondSnapshot = child.pid
-        ? snapshotProcessTree(child.pid, { priorDescendants: firstSnapshot.descendants })
-        : { descendants: [], selfPgid: null };
-      emitErr(
-        `[ci-watchdog] Escalating to SIGKILL after ${graceMs}ms grace period.\n` +
-          formatProcessTree(secondSnapshot.descendants),
-      );
-      signalProcessTree(child, secondSnapshot, "SIGKILL");
-      drainTimer = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        child.unref();
-        finish({ exitCode: TIMEOUT_EXIT_CODE, timedOut: true, signal: "SIGKILL", diagnostics });
-      }, FINAL_DRAIN_MS);
-    };
-
     const watchdog = setTimeout(() => {
-      if (settled) return;
+      if (settled || externalSignal !== null) return;
       timedOut = true;
-      firstSnapshot = child.pid
-        ? snapshotProcessTree(child.pid)
-        : { descendants: [], selfPgid: null };
+      const snap = captureTree();
       emitErr(
         `\n[ci-watchdog] Command exceeded ${timeoutMs}ms wall-clock limit; dumping live process tree and sending SIGTERM.\n` +
-          formatProcessTree(firstSnapshot.descendants),
+          formatProcessTree(snap.descendants),
       );
-      signalProcessTree(child, firstSnapshot, "SIGTERM");
-      graceTimer = setTimeout(escalateKill, graceMs);
+      signalProcessTree(child, snap, "SIGTERM");
+      armEscalation();
     }, timeoutMs);
 
     child.once("error", (err) => {
@@ -289,18 +382,16 @@ export function runWithWatchdog({
     });
 
     child.once("close", (code, signal) => {
-      if (timedOut) {
-        // Reap any detached descendants that survived after the leader exited on SIGTERM.
-        const survivors = child.pid
-          ? snapshotProcessTree(child.pid, { priorDescendants: firstSnapshot.descendants })
-          : { descendants: [], selfPgid: null };
+      if (timedOut || externalSignal !== null) {
+        // Reap any detached or env-tagged descendants that survived after the leader exited.
+        const survivors = captureTree();
         if (survivors.descendants.length > 0) {
           signalProcessTree(child, survivors, "SIGKILL");
         }
         finish({
-          exitCode: TIMEOUT_EXIT_CODE,
-          timedOut: true,
-          signal: signal ?? "SIGTERM",
+          exitCode: externalExitCode ?? TIMEOUT_EXIT_CODE,
+          timedOut,
+          signal: externalSignal ?? signal ?? "SIGTERM",
           diagnostics,
         });
         return;

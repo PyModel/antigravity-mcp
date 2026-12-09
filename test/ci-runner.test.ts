@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -5,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectDescendants,
+  findTaggedPids,
   parseProcessTable,
   parseRunnerArgs,
   runWithWatchdog,
@@ -121,6 +123,50 @@ describe("scripts/run-ci-tests.mjs", () => {
     expect(snap.descendants.map((p) => p.pid)).toEqual([202]);
   });
 
+  it("finds env-tagged reparented helpers on Linux (/proc) and macOS (ps -E)", () => {
+    expect(
+      findTaggedPids("tok123", {
+        platform: "linux",
+        selfPid: 100,
+        readProcDir: () => ["1", "100", "205", "206", "self"],
+        readProcEnviron: (pid) =>
+          pid === 205 ? "PATH=/usr/bin\0CI_WATCHDOG_TOKEN=tok123\0HOME=/root\0" : "PATH=/usr/bin\0",
+      }),
+    ).toEqual([205]);
+
+    expect(
+      findTaggedPids("tok123", {
+        platform: "darwin",
+        selfPid: 100,
+        runPsEnv: () => ({
+          status: 0,
+          stdout: [
+            "  100 node runner.mjs CI_WATCHDOG_TOKEN=tok123",
+            "  205 node helper.mjs PATH=/usr/bin CI_WATCHDOG_TOKEN=tok123 HOME=/tmp",
+            "  206 node other.mjs CI_WATCHDOG_TOKEN=tok1234",
+          ].join("\n"),
+        }),
+      }),
+    ).toEqual([205]);
+
+    const snap = snapshotProcessTree(200, {
+      platform: "linux",
+      selfPid: 100,
+      runToken: "tok123",
+      runPs: () => ({
+        status: 0,
+        stdout: [
+          "  100    1   100 S    01:00 node runner.mjs",
+          "  200  100   200 S    00:10 node leader.mjs",
+          "  505    1   505 S    00:09 node reparented-detached-helper",
+        ].join("\n"),
+      }),
+      readProcDir: () => ["100", "200", "505"],
+      readProcEnviron: (pid) => (pid === 505 ? "CI_WATCHDOG_TOKEN=tok123\0" : ""),
+    });
+    expect(snap.descendants.map((p) => p.pid)).toEqual([200, 505]);
+  });
+
   it("returns exit code 0 and forwards stdout/stderr for a passing command", async () => {
     let stdout = "";
     let stderr = "";
@@ -198,9 +244,159 @@ describe("scripts/run-ci-tests.mjs", () => {
     },
     15_000,
   );
+
+  it.skipIf(process.platform === "win32")(
+    "reaps a detached helper whose intermediate parent exited before the timeout snapshot",
+    async () => {
+      const dir = tempDir("agy-watchdog-reparented-");
+      const helperPidFile = path.join(dir, "helper.pid");
+      const readyFile = path.join(dir, "ready");
+      const intermediateScript = path.join(dir, "intermediate.mjs");
+      const leaderScript = path.join(dir, "leader.mjs");
+      writeFileSync(
+        intermediateScript,
+        [
+          'import { spawn } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          `const helper = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); process.stdout.write('OK'); setInterval(() => {}, 1000); setTimeout(() => process.exit(1), 60_000);"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });`,
+          "helper.stdout.once('data', () => {",
+          "  helper.stdout.destroy();",
+          "  helper.unref();",
+          `  writeFileSync(${JSON.stringify(helperPidFile)}, String(helper.pid));`,
+          "  process.exit(0);",
+          "});",
+        ].join("\n"),
+      );
+      writeFileSync(
+        leaderScript,
+        [
+          'import { spawnSync } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          `spawnSync(process.execPath, [${JSON.stringify(intermediateScript)}], { stdio: "ignore", timeout: 5_000 });`,
+          `writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+          "setInterval(() => {}, 1000);",
+          "setTimeout(() => process.exit(1), 60_000);",
+        ].join("\n"),
+      );
+
+      const res = await runWithWatchdog({
+        command: process.execPath,
+        args: [leaderScript],
+        cwd: dir,
+        timeoutMs: 2_000,
+        graceMs: 300,
+        onStdout: () => {},
+        onStderr: () => {},
+      });
+
+      expect(res.exitCode).toBe(124);
+      expect(res.timedOut).toBe(true);
+      expect(existsSync(readyFile)).toBe(true);
+      const helperPid = Number(readFileSync(helperPidFile, "utf8").trim());
+      expect(Number.isInteger(helperPid) && helperPid > 0).toBe(true);
+      try {
+        expect(await waitUntilDead(helperPid)).toBe(true);
+      } finally {
+        if (isAlive(helperPid)) {
+          try {
+            process.kill(-helperPid, "SIGKILL");
+          } catch {
+            // already dead
+          }
+        }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "external SIGTERM escalates to SIGKILL after graceMs before settling with exit code 143",
+    async () => {
+      const dir = tempDir("agy-watchdog-sigterm-");
+      const childPidFile = path.join(dir, "child.pid");
+      const stubScript = path.join(dir, "ignore-sigterm.mjs");
+      writeFileSync(
+        stubScript,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'process.on("SIGTERM", () => {});',
+          `writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));`,
+          "setInterval(() => {}, 1000);",
+          "setTimeout(() => process.exit(1), 60_000);",
+        ].join("\n"),
+      );
+
+      const runner = spawn(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, "scripts", "run-ci-tests.mjs"),
+          "--timeout-ms",
+          "30000",
+          "--grace-ms",
+          "300",
+          "--command",
+          process.execPath,
+          "--",
+          stubScript,
+        ],
+        { stdio: ["ignore", "ignore", "pipe"], detached: true },
+      );
+      let stderr = "";
+      runner.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString("utf8");
+      });
+      const runnerExited = new Promise<number | null>((resolve) =>
+        runner.once("close", (code) => resolve(code)),
+      );
+
+      try {
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(childPidFile) && Date.now() < deadline) await delay(20);
+        expect(existsSync(childPidFile)).toBe(true);
+        const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+
+        const sentAt = Date.now();
+        runner.kill("SIGTERM");
+        const exitCode = await runnerExited;
+        const elapsed = Date.now() - sentAt;
+
+        expect(exitCode).toBe(143);
+        expect(elapsed).toBeGreaterThanOrEqual(200);
+        expect(stderr).toContain("Received SIGTERM");
+        expect(stderr).toContain("Escalating to SIGKILL");
+        expect(await waitUntilDead(childPid)).toBe(true);
+      } finally {
+        if (runner.pid && isAlive(runner.pid)) {
+          try {
+            process.kill(-runner.pid, "SIGKILL");
+          } catch {
+            // already dead
+          }
+        }
+        if (existsSync(childPidFile)) {
+          const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+          if (Number.isInteger(childPid) && isAlive(childPid)) {
+            try {
+              process.kill(-childPid, "SIGKILL");
+            } catch {
+              // already dead
+            }
+          }
+        }
+      }
+    },
+    15_000,
+  );
 });
 
 describe("CI and upstream-sync workflow invariants", () => {
+  it("vitest.config.ts preserves github-actions reporter when GITHUB_ACTIONS is true", () => {
+    const cfg = readFileSync(path.join(REPO_ROOT, "vitest.config.ts"), "utf8");
+    expect(cfg).toContain("hanging-process");
+    expect(cfg).toContain("github-actions");
+    expect(cfg).toContain("GITHUB_ACTIONS");
+  });
   it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const buildIdx = ci.indexOf("npm run build");

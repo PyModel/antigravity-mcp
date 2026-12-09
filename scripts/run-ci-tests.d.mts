@@ -31,13 +31,27 @@ export interface WatchdogResult {
 export function parseRunnerArgs(argv: readonly string[]): ParsedRunnerArgs;
 export function parseProcessTable(output: string): ProcessEntry[];
 export function collectDescendants(table: readonly ProcessEntry[], rootPid: number): ProcessEntry[];
+export function findTaggedPids(
+  runToken: string,
+  deps?: {
+    platform?: NodeJS.Platform;
+    selfPid?: number;
+    readProcDir?: () => string[];
+    readProcEnviron?: (pid: number) => string;
+    runPsEnv?: () => { status: number | null; stdout?: string };
+  },
+): number[];
 export function snapshotProcessTree(
   rootPid: number,
   deps?: {
     platform?: NodeJS.Platform;
     selfPid?: number;
+    runToken?: string;
     priorDescendants?: readonly ProcessEntry[];
     runPs?: () => { status: number | null; stdout?: string };
+    readProcDir?: () => string[];
+    readProcEnviron?: (pid: number) => string;
+    runPsEnv?: () => { status: number | null; stdout?: string };
   },
 ): ProcessTreeSnapshot;
 export function signalProcessTree(

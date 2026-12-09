@@ -34,6 +34,7 @@ export interface GitHubClientConfig {
   apiBase?: string;
   token?: string;
   fetchFn?: typeof fetch;
+  retryDelayMs?: number;
 }
 
 export function collectContributors(options: {
@@ -42,6 +43,8 @@ export function collectContributors(options: {
   headRef: string | null;
   referencedShas?: readonly string[];
   client: GitHubClientConfig;
+  maxComparePages?: number;
+  maxCommitListPages?: number;
 }): Promise<{ commitAuthorsBySha: Map<string, string[]>; contributors: string[] }>;
 
 export function creditReleasePullRequest(options: {
