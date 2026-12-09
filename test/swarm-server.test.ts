@@ -615,20 +615,22 @@ describe("A9: delegate_many supports background and wait_sec via parent run reco
 
 describe("A10: adversarial_review renders both content and files, ignoring whitespace-only content", () => {
   it("includes both content and files sections when both are passed", () => {
+    const cwd = path.resolve("/repo");
     const prompt = toolNamed("adversarial_review").buildPrompt(
       { content: "architecture note", files: ["src/server.ts"] },
-      "/repo",
+      cwd,
     );
     expect(prompt).toContain("architecture note");
-    expect(prompt).toContain("/repo/src/server.ts");
+    expect(prompt).toContain(path.join(cwd, "src", "server.ts"));
   });
 
   it("renders files when content is whitespace-only", () => {
+    const cwd = path.resolve("/repo");
     const prompt = toolNamed("adversarial_review").buildPrompt(
       { content: "   \n\t ", files: ["src/server.ts"] },
-      "/repo",
+      cwd,
     );
-    expect(prompt).toContain("/repo/src/server.ts");
+    expect(prompt).toContain(path.join(cwd, "src", "server.ts"));
     expect(prompt).not.toContain("Review the following:");
   });
 });

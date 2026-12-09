@@ -18,6 +18,25 @@ import { WarmSessions, type SpawnSession } from "../src/warm.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { envelopeJson, fakeAgy, FAST_TIMING, fullCaps, testConfig, valuesOf } from "./support.js";
 
+/**
+ * Whether a process has stopped: gone, or a zombie (Linux) that has exited and
+ * waits only for its parent, or for a container's init, to reap it.
+ */
+function isDead(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
+  }
+  if (process.platform !== "linux") return false;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) === "Z";
+  } catch {
+    return true;
+  }
+}
+
 function fakeResident() {
   const started: { args: string[]; kills: string[]; emit: (text: string) => void }[] = [];
   const spawnSession: SpawnSession = (_file, args) => {
@@ -240,14 +259,6 @@ describe("bounded raw output", () => {
       ].join("\n") + "\n",
       { mode: 0o755 },
     );
-    const isDead = (p: number): boolean => {
-      try {
-        process.kill(p, 0);
-        return false;
-      } catch (err) {
-        return (err as NodeJS.ErrnoException).code === "ESRCH";
-      }
-    };
     try {
       await expect(
         runAgy(
@@ -266,7 +277,7 @@ describe("bounded raw output", () => {
       pid = Number(readFileSync(pidFile, "utf8"));
       expect(Number.isInteger(pid) && pid > 0).toBe(true);
       for (let n = 0; n < 200 && !isDead(pid); n++) await delay(10);
-      expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
+      expect(isDead(pid!)).toBe(true);
     } finally {
       const targetPid =
         pid ?? (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : undefined);
@@ -455,14 +466,6 @@ it("stops a SIGTERM-ignoring descendant when a canceled cold leader exits", asyn
     ].join("\n") + "\n",
     { mode: 0o755 },
   );
-  const isDead = (p: number): boolean => {
-    try {
-      process.kill(p, 0);
-      return false;
-    } catch (err) {
-      return (err as NodeJS.ErrnoException).code === "ESRCH";
-    }
-  };
   const ac = new AbortController();
   const pending = runAgy(
     { prompt: "q", cwd: dir, timeoutSec: 5, signal: ac.signal, env: nodeEnv },
@@ -483,8 +486,8 @@ it("stops a SIGTERM-ignoring descendant when a canceled cold leader exits", asyn
     ac.abort();
     expect((await pending).message).toMatch(/cancelled/);
     for (let n = 0; n < 200 && (!isDead(pid) || !isDead(leaderPid)); n++) await delay(10);
-    expect(() => process.kill(pid!, 0)).toThrow(/ESRCH/);
-    expect(() => process.kill(leaderPid!, 0)).toThrow(/ESRCH/);
+    expect(isDead(pid!)).toBe(true);
+    expect(isDead(leaderPid!)).toBe(true);
     const stoppedAt = readFileSync(heartbeat, "utf8");
     await delay(60);
     expect(readFileSync(heartbeat, "utf8")).toBe(stoppedAt);

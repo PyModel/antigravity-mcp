@@ -7,6 +7,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -747,7 +748,9 @@ describe("bounded buffers and leftover logs", () => {
     const lookalike = path.join(dir, `unrelated-antigravity-mcp-${exited}-abc`);
     for (const d of [dead, oldDead, mine, oldLive, other, lookalike]) mkdirSync(d);
     for (const d of [dead, oldDead]) writeFileSync(path.join(d, "run.log"), "prompt text");
-    sweepStaleLogs(dir);
+    // The owner of the fixture, not process.getuid (absent on Windows).
+    const owner = statSync(dir).uid;
+    sweepStaleLogs(dir, () => owner);
     expect(readdirSync(dir).sort()).toEqual(
       [mine, oldLive, other, lookalike].map((d) => path.basename(d)).sort(),
     );

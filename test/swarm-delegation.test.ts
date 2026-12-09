@@ -314,6 +314,15 @@ describe("B5: second caller attaching to a live idempotent run respects its own 
     await spawned;
 
     const ac2 = new AbortController();
+    // Abort once the second caller listens, so the attached wait is what gets
+    // cancelled rather than the pre-aborted check at entry.
+    let markListening!: () => void;
+    const listening = new Promise<void>((r) => (markListening = r));
+    const addListener = ac2.signal.addEventListener.bind(ac2.signal);
+    ac2.signal.addEventListener = ((type: string, ...rest: unknown[]) => {
+      (addListener as (t: string, ...r: unknown[]) => void)(type, ...rest);
+      if (type === "abort") markListening();
+    }) as typeof ac2.signal.addEventListener;
     const second = delegator.dispatch({
       tool: toolNamed("delegate"),
       args: { prompt: "work" },
@@ -324,6 +333,7 @@ describe("B5: second caller attaching to a live idempotent run respects its own 
       signal: ac2.signal,
     });
 
+    await listening;
     ac2.abort();
     const secondOutcome = await Promise.race([
       second.catch((e: unknown) => e),

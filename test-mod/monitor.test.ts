@@ -474,20 +474,21 @@ test("a hung refresh times out, keeps the last update time, sends no second requ
 
 test("a reply sent before a session restart is dropped; old data reads stale and hung refresh times out", async ($, on) => {
   let dispatched = 0;
-  let nextStatusIsOld = false;
+  let replies = 0;
   let hang = false;
   const { clock } = stubSession(on, {
+    // Replies come back in dispatch order: the first is Epoch 1's, the old run.
     status: () => {
-      const old = nextStatusIsOld;
-      nextStatusIsOld = false;
+      replies += 1;
       return snapshot({
-        activeRuns: [liveRun({ runId: old ? "run_old_00000001" : RUN_A })],
+        activeRuns: [liveRun({ runId: replies === 1 ? "run_old_00000001" : RUN_A })],
       });
     },
-    // The first reply takes 3 s; the restart lands while it is out.
+    // Epoch 1's reply takes 3 s; Epoch 2's first poll takes 5 s, so the old
+    // reply settles after the restart and before any new snapshot exists.
     statusDelayMs: () => {
       dispatched += 1;
-      return hang ? 120_000 : dispatched === 1 ? 3000 : 0;
+      return hang ? 120_000 : dispatched === 1 ? 3000 : dispatched === 2 ? 5000 : 0;
     },
     panes: () => [
       {
@@ -503,14 +504,18 @@ test("a reply sent before a session restart is dropped; old data reads stale and
   await $.command.run({ command: "agy", args: "" });
   await clock.advance(1000);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  // Epoch 2 polls at t=11_250 (0ms delay) and loads RUN_A while Epoch 1's 3s call is still in flight.
-  await clock.advance(500);
-  await clock.advance(1400);
-  // Right before Epoch 1's 3s call settles at t=13_000, mark its payload as the stale old run.
-  nextStatusIsOld = true;
-  await clock.advance(200);
-  const pane = await $.ui.mount(paneProps(64, 20));
+  // Epoch 1's reply settles at t=13_000; Epoch 2's poll is still out until ~16_250.
+  await clock.advance(2100);
+  expect(replies).toBe(1);
+  let pane = await $.ui.mount(paneProps(64, 20));
   let t = await texts(pane);
+  expect(t.some((x) => x.startsWith("  000000") || x.startsWith("> 000000"))).toBe(false);
+  expect(t.some((x) => x.startsWith("> 9f2c1a"))).toBe(false);
+  await pane.unmount();
+  // The new epoch's reply lands and shows its run.
+  await clock.advance(3500);
+  pane = await $.ui.mount(paneProps(64, 20));
+  t = await texts(pane);
   expect(t.some((x) => x.startsWith("> 9f2c1a"))).toBe(true);
   expect(t.some((x) => x.startsWith("  000000") || x.startsWith("> 000000"))).toBe(false);
   await pane.unmount();

@@ -192,30 +192,40 @@ describe("H1: Windows serialized command-line length validation", () => {
 });
 
 describe("H2: sweepStaleLogs requires established current-user ownership", () => {
-  it("skips deletion when getUid is null or mismatched, and deletes stale entries when uid matches", () => {
-    const dir = tempDir("agy-h2-sweep-");
+  const fixture = (prefix: string) => {
+    const dir = tempDir(prefix);
     const exited = spawnSync(process.execPath, ["-e", ""]).pid;
     const dead = path.join(dir, `antigravity-mcp-${exited}-abc`);
     const mine = path.join(dir, `antigravity-mcp-${process.pid}-def`);
     mkdirSync(dead);
     mkdirSync(mine);
     writeFileSync(path.join(dead, "run.log"), "prompt");
+    return { dir, dead, mine };
+  };
 
+  it("skips deletion when getUid is explicitly null", () => {
+    const { dir, dead, mine } = fixture("agy-h2-null-");
     // Explicit null ("no UID provider") must skip deletion rather than falling back to default or deleting blindly.
     sweepStaleLogs(dir, null);
     expect(existsSync(dead)).toBe(true);
     expect(readdirSync(dir).sort()).toEqual([path.basename(dead), path.basename(mine)].sort());
-
-    // Mismatched UID must also skip deletion.
-    const myUid = process.getuid!();
-    sweepStaleLogs(dir, () => myUid + 1);
-    expect(existsSync(dead)).toBe(true);
-
-    // Matching UID deletes the stale entry while preserving live pid entry.
-    sweepStaleLogs(dir, () => myUid);
-    expect(existsSync(dead)).toBe(false);
-    expect(readdirSync(dir)).toEqual([path.basename(mine)]);
   });
+
+  it.skipIf(typeof process.getuid !== "function")(
+    "skips deletion on a mismatched uid and deletes stale entries when uid matches",
+    () => {
+      const { dir, dead, mine } = fixture("agy-h2-sweep-");
+      // Mismatched UID must also skip deletion.
+      const myUid = process.getuid!();
+      sweepStaleLogs(dir, () => myUid + 1);
+      expect(existsSync(dead)).toBe(true);
+
+      // Matching UID deletes the stale entry while preserving live pid entry.
+      sweepStaleLogs(dir, () => myUid);
+      expect(existsSync(dead)).toBe(false);
+      expect(readdirSync(dir)).toEqual([path.basename(mine)]);
+    },
+  );
 });
 
 describe("H3: worktree native-only separator trimming preserves POSIX trailing backslashes", () => {

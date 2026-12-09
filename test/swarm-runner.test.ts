@@ -251,10 +251,8 @@ describe("C3: single reapMs wait on timeout and default print_timeout finishedRe
 describe("C4: failure paths clip and redact partialOutput", () => {
   it("clips and redacts oversized partialOutput on classifyRun failure", async () => {
     const secret = "sk-inertTestMarker000000000000000000";
-    const huge =
-      "a".repeat(MAX_PARTIAL_OUTPUT_CHARS / 2) +
-      ` ${secret} ` +
-      "b".repeat(MAX_PARTIAL_OUTPUT_CHARS / 2 + 50_000);
+    // The secret sits in the head the clip keeps, so only redaction can remove it.
+    const huge = "a".repeat(100) + ` ${secret} ` + "b".repeat(MAX_PARTIAL_OUTPUT_CHARS + 50_000);
     const agy = fakeAgy({
       envelope: { status: "ERROR", error: "backend crashed", response: huge },
       exitCode: 3,
@@ -269,6 +267,7 @@ describe("C4: failure paths clip and redact partialOutput", () => {
     expect(err.partialOutput).toContain("partial output clipped");
     expect(err.partialOutput!.length).toBeLessThan(MAX_PARTIAL_OUTPUT_CHARS + 200);
     expect(err.partialOutput).not.toContain(secret);
+    expect(err.partialOutput!.slice(0, 200)).toContain("[redacted");
   });
 
   it("clips oversized partialOutput on missing_result failure", async () => {
@@ -472,7 +471,11 @@ describe("C9: async stdin EPIPE reports WarmUnavailable (not WarmTurnUncertain)"
       ].join("\n"),
     );
     chmodSync(script, 0o755);
-    const warm = new WarmSessions({ ...testConfig, agyPath: script, warmSessions: true }, fullCaps);
+    // Spawn through node itself, so the fixture needs no shebang or exec bit (Windows).
+    const warm = new WarmSessions({ ...testConfig, agyPath: "agy", warmSessions: true }, fullCaps, {
+      spawnSession: (_file, args, opts) =>
+        spawnSessionProcess(process.execPath, [script, ...args], opts),
+    });
     try {
       const first = await warm.turn("conv-epipe", dir, "turn-1", { timeoutMs: 5000 });
       expect(first.response).toBe("first");
