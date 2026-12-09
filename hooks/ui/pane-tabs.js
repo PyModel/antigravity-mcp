@@ -201,6 +201,14 @@ function emptyState(ctx) {
   if (ctx.cols >= 40) {
     lines.push(dim(ctx, "Ask Claude to delegate work to AGY; each task shows here."));
   }
+  const faults = Array.isArray(ctx.hookFaults) ? ctx.hookFaults : [];
+  const latest = faults.length > 0 ? faults[faults.length - 1] : null;
+  if (latest && (ctx.connection?.status === "unavailable" || ctx.fresh?.status === "error")) {
+    const repeat = latest.count > 1 ? ` (x${latest.count})` : "";
+    lines.push(
+      dim(ctx, `Last fault [${latest.kind}]: ${sanitizeText(latest.message, 120)}${repeat}`),
+    );
+  }
   return lines;
 }
 

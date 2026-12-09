@@ -160,6 +160,8 @@ function fromRecentRun(rec) {
         }
       : {}),
     sessionId: rec.sessionId,
+    ...(typeof rec.clientRef === "string" ? { clientRef: rec.clientRef } : {}),
+    ...(typeof rec.failureKind === "string" ? { failureKind: rec.failureKind } : {}),
     error: typeof rec.error === "string" ? rec.error : undefined,
     finishedReason: rec.finishedReason,
     deniedActions: num(rec.deniedActions) ?? 0,
@@ -237,8 +239,30 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
   }
   // Tool-call records: label and call outcome for known runs; their own row
   // for runs the snapshot does not hold (not fetched yet, or evicted).
+  // When a failed call has no runId in text/_meta, tie it uniquely by clientRef
+  // to its finished run so it never splits into an unlabeled failed row + ghost refusal.
+  const recentByRef = new Map();
+  const recentRefCounts = new Map();
+  for (const t of byId.values()) {
+    if (t.source !== "recent" || !t.clientRef) continue;
+    recentRefCounts.set(t.clientRef, (recentRefCounts.get(t.clientRef) ?? 0) + 1);
+    recentByRef.set(t.clientRef, t);
+  }
+  const callRefCounts = new Map();
+  for (const c of calls) {
+    if (!c.runId && c.clientRef) {
+      callRefCounts.set(c.clientRef, (callRefCounts.get(c.clientRef) ?? 0) + 1);
+    }
+  }
   for (const call of calls) {
-    const known = call.runId ? byId.get(call.runId) : undefined;
+    const byRef =
+      !call.runId &&
+      call.clientRef &&
+      callRefCounts.get(call.clientRef) === 1 &&
+      recentRefCounts.get(call.clientRef) === 1
+        ? recentByRef.get(call.clientRef)
+        : undefined;
+    const known = (call.runId ? byId.get(call.runId) : undefined) ?? byRef;
     if (known) {
       known.label = call.label ?? known.label;
       known.callOutcome = call.outcome ?? known.callOutcome;

@@ -32,6 +32,7 @@ import {
   readFreshness,
   readHistoryFilter,
   readHistoryPage,
+  readHookFaults,
   readOutputRunId,
   readPaneTab,
   readPaneView,
@@ -379,6 +380,7 @@ async function drawPane($, e) {
     detail,
     historyFilter,
     historyPage,
+    hookFaults,
     now,
     info,
     scrollable,
@@ -396,6 +398,7 @@ async function drawPane($, e) {
     readRunDetail($),
     readHistoryFilter($),
     readHistoryPage($),
+    readHookFaults($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
     hostScrollsBody($),
@@ -434,6 +437,7 @@ async function drawPane($, e) {
     detail,
     historyFilter,
     historyPage,
+    hookFaults,
     scrollable,
     budget: Math.max(1, rows - 4 - gap * 2 - (framed ? 2 : 0)),
   };
@@ -502,6 +506,7 @@ export function renderPlainStatusText({
   completedCalls,
   connection,
   fresh,
+  hookFaults,
   now,
 }) {
   const tasks = buildTasks({
@@ -523,6 +528,14 @@ export function renderPlainStatusText({
     const reason = refused.find((r) => r.error)?.error;
     const head = `not started: ${refused.length} ${refused.length === 1 ? "call" : "calls"}`;
     lines.push(reason ? `${head} (${sanitizeText(reason, 160)})` : head);
+  }
+  const faults = Array.isArray(hookFaults) ? hookFaults : [];
+  if (faults.length > 0) {
+    lines.push("recent hook faults:");
+    for (const fault of faults.slice(-3).reverse()) {
+      const repeat = fault.count > 1 ? ` (x${fault.count})` : "";
+      lines.push(`- [${fault.kind}] ${sanitizeText(fault.message, 140)}${repeat}`);
+    }
   }
   return lines.join("\n");
 }

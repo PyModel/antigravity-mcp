@@ -12,8 +12,10 @@ import {
 import path from "node:path";
 import { cacheDir, renameAtomicSync, type RenameAtomicOptions } from "./cooldown-store.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
+import type { FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
 import type { ReadOnlyState } from "./delegation-types.js";
+import { readProcessStartToken, type ProcessStartLookup } from "./process-identity.js";
 
 export type RunState =
   "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled" | "interrupted";
@@ -59,6 +61,8 @@ export interface RunRecord {
   runId: string;
   pid: number;
   bootId?: string;
+  /** Kernel start-time token for `pid` so recycled PIDs from unrelated live processes still heal (`AG-09`). */
+  pidStart?: string;
   state: RunState;
   tool: string;
   lane: Lane;
@@ -78,8 +82,16 @@ export interface RunRecord {
   output?: string;
   partialOutput?: string;
   error?: string;
+  /** Structured failure cause for failed runs (e.g. `unauthenticated`, `quota`, `network`). */
+  failureKind?: FailureKind;
+  /** True when automatic retry/failover was refused because the turn may have taken effect. */
+  replayRefused?: boolean;
   finishedReason?: string;
   timedOut?: boolean;
+  /** Active child process identity while running; cleared on normal exit, verified before crash reaping. */
+  childPid?: number;
+  childPgid?: number;
+  childLogPath?: string;
   attempts?: string[];
   note?: string;
   usage?: AgyUsage;
@@ -127,13 +139,21 @@ export function recordUsageKnown(rec: RunRecord): boolean {
   return rec.usageKnown ?? (rec.state === "completed" || !isTerminalState(rec.state));
 }
 
+export interface RunStoreHealth {
+  failedWrites: number;
+  lastError?: string;
+  lastFailedAt?: number;
+  dir?: string;
+}
+
 export interface RunStore {
-  save(record: RunRecord): void;
+  save(record: RunRecord): boolean | void;
   get(runId: string): RunRecord | null;
   list(limit?: number): RunRecord[];
   findByIdempotencyKey(key: string, fanoutParent?: boolean): RunRecord | null;
   findModelBySession(sessionId: string): string | undefined;
   prune(now?: number): void;
+  health?(): RunStoreHealth;
 }
 
 const SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
@@ -175,10 +195,10 @@ interface CachedRecord {
 }
 
 /**
- * Per-process boot identifier. It heals a crashed record whose PID was recycled
- * by this very server. A PID recycled by another live process still reads as a
- * live owner, so such a record stays `running` until pruned (RUN-4, open: telling
- * them apart needs an owner lease or a cross-platform process start-time read).
+ * Per-process boot identifier. Pairs with `pidStart` (kernel process start-time
+ * token) so `healStaleRecord` catches both PIDs recycled by this server and PIDs
+ * recycled by any other live process (`AG-09` / `RUN-4`). Legacy records written
+ * without `pidStart` fall back to `isPidAlive` so older live servers are not disrupted.
  */
 export const PROCESS_BOOT_ID = randomBytes(8).toString("hex");
 
@@ -216,11 +236,29 @@ export function dropPendingSteers(
 }
 
 /** Normalizes active records left behind by a dead MCP server process. */
-function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID): RunRecord {
+function healStaleRecord(
+  rec: RunRecord,
+  currentBootId: string = PROCESS_BOOT_ID,
+  readPidStart?: (pid: number) => ProcessStartLookup,
+): RunRecord {
   if (isTerminalState(rec.state)) return rec;
   const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
   const deadOtherPid = rec.pid !== process.pid && !isPidAlive(rec.pid);
-  if (samePidWrongBoot || deadOtherPid) {
+  let recycledOtherPid = false;
+  if (
+    !samePidWrongBoot &&
+    !deadOtherPid &&
+    rec.pid !== process.pid &&
+    typeof rec.pidStart === "string" &&
+    rec.pidStart.length > 0 &&
+    readPidStart
+  ) {
+    const liveStart = readPidStart(rec.pid);
+    if (liveStart === "gone" || (typeof liveStart === "string" && liveStart !== rec.pidStart)) {
+      recycledOtherPid = true;
+    }
+  }
+  if (samePidWrongBoot || deadOtherPid || recycledOtherPid) {
     return {
       ...rec,
       ...(rec.fanout
@@ -237,7 +275,9 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
       state: "interrupted",
       error:
         rec.error ??
-        `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`,
+        (recycledOtherPid
+          ? `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished (PID was recycled by another process).`
+          : `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`),
       finishedReason: rec.finishedReason ?? "server_exited",
     };
   }
@@ -259,6 +299,9 @@ export function runsDir(env: Record<string, string | undefined> = process.env): 
   return env.AGY_RUN_STORE_DIR || path.join(cacheDir(env), "runs");
 }
 
+const PID_START_CACHE_TTL_MS = 5_000;
+const PID_START_CACHE_MAX = 64;
+
 /**
  * Atomic file-backed run registry shared across restarts and MCP sessions.
  *
@@ -268,6 +311,12 @@ export function runsDir(env: Record<string, string | undefined> = process.env): 
 export class FileRunStore implements RunStore {
   private readonly dir: string;
   private saveFailureReported = false;
+  private failedWrites = 0;
+  private lastSaveError: string | undefined;
+  private lastSaveFailedAt: number | undefined;
+  private readonly onSaveError: ((code: string) => void) | undefined;
+  private readonly readPidStartFn: (pid: number) => ProcessStartLookup;
+  private readonly pidStartCache = new Map<number, { token: ProcessStartLookup; at: number }>();
   private readonly retentionMs: number;
   private readonly maxRecords: number;
   private readonly bootId: string;
@@ -298,13 +347,39 @@ export class FileRunStore implements RunStore {
       maxRecords?: number;
       bootId?: string;
       renameOpts?: RenameAtomicOptions;
+      onSaveError?: (code: string) => void;
+      readProcessStart?: (pid: number) => ProcessStartLookup;
     } = {},
   ) {
     this.dir = dir;
     this.renameOpts = opts.renameOpts;
+    this.onSaveError = opts.onSaveError;
+    this.readPidStartFn = opts.readProcessStart ?? ((pid) => readProcessStartToken(pid));
     this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 3_600_000;
     this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
     this.bootId = opts.bootId ?? PROCESS_BOOT_ID;
+  }
+
+  private lookupPidStart = (pid: number): ProcessStartLookup => {
+    const now = Date.now();
+    const cached = this.pidStartCache.get(pid);
+    if (cached && now - cached.at < PID_START_CACHE_TTL_MS) return cached.token;
+    const token = this.readPidStartFn(pid);
+    if (this.pidStartCache.size >= PID_START_CACHE_MAX) {
+      const oldest = this.pidStartCache.keys().next().value;
+      if (oldest !== undefined) this.pidStartCache.delete(oldest);
+    }
+    this.pidStartCache.set(pid, { token, at: now });
+    return token;
+  };
+
+  health(): RunStoreHealth {
+    return {
+      failedWrites: this.failedWrites,
+      ...(this.lastSaveError ? { lastError: this.lastSaveError } : {}),
+      ...(this.lastSaveFailedAt !== undefined ? { lastFailedAt: this.lastSaveFailedAt } : {}),
+      dir: this.dir,
+    };
   }
 
   private fileFor(runId: string): string | null {
@@ -312,9 +387,9 @@ export class FileRunStore implements RunStore {
     return path.join(this.dir, `${runId}.json`);
   }
 
-  save(record: RunRecord): void {
+  save(record: RunRecord): boolean {
     const file = this.fileFor(record.runId);
-    if (!file) return;
+    if (!file) return false;
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       try {
@@ -340,18 +415,29 @@ export class FileRunStore implements RunStore {
         if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
         writeOnce();
       }
+      this.saveFailureReported = false;
       if (++this.writesSincePrune >= 25) {
         this.writesSincePrune = 0;
         this.prune();
       }
+      return true;
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? String(err);
+      this.failedWrites += 1;
+      this.lastSaveError = code;
+      this.lastSaveFailedAt = Date.now();
       // Read-only cache directory degrades cleanly without breaking delegation,
-      // but says so once rather than losing records without a word.
+      // but says so once per outage and lets RunManager retain an in-memory fallback.
       if (!this.saveFailureReported) {
         this.saveFailureReported = true;
-        const code = (err as NodeJS.ErrnoException).code ?? String(err);
         console.error(`antigravity-mcp: run records are not being saved in ${this.dir} (${code}).`);
+        try {
+          this.onSaveError?.(code);
+        } catch {
+          // Diagnostic callback must never break delegation.
+        }
       }
+      return false;
     }
   }
 
@@ -361,7 +447,7 @@ export class FileRunStore implements RunStore {
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
       if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      return healStaleRecord(parsed, this.bootId);
+      return healStaleRecord(parsed, this.bootId, this.lookupPidStart);
     } catch {
       return null;
     }
@@ -430,7 +516,7 @@ export class FileRunStore implements RunStore {
     out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
     return out.slice(0, Math.max(1, limit)).map((rec) => {
-      const healed = healStaleRecord(rec, this.bootId);
+      const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
       return healed === rec ? { ...rec } : healed;
     });
   }
@@ -503,8 +589,9 @@ export class MemoryRunStore implements RunStore {
     this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
   }
 
-  save(record: RunRecord): void {
+  save(record: RunRecord): boolean | void {
     this.map.set(record.runId, structuredClone(record));
+    return true;
   }
 
   get(runId: string): RunRecord | null {

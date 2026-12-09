@@ -29,11 +29,15 @@ export class QuotaInventory {
 
   constructor(
     private readonly cfg: Config,
-    private readonly caps: Capabilities,
+    private caps: Capabilities,
     private readonly models: ModelRegistry,
     private readonly cooldowns: CooldownRegistry,
     private readonly deps: DelegationDeps,
   ) {}
+
+  updateCapabilities(caps: Capabilities): void {
+    this.caps = caps;
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();

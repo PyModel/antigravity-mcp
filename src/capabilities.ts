@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { runWithTreeTimeout } from "./agy-process.js";
 
 /**
  * Which agy flags this installation actually understands.
@@ -85,15 +82,13 @@ export type ProbeExec = (args: string[]) => Promise<string>;
 const realExec =
   (agyPath: string): ProbeExec =>
   async (args) => {
-    const promise = execFileAsync(agyPath, args, {
-      timeout: 15_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-    });
-    promise.child.stdin?.end();
     // `--help` exits non-zero on some builds; the text is what matters. A binary
     // that is not there at all is a different fact, and is kept as one.
-    return promise.then(
+    return runWithTreeTimeout(agyPath, args, {
+      timeoutMs: 15_000,
+      maxBuffer: 1024 * 1024,
+      label: `agy ${args[0] ?? "probe"}`,
+    }).then(
       ({ stdout, stderr }) => stdout || stderr,
       (err: { code?: unknown; stdout?: string; stderr?: string }) => {
         if (err.code === "ENOENT") throw err;

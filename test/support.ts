@@ -6,6 +6,7 @@ import { WANTED_FLAGS } from "../src/capabilities.js";
 import type { Config } from "../src/config.js";
 import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
+import type { FaultLog } from "../src/fault-log.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
 import type { RunStore } from "../src/run-store.js";
@@ -281,6 +282,10 @@ export interface DelegatorOptions {
   timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
   accountQuota?: () => Promise<AccountQuota>;
+  /** Diagnostics fault log. */
+  faultLog?: FaultLog;
+  /** Capability re-probe override. */
+  reprobeCapabilities?: () => Promise<Capabilities>;
 }
 
 /** A Delegator wired to fakes, plus the config it was built with. */
@@ -297,6 +302,8 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.runStore ? { runStore: opts.runStore } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
+      ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
+      ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),

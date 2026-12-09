@@ -10,7 +10,7 @@ import {
   type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
-import { redact, redactDeep } from "./egress.js";
+import { assertWithinRoots, redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import {
   isEffort,
@@ -21,13 +21,19 @@ import {
 } from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
-import { defaultEntryForEffort, resolveDefaultChoice, resolveSelection } from "./routing.js";
-import { truncate } from "./runner-args.js";
+import {
+  defaultEntryForEffort,
+  resolveDefaultChoice,
+  resolveRoute,
+  resolveSelection,
+} from "./routing.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { schemaFilePath, truncate } from "./runner-args.js";
 import type { RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
 import { bridgeSpend } from "./bridge-spend.js";
 import type { UpstreamState } from "./upstream-breaker.js";
-import { modeFor, TOOLS_BY_NAME } from "./tools.js";
+import { modeFor, TOOLS, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
 import {
@@ -38,7 +44,12 @@ import {
   type BackupHandle,
   type FileManifest,
 } from "./write-tracker.js";
-import type { Delegation, DelegationRequest, ReadOnlyState } from "./delegation-types.js";
+import {
+  DelegationDepthError,
+  type Delegation,
+  type DelegationRequest,
+  type ReadOnlyState,
+} from "./delegation-types.js";
 
 export interface SetPreferenceOptions {
   reviewerModel?: string;
@@ -414,11 +425,14 @@ export function buildDelegatorStatus(parts: {
       (a, b) =>
         (a.queuePosition ?? 9999) - (b.queuePosition ?? 9999) || a.enqueuedAt - b.enqueuedAt,
     );
+  const storeHealth = runs.storeHealth();
   return {
     preference: prefs.load(),
     askModel: cfg.askModel,
     agyVersion: caps.version,
     missingFlags: caps.missing,
+    ...(caps.notInstalled ? { notInstalled: true } : {}),
+    ...(storeHealth && storeHealth.failedWrites > 0 ? { runStore: storeHealth } : {}),
     spent: ledger.spent,
     ...(ledger.budget !== undefined ? { budget: ledger.budget } : {}),
     usage: ledger.rows(),
@@ -547,4 +561,118 @@ export async function awaitDispatchHandle(params: {
   } finally {
     signal?.removeEventListener("abort", onClientAbort);
   }
+}
+
+/** Records partial/unknown spend from a failed attempt into the session usage ledger. */
+export function recordFailedAttemptSpend(
+  ledger: UsageLedger,
+  model: string | undefined,
+  err: unknown,
+  runId?: string,
+  tool?: string,
+): void {
+  const failure = err as
+    | { usage?: AgyUsage; usageKnown?: boolean; finishedReason?: string; message?: string }
+    | undefined;
+  if (failure?.usage || failure?.usageKnown === false) {
+    ledger.record(model, failure.usage ?? EMPTY_USAGE, failure.usageKnown !== false, {
+      runId,
+      tool,
+      reason: failure.finishedReason ?? failure.message?.slice(0, 120) ?? "run failed mid-turn",
+    });
+  }
+}
+
+export function assertDepthAllowed(depth: number, max: number): void {
+  if (depth >= max) throw new DelegationDepthError(depth, max);
+}
+
+/** Validates delegation depth, session token budget, and allowed workspace roots. */
+export function assertDelegationAllowed(
+  req: DelegationRequest,
+  cfg: Config,
+  depth: number,
+  ledger: UsageLedger,
+): void {
+  assertDepthAllowed(depth, cfg.maxDelegationDepth);
+  ledger.assertWithinBudget();
+  const schemaPath = schemaFilePath(req.jsonSchema, req.cwd);
+  assertWithinRoots(
+    [
+      req.cwd,
+      ...dirsForRequest(req),
+      ...(req.writableDirs ?? []),
+      ...(req.writePaths ?? []),
+      ...req.tool.touchedPaths(req.args, req.cwd),
+      ...(schemaPath ? [schemaPath] : []),
+    ],
+    cfg.allowedRoots,
+    req.cwd,
+  );
+}
+
+/** Bounded LRU-like map of conversation ID -> model ID. */
+export function rememberSessionModel(
+  map: Map<string, string>,
+  conversationId: string | undefined,
+  model: string | undefined,
+): void {
+  if (!conversationId || !model) return;
+  if (map.size >= 500 && !map.has(conversationId)) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(conversationId, model);
+}
+
+/** Re-probes capabilities when degraded or notInstalled, respecting a bounded cooldown. */
+export async function tryReprobeCapabilities(
+  caps: Capabilities,
+  reprobe: (() => Promise<Capabilities>) | undefined,
+  lastAt: number,
+  now: number,
+  force: boolean,
+  cooldownMs = 30_000,
+): Promise<{ next?: Capabilities; improved: boolean; probedAt: number }> {
+  if (!reprobe || (!caps.notInstalled && !caps.version.startsWith("unknown"))) {
+    return { improved: false, probedAt: lastAt };
+  }
+  if (!force && now - lastAt < cooldownMs) return { improved: false, probedAt: lastAt };
+  try {
+    const next = await reprobe();
+    return {
+      next,
+      improved: !next.notInstalled && !next.version.startsWith("unknown"),
+      probedAt: now,
+    };
+  } catch {
+    return { improved: false, probedAt: now };
+  }
+}
+
+/** Computes the effective single-call model route for every tool with a routing chain. */
+export async function computeEffectiveRoutes(
+  cfg: Config,
+  models: ModelRegistry,
+  preference: ModelPreference | null,
+): Promise<{ tool: string; models: string[]; error?: string }[]> {
+  const rows: { tool: string; models: string[]; error?: string }[] = [];
+  for (const tool of TOOLS) {
+    if (!tool.chain) continue;
+    try {
+      const route = await resolveRoute(
+        { toolName: tool.name, chain: tool.chain },
+        preference,
+        cfg,
+        models,
+      );
+      rows.push({
+        tool: tool.name,
+        models: route.candidates.map((c) => c.model ?? "agy default (unverified)"),
+      });
+    } catch (error) {
+      rows.push({ tool: tool.name, models: [], error: (error as Error).message });
+    }
+  }
+  return rows;
 }

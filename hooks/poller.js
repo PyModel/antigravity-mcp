@@ -31,6 +31,7 @@ import {
   readPaneOpen,
   readRunDetail,
   readSnapshot,
+  recordHookFault,
   stampUnknownCalls,
   updateEvents,
   writeConnection,
@@ -168,12 +169,15 @@ export async function resolveServer($, fallbackServer = null, callerEpoch = epoc
       return fallbackServer;
     }
     if (callerEpoch === epoch) {
+      const msg = sanitizeText(conn?.message ?? conn?.reason ?? "server unavailable", 140);
+      const changed = current.status !== "unavailable" || current.message !== msg;
       await writeConnection($, {
         status: "unavailable",
         server: null,
         ...(conn?.reason ? { reason: sanitizeText(conn.reason, 40) } : {}),
         ...(conn?.message ? { message: sanitizeText(conn.message, 160) } : {}),
       });
+      if (changed) await recordHookFault($, { kind: "server_unavailable", message: msg });
     }
     return null;
   } catch (err) {
@@ -184,12 +188,15 @@ export async function resolveServer($, fallbackServer = null, callerEpoch = epoc
       return fallbackServer;
     }
     if (callerEpoch === epoch) {
+      const msg = sanitizeText(err?.message ?? String(err), 160);
+      const changed = current.status !== "unavailable" || current.message !== msg;
       await writeConnection($, {
         status: "unavailable",
         server: null,
         reason: "failed",
-        message: sanitizeText(err?.message ?? String(err), 160),
+        message: msg,
       });
+      if (changed) await recordHookFault($, { kind: "server_unavailable", message: msg });
     }
     return null;
   }
@@ -302,13 +309,17 @@ async function runStatusRequest($, detail, opts) {
     if (myEpoch !== epoch) return null;
     if (mySeq >= appliedSeq) {
       failures += 1;
+      const errMsg = sanitizeText(err?.message ?? String(err), 140);
       // A thrown call can mean the transport dropped: look the server up again next time.
       await writeConnection($, { status: "unknown", server: null });
       await patchFreshness($, {
         status: "error",
         lastAttemptAt: startedAt,
-        error: sanitizeText(err?.message ?? String(err), 140),
+        error: errMsg,
       });
+      if (failures === 1) {
+        await recordHookFault($, { kind: "poll_error", message: errMsg, at: startedAt });
+      }
     }
     return null;
   }
@@ -324,6 +335,13 @@ async function runStatusRequest($, detail, opts) {
         lastAttemptAt: startedAt,
         error: "Refresh timed out",
       });
+      if (failures === 1) {
+        await recordHookFault($, {
+          kind: "poll_timeout",
+          message: `agy_status (${detail}) timed out`,
+          at: startedAt,
+        });
+      }
     }
     return null;
   }
@@ -331,13 +349,17 @@ async function runStatusRequest($, detail, opts) {
   if (!structured) {
     if (mySeq >= appliedSeq) {
       failures += 1;
+      const errMsg = res?.isError
+        ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
+        : describeUnrecognizedStatus(res);
       await patchFreshness($, {
         status: "error",
         lastAttemptAt: startedAt,
-        error: res?.isError
-          ? sanitizeText(extractTextFromResult(res) || "agy_status returned an error", 140)
-          : describeUnrecognizedStatus(res),
+        error: errMsg,
       });
+      if (failures === 1) {
+        await recordHookFault($, { kind: "poll_error", message: errMsg, at: startedAt });
+      }
     }
     return null;
   }
@@ -595,18 +617,21 @@ export async function switchDefaultModel($, modelId) {
       RUN_DEADLINE_MS,
     );
     if (res === TIMED_OUT || res?.isError) {
-      $.ui.toast(
+      const msg =
         res === TIMED_OUT
           ? "set_model timed out"
-          : `set_model rejected "${sanitizeText(modelId, 60)}"`,
-      );
+          : `set_model rejected "${sanitizeText(modelId, 60)}"`;
+      $.ui.toast(msg);
+      await recordHookFault($, { kind: "set_model_error", message: msg });
       return false;
     }
     await fetchStatusSnapshot($, { detail: "full", userAsked: true });
     $.ui.toast(`Antigravity default model set to ${sanitizeText(modelId, 60)}`);
     return true;
   } catch (err) {
-    $.ui.toast(sanitizeText(err?.message ?? String(err), 140));
+    const msg = sanitizeText(err?.message ?? String(err), 140);
+    $.ui.toast(msg);
+    await recordHookFault($, { kind: "set_model_error", message: msg });
     return false;
   }
 }

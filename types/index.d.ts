@@ -13,6 +13,7 @@ declare module "claude-code" {
           agentId?: string;
           requestedModel?: string;
           requestedEffort?: string;
+          clientRef?: string;
           write: boolean;
           startedAt: number;
         }
@@ -27,6 +28,7 @@ declare module "claude-code" {
           cwd?: string;
           runId?: string;
           runState?: string;
+          clientRef?: string;
           outcome: "answered" | "dispatched" | "error" | "denied";
           error?: string;
           startedAt: number;
@@ -92,9 +94,20 @@ declare module "claude-code" {
       historyPage: number;
       /** Clock time the monitor was last open; later problems show in the band. */
       seenAt: number;
+      /** Bounded ring of recent hook/connection faults persisted across sessions via $.store. */
+      hookFaults: AgyHookFault[];
     };
   }
 }
+
+/** One persisted hook or server-connection fault (sanitized, no user prompts or secrets). */
+export type AgyHookFault = {
+  at: number;
+  lastAt: number;
+  count: number;
+  kind: string;
+  message: string;
+};
 
 /** One progress sample of a run. */
 export type AgyRunEvent = { at: number; step: number; stepType: string; text: string };

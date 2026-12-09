@@ -4,7 +4,10 @@ import type { Config } from "./config.js";
 import { Delegator } from "./delegation.js";
 import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
+import { recoveryFor } from "./failure.js";
+import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import type { LoginStatus } from "./status-view.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
@@ -219,7 +222,11 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
   const unfinished = isTerminalState(rec.state) && rec.state !== "completed";
   return {
     ...(unfinished
-      ? { complete: false, partial_result: rec.structuredOutput }
+      ? {
+          complete: false,
+          ...(rec.failureKind ? { reason: rec.failureKind } : {}),
+          partial_result: rec.structuredOutput,
+        }
       : { result: rec.structuredOutput }),
     run_id: rec.runId,
     ...(rec.model ? { model: rec.model } : {}),
@@ -238,6 +245,35 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
     ...(rec.truncatedFrom !== undefined ? { truncated_from: rec.truncatedFrom } : {}),
     redactions: rec.redactions ?? 0,
+  };
+}
+
+/**
+ * Structured failure metadata for `get_run` on unfinished terminal runs that
+ * carried no schema `structuredOutput`, giving background callers parity with
+ * synchronous failure payloads (`reason`, `retryable`, `started`, `next_action`).
+ */
+export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
+  if (!isTerminalState(rec.state) || rec.state === "completed") return undefined;
+  const recovery = rec.failureKind
+    ? recoveryFor(rec.failureKind, {
+        ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
+        ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+        ...(rec.replayRefused ? { replayRefused: true } : {}),
+      })
+    : undefined;
+  return {
+    complete: false,
+    reason: rec.failureKind ?? rec.state,
+    run_id: rec.runId,
+    ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
+    ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
+    ...(rec.usage ? { reported_usage: rec.usage } : {}),
+    ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    usage_known: recordUsageKnown(rec),
+    ...(recovery
+      ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
+      : {}),
   };
 }
 
@@ -355,6 +391,7 @@ export function renderRunRecord(
     deduplicated?: boolean;
     redact?: boolean;
     maxPartialChars?: number;
+    unsaved?: boolean;
   } = {},
 ): string {
   const now = Date.now();
@@ -363,6 +400,7 @@ export function renderRunRecord(
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
+    ...(rec.failureKind ? [`reason: ${rec.failureKind}`] : []),
     `tool: ${rec.tool}`,
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
@@ -387,6 +425,19 @@ export function renderRunRecord(
   }
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
+  if (rec.failureKind && rec.state === "failed") {
+    const recovery = recoveryFor(rec.failureKind, {
+      ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
+      ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
+      ...(rec.replayRefused ? { replayRefused: true } : {}),
+    });
+    header.push(`[${SERVER_NAME} ${nonce}] next: ${recovery.next}`);
+  }
+  if (opts.unsaved) {
+    header.push(
+      `[${SERVER_NAME} ${nonce}] WARNING: run-store disk write failed; this record is held in memory only and will not survive a server restart`,
+    );
+  }
   if (
     rec.sessionId &&
     (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
@@ -436,7 +487,8 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
     const changes = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
     const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
     const sid = r.sessionId ? ` session=${r.sessionId}` : "";
-    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${tokens}${changes}${sid} cwd=${r.cwd}`;
+    const reason = r.failureKind ? ` reason=${r.failureKind}` : "";
+    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${tokens}${changes}${sid}${reason} cwd=${r.cwd}`;
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
 }
@@ -510,6 +562,7 @@ export function renderStatus(
   account?: AccountQuota,
   agents: string[] = [],
   extraLines: readonly string[] = [],
+  diagnostics?: { modelsError?: string; login?: LoginStatus; faults?: FaultEntry[] },
 ): string {
   const now = Date.now();
   const lines: string[] = [
@@ -562,6 +615,18 @@ export function renderStatus(
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
     ...(status.upstream ? [upstreamLine(status.upstream)] : []),
+    ...(diagnostics?.login?.status === "unauthenticated"
+      ? [
+          `login: not signed in${diagnostics.login.reason ? ` (${diagnostics.login.reason})` : ""} - run agy in a terminal to sign in`,
+        ]
+      : diagnostics?.login?.status === "unknown" && diagnostics.login.reason
+        ? [`login: unknown (${diagnostics.login.reason})`]
+        : []),
+    ...(status.runStore && status.runStore.failedWrites > 0
+      ? [
+          `run store: degraded (${status.runStore.failedWrites} failed write(s)${status.runStore.lastError ? `, last error: ${status.runStore.lastError}` : ""}) - finished runs are held in memory fallback until disk writes recover`,
+        ]
+      : []),
     `warm sessions: ${status.warm.resident} resident`,
     `read-only runs: ${
       status.readOnly.enforced
@@ -632,10 +697,25 @@ export function renderStatus(
     "default council policy (separate paid legs): " +
       COUNCIL_SLOTS.map((slot) => `${slot.label} (${slot.selectors.join(" | ")})`).join(", "),
   );
-  lines.push("", available ? "models agy offers:" : "models agy offers: could not be listed");
+  lines.push(
+    "",
+    available
+      ? "models agy offers:"
+      : diagnostics?.modelsError
+        ? `models agy offers: could not be listed (${diagnostics.modelsError})`
+        : "models agy offers: could not be listed",
+  );
   for (const m of available ?? []) lines.push(`  ${m.id} — ${m.name}`);
   if (agents.length) {
     lines.push("", `agents available (agy agents): ${agents.join(", ")}`);
+  }
+  if (diagnostics?.faults && diagnostics.faults.length > 0) {
+    lines.push("", "recent bridge diagnostics:");
+    for (const f of diagnostics.faults.slice(0, 10)) {
+      const repeat = f.count > 1 ? ` (x${f.count})` : "";
+      const code = f.code ? ` [${f.code}]` : "";
+      lines.push(`  [${f.category}/${f.component}]${code} ${f.summary}${repeat}`);
+    }
   }
   return `[${SERVER_NAME} ${nonce}] status\n${lines.join("\n")}`;
 }

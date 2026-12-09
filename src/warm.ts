@@ -6,7 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
 import type { Confinement, ReadOnlyWrapOptions } from "./confine.js";
 import type { Config } from "./config.js";
-import { type RunMode } from "./runner.js";
+import { type RunMode, type RunTiming } from "./runner.js";
 import {
   appendTail,
   clipPartialOutput,
@@ -16,11 +16,14 @@ import {
 } from "./runner-args.js";
 import {
   AgyFailure,
+  INTERACTIVE_AUTH_PROMPT_RE,
   InvalidRequestError,
   MAX_RAW_OUTPUT_BYTES,
   OutputLimitError,
   parseAgyError,
+  SIGN_IN_ADVICE,
 } from "./failure.js";
+import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
 import { LogTail } from "./logtail.js";
 import {
   EMPTY_USAGE,
@@ -235,6 +238,8 @@ export class WarmTimeout extends Error {
   constructor(
     readonly text: string,
     readonly usage?: AgyUsage,
+    readonly stderr?: string,
+    readonly log?: string,
   ) {
     super("resident agy session exceeded the turn timeout");
     this.name = "WarmTimeout";
@@ -277,6 +282,7 @@ interface Session {
     onProgress?: (text: string, meta?: WarmProgressMeta) => void;
     text: string;
     usage?: AgyUsage;
+    steps: number;
   };
 }
 
@@ -288,6 +294,7 @@ export interface WarmDeps {
   now?: () => number;
   /** Carries out `TurnOptions.confineTo`. */
   confinement?: Confinement;
+  timing?: RunTiming;
 }
 
 export interface WarmStats {
@@ -333,9 +340,13 @@ export class WarmSessions {
 
   constructor(
     private readonly cfg: Config,
-    private readonly caps: Capabilities,
+    private caps: Capabilities,
     private readonly deps: WarmDeps = {},
   ) {}
+
+  updateCapabilities(caps: Capabilities): void {
+    this.caps = caps;
+  }
 
   get enabled(): boolean {
     return (
@@ -456,10 +467,16 @@ export class WarmSessions {
     this.arm(session);
 
     let deadline: NodeJS.Timeout | undefined;
+    let poller: NodeJS.Timeout | undefined;
+    let turnLog = "";
     const clearWait = () => {
       if (deadline) {
         clearTimeout(deadline);
         deadline = undefined;
+      }
+      if (poller) {
+        clearInterval(poller);
+        poller = undefined;
       }
       opts.signal?.removeEventListener("abort", onAbort);
       delete session.pending;
@@ -496,14 +513,85 @@ export class WarmSessions {
           resolve,
           reject,
           text: "",
+          steps: 0,
           ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         };
         session.pending = pending;
+        const turnDeadline = Date.now() + opts.timeoutMs;
+        const pollMs = this.deps.timing?.pollMs ?? 1000;
+        const quotaStallMs = this.deps.timing?.quotaStallMs ?? this.cfg.quotaStallSec * 1000;
+        let quotaStall: { at: number; steps: number } | undefined;
+        let polling = false;
+        poller = setInterval(async () => {
+          if (polling || session.pending !== pending) return;
+          polling = true;
+          try {
+            const stderrNow = session.proc.stderr?.() ?? "";
+            if (!pending.text && INTERACTIVE_AUTH_PROMPT_RE.test(stderrNow)) {
+              reject(
+                Object.assign(
+                  new AgyFailure(
+                    "unauthenticated",
+                    `agy prompted for interactive sign-in (stdin is closed in headless MCP mode). ${SIGN_IN_ADVICE}`,
+                  ),
+                  { conversationId: session.key, usageKnown: false },
+                ),
+              );
+              this.drop(session, "unauthenticated");
+              return;
+            }
+            if (session.logTail) {
+              const appended = await session.logTail.read();
+              if (appended) {
+                turnLog = appendTail(turnLog, appended, MAX_WARM_LOG_CHARS).text;
+                if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
+                  quotaStall = { at: Date.now(), steps: pending.steps };
+                }
+              }
+              if (session.pending !== pending) return;
+              if (quotaStall && pending.steps > quotaStall.steps) quotaStall = undefined;
+              const reset = quotaStall ? detectQuota(turnLog)?.resetSeconds : undefined;
+              const resetPastDeadline =
+                reset !== undefined && Date.now() + reset * 1000 > turnDeadline;
+              const stalled =
+                quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
+              if (quotaStall && (resetPastDeadline || stalled)) {
+                const info = detectQuota(turnLog) ?? {};
+                reject(
+                  Object.assign(new QuotaError(undefined, info), {
+                    finishedReason: resetPastDeadline
+                      ? "quota_reset_after_deadline"
+                      : "quota_stall",
+                    conversationId: session.key,
+                    ...(pending.usage ? { usage: pending.usage } : {}),
+                    usageKnown: false,
+                    ...(pending.text
+                      ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) }
+                      : {}),
+                  }),
+                );
+                this.drop(session, "quota stall");
+                return;
+              }
+            }
+          } catch (err) {
+            if (err instanceof OutputLimitError) {
+              reject(err);
+              this.drop(session, "run log limit exceeded");
+            }
+          } finally {
+            polling = false;
+          }
+        }, pollMs);
+        poller.unref?.();
         deadline = setTimeout(() => {
           reject(
-            Object.assign(new WarmTimeout(pending.text, pending.usage), {
-              conversationId: session.key,
-            }),
+            Object.assign(
+              new WarmTimeout(pending.text, pending.usage, session.proc.stderr?.() ?? "", turnLog),
+              {
+                conversationId: session.key,
+              },
+            ),
           );
           this.drop(session, "turn timed out");
         }, opts.timeoutMs);
@@ -528,10 +616,9 @@ export class WarmSessions {
         }
       });
       const turnStderr = session.proc.stderr?.() ?? "";
-      let turnLog = "";
       if (session.logTail) {
         try {
-          turnLog = appendTail("", await session.logTail.read(), MAX_WARM_LOG_CHARS).text;
+          turnLog = appendTail(turnLog, await session.logTail.read(), MAX_WARM_LOG_CHARS).text;
         } catch (err) {
           if (err instanceof OutputLimitError) {
             this.drop(session, "run log limit exceeded");
@@ -703,6 +790,7 @@ export class WarmSessions {
     session.buffer = rest;
     for (const ev of events) {
       if (ev.kind === "step" && session.pending) {
+        if (ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) session.pending.steps++;
         session.pending.text += ev.textDelta;
         if (ev.usage) session.pending.usage = ev.usage;
         try {

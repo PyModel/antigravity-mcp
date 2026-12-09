@@ -1,13 +1,12 @@
 import type { Capabilities } from "./capabilities.js";
 import { AbortError, Admission, type Lane, type Priority } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
-import { assertWithinRoots } from "./egress.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
 import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
 import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
-import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
-import type { Effort, ModelInfo, ModelRegistry } from "./models.js";
+import { AgyFailure, InvalidRequestError, markNotStarted, type FailureKind } from "./failure.js";
+import type { FaultEntry } from "./fault-log.js";
+import type { Effort, ModelInfo, ModelListError, ModelRegistry } from "./models.js";
 import {
   MemoryPreferenceStore,
   type ModelPreference,
@@ -23,11 +22,10 @@ import {
   applyBriefPrecedence,
   assertJsonSchemaIsSendable,
   assertPromptIsSendable,
-  schemaFilePath,
 } from "./runner-args.js";
 import { computeRunFingerprint, RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
-import { modeFor, TOOLS } from "./tools.js";
+import { modeFor } from "./tools.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import { runWarmAttempt } from "./delegation-warm.js";
@@ -40,15 +38,21 @@ import {
   type LiveRunSnapshot,
 } from "./live-runs.js";
 import {
+  assertDelegationAllowed,
+  assertDepthAllowed,
   awaitDispatchHandle,
   buildDelegatorStatus,
   buildUpdatedPreference,
+  computeEffectiveRoutes,
   confineTargetsFor,
   dirsForRequest,
   finishDelegation,
   normalizeDelegationRequest,
   readOnlyStateFor,
+  recordFailedAttemptSpend,
+  rememberSessionModel,
   startWriteTracking,
+  tryReprobeCapabilities,
   writeConfinementPlanFor,
   type DispatchOutcome,
   type SetPreferenceOptions,
@@ -56,7 +60,6 @@ import {
 import {
   canSafelyRepeat,
   continuationOf,
-  DelegationDepthError,
   ModelNotChosenError,
   NotRepeatedError,
   treeMovedWarning,
@@ -88,12 +91,13 @@ export class Delegator {
   private readonly inventory: QuotaInventory;
   private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
+  private lastReprobeAt = 0;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
     private readonly cfg: Config,
     private readonly models: ModelRegistry,
-    private readonly caps: Capabilities,
+    private caps: Capabilities,
     private readonly deps: DelegationDeps = {},
     env: Record<string, string | undefined> = process.env,
   ) {
@@ -138,19 +142,43 @@ export class Delegator {
     });
   }
 
+  /** Re-probes agy capabilities when currently degraded/notInstalled (bounded cooldown). */
+  async maybeReprobeCapabilities(force = false): Promise<boolean> {
+    const res = await tryReprobeCapabilities(
+      this.caps,
+      this.deps.reprobeCapabilities,
+      this.lastReprobeAt,
+      this.deps.now?.() ?? Date.now(),
+      force,
+    );
+    this.lastReprobeAt = res.probedAt;
+    if (!res.next) return false;
+    this.caps = res.next;
+    this.warm.updateCapabilities(res.next);
+    this.inventory.updateCapabilities(res.next);
+    if (res.improved) this.models.invalidate();
+    return res.improved;
+  }
+
   getRun(
     runId: string,
     opts?: { waitSec?: number; signal?: AbortSignal },
-  ): Promise<{ done: boolean; record: RunRecord; queuePosition?: number }> {
+  ): Promise<{ done: boolean; record: RunRecord; queuePosition?: number; unsaved?: boolean }> {
     return this.runs.waitFor(runId, opts?.waitSec ?? 0, opts?.signal).then((res) => ({
       ...res,
       ...(res.record.state === "queued"
         ? { queuePosition: this.admission.queuePosition(runId) }
         : {}),
+      ...(this.runs.isUnsaved(runId) ? { unsaved: true } : {}),
     }));
   }
 
-  listRuns(opts?: { state?: string; limit?: number; cwd?: string }): RunRecord[] {
+  listRuns(opts?: {
+    state?: string;
+    limit?: number;
+    cwd?: string;
+    failureKind?: FailureKind;
+  }): RunRecord[] {
     return this.runs.list(opts);
   }
 
@@ -163,11 +191,7 @@ export class Delegator {
    * current turn ends, as a further turn of the same conversation in the same run.
    */
   steerRun(runId: string, message: string): SteerOutcome & { record: RunRecord } {
-    // A delegated agy reaches this server's tools too: the depth that stops it
-    // from delegating also stops it from steering.
-    if (this.depth >= this.cfg.maxDelegationDepth) {
-      throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
-    }
+    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
     return steerRecord(this.steers, this.runs, runId, message);
   }
 
@@ -195,6 +219,14 @@ export class Delegator {
     return this.models.available();
   }
 
+  modelsLastError(): ModelListError | undefined {
+    return this.models.lastError();
+  }
+
+  recentFaults(limit = 10): FaultEntry[] {
+    return this.deps.faultLog?.recent(limit) ?? [];
+  }
+
   /** Configured `agy agents` names, or empty when unavailable/older CLI. */
   availableAgents(forceRefresh = false): Promise<string[]> {
     return this.inventory.availableAgents(forceRefresh);
@@ -211,8 +243,9 @@ export class Delegator {
   ): Promise<ModelPreference> {
     const available = await this.models.available();
     if (!available) {
+      const why = this.models.lastError();
       throw new Error(
-        "set_model could not verify the model: `agy models` failed, so nothing was saved. " +
+        `set_model could not verify the model: \`agy models\` failed${why ? ` (${why.message})` : ""}, so nothing was saved. ` +
           "Check that agy is installed and signed in, then call set_model again.",
       );
     }
@@ -247,38 +280,13 @@ export class Delegator {
     conversationId: string | undefined,
     model: string | undefined,
   ): void {
-    if (!conversationId || !model) return;
-    if (this.conversationModels.size >= 500 && !this.conversationModels.has(conversationId)) {
-      const oldest = this.conversationModels.keys().next().value;
-      if (oldest !== undefined) this.conversationModels.delete(oldest);
-    }
-    this.conversationModels.set(conversationId, model);
+    rememberSessionModel(this.conversationModels, conversationId, model);
   }
 
   private lookupConversationModel(conversationId: string | undefined): string | undefined {
     if (!conversationId) return undefined;
     return (
       this.conversationModels.get(conversationId) ?? this.runs.findModelBySession(conversationId)
-    );
-  }
-
-  private assertMayDelegate(req: DelegationRequest): void {
-    if (this.depth >= this.cfg.maxDelegationDepth) {
-      throw new DelegationDepthError(this.depth, this.cfg.maxDelegationDepth);
-    }
-    this.ledger.assertWithinBudget();
-    const schemaPath = schemaFilePath(req.jsonSchema, req.cwd);
-    assertWithinRoots(
-      [
-        req.cwd,
-        ...dirsForRequest(req),
-        ...(req.writableDirs ?? []),
-        ...(req.writePaths ?? []),
-        ...req.tool.touchedPaths(req.args, req.cwd),
-        ...(schemaPath ? [schemaPath] : []),
-      ],
-      this.cfg.allowedRoots,
-      req.cwd,
     );
   }
 
@@ -292,7 +300,8 @@ export class Delegator {
   ): Promise<DispatchOutcome> {
     const req = normalizeDelegationRequest(rawReq);
     assertJsonSchemaIsSendable(req.jsonSchema);
-    this.assertMayDelegate(req);
+    await this.maybeReprobeCapabilities();
+    assertDelegationAllowed(req, this.cfg, this.depth, this.ledger);
 
     const plan = modeFor(req.tool, req.write) === "plan";
     const roots = [req.cwd, ...dirsForRequest(req)];
@@ -494,6 +503,7 @@ export class Delegator {
                   beforeSnap,
                   fingerprintTree,
                   writePlan.spec,
+                  ctx.onChildSpawn,
                 );
               } catch (err) {
                 // A run that never started neither moved the tree nor wrote: other
@@ -548,6 +558,7 @@ export class Delegator {
                     beforeSnap,
                     fingerprintTree,
                     writePlan.spec,
+                    ctx.onChildSpawn,
                   ),
               });
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - startedAt);
@@ -643,22 +654,8 @@ export class Delegator {
     );
   }
 
-  async effectiveRoutes(): Promise<{ tool: string; models: string[]; error?: string }[]> {
-    const preference = this.prefs.load();
-    const rows: { tool: string; models: string[]; error?: string }[] = [];
-    for (const tool of TOOLS) {
-      if (!tool.chain) continue;
-      try {
-        const route = await this.routeFor({ tool, args: {}, cwd: "", timeoutSec: 0 }, preference);
-        rows.push({
-          tool: tool.name,
-          models: route.candidates.map((c) => c.model ?? "agy default (unverified)"),
-        });
-      } catch (error) {
-        rows.push({ tool: tool.name, models: [], error: (error as Error).message });
-      }
-    }
-    return rows;
+  effectiveRoutes(): Promise<{ tool: string; models: string[]; error?: string }[]> {
+    return computeEffectiveRoutes(this.cfg, this.models, this.prefs.load());
   }
 
   private finish(partial: Omit<Delegation, "redactions" | "truncatedFrom">): Delegation {
@@ -688,6 +685,7 @@ export class Delegator {
     before: TreeSnapshot,
     fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
+    onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void,
   ): Promise<Delegation> {
     try {
       return await this.attempt(
@@ -701,6 +699,7 @@ export class Delegator {
         before,
         fingerprint,
         writeConfinement,
+        onChildSpawn,
       );
     } catch (err) {
       const cause = err instanceof NotRepeatedError ? err.cause : err;
@@ -720,6 +719,7 @@ export class Delegator {
     before: TreeSnapshot,
     fingerprint: () => Promise<TreeSnapshot>,
     writeConfinement?: WriteConfinementSpec,
+    onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void,
   ): Promise<Delegation> {
     const attempts: string[] = [];
     const retryDelayMs = this.deps.timing?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
@@ -789,6 +789,7 @@ export class Delegator {
             onSessionId,
             writeConfinement,
             () => this.upstream.recordHealthy(),
+            onChildSpawn,
           );
           // A run cut off at its deadline says nothing about the upstream.
           if (!result.timedOut) this.upstream.recordHealthy();
@@ -869,16 +870,7 @@ export class Delegator {
     runId?: string,
     tool?: string,
   ): void {
-    const failure = err as
-      | { usage?: AgyUsage; usageKnown?: boolean; finishedReason?: string; message?: string }
-      | undefined;
-    if (failure?.usage || failure?.usageKnown === false) {
-      this.ledger.record(model, failure.usage ?? EMPTY_USAGE, failure.usageKnown !== false, {
-        runId,
-        tool,
-        reason: failure.finishedReason ?? failure.message?.slice(0, 120) ?? "run failed mid-turn",
-      });
-    }
+    recordFailedAttemptSpend(this.ledger, model, err, runId, tool);
   }
 
   private async runOnce(
@@ -892,6 +884,7 @@ export class Delegator {
     onSessionId: (id: string) => void,
     writeConfinement?: WriteConfinementSpec,
     onUpstreamAlive?: () => void,
+    onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void,
   ): Promise<Delegation> {
     if (req.conversationId) await this.warm.invalidate(req.conversationId);
     this.ledger.assertWithinBudget();
@@ -917,6 +910,7 @@ export class Delegator {
         ...(req.signal ? { signal: req.signal } : {}),
         env: this.childEnv(),
         onSessionId,
+        ...(onChildSpawn ? { onSpawn: onChildSpawn } : {}),
         ...(onUpstreamAlive ? { onUpstreamAlive } : {}),
         ...(req.onProgress
           ? {

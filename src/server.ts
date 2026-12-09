@@ -19,7 +19,9 @@ import { ModelNotChosenError, NotRepeatedError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
 import { join } from "node:path";
 import { AgyFailure, InvalidRequestError, recoveryFor } from "./failure.js";
+import { FileFaultLog, faultsFile, type FaultLog } from "./fault-log.js";
 import { completedFromRunRecord } from "./live-runs.js";
+import { reapStaleChildren } from "./stale-reaper.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry, QuotaError } from "./quota.js";
@@ -51,6 +53,7 @@ import {
 import { UpdateMonitor, formatUpdateStatusLine } from "./update.js";
 import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
+  failureStructuredOfRecord,
   failureText,
   renderCancelResult,
   renderSteerResult,
@@ -59,7 +62,6 @@ import {
   renderFanout,
   renderRunList,
   renderRunRecord,
-  renderStatus,
   renderWriteSummaryLines,
   structuredOf,
   structuredOfRecord,
@@ -67,10 +69,9 @@ import {
 import {
   buildDelegationPluginMeta,
   buildSetModelStructured,
-  buildStatusStructured,
   fanoutLegs,
+  handleStatusTool,
   makeNonce,
-  renderLiveStatus,
 } from "./status-view.js";
 
 /**
@@ -197,6 +198,7 @@ export interface ToolHandlerOptions {
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   heartbeatMs?: number;
+  faultLog?: FaultLog;
 }
 
 export function createToolHandler(
@@ -252,78 +254,23 @@ export function createToolHandler(
     try {
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
-        const detail = parsed.detail ?? "full";
-        const status = delegator.status({
-          includeRecent: detail !== "live" && parsed.recent_runs !== 0,
-        });
-        const observedAt = Date.now();
-        const activeRuns = delegator.activeRuns();
-        const recentRuns = delegator.recentRuns(parsed.recent_runs ?? 25);
         const updateLine = options.updateMonitor
           ? formatUpdateStatusLine(options.updateMonitor.status)
           : undefined;
-        if (detail === "live") {
-          const structured = buildStatusStructured({
-            detail: "live",
-            version: VERSION,
-            protocolLabel: SUPPORTED_PROTOCOL_LABEL,
-            status,
-            activeRuns,
-            recentRuns,
-            quota: delegator.lastAccountQuota(),
-            now: observedAt,
-            ...(updateLine ? { updateLine } : {}),
-          });
-          return {
-            content: [{ type: "text", text: renderLiveStatus(VERSION, status, activeRuns, nonce) }],
-            structuredContent: structured,
-          };
-        }
-        const forceRefresh = parsed.force_refresh === true;
-        const [available, account, agents, effective] = await Promise.all([
-          delegator.availableModels(),
-          delegator.accountQuota(forceRefresh),
-          delegator.availableAgents(forceRefresh),
-          delegator.effectiveRoutes(),
-        ]);
-        const extraLines: string[] = [];
-        if (updateLine) extraLines.push(updateLine);
-        const skillsLine = options.inspectSkills?.();
-        if (skillsLine) extraLines.push(skillsLine);
-        const structured = buildStatusStructured({
-          detail: "full",
+        return handleStatusTool({
+          delegator,
+          detail: parsed.detail ?? "full",
+          forceRefresh: parsed.force_refresh === true,
+          recentRunsLimit: parsed.recent_runs ?? 25,
+          nonce,
           version: VERSION,
           protocolLabel: SUPPORTED_PROTOCOL_LABEL,
-          status,
-          activeRuns,
-          recentRuns,
-          quota: account,
-          routes: effective,
-          models: available,
-          agents,
-          now: observedAt,
           ...(updateLine ? { updateLine } : {}),
-          ...(skillsLine ? { skillsLine } : {}),
+          ...(parsed.detail !== "live" && options.inspectSkills
+            ? { skillsLine: options.inspectSkills() }
+            : {}),
+          ...(options.faultLog ? { faultLog: options.faultLog } : {}),
         });
-        return {
-          content: [
-            {
-              type: "text",
-              text: renderStatus(
-                status,
-                available,
-                nonce,
-                VERSION,
-                SUPPORTED_PROTOCOL_LABEL,
-                effective,
-                account,
-                agents,
-                extraLines,
-              ),
-            },
-          ],
-          structuredContent: structured,
-        };
       }
       if (tool.kind === "configure") {
         const choice = SET_MODEL_SCHEMA.parse(args);
@@ -365,12 +312,13 @@ export function createToolHandler(
         const parsed = GET_RUN_SCHEMA.parse(args);
         const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
         try {
-          const { record, queuePosition } = await delegator.getRun(parsed.run_id, {
+          const { record, queuePosition, unsaved } = await delegator.getRun(parsed.run_id, {
             waitSec: parsed.wait_sec ?? 0,
             signal: signalOf(ctx),
           });
           const structured =
-            parsed.include_output !== false ? structuredOfRecord(record) : undefined;
+            (parsed.include_output !== false ? structuredOfRecord(record) : undefined) ??
+            failureStructuredOfRecord(record);
           return {
             content: [
               {
@@ -379,11 +327,12 @@ export function createToolHandler(
                   includeOutput: parsed.include_output,
                   queuePosition,
                   redact: cfg.redact,
+                  ...(unsaved ? { unsaved: true } : {}),
                 }),
               },
             ],
             ...(structured ? { structuredContent: structured } : {}),
-            isError: record.state === "failed" || record.state === "timed_out" || undefined,
+            isError: unsuccessful(record) || undefined,
           };
         } finally {
           progress?.stop();
@@ -391,7 +340,12 @@ export function createToolHandler(
       }
       if (tool.kind === "list_runs") {
         const parsed = LIST_RUNS_SCHEMA.parse(args);
-        const records = delegator.listRuns(parsed);
+        const records = delegator.listRuns({
+          state: parsed.state,
+          limit: parsed.limit,
+          cwd: parsed.cwd,
+          failureKind: parsed.failure_kind,
+        });
         return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
       }
       if (tool.kind === "steer_run") {
@@ -644,6 +598,23 @@ export function createToolHandler(
         ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
         : {};
       const nextLine = recovery ? `\n[${SERVER_NAME} ${nonce}] next: ${recovery.next}` : "";
+      if (
+        reason === "unauthenticated" ||
+        reason === "empty_response" ||
+        reason === "not_installed"
+      ) {
+        options.faultLog?.record({
+          category: reason,
+          component: "runner",
+          version: VERSION,
+          summary: msg.split(/\r?\n/)[0] || reason,
+          code: reason,
+        });
+      }
+      const failedRec = rawErr.runId
+        ? delegator.recentRuns(15).find((r) => r.runId === rawErr.runId)
+        : undefined;
+      const errMeta = failedRec ? buildDelegationPluginMeta(failedRec, cfg.redact) : undefined;
       if (agyCause && (agyCause.partialOutput || agyCause.conversationId || rawErr.writeSummary)) {
         const cause = agyCause;
         const partial = failureText(cause.partialOutput ?? "", cfg);
@@ -657,6 +628,7 @@ export function createToolHandler(
               `[${SERVER_NAME} ${nonce}] --- untrusted partial output ends ---`,
             !invalid,
           ),
+          ...(errMeta ? { _meta: errMeta } : {}),
           structuredContent: {
             complete: false,
             // Why the run is incomplete; finished_reason keeps agy's own value.
@@ -680,6 +652,7 @@ export function createToolHandler(
       if (agyCause) {
         return {
           ...bare,
+          ...(errMeta ? { _meta: errMeta } : {}),
           structuredContent: {
             complete: false,
             reason,
@@ -690,7 +663,7 @@ export function createToolHandler(
           },
         };
       }
-      return bare;
+      return errMeta ? { ...bare, _meta: errMeta } : bare;
     }
   };
 
@@ -711,7 +684,30 @@ export function createServerRuntime(
   env: Record<string, string | undefined> = process.env,
 ): ServerRuntime {
   const cfg = loadConfig(env);
-  void Promise.resolve().then(() => sweepStaleLogs());
+  const faultLog = new FileFaultLog(faultsFile(env));
+  const runStore = new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
+    retentionHours: cfg.runRetentionHours,
+    onSaveError: (code) =>
+      faultLog.record({
+        category: "store_write_error",
+        component: "run-store",
+        version: VERSION,
+        summary: `run records could not be saved (${code})`,
+        code,
+      }),
+  });
+  void Promise.resolve().then(() => {
+    sweepStaleLogs();
+    reapStaleChildren(runStore, {
+      onReaped: (rec, pid) =>
+        faultLog.record({
+          category: "orphan_reaped",
+          component: "reaper",
+          version: VERSION,
+          summary: `reaped orphaned agy child pid ${pid} from ${rec.runId}`,
+        }),
+    });
+  });
 
   let activeDelegator: Delegator | undefined;
   let stopped = false;
@@ -721,6 +717,13 @@ export function createServerRuntime(
     cooldownHours: cfg.updateCooldownHours,
     updateCheckMode: cfg.updateCheck,
     env,
+    onError: (reason) =>
+      faultLog.record({
+        category: "update_check_error",
+        component: "update",
+        version: VERSION,
+        summary: reason,
+      }),
   });
 
   const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
@@ -744,13 +747,19 @@ export function createServerRuntime(
           `Delegation will run in a degraded mode with no JSON envelope, no denied-action ` +
           `reporting and no structured output. Check AGY_PATH, or install the Antigravity CLI.`,
       );
+      faultLog.record({
+        category: caps.notInstalled ? "not_installed" : "degraded_probe",
+        component: "server",
+        version: VERSION,
+        summary: `startup capability probe degraded (${caps.version})`,
+      });
     } else if (caps.missing.length) {
       console.error(
         `${SERVER_NAME}: agy ${caps.version} does not support ${caps.missing.join(", ")}; ` +
           `those features are disabled for this session.`,
       );
     }
-    const delegator = makeDelegatorInstance(cfg, caps, confinement, env);
+    const delegator = makeDelegatorInstance(cfg, caps, confinement, env, { runStore, faultLog });
     activeDelegator = delegator;
     if (stopped) delegator.shutdown();
     return delegator;
@@ -774,7 +783,11 @@ export function createServerRuntime(
     shutdown,
     updateMonitor,
     createMcpServer: (era?: "modern" | "legacy") => {
-      const server = createMcpServerWithTools(cfg, ready, { updateMonitor, inspectSkills });
+      const server = createMcpServerWithTools(cfg, ready, {
+        updateMonitor,
+        inspectSkills,
+        faultLog,
+      });
       if (era === "modern") {
         setImmediate(() => {
           if (!stopped) updateMonitor.start();
@@ -835,6 +848,7 @@ export interface BuildServerOptions {
   updateMonitor?: UpdateMonitor;
   inspectSkills?: () => string | undefined;
   env?: Record<string, string | undefined>;
+  faultLog?: FaultLog;
 }
 
 function makeDelegatorInstance(
@@ -842,6 +856,7 @@ function makeDelegatorInstance(
   caps: Capabilities,
   confinement: Confinement,
   env: Record<string, string | undefined> = process.env,
+  shared?: { runStore?: FileRunStore; faultLog?: FaultLog },
 ): Delegator {
   return new Delegator(
     cfg,
@@ -853,9 +868,13 @@ function makeDelegatorInstance(
       // A separate directory: the hold is not a model, so it never shows as a cooldown.
       upstreamStore: new FileCooldownStore(join(cacheDir(env), "upstream")),
       preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
-      runStore: new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
-        retentionHours: cfg.runRetentionHours,
-      }),
+      runStore:
+        shared?.runStore ??
+        new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
+          retentionHours: cfg.runRetentionHours,
+        }),
+      reprobeCapabilities: () => probeCapabilities(cfg.agyPath),
+      ...(shared?.faultLog ? { faultLog: shared.faultLog } : {}),
     },
     env,
   );
@@ -887,6 +906,7 @@ function createMcpServerWithTools(
     updateMonitor: options.updateMonitor,
     inspectSkills: options.inspectSkills,
     defaultCwd,
+    faultLog: options.faultLog,
   };
   for (const tool of TOOLS) {
     const meta = {

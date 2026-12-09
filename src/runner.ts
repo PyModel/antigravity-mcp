@@ -18,11 +18,14 @@ import {
   AgyFailure,
   classifyMessage,
   classifyRun,
+  classifyTimedOutCause,
+  INTERACTIVE_AUTH_PROMPT_RE,
   InvalidRequestError,
   markNotStarted,
   MAX_RAW_OUTPUT_BYTES,
   OutputLimitError,
   parseAgyError,
+  SIGN_IN_ADVICE,
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
 import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
@@ -79,6 +82,8 @@ export interface RunRequest {
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
   onSessionId?: (conversationId: string) => void;
+  /** Called right after spawning the child process so crash recovery can verify its identity. */
+  onSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void;
   /**
    * Called once, at the first conversation step: the model answered. A session id
    * is not this signal, since agy assigns one before it reaches the server.
@@ -110,6 +115,7 @@ export interface RunResult {
 }
 
 export interface AgyProcess {
+  pid?: number;
   stdout(): string;
   stdoutDropped?(): number;
   stderr(): string;
@@ -219,6 +225,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
   });
 
   return {
+    ...(child.pid !== undefined ? { pid: child.pid } : {}),
     stdout: () => out,
     stderr: () => err,
     outputLimit: () => outputLimit,
@@ -381,6 +388,17 @@ export async function runAgy(
         ...(req.env ? { env: req.env } : {}),
       });
       const proc = child;
+      if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {
+        try {
+          req.onSpawn?.({
+            pid: proc.pid,
+            ...((deps.platform ?? process.platform) !== "win32" ? { pgid: proc.pid } : {}),
+            logPath,
+          });
+        } catch {
+          // Advisory callback.
+        }
+      }
       untrack = deps.track?.(proc);
       const runDeadline = Date.now() + req.timeoutSec * 1000;
 
@@ -502,6 +520,24 @@ export async function runAgy(
           if (appended)
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           if (settled) return;
+          // Headless agy prints an interactive OAuth URL on stderr and ignores
+          // `--print-timeout`, hanging 60s on closed stdin. Abort immediately.
+          if (
+            !streamedConversationId &&
+            !earlyAuthFailure &&
+            !proc.stdout().trim() &&
+            INTERACTIVE_AUTH_PROMPT_RE.test(proc.stderr())
+          ) {
+            earlyAuthFailure = new AgyFailure(
+              "unauthenticated",
+              `agy prompted for interactive sign-in (stdin is closed in headless MCP mode). ${SIGN_IN_ADVICE}`,
+              req.model,
+            );
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
           // agy can sit on a failed login for minutes before exiting. An auth error in
           // its startup log, then no stream event for authStallMs, fails the run as
           // unauthenticated. A stray 401 from a helper in a healthy run streams events
@@ -709,38 +745,48 @@ export async function runAgy(
       : undefined);
   if (finishedReason === "print_timeout") timedOut = true;
 
-  if (!timedOut) {
+  const throwClassified = (failure: { kind: AgyFailure["kind"]; message: string }): never => {
+    const quota =
+      failure.kind === "quota"
+        ? detectQuota(`${trailingLog}\n${finished.stderr}\n${envelope?.error ?? ""}`)
+        : null;
+    const quotaErr = quota ? new QuotaError(req.model, quota) : null;
+    if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
+      // Redact before slicing: a cut through a key leaves a fragment no rule matches (EGR-9).
+      const message = cfg.redact ? redact(failure.message).text : failure.message;
+      const detail = message.length > 500 ? `${message.slice(0, 500)}…` : message;
+      quotaErr.message = `${quotaErr.message} (${detail})`;
+    }
+    const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
+    throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
+      ...(spent ? { usage: spent } : {}),
+      ...(details ? { details } : {}),
+      usageKnown: envelope?.usageKnown ?? false,
+      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+      ...(resumable ? { conversationId: resumable } : {}),
+      ...(finishedReason ? { finishedReason } : {}),
+      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+      ...(envelope?.structuredOutput !== undefined
+        ? { structuredOutput: envelope.structuredOutput }
+        : {}),
+    });
+  };
+
+  if (timedOut) {
+    const timeoutCause = classifyTimedOutCause({
+      envelope,
+      stderr: finished.stderr,
+      trailingLog,
+    });
+    if (timeoutCause) throwClassified(timeoutCause);
+  } else {
     const failure = classifyRun({
       envelope,
       exitCode: finished.code,
       stderr: finished.stderr,
+      ...(!outputFormat ? { stdout: answer } : {}),
     });
-    if (failure) {
-      const quota =
-        failure.kind === "quota"
-          ? detectQuota(`${trailingLog}\n${finished.stderr}\n${envelope?.error ?? ""}`)
-          : null;
-      const quotaErr = quota ? new QuotaError(req.model, quota) : null;
-      if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
-        // Redact before slicing: a cut through a key leaves a fragment no rule matches (EGR-9).
-        const message = cfg.redact ? redact(failure.message).text : failure.message;
-        const detail = message.length > 500 ? `${message.slice(0, 500)}…` : message;
-        quotaErr.message = `${quotaErr.message} (${detail})`;
-      }
-      const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
-      throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
-        ...(spent ? { usage: spent } : {}),
-        ...(details ? { details } : {}),
-        usageKnown: envelope?.usageKnown ?? false,
-        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-        ...(resumable ? { conversationId: resumable } : {}),
-        ...(finishedReason ? { finishedReason } : {}),
-        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
-        ...(envelope?.structuredOutput !== undefined
-          ? { structuredOutput: envelope.structuredOutput }
-          : {}),
-      });
-    }
+    if (failure) throwClassified(failure);
     if (outputFormat && !envelope) {
       throw Object.assign(
         new AgyFailure("agy_error", "agy exited without a complete result envelope.", req.model),
