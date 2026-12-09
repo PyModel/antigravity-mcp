@@ -745,10 +745,12 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
       );
     }
     const staleDeadTmp = path.join(dir, "run_prune_0001.json.999999999.deadbeef.tmp");
-    const staleOldTmp = path.join(dir, "run_prune_0002.json.12345.cafebabe.tmp");
+    const staleOldTmp = path.join(dir, `run_prune_0002.json.${process.pid}.cafebabe.tmp`);
     writeFileSync(staleDeadTmp, "partial", "utf8");
     writeFileSync(staleOldTmp, "partial", "utf8");
+    // A dead-looking owner may live in another PID namespace, so its file must be old too.
     const oldDate = new Date(base - 300_000);
+    utimesSync(staleDeadTmp, oldDate, oldDate);
     utimesSync(staleOldTmp, oldDate, oldDate);
 
     store.prune(base + 10_000);
@@ -775,6 +777,62 @@ describe("A12: run-store pruning, stale .tmp sweep, bootId healing, and MemoryRu
     );
     const healed = store.get(runId);
     expect(healed?.state).toBe("interrupted");
+  });
+
+  it("heals the unfinished legs of an interrupted fan-out parent (PR #102 review)", () => {
+    const dir = tempDir("agy-heal-legs-");
+    const store = new FileRunStore(dir);
+    const runId = "run_healfan_1234";
+    writeFileSync(
+      path.join(dir, `${runId}.json`),
+      JSON.stringify(
+        sampleRecord({
+          runId,
+          pid: process.pid,
+          state: "running",
+          finishedAt: undefined,
+          fanout: {
+            total: 3,
+            completed: 1,
+            answered: 1,
+            legs: [
+              { label: "a", state: "completed", tokens: 5 },
+              { label: "b", state: "running" },
+              { label: "c", state: "queued" },
+            ],
+          },
+        }),
+      ),
+      "utf8",
+    );
+    const healed = store.get(runId)!;
+    expect(healed.state).toBe("interrupted");
+    expect(healed.fanout).toMatchObject({ total: 3, completed: 3, answered: 1 });
+    expect(healed.fanout!.legs.map((l) => l.state)).toEqual(["completed", "failed", "failed"]);
+    expect(healed.fanout!.legs[1]!.error).toMatch(/Interrupted/);
+    expect(store.list(10).find((r) => r.runId === runId)?.fanout?.completed).toBe(3);
+  });
+
+  it("reaps only save's own stale temp files, never a live writer's (PR #102 review)", () => {
+    const dir = tempDir("agy-tmp-reap-");
+    const store = new FileRunStore(dir);
+    const old = new Date(Date.now() - 3_600_000);
+    const names = {
+      liveOther: `run_a_1.json.${process.ppid}.0123abcd.tmp`,
+      own: `run_b_1.json.${process.pid}.0123abcd.tmp`,
+      deadOther: "run_c_1.json.999999.0123abcd.tmp",
+      unrelated: "notes.tmp",
+    };
+    for (const name of Object.values(names)) {
+      writeFileSync(path.join(dir, name), "{}");
+      utimesSync(path.join(dir, name), old, old);
+    }
+    store.prune();
+    const left = readdirSync(dir);
+    expect(left).toContain(names.liveOther);
+    expect(left).toContain(names.unrelated);
+    expect(left).not.toContain(names.own);
+    expect(left).not.toContain(names.deadOther);
   });
 
   it("MemoryRunStore.prune removes expired terminal records", () => {

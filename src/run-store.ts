@@ -118,7 +118,8 @@ const DEFAULT_MAX_RECORDS = 500;
  */
 export const CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
 const TMP_STALE_MS = 60_000;
-const TMP_PID_RE = /\.json\.(\d+)\.[a-f0-9]+\.tmp$/i;
+/** Exactly the temporary name `save` writes: `<runId>.json.<pid>.<8 hex>.tmp`. */
+const TMP_PID_RE = /^[A-Za-z0-9_-]+\.json\.(\d+)\.[a-f0-9]{8}\.tmp$/;
 
 /** Freezes a parsed record so a returned alias cannot change the cached copy. */
 function deepFreeze<T>(value: T): T {
@@ -178,6 +179,7 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
   if (samePidWrongBoot || deadOtherPid) {
     return {
       ...rec,
+      ...(rec.fanout ? { fanout: interruptLegs(rec.fanout) } : {}),
       state: "interrupted",
       error:
         rec.error ??
@@ -186,6 +188,20 @@ function healStaleRecord(rec: RunRecord, currentBootId: string = PROCESS_BOOT_ID
     };
   }
   return rec;
+}
+
+/** Legs still queued or running when the owner died will never finish. */
+function interruptLegs(fanout: FanoutSummary): FanoutSummary {
+  const legs = fanout.legs.map((leg) =>
+    leg.state === "queued" || leg.state === "running"
+      ? {
+          ...leg,
+          state: "failed" as const,
+          error: leg.error ?? "Interrupted: the owning server exited before this leg finished.",
+        }
+      : leg,
+  );
+  return { ...fanout, legs, completed: legs.length };
 }
 
 export function runsDir(env: Record<string, string | undefined> = process.env): string {
@@ -384,19 +400,22 @@ export class FileRunStore implements RunStore {
       return;
     }
     for (const name of names) {
-      if (!name.endsWith(".tmp")) continue;
-      const full = path.join(this.dir, name);
+      // Only save's own temporary files; anything else in the directory is not ours.
       const pidMatch = TMP_PID_RE.exec(name);
-      const tmpPid = pidMatch ? Number(pidMatch[1]) : undefined;
-      let stale = tmpPid !== undefined && tmpPid !== process.pid && !isPidAlive(tmpPid);
-      if (!stale) {
-        try {
-          stale = now - statSync(full).mtimeMs >= TMP_STALE_MS;
-        } catch {
-          stale = false;
-        }
+      if (!pidMatch) continue;
+      const tmpPid = Number(pidMatch[1]);
+      // A live owner may be paused between write and rename: never reap its file,
+      // however old. A dead-looking owner may only live in another PID namespace
+      // (a container sharing the directory), so it must also be old (PR #102 review).
+      if (tmpPid !== process.pid && isPidAlive(tmpPid)) continue;
+      const full = path.join(this.dir, name);
+      let old = false;
+      try {
+        old = now - statSync(full).mtimeMs >= TMP_STALE_MS;
+      } catch {
+        old = false;
       }
-      if (stale) rmSync(full, { force: true });
+      if (old) rmSync(full, { force: true });
     }
   }
 }
