@@ -422,3 +422,47 @@ describe("get_run lists every recorded changed file instead of pointing back at 
     expect(lines.at(-1)).toContain("inspect via get_run");
   });
 });
+
+describe("R3: a step without usage keeps the run's token count", () => {
+  it("reports the last streamed total instead of dropping to 0", async () => {
+    const step = (i: number, usage?: number) =>
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "c-r3",
+          step_index: i,
+          state: "ACTIVE",
+          step_type: "agent_response",
+          text_delta: "x",
+          ...(usage
+            ? { usage: { input_tokens: usage, output_tokens: 0, total_tokens: usage } }
+            : {}),
+        },
+      });
+    const stdout =
+      [
+        JSON.stringify({ event: "init", conversation_id: "c-r3", init: { cwd: "/repo" } }),
+        step(1, 500),
+        step(2),
+        step(3),
+        JSON.stringify({
+          event: "result",
+          result: { conversation_id: "c-r3", status: "SUCCESS", response: "ok", num_turns: 1 },
+        }),
+      ].join("\n") + "\n";
+    const seen: number[] = [];
+    await runAgy(
+      {
+        prompt: "q",
+        cwd: "/repo",
+        model: "M",
+        timeoutSec: 60,
+        onProgress: (p) => seen.push(p.tokens),
+      },
+      testConfig,
+      fullCaps,
+      { spawn: fakeAgy({ stdout }).spawn, timing: FAST_TIMING },
+    );
+    expect(seen).toEqual([500, 500, 500]);
+  });
+});

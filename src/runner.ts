@@ -441,7 +441,8 @@ export async function runAgy(
             text: streamedText,
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            tokens: ev.usage?.totalTokens ?? 0,
+            // A step without usage keeps the last count; most steps carry none.
+            tokens: streamedUsage?.totalTokens ?? 0,
           });
           if (
             req.maxTokens !== undefined &&

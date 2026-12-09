@@ -713,7 +713,7 @@ export class WarmSessions {
           session.pending.onProgress?.(session.pending.text, {
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            tokens: ev.usage?.totalTokens ?? 0,
+            tokens: session.pending.usage?.totalTokens ?? 0,
           });
         } catch {
           // This runs in a stream 'data' handler, where a throw crashes the bridge.
