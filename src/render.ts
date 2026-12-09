@@ -306,6 +306,7 @@ export function renderDetachedRun(
         : load
           ? `queue: ${load.waiting} waiting${limits}`
           : undefined;
+  const steered = steeringSummary(rec.steering);
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -320,7 +321,7 @@ export function renderDetachedRun(
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, now)}`,
     ...(opts.deduplicated ? ["deduplicated (reused existing run)"] : []),
-    ...(steeringSummary(rec.steering) ? [steeringSummary(rec.steering)!] : []),
+    ...(steered ? [steered] : []),
   ];
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
@@ -352,6 +353,7 @@ export function renderRunRecord(
 ): string {
   const now = Date.now();
   const end = rec.finishedAt ?? now;
+  const steered = steeringSummary(rec.steering);
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -371,7 +373,7 @@ export function renderRunRecord(
     ...(rec.writeSummary?.scope ? [`write-scope: ${rec.writeSummary.scope}`] : []),
     ...(rec.writeSummary?.backupDir ? [`backup: ${rec.writeSummary.backupDir}`] : []),
     ...(opts.deduplicated ? ["deduplicated"] : []),
-    ...(steeringSummary(rec.steering) ? [steeringSummary(rec.steering)!] : []),
+    ...(steered ? [steered] : []),
   ];
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
   if (rec.steering?.some((s) => s.status === "dropped")) {

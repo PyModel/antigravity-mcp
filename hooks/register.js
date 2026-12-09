@@ -17,6 +17,7 @@
  * - Every hook falls back to the engine's own behaviour when it fails.
  */
 import {
+  AGY_TOOL_RE,
   PANE_ID,
   TASK_TOOLS,
   extractTextFromResult,
@@ -196,7 +197,7 @@ export function register(on, rawOptions) {
   on(
     "tool.call",
     {
-      tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/,
+      tool: AGY_TOOL_RE,
     },
     async ($, e, next) => {
       const parsedTool = parseAgyToolName(e.tool);
@@ -336,7 +337,7 @@ export function register(on, rawOptions) {
     {
       component: "ToolUse",
       props: {
-        tool: /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(?:delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/,
+        tool: AGY_TOOL_RE,
       },
     },
     ($, e, next) => renderToolUse($, e, next, opts),

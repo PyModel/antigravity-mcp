@@ -13,6 +13,7 @@ import {
   PROCESS_BOOT_ID,
   type FanoutSummary,
   type RunRecord,
+  dropPendingSteers,
   sameRunRole,
   type RunState,
   type RunStore,
@@ -611,6 +612,8 @@ export class RunManager {
         handle.record.state = "cancelled";
         handle.record.finishedAt = this.now();
         handle.record.error = "Cancelled on server shutdown.";
+        const steering = dropPendingSteers(handle.record.steering, "the server shut down");
+        if (steering) handle.record.steering = steering;
         this.persist(handle.record);
       }
     }

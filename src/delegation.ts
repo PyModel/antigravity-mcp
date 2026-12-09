@@ -531,6 +531,7 @@ export class Delegator {
                 first: result,
                 signal: ctx.signal,
                 ...(maxTokens !== undefined ? { maxTokens } : {}),
+                maxOutputChars: this.cfg.maxOutputChars,
                 secondsLeft: () =>
                   req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
                 onSteering: (log) => ctx.onSteering(log),

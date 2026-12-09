@@ -15,6 +15,7 @@
  * decided it had nothing more to deliver.
  */
 import { redact } from "./egress.js";
+import { truncate } from "./runner-args.js";
 import type { AgyUsage } from "./envelope.js";
 import type { Delegation } from "./delegation-types.js";
 
@@ -187,14 +188,28 @@ function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
   };
 }
 
-/** One run's result from two turns: both answers kept, usage and actions summed. */
-export function mergeTurns(a: Delegation, b: Delegation, turn: number): Delegation {
+/**
+ * One run's result from two turns: both answers kept, usage and actions summed.
+ * The joined output is held to `maxOutputChars`, as each turn's was.
+ */
+export function mergeTurns(
+  a: Delegation,
+  b: Delegation,
+  turn: number,
+  maxOutputChars: number = Number.POSITIVE_INFINITY,
+): Delegation {
   // The run's own continuation stands: a steer turn's is bookkeeping, not the caller's ask.
   const { continuation: _steerContinuation, ...rest } = b;
+  const joined = `${a.output}\n\n--- turn ${turn + 1}, after the orchestrator's steering ---\n\n${b.output}`;
+  const cut = truncate(joined, maxOutputChars);
+  const truncatedFrom = Math.max(cut.from ?? 0, a.truncatedFrom ?? 0, b.truncatedFrom ?? 0);
+  const structuredOutput = b.structuredOutput ?? a.structuredOutput;
   return {
     ...rest,
     ...(a.continuation ? { continuation: a.continuation } : {}),
-    output: `${a.output}\n\n--- turn ${turn + 1}, after the orchestrator's steering ---\n\n${b.output}`,
+    output: cut.text,
+    ...(truncatedFrom > 0 ? { truncatedFrom } : {}),
+    ...(structuredOutput !== undefined ? { structuredOutput } : {}),
     model: b.model ?? a.model,
     // A steer turn continues the run's own conversation (checked by the caller).
     sessionId: a.sessionId,
@@ -214,6 +229,8 @@ export interface SteerLoopOptions {
   first: Delegation;
   signal: AbortSignal;
   maxTokens?: number;
+  /** The bridge's answer limit (AGY_MAX_OUTPUT_CHARS); the joined turns stay within it. */
+  maxOutputChars?: number;
   /** Seconds of the run's timeout still unspent, read when a steer turn would start. */
   secondsLeft: () => number;
   /** Persists the steer log as it changes. */
@@ -231,6 +248,9 @@ function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
   if (o.signal.aborted) return "the run was cancelled";
   if (!acc.sessionId) return "the turn returned no session id to continue";
   if (acc.timedOut) return "the turn timed out";
+  if (o.maxTokens !== undefined && acc.usageKnown === false) {
+    return "the run's token use is unknown, so its token budget cannot be shared with another turn";
+  }
   if (o.maxTokens !== undefined && acc.usage.totalTokens >= o.maxTokens) {
     return "the run's token budget is spent";
   }
@@ -238,26 +258,48 @@ function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
   return undefined;
 }
 
+/** Why a finished steer turn cannot be merged into the run, or undefined when it can. */
+function notContinued(acc: Delegation, next: Delegation): string | undefined {
+  if (!next.sessionId) {
+    return "agy reported no session id for the steer turn, so it may not have continued this run";
+  }
+  if (next.sessionId !== acc.sessionId) {
+    return (
+      `agy answered the steer from a different conversation (${next.sessionId}), ` +
+      "without this run's context"
+    );
+  }
+  return undefined;
+}
+
 /**
  * After a run's turn: sends pending steers as further turns of the same
  * conversation until none is pending, then seals the box. A steer that cannot
  * be sent is dropped with its reason; a failed steer turn keeps the answer the
- * run already had and says why the steer was lost. A cancel still propagates.
+ * run already had and says why the steer was lost. A cancel still propagates,
+ * after the in-flight steer is recorded as dropped.
  */
 export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegation> {
   let acc = o.first;
   let turn = 1;
+  const persist = () => o.onSteering(o.box.log(o.runId) ?? []);
+  const lose = (batch: Entry[], reason: string) => {
+    o.box.drop(batch, reason);
+    o.box.seal(o.runId, reason);
+    persist();
+  };
+  const noted = (reason: string) =>
+    [acc.note, `Steering was not applied: ${headerSafe(reason)}.`].filter(Boolean).join(" ");
   for (;;) {
     const batch = o.box.take(o.runId);
     if (batch.length === 0) break;
     const why = blocker(o, acc);
     if (why) {
-      o.box.drop(batch, why);
-      o.box.seal(o.runId, why);
+      lose(batch, why);
       break;
     }
     o.box.delivered(batch, turn);
-    o.onSteering(o.box.log(o.runId) ?? []);
+    persist();
     let next: Delegation;
     try {
       next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
@@ -265,35 +307,29 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
         timeoutSec: Math.floor(o.secondsLeft()),
       });
     } catch (err) {
-      if (o.signal.aborted) throw err;
+      if (o.signal.aborted) {
+        lose(batch, "the run was cancelled during the steering turn");
+        throw err;
+      }
       const message = redact(err instanceof Error ? err.message : String(err)).text;
       const reason = `the steering turn failed: ${message}`;
-      o.box.drop(batch, reason);
-      o.box.seal(o.runId, reason);
+      lose(batch, reason);
+      acc = { ...acc, note: noted(reason) };
+      break;
+    }
+    const lost = notContinued(acc, next);
+    if (lost) {
+      // The turn still ran and spent tokens: count them, keep the first answer.
+      lose(batch, lost);
       acc = {
         ...acc,
-        note: [acc.note, `Steering was not applied: ${headerSafe(reason)}.`]
-          .filter(Boolean)
-          .join(" "),
+        usage: addUsage(acc.usage, next.usage),
+        usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
+        note: noted(lost),
       };
       break;
     }
-    if (next.sessionId && next.sessionId !== acc.sessionId) {
-      // agy started a fresh conversation: its answer never saw this run's work.
-      const reason =
-        `agy answered the steer from a different conversation (${next.sessionId}), ` +
-        "without this run's context";
-      o.box.drop(batch, reason);
-      o.box.seal(o.runId, reason);
-      acc = {
-        ...acc,
-        note: [acc.note, `Steering was not applied: ${headerSafe(reason)}.`]
-          .filter(Boolean)
-          .join(" "),
-      };
-      break;
-    }
-    acc = mergeTurns(acc, next, turn);
+    acc = mergeTurns(acc, next, turn, o.maxOutputChars);
     turn += 1;
   }
   const log = o.box.log(o.runId);
