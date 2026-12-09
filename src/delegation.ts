@@ -532,6 +532,41 @@ export class Delegator {
                 childSpawned = true;
                 ctx.onChildSpawn(info);
               };
+              type OutputFileMeta = {
+                outputPath?: string;
+                outputBytes?: number;
+                outputError?: string;
+              };
+              /**
+               * Writes the scrubbed answer to `output_path`. A run that ended early
+               * says so in the file's first line, so a partial report is never
+               * mistaken for a finished one (`AG-23`).
+               */
+              const writeOutputFile = (text: string, endedEarly?: string): OutputFileMeta => {
+                if (!outputTarget || !outputScope) return {};
+                const banner = endedEarly
+                  ? `[antigravity-mcp] partial output: the run ended early (${endedEarly}); the text below may be incomplete.\n\n`
+                  : "";
+                try {
+                  const written = writeScrubbedOutputFile(outputTarget, {
+                    scope: outputScope,
+                    text: `${banner}${text}`,
+                    redact: this.cfg.redact,
+                  });
+                  return { outputPath: written.path, outputBytes: written.bytes };
+                } catch (err) {
+                  const rawMsg = err instanceof Error ? err.message : String(err);
+                  return { outputError: this.cfg.redact ? redact(rawMsg).text : rawMsg };
+                }
+              };
+              const joinTurns = (turns: string[]): string =>
+                turns
+                  .map((t, i) =>
+                    i === 0
+                      ? t
+                      : `--- turn ${i + 1}, after the orchestrator's steering ---\n\n${t}`,
+                  )
+                  .join("\n\n");
               let result: Delegation;
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
@@ -568,6 +603,19 @@ export class Delegator {
                 if (collectWriteSummary && !neverStarted) {
                   const writeSummary = await collectWriteSummary();
                   if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
+                }
+                // Keep whatever the run produced: the streamed text, else the
+                // error's own (already clipped and scrubbed) partial output.
+                const errPartial = (err as { partialOutput?: unknown }).partialOutput;
+                const partial =
+                  pendingScrubbed ||
+                  lastStreamedText ||
+                  (typeof errPartial === "string" ? errPartial : "");
+                if (outputTarget && !neverStarted && partial && err instanceof Error) {
+                  const reason = ctx.signal.aborted
+                    ? "cancelled"
+                    : ((err as { finishedReason?: string }).finishedReason ?? "failed");
+                  Object.assign(err, writeOutputFile(partial, reason));
                 }
                 throw err;
               }
@@ -631,35 +679,16 @@ export class Delegator {
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
               const wrote = plan ? treeChanged(beforeSnap, await fingerprintTree()) : undefined;
               const writeSummary = plan ? undefined : await collectWriteSummary?.();
-              let outputFileMeta: {
-                outputPath?: string;
-                outputBytes?: number;
-                outputError?: string;
-              } = {};
+              let outputFileMeta: OutputFileMeta = {};
               if (outputTarget && outputScope) {
                 const fullOutput =
                   acceptedTurns.length > 1
-                    ? acceptedTurns
-                        .map((t, i) =>
-                          i === 0
-                            ? t
-                            : `--- turn ${i + 1}, after the orchestrator's steering ---\n\n${t}`,
-                        )
-                        .join("\n\n")
+                    ? joinTurns(acceptedTurns)
                     : (acceptedTurns[0] ?? result.output);
-                try {
-                  const written = writeScrubbedOutputFile(outputTarget, {
-                    scope: outputScope,
-                    text: fullOutput,
-                    redact: this.cfg.redact,
-                  });
-                  outputFileMeta = { outputPath: written.path, outputBytes: written.bytes };
-                } catch (err) {
-                  const rawMsg = err instanceof Error ? err.message : String(err);
-                  outputFileMeta = {
-                    outputError: this.cfg.redact ? redact(rawMsg).text : rawMsg,
-                  };
-                }
+                outputFileMeta = writeOutputFile(
+                  fullOutput,
+                  result.timedOut ? (result.finishedReason ?? "timed out") : undefined,
+                );
               }
               return {
                 ...result,

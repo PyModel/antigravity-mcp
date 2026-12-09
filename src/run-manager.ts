@@ -470,8 +470,22 @@ export class RunManager {
           deniedActions?: RunRecord["deniedActions"];
           structuredOutput?: unknown;
           writeSummary?: WriteSummary;
+          outputPath?: string;
+          outputBytes?: number;
+          outputError?: string;
+        };
+        // The partial report written to output_path belongs on the record
+        // whichever way the run ended, a shutdown that settled it first included.
+        const applyOutputFile = () => {
+          if (typeof e.outputPath === "string") record.outputPath = e.outputPath;
+          if (typeof e.outputBytes === "number") record.outputBytes = e.outputBytes;
+          if (typeof e.outputError === "string") record.outputError = e.outputError;
         };
         if (isTerminalState(record.state)) {
+          if (e.outputPath || e.outputError) {
+            applyOutputFile();
+            this.persist(record);
+          }
           this.live.delete(runId);
           throw Object.assign(e, { runId });
         }
@@ -533,6 +547,7 @@ export class RunManager {
           record.structuredOutput = e.structuredOutput;
         }
         if (e.writeSummary) record.writeSummary = e.writeSummary;
+        applyOutputFile();
         this.persist(record);
         this.live.delete(runId);
         throw Object.assign(e, { runId });
