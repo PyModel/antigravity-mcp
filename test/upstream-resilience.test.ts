@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UpstreamBreaker, UPSTREAM_HOLD_KEY } from "../src/upstream-breaker.js";
+import { sharedHoldUntil, UpstreamBreaker } from "../src/upstream-breaker.js";
 import { AgyFailure, recoveryFor } from "../src/failure.js";
 import { MemoryCooldownStore, QuotaError } from "../src/quota.js";
 import { runAgy } from "../src/runner.js";
@@ -45,7 +45,7 @@ describe("upstream breaker: no run starts into an outage", () => {
     const store = new MemoryCooldownStore();
     const a = breaker(store);
     a.recordOutcome(network());
-    expect(store.load()[UPSTREAM_HOLD_KEY]).toBeGreaterThan(Date.now());
+    expect(sharedHoldUntil(store.load())).toBeGreaterThan(Date.now());
     const other = breaker(store);
     const t0 = Date.now();
     await other.admit();
@@ -130,7 +130,8 @@ describe("quota stall: agy sitting on a 429 is stopped so the bridge can fail ov
     const t0 = Date.now();
     const err = (await runAgy(
       // Only a streaming run is watched: without events, silence proves nothing.
-      { prompt: "q", cwd: "/repo", model: "M", timeoutSec: 600, onSessionId: () => {} },
+      // A deadline past the logged reset, so only the stall can stop it.
+      { prompt: "q", cwd: "/repo", model: "M", timeoutSec: 86_400, onSessionId: () => {} },
       testConfig,
       fullCaps,
       { spawn: agy.spawn, timing: { ...FAST_TIMING, quotaStallMs: 50 } },

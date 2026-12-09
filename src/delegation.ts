@@ -6,7 +6,7 @@ import { resolveWriteLockKeys } from "./write-lock.js";
 import { writableDirCoversRoot, type WriteConfinementSpec } from "./confine.js";
 import { combineSnapshots, snapshotTree, treeChanged, type TreeSnapshot } from "./worktree.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import type { Effort, ModelInfo, ModelRegistry } from "./models.js";
 import {
   MemoryPreferenceStore,
@@ -319,10 +319,12 @@ export class Delegator {
       !readOnly.enforced &&
       (this.cfg.readOnlyEnforcement === "require" || this.cfg.readOnlyEnforcement === "strict")
     ) {
-      throw new AgyFailure(
-        "agy_error",
-        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
+            `AGY_READ_ONLY_ENFORCEMENT=${this.cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+        ),
       );
     }
     const writePlan = writeConfinementPlanFor(req, roots, this.cfg, this.deps.confinement);
@@ -475,14 +477,19 @@ export class Delegator {
                   writePlan.spec,
                 );
               } catch (err) {
+                // A run that never started neither moved the tree nor wrote: other
+                // processes' edits during the wait are not this call's.
+                const neverStarted =
+                  (err as { finishedReason?: string }).finishedReason === "not_started";
                 if (
+                  !neverStarted &&
                   plan &&
                   err instanceof Error &&
                   treeChanged(beforeSnap, await fingerprintTree())
                 ) {
                   err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
                 }
-                if (collectWriteSummary) {
+                if (collectWriteSummary && !neverStarted) {
                   const writeSummary = await collectWriteSummary();
                   if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
                 }
@@ -661,20 +668,34 @@ export class Delegator {
       if (!req.fanoutParent) {
         this.liveRuns.update(runId, { warm: true, ...(knownModel ? { model: knownModel } : {}) });
       }
-      const warmResult = await runWarmAttempt(req, prompt, {
-        cfg: this.cfg,
-        confinement: this.deps.confinement,
-        warm: this.warm,
-        ledger: this.ledger,
-        knownModel,
-        runId,
-        attempts,
-        onSessionId,
-        finish: (partial) => this.finish(partial),
-        recordQuotaCooldown: (m, r, msg) => this.inventory.recordQuotaCooldown(m, r, msg),
-        recordFailedSpend: (m, e, id, t) => this.recordFailedSpend(m, e, id, t),
-      });
-      if (warmResult) return warmResult;
+      // A resident session reaches the same model service: it waits out an
+      // outage like a cold run, and its outcome feeds the breaker.
+      const lease = await this.upstream.admit(req.signal);
+      let warmResult: Delegation | null;
+      try {
+        warmResult = await runWarmAttempt(req, prompt, {
+          cfg: this.cfg,
+          confinement: this.deps.confinement,
+          warm: this.warm,
+          ledger: this.ledger,
+          knownModel,
+          runId,
+          attempts,
+          onSessionId,
+          finish: (partial) => this.finish(partial),
+          recordQuotaCooldown: (m, r, msg) => this.inventory.recordQuotaCooldown(m, r, msg),
+          recordFailedSpend: (m, e, id, t) => this.recordFailedSpend(m, e, id, t),
+        });
+      } catch (err) {
+        this.upstream.recordOutcome(err instanceof NotRepeatedError ? err.cause : err);
+        throw err;
+      } finally {
+        lease.release();
+      }
+      if (warmResult) {
+        if (!warmResult.timedOut) this.upstream.recordHealthy();
+        return warmResult;
+      }
     }
 
     for (const [i, { model, effort }] of route.candidates.entries()) {
@@ -713,6 +734,9 @@ export class Delegator {
           return result;
         } catch (err) {
           this.upstream.recordOutcome(err);
+          // Free the probe slot now: the failure handling below awaits (fingerprint,
+          // cooldown, backoff), and waiting runs should not sit behind it. The
+          // finally's release is then a no-op.
           lease.release();
           const attributed = model ?? this.lookupConversationModel(req.conversationId);
           this.recordFailedSpend(attributed, err, runId, req.tool.name);

@@ -1,8 +1,13 @@
-import { AgyFailure } from "./failure.js";
+import { AgyFailure, markNotStarted, SIGN_IN_ADVICE } from "./failure.js";
 import { formatDuration, QuotaError, type CooldownStore } from "./quota.js";
 
-/** Key under which a network hold is shared with every bridge on the machine. */
-export const UPSTREAM_HOLD_KEY = "upstream:network";
+/**
+ * Store keys the breaker shares with every bridge on the machine. Each key carries
+ * the epoch ms it was written at, because the store keeps the later value of a key
+ * and has no delete: a newer "healthy" record is how a hold is lifted early.
+ */
+export const UPSTREAM_HOLD_PREFIX = "upstream:network@";
+export const UPSTREAM_HEALTHY_PREFIX = "upstream:healthy@";
 const BASE_HOLD_MS = 5_000;
 const MAX_HOLD_MS = 120_000;
 
@@ -22,8 +27,39 @@ export interface UpstreamLease {
 
 export interface UpstreamState {
   kind: "network" | "unauthenticated";
+  /** Runs that failed in a row: network or sign-in errors during the outage, or sign-ins. */
   failures: number;
   holdSec: number;
+  /** The hold was set by another bridge; this one has seen no failure. */
+  shared?: boolean;
+}
+
+interface Deferred {
+  promise: Promise<void>;
+  resolve: () => void;
+}
+
+function deferred(): Deferred {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** The latest hold written after the latest healthy record, from a store snapshot. */
+export function sharedHoldUntil(entries: Record<string, number>): number {
+  let healthyAt = 0;
+  for (const key of Object.keys(entries)) {
+    if (key.startsWith(UPSTREAM_HEALTHY_PREFIX)) {
+      healthyAt = Math.max(healthyAt, Number(key.slice(UPSTREAM_HEALTHY_PREFIX.length)) || 0);
+    }
+  }
+  let until = 0;
+  for (const [key, value] of Object.entries(entries)) {
+    if (!key.startsWith(UPSTREAM_HOLD_PREFIX)) continue;
+    const setAt = Number(key.slice(UPSTREAM_HOLD_PREFIX.length)) || 0;
+    if (setAt > healthyAt && Number.isFinite(value)) until = Math.max(until, value);
+  }
+  return until;
 }
 
 /**
@@ -36,14 +72,20 @@ export interface UpstreamState {
  * rest of this bridge waits for it. After two authentication failures in a row,
  * waiting runs fail at once instead: only a login fixes that, and one probe at a
  * time keeps checking for it. Any sign the model answered (a conversation step,
- * a quota error, a finished run) clears the breaker; a session id does not, since
- * agy assigns one before it reaches the server.
+ * a quota error, a finished run) clears the breaker here and for other bridges;
+ * a session id does not, since agy assigns one before it reaches the server.
+ * Cold and warm runs both pass through it.
  */
 export class UpstreamBreaker {
-  private networkFailures = 0;
+  /** Network failures, plus sign-in failures counted as part of the same outage. */
+  private outageFailures = 0;
   private authFailures = 0;
+  /** The raw kind of the last failure fed in, to tell an outage's tail from a real sign-out. */
+  private lastKind: "network" | "unauthenticated" | undefined;
   private ownHoldUntil = 0;
-  private probe: { done: Promise<void>; resolve: () => void } | undefined;
+  private probe: Deferred | undefined;
+  /** Resolved on every recovery, so runs sleeping out a hold start at once. */
+  private wake = deferred();
   private readonly now: () => number;
 
   constructor(
@@ -57,11 +99,11 @@ export class UpstreamBreaker {
   holdUntil(): number {
     let shared = 0;
     try {
-      shared = this.store?.load()[UPSTREAM_HOLD_KEY] ?? 0;
+      shared = this.store ? sharedHoldUntil(this.store.load()) : 0;
     } catch {
       // An unreadable store leaves this bridge's own hold.
     }
-    return Math.max(this.ownHoldUntil, Number.isFinite(shared) ? shared : 0);
+    return Math.max(this.ownHoldUntil, shared);
   }
 
   /** For agy_status: what the breaker is doing now, or undefined when closed. */
@@ -69,42 +111,45 @@ export class UpstreamBreaker {
     const holdSec = Math.max(0, Math.round((this.holdUntil() - this.now()) / 1000));
     if (this.authFailures > 0)
       return { kind: "unauthenticated", failures: this.authFailures, holdSec };
-    if (this.networkFailures > 0 || holdSec > 0)
-      return { kind: "network", failures: this.networkFailures, holdSec };
+    if (this.outageFailures > 0) return { kind: "network", failures: this.outageFailures, holdSec };
+    if (holdSec > 0) return { kind: "network", failures: 0, holdSec, shared: true };
     return undefined;
   }
 
   private get tripped(): boolean {
-    return this.networkFailures > 0 || this.authFailures > 0;
+    return this.outageFailures > 0 || this.authFailures > 0;
   }
 
   /** Waits until a run may start. Throws a not-started failure when it may not. */
   async admit(signal?: AbortSignal): Promise<UpstreamLease> {
-    const startedWaiting = this.now();
-    const deadline = startedWaiting + this.opts.maxWaitMs;
+    // The deadline runs on the wall clock: an injected clock that never moves
+    // must not turn the wait into a hang.
+    const startedWaiting = Date.now();
+    const waited = () => Date.now() - startedWaiting;
     let waitedOnProbe = false;
     for (;;) {
       if (signal?.aborted) throw new Error("agy run cancelled by client.");
+      const left = this.opts.maxWaitMs - waited();
       const now = this.now();
       const hold = this.holdUntil();
       if (hold > now) {
-        if (now >= deadline) throw this.unavailable(now - startedWaiting);
-        await sleep(Math.min(hold, deadline) - now, signal);
+        if (left <= 0) throw this.unavailable(waited());
+        await sleep(Math.min(hold - now, left), signal, this.wake.promise);
         continue;
       }
       if (this.authFailures >= 2 && (this.probe || waitedOnProbe)) {
-        throw notStarted(
+        throw markNotStarted(
           new AgyFailure(
             "unauthenticated",
             `agy is not signed in: the last ${this.authFailures} runs failed authentication, ` +
-              "so this run was not started. Run agy in a terminal to sign in, then retry.",
+              `so this run was not started. ${SIGN_IN_ADVICE}`,
           ),
         );
       }
       if (this.tripped && this.probe) {
-        if (now >= deadline) throw this.unavailable(now - startedWaiting);
+        if (left <= 0) throw this.unavailable(waited());
         waitedOnProbe = true;
-        await sleep(deadline - now, signal, this.probe.done);
+        await sleep(left, signal, Promise.race([this.probe.promise, this.wake.promise]));
         continue;
       }
       if (this.tripped) return this.becomeProbe();
@@ -113,9 +158,7 @@ export class UpstreamBreaker {
   }
 
   private becomeProbe(): UpstreamLease {
-    let resolve!: () => void;
-    const done = new Promise<void>((r) => (resolve = r));
-    const probe = { done, resolve };
+    const probe = deferred();
     this.probe = probe;
     let released = false;
     return {
@@ -131,15 +174,28 @@ export class UpstreamBreaker {
 
   /** The upstream answered: a session started, a run finished, or it reported quota. */
   recordHealthy(): void {
-    if (!this.tripped && this.ownHoldUntil === 0) return;
-    this.networkFailures = 0;
+    const now = this.now();
+    const sharedHold = this.holdUntil() > now;
+    if (!this.tripped && this.ownHoldUntil === 0 && !sharedHold) return;
+    this.outageFailures = 0;
     this.authFailures = 0;
+    this.lastKind = undefined;
     this.ownHoldUntil = 0;
+    // Lift the shared hold too: a healthy record newer than every hold outvotes them.
+    // It lives as long as the longest hold written before it could.
+    this.saveShared(
+      `${UPSTREAM_HEALTHY_PREFIX}${now}`,
+      now + (this.opts.maxHoldMs ?? MAX_HOLD_MS),
+      now,
+    );
     // Clear it too: a resolved probe left installed would make every later
     // waiter loop on an already-settled promise.
     const probe = this.probe;
     this.probe = undefined;
     probe?.resolve();
+    const wake = this.wake;
+    this.wake = deferred();
+    wake.resolve();
   }
 
   /** Feeds a run's error to the breaker; errors that say nothing about the upstream are ignored. */
@@ -149,46 +205,67 @@ export class UpstreamBreaker {
       return;
     }
     if (!(err instanceof AgyFailure)) return;
-    // A failure this breaker raised itself is not new evidence.
+    // A failure this breaker or a preflight refusal raised is not new evidence.
     if (err.finishedReason === "not_started") return;
+    if (err.kind !== "network" && err.kind !== "unauthenticated") return;
     // On 2026-12-08 the sign-in failures came from the same outage as the network
-    // ones. While a network failure is outstanding, an auth failure extends the
-    // hold instead of failing every waiting run as signed out.
-    const duringOutage = this.networkFailures > 0 || this.holdUntil() > this.now();
-    if (err.kind === "network" || (err.kind === "unauthenticated" && duringOutage)) {
-      this.networkFailures++;
+    // ones. A sign-in failure belongs to the outage while its hold is on, or when
+    // it directly follows a network failure. Once a sign-in failure follows a
+    // sign-in failure after the hold, it is a real sign-out, and counts as one.
+    const now = this.now();
+    const duringOutage =
+      err.kind === "unauthenticated" && (this.holdUntil() > now || this.lastKind === "network");
+    this.lastKind = err.kind;
+    if (err.kind === "network" || duringOutage) {
+      this.outageFailures++;
       const base = this.opts.baseHoldMs ?? BASE_HOLD_MS;
       const span = Math.min(
-        base * 2 ** Math.min(this.networkFailures - 1, 16),
+        base * 2 ** Math.min(this.outageFailures - 1, 16),
         this.opts.maxHoldMs ?? MAX_HOLD_MS,
       );
-      const now = this.now();
       this.ownHoldUntil = Math.max(this.ownHoldUntil, now + span);
-      try {
-        this.store?.save({ [UPSTREAM_HOLD_KEY]: this.ownHoldUntil }, now);
-      } catch {
-        // The hold still applies to this bridge.
-      }
-    } else if (err.kind === "unauthenticated") {
-      this.authFailures++;
+      this.saveShared(`${UPSTREAM_HOLD_PREFIX}${now}`, this.ownHoldUntil, now);
+      return;
+    }
+    this.outageFailures = 0;
+    this.authFailures++;
+  }
+
+  /**
+   * Writes one breaker record. The store contract wants every live entry on each
+   * save (a memory store replaces its map), so the current ones go with it.
+   */
+  private saveShared(key: string, until: number, now: number): void {
+    if (!this.store) return;
+    try {
+      this.store.save({ ...this.store.load(), [key]: until }, now);
+    } catch {
+      // The hold still applies to this bridge.
     }
   }
 
   private unavailable(waitedMs: number): AgyFailure {
-    return notStarted(
+    const waitedText = formatDuration(waitedMs / 1000);
+    if (this.outageFailures === 0 && this.authFailures > 0) {
+      return markNotStarted(
+        new AgyFailure(
+          "unauthenticated",
+          `agy failed authentication on its last run, and this run waited ${waitedText} for ` +
+            `a sign-in check that did not finish, so it was not started. ${SIGN_IN_ADVICE}`,
+        ),
+      );
+    }
+    const cause = this.outageFailures
+      ? `${this.outageFailures} run(s) failed while it was unreachable`
+      : "another bridge on this machine reported it unreachable";
+    return markNotStarted(
       new AgyFailure(
         "network",
-        `agy's model service is unreachable: ${this.networkFailures || "recent"} run(s) failed ` +
-          `with network errors, and this run waited ${formatDuration(waitedMs / 1000)} for it ` +
-          "to recover. The run was not started, so retrying it is safe.",
+        `agy's model service is unreachable: ${cause}, and this run waited ${waitedText} ` +
+          "for it to recover. The run was not started, so retrying it is safe.",
       ),
     );
   }
-}
-
-/** Marks a failure that ran no turn, so callers know repeating it is safe. */
-function notStarted(err: AgyFailure): AgyFailure {
-  return Object.assign(err, { numTurns: 0, finishedReason: "not_started" });
 }
 
 /** Resolves after `ms`, or as soon as `early` settles; rejects on abort. */

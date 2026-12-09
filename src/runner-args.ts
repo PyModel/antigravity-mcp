@@ -6,7 +6,7 @@ import type { Capabilities } from "./capabilities.js";
 import type { Confinement, ReadOnlyWrapOptions, WriteConfinementSpec } from "./confine.js";
 import type { Config } from "./config.js";
 import { redact } from "./egress.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 import type { RunRequest } from "./runner.js";
 
@@ -316,11 +316,13 @@ export function permissionArgs(
   };
   const require = (flag: string, ...values: string[]) => {
     if (!caps.has(flag)) {
-      throw new AgyFailure(
-        "agy_error",
-        `agy ${caps.version} does not support ${flag}, which this call needs in order to ` +
-          `restrict or configure the run. Refusing rather than running differently than requested. ` +
-          `Upgrade the Antigravity CLI, or set AGY_PATH to a build that supports it.`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `agy ${caps.version} does not support ${flag}, which this call needs in order to ` +
+            `restrict or configure the run. Refusing rather than running differently than requested. ` +
+            `Upgrade the Antigravity CLI, or set AGY_PATH to a build that supports it.`,
+        ),
       );
     }
     args.push(flag, ...values);
@@ -364,9 +366,11 @@ export function buildArgs(req: RunRequest, cfg: Config, opts: BuildArgsOptions):
     const project = req.project ?? cfg.defaultProject;
     if (project) {
       if (!caps.has("--project")) {
-        throw new AgyFailure(
-          "agy_error",
-          `agy ${caps.version} does not support --project. Upgrade the Antigravity CLI, or omit \`project\`.`,
+        throw markNotStarted(
+          new AgyFailure(
+            "agy_error",
+            `agy ${caps.version} does not support --project. Upgrade the Antigravity CLI, or omit \`project\`.`,
+          ),
         );
       }
       args.push("--project", project);
@@ -430,22 +434,26 @@ export function commandFor(
 ): { file: string; args: string[] } {
   if (confineTo) {
     if (!confinement?.available) {
-      throw new AgyFailure(
-        "agy_error",
-        `This run asked to be confined against writes, but confinement is unavailable` +
-          `${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than ` +
-          `running with more authority than requested.`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `This run asked to be confined against writes, but confinement is unavailable` +
+            `${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than ` +
+            `running with more authority than requested.`,
+        ),
       );
     }
     return confinement.wrap(agyPath, args, confineTo, opts?.readOnlyOpts);
   }
   if (opts?.writeConfinement) {
     if (!confinement?.available || !confinement.wrapWrite) {
-      throw new AgyFailure(
-        "agy_error",
-        `This write run asked to be confined to ${opts.writeConfinement.scope}, but write confinement is unavailable` +
-          `${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than ` +
-          `running with more authority than requested.`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `This write run asked to be confined to ${opts.writeConfinement.scope}, but write confinement is unavailable` +
+            `${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than ` +
+            `running with more authority than requested.`,
+        ),
       );
     }
     return confinement.wrapWrite(agyPath, args, opts.writeConfinement);

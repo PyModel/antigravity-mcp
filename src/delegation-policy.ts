@@ -11,7 +11,7 @@ import {
   type WriteConfinementSpec,
 } from "./confine.js";
 import { redact, redactDeep } from "./egress.js";
-import { AgyFailure, InvalidRequestError } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import {
   isEffort,
   resolveEntry,
@@ -169,10 +169,12 @@ export function writeConfinementPlanFor(
   const canEnforce = Boolean(confinement?.available && confinement.wrapWrite);
   if (!canEnforce) {
     if (cfg.writeConfinement === "require") {
-      throw new AgyFailure(
-        "agy_error",
-        `Refusing write run: AGY_WRITE_CONFINEMENT=require but write confinement is unavailable ` +
-          `(${confinement?.reason ?? "not configured"}).`,
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `Refusing write run: AGY_WRITE_CONFINEMENT=require but write confinement is unavailable ` +
+            `(${confinement?.reason ?? "not configured"}).`,
+        ),
       );
     }
     return {

@@ -594,6 +594,10 @@ export function createToolHandler(
       const msg = failureText(rawErr.message, cfg).text;
       const invalid = err instanceof InvalidRequestError || err instanceof z.ZodError;
       const cause = err instanceof NotRepeatedError ? err.cause : err;
+      // An agy failure or quota error: the only causes with a reason, session and usage.
+      const agyCause =
+        cause instanceof AgyFailure || cause instanceof QuotaError ? cause : undefined;
+      const reason = agyCause instanceof QuotaError ? "quota" : agyCause?.kind;
       const runTag = rawErr.runId ? ` | run: ${rawErr.runId}` : "";
       const writeLines = rawErr.writeSummary
         ? renderWriteSummaryLines(rawErr.writeSummary)
@@ -601,10 +605,10 @@ export function createToolHandler(
             .join("\n")
         : "";
       const recovery =
-        cause instanceof AgyFailure || cause instanceof QuotaError
-          ? recoveryFor(cause instanceof QuotaError ? "quota" : cause.kind, {
-              ...(cause.conversationId ? { sessionId: cause.conversationId } : {}),
-              ...(cause.finishedReason ? { finishedReason: cause.finishedReason } : {}),
+        agyCause && reason
+          ? recoveryFor(reason, {
+              ...(agyCause.conversationId ? { sessionId: agyCause.conversationId } : {}),
+              ...(agyCause.finishedReason ? { finishedReason: agyCause.finishedReason } : {}),
               replayRefused: err instanceof NotRepeatedError,
             })
           : undefined;
@@ -612,10 +616,8 @@ export function createToolHandler(
         ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
         : {};
       const nextLine = recovery ? `\n[${SERVER_NAME} ${nonce}] next: ${recovery.next}` : "";
-      if (
-        (cause instanceof AgyFailure || cause instanceof QuotaError) &&
-        (cause.partialOutput || cause.conversationId || rawErr.writeSummary)
-      ) {
+      if (agyCause && (agyCause.partialOutput || agyCause.conversationId || rawErr.writeSummary)) {
+        const cause = agyCause;
         const partial = failureText(cause.partialOutput ?? "", cfg);
         return {
           ...failed(
@@ -630,7 +632,7 @@ export function createToolHandler(
           structuredContent: {
             complete: false,
             // Why the run is incomplete; finished_reason keeps agy's own value.
-            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            reason,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
             ...(cause.conversationId ? { session_id: cause.conversationId } : {}),
             ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
@@ -647,15 +649,15 @@ export function createToolHandler(
       }
       const bare = failed(`${msg}${nextLine}${writeLines ? `\n${writeLines}` : ""}`, !invalid);
       // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
-      if (cause instanceof AgyFailure || cause instanceof QuotaError) {
+      if (agyCause) {
         return {
           ...bare,
           structuredContent: {
             complete: false,
-            reason: cause instanceof QuotaError ? "quota" : cause.kind,
+            reason,
             ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-            ...(cause.finishedReason ? { finished_reason: cause.finishedReason } : {}),
-            usage_known: cause.usageKnown !== false,
+            ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
+            usage_known: agyCause.usageKnown !== false,
             ...recoveryFields,
           },
         };

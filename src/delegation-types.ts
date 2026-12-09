@@ -160,7 +160,11 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   /** Where the user's `set_model` choice lives; in memory unless given. */
   preferences?: PreferenceStore;
   cooldowns?: CooldownRegistry;
-  /** Shares the upstream breaker's network hold with other bridges; in memory unless given. */
+  /**
+   * Shares the upstream breaker's hold with other bridges. Give it a store of its
+   * own, never the model-cooldown store: agy_status lists every key of that one.
+   * Without it the hold is this bridge's alone.
+   */
   upstreamStore?: CooldownStore;
   /** Persistent run store; in memory unless given. */
   runStore?: RunStore;

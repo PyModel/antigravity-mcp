@@ -274,6 +274,17 @@ export class AgyFailure extends Error {
   }
 }
 
+/** What a signed-out caller should do, in one sentence. */
+export const SIGN_IN_ADVICE = "Run agy in a terminal to sign in, then retry.";
+
+/**
+ * Marks a failure raised before agy was spawned: no turn ran, so nothing in the
+ * workspace changed and the breaker learns nothing about the upstream from it.
+ */
+export function markNotStarted<E extends Error>(err: E): E {
+  return Object.assign(err, { numTurns: 0, finishedReason: "not_started" });
+}
+
 export interface RecoveryAdvice {
   /** Repeating the same call could succeed without anyone changing anything first. */
   retryable: boolean;
@@ -303,9 +314,25 @@ function adviceFor(
 ): RecoveryAdvice {
   const started = facts.finishedReason !== "not_started";
   if (!started) {
-    return kind === "unauthenticated"
-      ? { retryable: false, started, next: "Sign in by running agy in a terminal, then retry." }
-      : { retryable: true, started, next: "Nothing ran; retry the same call." };
+    switch (kind) {
+      case "unauthenticated":
+        return { retryable: false, started, next: `Nothing ran. ${SIGN_IN_ADVICE}` };
+      case "network":
+        return { retryable: true, started, next: "Nothing ran; retry the same call." };
+      case "not_installed":
+        return {
+          retryable: false,
+          started,
+          next: "Nothing ran. Install agy (or set AGY_PATH), then retry.",
+        };
+      default:
+        // A preflight refusal: the same call is refused again until something changes.
+        return {
+          retryable: false,
+          started,
+          next: "Nothing ran. Change what the error names (the request or the bridge's setup), then retry.",
+        };
+    }
   }
   const resume = facts.sessionId
     ? `Check the working tree, then call follow_up with session ${facts.sessionId} ` +
@@ -330,11 +357,7 @@ function adviceFor(
     case "not_installed":
       return { retryable: false, started, next: "Install agy (or set AGY_PATH), then retry." };
     case "unauthenticated":
-      return {
-        retryable: false,
-        started,
-        next: "Sign in by running agy in a terminal, then retry.",
-      };
+      return { retryable: false, started, next: SIGN_IN_ADVICE };
     case "session_not_found":
       return { retryable: false, started, next: "Start a new delegation; the session is gone." };
     default:
