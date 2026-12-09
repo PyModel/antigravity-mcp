@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.7.0](https://github.com/PyModel/antigravity-mcp/compare/v2.6.1...v2.7.0) (2026-12-09)
+
+
+### Features
+
+* **bridge:** add wait_any, file-backed I/O, and retro guardrails ([#124](https://github.com/PyModel/antigravity-mcp/issues/124)) ([b5808cf](https://github.com/PyModel/antigravity-mcp/commit/b5808cf15bc5eef8165787d2b3a58bf1a9e3f1ed)) by @crimson-paw9
+* **mod:** add braille spinner and blue shimmer while active ([#126](https://github.com/PyModel/antigravity-mcp/issues/126)) ([0e48d45](https://github.com/PyModel/antigravity-mcp/commit/0e48d4509436da3234c6d42b6c35946ad9c6e63c)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 for contributing to this release!
+Special thanks to @elkaix for reviewing and merging PRs in this release.
+
 ## [2.6.1](https://github.com/PyModel/antigravity-mcp/compare/v2.6.0...v2.6.1) (2026-12-09)
 
 
