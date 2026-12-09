@@ -48,7 +48,11 @@ export interface ManifestOptions {
 
 function insideAny(full: string, dirs: readonly string[]): boolean {
   for (const dir of dirs) {
-    if (full === dir || full.startsWith(dir + path.sep)) return true;
+    if (dir.endsWith(path.sep)) {
+      if (full.startsWith(dir)) return true;
+    } else if (full === dir || full.startsWith(dir + path.sep)) {
+      return true;
+    }
   }
   return false;
 }
@@ -214,21 +218,31 @@ export async function captureFileManifest(
 /** Annotates which changed files are gitignored via one batched `git check-ignore`. */
 async function findGitignored(cwd: string, relPaths: string[]): Promise<Set<string>> {
   if (relPaths.length === 0) return new Set();
-  const relativeOnly = relPaths.filter((p) => !path.isAbsolute(p));
+  const relativeOnly = relPaths
+    .filter((p) => !path.isAbsolute(p))
+    .map((p) => p.replaceAll("\\", "/"));
   if (relativeOnly.length === 0) return new Set();
+  const toSet = (raw: string | undefined) =>
+    new Set(
+      (raw ?? "")
+        .split("\0")
+        .filter(Boolean)
+        .map((p) => p.replaceAll("\\", "/")),
+    );
   return new Promise((resolve) => {
     const child = exec("git", ["--no-optional-locks", "check-ignore", "--stdin", "-z"], {
       cwd,
       timeout: 5_000,
       maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
     });
     child.child.stdin?.on("error", () => {});
     child.child.stdin?.end(`${relativeOnly.join("\0")}\0`);
     child.then(
-      ({ stdout }) => resolve(new Set(stdout.split("\0").filter(Boolean))),
+      ({ stdout }) => resolve(toSet(stdout)),
       (err: { stdout?: string }) =>
         // git check-ignore exits 1 when none of the paths are ignored.
-        resolve(new Set((err.stdout ?? "").split("\0").filter(Boolean))),
+        resolve(toSet(err.stdout)),
     );
   });
 }
@@ -326,7 +340,7 @@ export async function diffFileManifests(
     rawChanges.map((c) => c.entry.path),
   );
   for (const c of rawChanges) {
-    if (ignored.has(c.entry.path)) c.entry.gitignored = true;
+    if (ignored.has(c.entry.path.replaceAll("\\", "/"))) c.entry.gitignored = true;
   }
 
   const violations = opts.allowedWritePaths?.length
@@ -355,6 +369,15 @@ export interface BackupHandle {
   copied: Map<string, string>;
 }
 
+/** Sanitizes relative, POSIX-absolute, Windows drive-letter, and UNC paths for backup storage. */
+export function safeBackupRelPath(relPath: string): string {
+  const slash = relPath.replaceAll("\\", "/");
+  if (slash.startsWith("//")) return `_unc_/${slash.replace(/^\/+/, "")}`;
+  const drive = /^([A-Za-z]):(?:\/(.*))?$/.exec(slash);
+  if (drive) return `_drive_${drive[1]!.toUpperCase()}_/${drive[2] ?? ""}`;
+  return slash.replace(/^(\.\.\/)+/, "_outside_/").replace(/^\/+/, "_abs_/");
+}
+
 /**
  * Copies pre-run file contents to `<cache>/backups/<runId>/` (0700) before a write run.
  * Respects a 50 MiB total ceiling so huge media directories cannot fill the disk.
@@ -372,7 +395,7 @@ export async function createPreRunBackup(
   for (const [absPath, entry] of manifest.files) {
     if (entry.size > MAX_HASH_BYTES) continue;
     if (bytes + entry.size > MAX_BACKUP_TOTAL_BYTES) break;
-    const safeRel = entry.relPath.replace(/^(\.\.\/)+/, "_outside_/").replace(/^\//, "_abs_/");
+    const safeRel = safeBackupRelPath(entry.relPath);
     const dest = path.join(dir, "files", safeRel);
     try {
       await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });

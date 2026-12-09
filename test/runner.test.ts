@@ -5,6 +5,9 @@ import {
   runAgy,
   assertJsonSchemaIsSendable,
   assertPromptIsNotFlagLike,
+  assertPromptIsSendable,
+  MAX_PROMPT_BYTES,
+  MAX_WINDOWS_PROMPT_CHARS,
 } from "../src/runner.js";
 import { QuotaError } from "../src/quota.js";
 import { AgyFailure, InvalidRequestError } from "../src/failure.js";
@@ -201,6 +204,26 @@ describe("assertPromptIsNotFlagLike", () => {
 
   it("allows an ordinary prompt", () => {
     expect(() => assertPromptIsNotFlagLike("explain the -p flag")).not.toThrow();
+  });
+});
+
+describe("assertPromptIsSendable", () => {
+  it("enforces the tighter Windows command-line prompt cap without lowering POSIX", () => {
+    const mid = "a".repeat(MAX_WINDOWS_PROMPT_CHARS + 1);
+    expect(() => assertPromptIsSendable(mid, { platform: "linux" })).not.toThrow();
+    expect(() => assertPromptIsSendable(mid, { platform: "win32" })).toThrow(InvalidRequestError);
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_WINDOWS_PROMPT_CHARS), { platform: "win32" }),
+    ).not.toThrow();
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), { platform: "linux" }),
+    ).toThrow(InvalidRequestError);
+    expect(() =>
+      assertPromptIsSendable("--leading-dash", { allowLeadingDash: true, platform: "win32" }),
+    ).not.toThrow();
+    expect(() =>
+      assertPromptIsSendable("a".repeat(MAX_PROMPT_BYTES + 1), { platform: "win32" }),
+    ).toThrow(/Windows limits command lines/);
   });
 });
 

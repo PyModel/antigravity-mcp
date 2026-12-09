@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import type { Confinement, ReadOnlyWrapOptions, WriteConfinementSpec } from "./confine.js";
 import { rm, stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
@@ -35,6 +36,7 @@ import {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
@@ -56,6 +58,7 @@ export {
   makeLogPath,
   MAX_PARTIAL_OUTPUT_CHARS,
   MAX_PROMPT_BYTES,
+  MAX_WINDOWS_PROMPT_CHARS,
   permissionArgs,
   removeLogDir,
   schemaFilePath,
@@ -170,7 +173,7 @@ const MAX_TRAILING_LOG_CHARS = 1024 * 1024;
 const spawnDetached: SpawnAgy = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
-    detached: true,
+    ...agyProcessOptions,
     ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   child.stdin?.on("error", () => {});
@@ -183,12 +186,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
   let outputLimit: { source: string; limitBytes: number } | undefined;
   const stopAtLimit = (source: string, limitBytes: number) => {
     outputLimit ??= { source, limitBytes };
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch {
-      child.kill("SIGTERM");
-    }
+    signalAgyProcess(child, "SIGTERM");
   };
   const outDecoder = new StringDecoder("utf8");
   const errDecoder = new StringDecoder("utf8");
@@ -216,13 +214,12 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
     let closeFallback: NodeJS.Timeout | undefined;
     child.on("exit", (code) => {
       exitCode = code;
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* group already gone */
-        }
-      }
+      // On POSIX, the process group can still contain helpers after its leader
+      // exits; reaping only the leader (or resolving after a pipe-drain timeout)
+      // must not cancel the only escalation capable of stopping them. On
+      // Windows, signalAgyProcess is a no-op once exitCode is set to avoid
+      // hitting a recycled PID.
+      signalAgyProcess(child, "SIGKILL");
       closeFallback = setTimeout(() => {
         flush();
         resolve({ code: exitCode });
@@ -245,22 +242,15 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
     stderr: () => err,
     outputLimit: () => outputLimit,
     wait: () => done,
-    kill: (signal) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, signal);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ESRCH") return;
-        try {
-          child.kill(signal);
-        } catch {
-          // already gone
-        }
-      }
-    },
+    kill: (signal) => signalAgyProcess(child, signal),
   };
 };
 
+/**
+ * Why spawn failed with ENOENT or ENOTDIR. Node reports a missing working
+ * directory with the same code as a missing binary, and blaming the install
+ * sent people to reinstall agy over a typo in `cwd`.
+ */
 async function spawnFailure(
   error: NodeJS.ErrnoException,
   cwd: string,

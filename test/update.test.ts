@@ -26,6 +26,7 @@ import {
   deriveGlobalPrefix,
   extractStagedPackageIntegrity,
   parseUpdateArgs,
+  resolveExecInvocation,
   runUpdateCli,
   sanitizeVerifiedNpmEnv,
   verifySignatureAuditJson,
@@ -1312,5 +1313,59 @@ describe("runUpdateCli", () => {
     expect(noVerifyCode).toBe(0);
     const noVerifyGlobal = noVerifyCmds.find((a) => a[0] === "install" && a.includes("-g"));
     expect(noVerifyGlobal![noVerifyGlobal!.indexOf("--prefix") + 1]).toBe(backslashPrefix);
+  });
+
+  it("resolves Windows npm.cmd via npm-cli.js or hardened cmd.exe without EINVAL", () => {
+    expect(resolveExecInvocation("npm", ["prefix", "-g"], { platform: "linux" })).toEqual({
+      file: "npm",
+      args: ["prefix", "-g"],
+    });
+
+    expect(
+      resolveExecInvocation("npm.cmd", ["prefix", "-g"], {
+        platform: "win32",
+        execPath: "C:\\Program Files\\nodejs\\node.exe",
+        exists: (p) => p === "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+      }),
+    ).toEqual({
+      file: "C:\\Program Files\\nodejs\\node.exe",
+      args: ["C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", "prefix", "-g"],
+    });
+
+    expect(
+      resolveExecInvocation(
+        "npm.cmd",
+        ["install", "-g", "--prefix", "C:\\Program Files\\nodejs\\"],
+        {
+          platform: "win32",
+          execPath: "C:\\nvm\\node.exe",
+          env: { SystemRoot: "D:\\Windows" },
+          exists: () => false,
+        },
+      ),
+    ).toEqual({
+      file: "D:\\Windows\\System32\\cmd.exe",
+      args: [
+        "/d",
+        "/v:off",
+        "/s",
+        "/c",
+        '""npm.cmd" install -g --prefix "C:\\Program Files\\nodejs\\\\""',
+      ],
+      windowsVerbatimArguments: true,
+    });
+
+    expect(() =>
+      resolveExecInvocation("npm.cmd", ['a"&calc'], {
+        platform: "win32",
+        exists: () => false,
+      }),
+    ).toThrow(/cannot be safely passed/);
+    expect(() =>
+      resolveExecInvocation("npm.cmd", ["%COMSPEC%"], {
+        platform: "win32",
+        exists: () => false,
+      }),
+    ).toThrow(/cannot be safely passed/);
   });
 });

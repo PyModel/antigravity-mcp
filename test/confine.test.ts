@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { mkdtempSync, mkdirSync, existsSync, realpathSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import path, { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   carveOuts,
   confinedRoots,
+  isEqualOrInside,
+  isStrictlyInside,
   probeConfinement,
   rootAncestors,
   rootInsideState,
@@ -448,5 +450,23 @@ describe.runIf(process.platform === "darwin")("the real macOS sandbox", () => {
     await run(cmd.file, cmd.args);
     expect(existsSync(join(real, "viaReal"))).toBe(false);
     expect(existsSync(join(real, "viaLink"))).toBe(false);
+  });
+});
+
+describe("Windows cross-drive and prefix containment", () => {
+  it("does not treat paths on a different Windows drive as inside a parent directory", () => {
+    expect(isStrictlyInside("D:\\project", "C:\\Users\\me\\.gemini", path.win32)).toBe(false);
+    expect(isEqualOrInside("D:\\project", "C:\\Users\\me\\.gemini", path.win32)).toBe(false);
+    expect(
+      isStrictlyInside("C:\\Users\\me\\.gemini\\sub", "C:\\Users\\me\\.gemini", path.win32),
+    ).toBe(true);
+    expect(isEqualOrInside("c:\\Users\\me\\.gemini", "C:\\Users\\me\\.gemini", path.win32)).toBe(
+      true,
+    );
+    expect(isStrictlyInside("c:\\Users\\me\\.gemini", "C:\\Users\\me\\.gemini", path.win32)).toBe(
+      false,
+    );
+    expect(isStrictlyInside("C:\\repo\\..foo", "C:\\repo", path.win32)).toBe(true);
+    expect(isStrictlyInside("/repo/..foo", "/repo", path.posix)).toBe(true);
   });
 });

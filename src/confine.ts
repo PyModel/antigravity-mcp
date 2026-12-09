@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import path, { basename, dirname, join, resolve } from "node:path";
 
 /**
  * macOS Seatbelt write confinement for both read-only and write-scoped runs.
@@ -209,13 +209,27 @@ export function rootAncestors(roots: string[]): string[] {
   return [...out];
 }
 
-const strictlyInside = (child: string, parent: string) => {
-  const rel = relative(parent, child);
-  return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
-};
+export function isStrictlyInside(
+  child: string,
+  parent: string,
+  pathApi: typeof path = path,
+): boolean {
+  const rel = pathApi.relative(parent, child);
+  return (
+    rel !== "" && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)
+  );
+}
 
-const equalOrInside = (child: string, parent: string) =>
-  child === parent || strictlyInside(child, parent);
+export function isEqualOrInside(
+  child: string,
+  parent: string,
+  pathApi: typeof path = path,
+): boolean {
+  const rel = pathApi.relative(parent, child);
+  return (
+    rel === "" || (rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel))
+  );
+}
 
 /**
  * A root at or inside agy's state directory cannot be confined: agy must write
@@ -223,7 +237,7 @@ const equalOrInside = (child: string, parent: string) =>
  */
 export function rootInsideState(roots: string[], stateDirs: string[] = [AGY_STATE_DIR]): boolean {
   const state = confinedRoots(stateDirs);
-  return confinedRoots(roots).some((root) => state.some((dir) => equalOrInside(root, dir)));
+  return confinedRoots(roots).some((root) => state.some((dir) => isEqualOrInside(root, dir)));
 }
 
 /**
@@ -233,14 +247,14 @@ export function rootInsideState(roots: string[], stateDirs: string[] = [AGY_STAT
 export function writableDirCoversRoot(writableDirs: string[], roots: string[]): boolean {
   const writable = confinedRoots(writableDirs);
   const confined = confinedRoots(roots);
-  return confined.some((root) => writable.some((dir) => equalOrInside(root, dir)));
+  return confined.some((root) => writable.some((dir) => isEqualOrInside(root, dir)));
 }
 
 /** State directories that sit strictly inside a root, in every spelling. */
 export function carveOuts(roots: string[], stateDirs: string[]): string[] {
   const out = new Set<string>();
   for (const dir of confinedRoots(stateDirs)) {
-    if (roots.some((root) => strictlyInside(dir, root))) out.add(dir);
+    if (roots.some((root) => isStrictlyInside(dir, root))) out.add(dir);
   }
   return [...out];
 }
@@ -347,7 +361,7 @@ export type ProbeRun = (file: string, args: string[]) => Promise<void>;
 
 const realRun: ProbeRun = (file, args) =>
   new Promise((ok, fail) => {
-    execFile(file, args, { timeout: 10_000 }, (err) => (err ? fail(err) : ok()));
+    execFile(file, args, { timeout: 10_000, windowsHide: true }, (err) => (err ? fail(err) : ok()));
   });
 
 /**

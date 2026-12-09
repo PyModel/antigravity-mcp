@@ -85,7 +85,11 @@ export type ProbeExec = (args: string[]) => Promise<string>;
 const realExec =
   (agyPath: string): ProbeExec =>
   async (args) => {
-    const promise = execFileAsync(agyPath, args, { timeout: 15_000, maxBuffer: 1024 * 1024 });
+    const promise = execFileAsync(agyPath, args, {
+      timeout: 15_000,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+    });
     promise.child.stdin?.end();
     // `--help` exits non-zero on some builds; the text is what matters. A binary
     // that is not there at all is a different fact, and is kept as one.

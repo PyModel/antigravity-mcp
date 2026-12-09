@@ -16,6 +16,7 @@ import {
   probeGlobalBinaryVersion,
   readPluginPackageMeta,
   resolveLaunchPlan,
+  resolveSpawnInvocation,
 } from "../scripts/launch-mcp.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -100,6 +101,46 @@ describe("native plugin launcher", () => {
       command: "npx.cmd",
       args: ["-y", `${PKG.name}@${PKG.version}`],
     });
+  });
+
+  it("wraps Windows .cmd shims via npx-cli.js or hardened cmd.exe to avoid Node 20+/24+ EINVAL", () => {
+    expect(
+      resolveSpawnInvocation("antigravity-mcp", ["--version"], { platform: "darwin" }),
+    ).toEqual({ command: "antigravity-mcp", args: ["--version"] });
+
+    expect(
+      resolveSpawnInvocation("npx.cmd", ["-y", `${PKG.name}@${PKG.version}`], {
+        platform: "win32",
+        execPath: "C:\\Program Files\\nodejs\\node.exe",
+        exists: (p) => p === "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+      }),
+    ).toEqual({
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
+        "-y",
+        `${PKG.name}@${PKG.version}`,
+      ],
+    });
+
+    expect(
+      resolveSpawnInvocation("antigravity-mcp.cmd", ["--version"], {
+        platform: "win32",
+        env: { SystemRoot: "relative\\bad", WINDIR: "E:\\Windows" },
+        exists: () => false,
+      }),
+    ).toEqual({
+      command: "E:\\Windows\\System32\\cmd.exe",
+      args: ["/d", "/v:off", "/s", "/c", '""antigravity-mcp.cmd" --version"'],
+      windowsVerbatimArguments: true,
+    });
+
+    expect(() =>
+      resolveSpawnInvocation("antigravity-mcp.cmd", ['--arg="bad"&calc'], {
+        platform: "win32",
+        exists: () => false,
+      }),
+    ).toThrow(/cannot be safely passed/);
   });
 
   it("fails loudly on invalid or missing package.json during fallback while leaving local builds untouched", () => {

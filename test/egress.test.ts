@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   assertWithinRoots,
   canonical,
+  canonicalWith,
   PathNotAllowedError,
   redact,
   redactDeep,
@@ -63,6 +64,44 @@ describe("assertWithinRoots", () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+
+  it("walks mixed forward/backslash symlinks, drive roots, and UNC roots on Windows", () => {
+    const links: Record<string, string> = {
+      "C:\\work\\repo\\link": "D:\\outside",
+      "C:\\": "C:\\",
+      "\\\\server\\share\\link": "\\\\server\\other",
+    };
+    const seen: string[] = [];
+    const fakeRealpath = (target: string): string => {
+      seen.push(target);
+      const mapped = links[target];
+      if (!mapped) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return mapped;
+    };
+
+    // Forward-slash relative path through a Windows symlink must resolve the symlink.
+    expect(canonicalWith("link/sub/new.ts", "C:\\work\\repo", path.win32, fakeRealpath)).toBe(
+      "D:\\outside\\sub\\new.ts",
+    );
+    // Drive-root fallback must probe `C:\`, never drive-relative `C:`.
+    seen.length = 0;
+    expect(canonicalWith("C:/missing/file.ts", "C:\\work\\repo", path.win32, fakeRealpath)).toBe(
+      "C:\\missing\\file.ts",
+    );
+    expect(seen).toContain("C:\\");
+    expect(seen).not.toContain("C:");
+    // Drive-relative `/outside/file` inherits baseDir's drive without dropping segments.
+    expect(canonicalWith("/outside/file", "D:\\work\\repo", path.win32, fakeRealpath)).toBe(
+      "D:\\outside\\file",
+    );
+    // UNC paths resolve symlinks without probing invalid `\\server` or `\` prefixes.
+    seen.length = 0;
+    expect(
+      canonicalWith("\\\\server\\share\\link/new.txt", "C:\\work", path.win32, fakeRealpath),
+    ).toBe("\\\\server\\other\\new.txt");
+    expect(seen).not.toContain("\\\\server");
+    expect(seen).not.toContain("\\");
   });
 });
 

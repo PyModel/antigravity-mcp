@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
+import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Capabilities } from "./capabilities.js";
@@ -83,7 +84,7 @@ export type SpawnSession = (
 const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
-    detached: true,
+    ...agyProcessOptions,
     ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   const decoder = new StringDecoder("utf8");
@@ -94,15 +95,10 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     let fallback: NodeJS.Timeout | undefined;
     child.once("exit", (code) => {
       exitInfo = { ...exitInfo, exitCode: code };
-      // A helper can outlive the resident and hold its pipes open. Keep group
-      // teardown separate from merely noticing the leader's exit.
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* group already gone */
-        }
-      }
+      // On POSIX, a helper can outlive the resident and hold its pipes open;
+      // keep group teardown separate from merely noticing the leader's exit. On
+      // Windows, signalAgyProcess is a no-op once exitCode is set.
+      signalAgyProcess(child, "SIGKILL");
       fallback = setTimeout(() => {
         errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
         resolve();
@@ -143,7 +139,7 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
       stdin.write(line, (err) => {
         // Asynchronous failures cannot reach the caller's try/catch; killing the
         // child turns the next turn into a clean cold run instead of a hang.
-        if (err) child.kill("SIGTERM");
+        if (err) signalAgyProcess(child, "SIGTERM");
       });
     },
     onData: (cb) => {
@@ -159,18 +155,7 @@ const spawnSessionProcess: SpawnSession = (file, args, opts) => {
       errBuf = "";
     },
     wait: () => done,
-    kill: (signal) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, signal);
-      } catch {
-        try {
-          child.kill(signal);
-        } catch {
-          // already gone
-        }
-      }
-    },
+    kill: (signal) => signalAgyProcess(child, signal),
   };
 };
 

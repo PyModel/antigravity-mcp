@@ -17,9 +17,15 @@ export const MAX_PARTIAL_OUTPUT_CHARS = 1024 * 1024;
  * agy takes the prompt as a single argv entry. Linux caps one argument at
  * 128 KiB (MAX_ARG_STRLEN) and macOS caps the whole argv near 1 MiB, and past
  * either spawn fails with a bare E2BIG. The byte limit is the Linux one, so a
- * call behaves the same on every platform.
+ * POSIX call behaves the same on every platform.
  */
 export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
+/**
+ * Windows `CreateProcessW` caps the entire command line at 32,767 UTF-16 code
+ * units (executable path, flags, `--add-dir` roots, and quoting included).
+ * Leaving headroom avoids a bare spawn error on Windows.
+ */
+export const MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
 
 const LOG_DIR_PREFIX = `${SERVER_NAME}-`;
 const LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
@@ -53,7 +59,10 @@ function isRunning(pid: number): boolean {
  * Removes run logs left behind by bridges that died without cleaning up. Only
  * entries this user owns whose recorded pid is no longer running are touched.
  */
-export function sweepStaleLogs(dir: string = tmpdir()): void {
+export function sweepStaleLogs(
+  dir: string = tmpdir(),
+  getUid: (() => number) | undefined = process.getuid,
+): void {
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -65,7 +74,9 @@ export function sweepStaleLogs(dir: string = tmpdir()): void {
     if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
     const full = path.join(dir, name);
     try {
-      if (statSync(full).uid !== process.getuid?.()) continue;
+      // Windows has no POSIX uid (`process.getuid` is undefined) and `%TEMP%`
+      // is already per-user.
+      if (getUid && statSync(full).uid !== getUid()) continue;
       rmSync(full, { recursive: true, force: true });
     } catch {
       // Gone already, or not ours to remove.
@@ -108,12 +119,20 @@ export function assertPromptIsNotFlagLike(prompt: string): void {
  */
 export function assertPromptIsSendable(
   prompt: string,
-  opts: { allowLeadingDash?: boolean } = {},
+  opts: { allowLeadingDash?: boolean; platform?: NodeJS.Platform } = {},
 ): void {
   if (!opts.allowLeadingDash) assertPromptIsNotFlagLike(prompt);
   if (prompt.includes("\0")) {
     throw new InvalidRequestError(
       "Prompt contains a NUL byte, which cannot be passed to agy as a command-line argument.",
+    );
+  }
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32" && prompt.length > MAX_WINDOWS_PROMPT_CHARS) {
+    throw new InvalidRequestError(
+      `Prompt is ${prompt.length} characters; Windows limits command lines to 32,767 ` +
+        `characters (prompt capped at ${MAX_WINDOWS_PROMPT_CHARS}). Pass file paths instead ` +
+        `of inlining the content.`,
     );
   }
   const bytes = Buffer.byteLength(prompt, "utf8");

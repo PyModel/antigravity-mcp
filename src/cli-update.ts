@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { resolveWindowsSystemRoot } from "./agy-process.js";
 import { loadConfig } from "./config.js";
 import { cacheDir } from "./cooldown-store.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
@@ -95,12 +96,78 @@ export type RunCommand = (
   opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
 ) => Promise<ExecResult>;
 
+const CMD_SHIM_RE = /\.(?:cmd|bat)$/i;
+const CMD_SAFE_ARG_RE = /^[A-Za-z0-9._:@/\\-]+$/;
+
+function quoteCmdToken(token: string, forceQuote: boolean): string {
+  if (/[\0\r\n]/.test(token)) {
+    throw new Error("Command argument contains an unsupported control character.");
+  }
+  if (token.includes('"') || token.includes("%")) {
+    throw new Error(
+      "Command argument contains '\"' or '%' which cannot be safely passed to a Windows .cmd shim.",
+    );
+  }
+  if (!forceQuote && token.length > 0 && !token.endsWith("\\") && CMD_SAFE_ARG_RE.test(token)) {
+    return token;
+  }
+  const escaped = token.replace(/(\\+)$/, "$1$1");
+  return `"${escaped}"`;
+}
+
+/**
+ * Resolves a command for `execFile` on Windows Node 20.12+/24+, where spawning
+ * `.cmd`/`.bat` shims directly throws `EINVAL`. Prefers invoking `npm-cli.js`
+ * under `node.exe` when present alongside `process.execPath`, falling back to
+ * `cmd.exe /d /s /c` with strict argument quoting.
+ */
+export function resolveExecInvocation(
+  cmd: string,
+  args: readonly string[],
+  deps: {
+    platform?: NodeJS.Platform;
+    execPath?: string;
+    env?: NodeJS.ProcessEnv;
+    exists?: (p: string) => boolean;
+  } = {},
+): { file: string; args: string[]; windowsVerbatimArguments?: boolean } {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "win32" || !CMD_SHIM_RE.test(cmd)) {
+    return { file: cmd, args: [...args] };
+  }
+  const execPath = deps.execPath ?? process.execPath;
+  const exists = deps.exists ?? existsSync;
+  if (path.win32.basename(cmd).toLowerCase() === "npm.cmd") {
+    const npmCli = path.win32.join(
+      path.win32.dirname(execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js",
+    );
+    if (exists(npmCli)) {
+      return { file: execPath, args: [npmCli, ...args] };
+    }
+  }
+  const systemRoot = resolveWindowsSystemRoot(deps.env ?? process.env);
+  const cmdExe = path.win32.join(systemRoot, "System32", "cmd.exe");
+  const commandLine = `"${[quoteCmdToken(cmd, true), ...args.map((a) => quoteCmdToken(a, false))].join(" ")}"`;
+  return {
+    file: cmdExe,
+    args: ["/d", "/v:off", "/s", "/c", commandLine],
+    windowsVerbatimArguments: true,
+  };
+}
+
 const defaultRunCommand: RunCommand = async (cmd, args, opts) => {
-  const { stdout, stderr } = await execFileAsync(cmd, [...args], {
+  const resolved = resolveExecInvocation(cmd, args, { env: opts.env });
+  const { stdout, stderr } = await execFileAsync(resolved.file, resolved.args, {
     cwd: opts.cwd,
     env: opts.env,
     timeout: opts.timeoutMs ?? 120_000,
     encoding: "utf8",
+    windowsHide: true,
+    ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   return { stdout, stderr };
 };
