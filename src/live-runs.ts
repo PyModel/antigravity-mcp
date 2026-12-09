@@ -10,88 +10,6 @@ const MAX_PREVIEW_CHARS = 200;
 const CONTROL_CHARS_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
-export type LiveRunState = "queued" | "running";
-export type LiveFanoutLegState = "queued" | "running" | "done" | "error" | "timed_out";
-
-export interface LiveRunFanoutLeg {
-  label: string;
-  model?: string;
-  state: LiveFanoutLegState;
-  stepIndex: number;
-  stepType: string;
-  tokens: number;
-  startedAt?: number;
-  finishedAt?: number;
-  durationMs?: number;
-  error?: string;
-}
-
-export interface LiveRunSnapshot {
-  runId: string;
-  tool: string;
-  model?: string;
-  effort?: string;
-  mode: "plan" | "accept-edits";
-  readOnly?: ReadOnlyState;
-  warm: boolean;
-  state: LiveRunState;
-  startedAt: number;
-  updatedAt: number;
-  stepIndex: number;
-  stepType: string;
-  tokens: number;
-  preview: string;
-  conversationId?: string;
-  fanout?: {
-    total: number;
-    completed: number;
-    legs: LiveRunFanoutLeg[];
-  };
-}
-
-export interface CompletedFanoutLeg {
-  label: string;
-  model?: string;
-  status: "ok" | "error" | "timed_out";
-  tokens: number;
-  durationMs?: number;
-  sessionId?: string;
-  error?: string;
-}
-
-export interface CompletedRunRecord {
-  runId: string;
-  tool: string;
-  model?: string;
-  effort?: string;
-  mode: "plan" | "accept-edits";
-  warm: boolean;
-  status: "ok" | "error" | "timed_out";
-  startedAt: number;
-  finishedAt: number;
-  durationMs: number;
-  numTurns: number;
-  sessionId?: string;
-  resumed?: boolean;
-  usage: AgyUsage;
-  usageKnown: boolean;
-  deniedActions: number;
-  deniedNames: string[];
-  redactions: number;
-  truncatedFrom?: number;
-  readOnly?: ReadOnlyState;
-  wroteInReadOnlyMode?: boolean;
-  attempts: string[];
-  note?: string;
-  finishedReason?: string;
-  error?: string;
-  fanout?: {
-    total: number;
-    answered: number;
-    legs: CompletedFanoutLeg[];
-  };
-}
-
 /** Strips ANSI escapes and ASCII control characters so terminal UI stays clean. */
 export function sanitizeUiText(text: string): string {
   return text
@@ -555,6 +473,12 @@ export const SET_MODEL_OUTPUT_SCHEMA = z.object({
   setAt: z.string().optional(),
 });
 
+export type LiveRunSnapshot = z.infer<typeof LIVE_RUN_SCHEMA>;
+export type LiveRunState = LiveRunSnapshot["state"];
+export type LiveRunFanoutLeg = NonNullable<LiveRunSnapshot["fanout"]>["legs"][number];
+export type LiveFanoutLegState = LiveRunFanoutLeg["state"];
+export type CompletedRunRecord = z.infer<typeof COMPLETED_RUN_SCHEMA>;
+export type CompletedFanoutLeg = NonNullable<CompletedRunRecord["fanout"]>["legs"][number];
 export type AgyStatusStructured = z.infer<typeof AGY_STATUS_OUTPUT_SCHEMA>;
 export type SetModelStructured = z.infer<typeof SET_MODEL_OUTPUT_SCHEMA>;
 
