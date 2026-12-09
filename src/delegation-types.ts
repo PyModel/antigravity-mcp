@@ -72,6 +72,8 @@ export interface DelegationRequest {
   maxQueueWaitSec?: number;
   /** Optional idempotency key for deduplicating retries/re-dispatches. */
   idempotencyKey?: string;
+  /** When true with `idempotencyKey`, starts attempt N+1 if the prior run failed/timed out/interrupted (`AG-26`). */
+  retryFailed?: boolean;
   /** The caller's own reference for this call, reported on its live run (`clientRef`). */
   clientRef?: string;
   /** Bypass automatic active-write duplicate guard. */
@@ -98,6 +100,10 @@ export interface ReadOnlyState {
 export interface Delegation {
   /** Unique persistent run identifier, usable with `get_run` and `cancel_run`. */
   runId?: string;
+  /** Logical-task attempt number when dispatched with `idempotency_key` (`AG-26`). */
+  attempt?: number;
+  /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
+  priorAttemptRunId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;

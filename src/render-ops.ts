@@ -1,0 +1,200 @@
+import { redact } from "./egress.js";
+import { SERVER_NAME } from "./identity.js";
+import type { CancelResult } from "./run-manager.js";
+import type { ChangedFile, RunRecord, WriteSummary } from "./run-store.js";
+import { headerSafe, type SteerBroadcastResult, type SteerMode } from "./steering.js";
+
+/** Scrubs secrets BEFORE clipping via headerSafe so credential fragments never survive caps. */
+export function safeField(text: string, max = 300, redactOutput = true): string {
+  const scrubbed = redactOutput ? redact(text).text : text;
+  return headerSafe(scrubbed, max);
+}
+
+function shortHash(hash: string | undefined): string {
+  if (!hash) return "none";
+  return hash.startsWith("meta:") || hash.startsWith("symlink:") || hash.startsWith("unreadable:")
+    ? hash
+    : hash.slice(0, 12);
+}
+
+function formatChangedFile(f: ChangedFile): string {
+  const code =
+    f.status === "added"
+      ? "A"
+      : f.status === "deleted"
+        ? "D"
+        : f.status === "mode_changed"
+          ? "T"
+          : "M";
+  const tag = f.gitignored ? " [gitignored]" : "";
+  const hashes =
+    f.status === "added"
+      ? `sha256:${shortHash(f.afterHash)}`
+      : f.status === "deleted"
+        ? `was sha256:${shortHash(f.beforeHash)}`
+        : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
+  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
+}
+
+/**
+ * `runView` is the get_run rendering: it lists every recorded file, so its
+ * overflow note must not send the caller back to get_run.
+ */
+export function renderWriteSummaryLines(
+  summary: WriteSummary,
+  maxShown = 40,
+  runView = false,
+  redactOutput = true,
+): string[] {
+  const lines: string[] = [];
+  if (summary.scopeViolations?.length) {
+    lines.push(
+      `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ` +
+        `${summary.scopeViolations
+          .slice(0, 10)
+          .map((v) => safeField(v, 200, redactOutput))
+          .join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
+    );
+  }
+  if (summary.totalChanged === 0) {
+    lines.push(
+      summary.reason
+        ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})`
+        : "changed files: none",
+    );
+    return lines;
+  }
+  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
+  const noteParts = [
+    ...(summary.truncated ? ["list truncated"] : []),
+    ...(summary.reason ? [`scan note: ${safeField(summary.reason, 200, redactOutput)}`] : []),
+  ];
+  lines.push(
+    "write summary: every file changed under the run's roots while it ran, by any process " +
+      `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
+    `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
+    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
+  );
+  const shown = Math.min(summary.changedFiles.length, maxShown);
+  const total = Math.max(summary.totalChanged, summary.changedFiles.length);
+  if (total > shown) {
+    lines.push(
+      runView
+        ? `  … and ${total - shown} more not recorded (a run keeps its first ${shown}; ` +
+            "with backup: true its backup manifest lists every file)"
+        : `  … and ${total - shown} more (inspect via get_run)`,
+    );
+  }
+  return lines;
+}
+
+export function renderSteerResult(
+  res: {
+    accepted: boolean;
+    mode?: SteerMode;
+    reason?: string;
+    position?: number;
+    record: RunRecord;
+  },
+  nonce: string,
+): string {
+  const rec = res.record;
+  const mode = res.mode ?? "append";
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode === "replace" ? " | mode: replace" : ""}`;
+  if (res.accepted) {
+    if (mode === "replace") {
+      return (
+        `${head}\n[${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run ` +
+        `the new prompt when this run starts. get_run shows whether it was delivered.`
+      );
+    }
+    if (rec.state === "queued") {
+      return (
+        `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: this run is still ` +
+        `queued, so it will be folded into turn 1's prompt when the run starts (or sent when the ` +
+        `current turn ends if it starts first). get_run shows whether it was delivered.`
+      );
+    }
+    return (
+      `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
+      `run's current turn ends, as the next turn of the same conversation. ` +
+      `get_run shows whether it was delivered.`
+    );
+  }
+  const follow = rec.sessionId
+    ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".`
+    : "";
+  return `${head}\n[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
+}
+
+export function structuredSteerBroadcast(res: SteerBroadcastResult): Record<string, unknown> {
+  return {
+    mode: res.mode,
+    total: res.total,
+    accepted: res.accepted,
+    rejected: res.rejected,
+    results: res.results.map((r) => ({
+      run_id: r.runId,
+      accepted: r.accepted,
+      mode: r.mode,
+      ...(r.state ? { state: r.state } : {}),
+      ...(r.position !== undefined ? { position: r.position } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
+    })),
+  };
+}
+
+export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): string {
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] steer_run broadcast | mode: ${res.mode} | ${res.accepted} of ${res.total} accepted`,
+  ];
+  if (res.total === 0) {
+    lines.push(`[${SERVER_NAME} ${nonce}] no active runs owned by this bridge to steer.`);
+    return lines.join("\n");
+  }
+  for (const r of res.results) {
+    const state = r.state ? ` [${safeField(r.state, 30, false)}]` : "";
+    const detail = r.accepted
+      ? r.mode === "replace"
+        ? "queued prompt replaced in place"
+        : `queued as steer #${r.position}`
+      : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
+    lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
+  }
+  return lines.join("\n");
+}
+
+export function renderCancelResult(res: CancelResult, nonce: string): string {
+  const lines: string[] = [];
+  if (res.cancelled.length) {
+    lines.push(`cancelled (${res.cancelled.length}):`);
+    for (const c of res.cancelled) {
+      const note =
+        c.previousState === "queued"
+          ? "dequeued before start — zero side effects"
+          : c.hadSideEffects
+            ? "killed while running write turn — inspect working tree / get_run for partial output & changed files"
+            : "killed while running";
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}): ${note}`,
+      );
+    }
+  }
+  if (res.alreadyFinished.length) {
+    lines.push(
+      `already finished (${res.alreadyFinished.length}): ` +
+        res.alreadyFinished.map((f) => `${f.runId} (${f.state})`).join(", "),
+    );
+  }
+  for (const o of res.otherProcess) {
+    lines.push(
+      `not cancelled: ${o.runId} is ${o.state} in another bridge process (pid ${o.pid}); ` +
+        "cancel it from the session that started it",
+    );
+  }
+  if (res.notFound.length) {
+    lines.push(`not found: ${res.notFound.join(", ")}`);
+  }
+  if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
+  return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
+}

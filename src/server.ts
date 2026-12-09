@@ -49,6 +49,7 @@ import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureStructuredOfRecord,
   renderCancelResult,
+  renderSteerBroadcast,
   renderSteerResult,
   renderDelegation,
   renderDetachedRun,
@@ -59,6 +60,7 @@ import {
   structuredOf,
   structuredOfRecord,
   structuredRunAny,
+  structuredSteerBroadcast,
 } from "./render.js";
 import {
   buildDelegationPluginMeta,
@@ -360,10 +362,26 @@ export function createToolHandler(
       }
       if (tool.kind === "steer_run") {
         const parsed = STEER_RUN_SCHEMA.parse(args);
-        const result = delegator.steerRun(parsed.run_id, parsed.message);
+        const mode = parsed.mode ?? "append";
+        if (parsed.run_id) {
+          const result = delegator.steerRun(parsed.run_id, parsed.message, mode);
+          return {
+            content: [{ type: "text", text: renderSteerResult(result, nonce) }],
+            ...(result.accepted ? {} : { isError: true }),
+          };
+        }
+        const broadcast = delegator.steerRuns(
+          {
+            ...(parsed.run_ids ? { runIds: parsed.run_ids } : {}),
+            ...(parsed.all_active ? { allActive: true } : {}),
+          },
+          parsed.message,
+          mode,
+        );
         return {
-          content: [{ type: "text", text: renderSteerResult(result, nonce) }],
-          ...(result.accepted ? {} : { isError: true }),
+          content: [{ type: "text", text: renderSteerBroadcast(broadcast, nonce) }],
+          structuredContent: structuredSteerBroadcast(broadcast),
+          ...(broadcast.total > 0 && broadcast.accepted === 0 ? { isError: true } : {}),
         };
       }
       if (tool.kind === "cancel_run") {
@@ -434,6 +452,7 @@ export function createToolHandler(
           ? { maxQueueWaitSec: routing.max_queue_wait_sec }
           : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
+        ...(routing.retry_failed !== undefined ? { retryFailed: routing.retry_failed } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
         ...(tool.kind !== "fanout" && routing.prompt_file
           ? { promptFile: routing.prompt_file }

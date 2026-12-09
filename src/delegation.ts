@@ -25,7 +25,7 @@ import { CooldownRegistry } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
 import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
 import type { AgyProcess } from "./runner.js";
-import { assertJsonSchemaIsSendable } from "./runner-args.js";
+import { applyBriefPrecedence, assertJsonSchemaIsSendable } from "./runner-args.js";
 import { RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { UsageLedger } from "./usage.js";
@@ -36,6 +36,9 @@ import {
   foldQueuedSteersForStart,
   SteerBox,
   steerRecord,
+  steerRecords,
+  type SteerBroadcastResult,
+  type SteerMode,
   type SteerOutcome,
 } from "./steering.js";
 import {
@@ -230,12 +233,38 @@ export class Delegator {
   }
 
   /**
-   * Queues a message for a queued or running run. It reaches agy when the run's
-   * current turn ends, as a further turn of the same conversation in the same run.
+   * Queues a message for a queued or running run (or replaces a queued run's prompt
+   * in place when `mode === "replace"`).
    */
-  steerRun(runId: string, message: string): SteerOutcome & { record: RunRecord } {
+  steerRun(
+    runId: string,
+    message: string,
+    mode: SteerMode = "append",
+  ): SteerOutcome & { record: RunRecord } {
     assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
-    return steerRecord(this.steers, this.runs, runId, message);
+    return steerRecord(this.steers, this.runs, runId, message, {
+      mode,
+      allowLeadingDash: this.caps.has("--print"),
+    });
+  }
+
+  /** Broadcasts a steering message to named `runIds` or every active run owned by this bridge. */
+  steerRuns(
+    targets: { runIds?: readonly string[]; allActive?: boolean },
+    message: string,
+    mode: SteerMode = "append",
+  ): SteerBroadcastResult {
+    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    const ids = targets.allActive
+      ? this.runs
+          .list({ state: "active", limit: 200 })
+          .filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout)
+          .map((r) => r.runId)
+      : (targets.runIds ?? []);
+    return steerRecords(this.steers, this.runs, ids, message, {
+      mode,
+      allowLeadingDash: this.caps.has("--print"),
+    });
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
@@ -405,6 +434,7 @@ export class Delegator {
 
     const dup = this.runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
+      retryFailed: req.retryFailed,
       fingerprint,
       lane,
       allowDuplicate: req.allowDuplicate,
@@ -423,6 +453,8 @@ export class Delegator {
         abortHandleOnSignal: false,
       });
     }
+    const attempt = dup?.kind === "next-attempt" ? dup.attempt : req.idempotencyKey ? 1 : undefined;
+    const priorAttemptRunId = dup?.kind === "next-attempt" ? dup.priorRunId : undefined;
 
     // Refuse before a run exists, so even a background caller learns it at once.
     const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
@@ -452,6 +484,8 @@ export class Delegator {
         effort: initialEffort,
         sessionId: req.conversationId,
         idempotencyKey: req.idempotencyKey,
+        ...(attempt !== undefined ? { attempt } : {}),
+        ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
         fingerprint,
         timeoutSec: req.timeoutSec,
         maxTokens,
@@ -559,6 +593,7 @@ export class Delegator {
                 box: this.steers,
                 prompt,
                 allowLeadingDash: this.caps.has("--print"),
+                ...(briefPrecedence ? { transformReplacement: applyBriefPrecedence } : {}),
                 onSteering: (log) => ctx.onSteering(log),
               });
               let childSpawned = false;

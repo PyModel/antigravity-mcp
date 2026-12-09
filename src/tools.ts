@@ -1,4 +1,4 @@
-import { MAX_STEER_CHARS } from "./steering.js";
+import { MAX_STEER_CHARS, MAX_STEER_REPLACE_CHARS } from "./steering.js";
 import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -133,7 +133,13 @@ const commonShape = {
   idempotency_key: flagValue()
     .optional()
     .describe(
-      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; use a new key to deliberately retry a started failure or timeout.",
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; pass `retry_failed: true` to deliberately start the next numbered attempt after a failed, timed_out, or interrupted run.",
+    ),
+  retry_failed: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true with `idempotency_key`, starts the next numbered attempt (`attempt: #2`, `#3`, ...) if the latest run for this key ended in failed, timed_out, or interrupted. Active (queued/running) and completed runs are still reused and never duplicated.",
     ),
   allow_duplicate: z
     .boolean()
@@ -436,18 +442,51 @@ export const CANCEL_RUN_SCHEMA = z
     message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
   });
 
-export const STEER_RUN_SCHEMA = z.object({
-  run_id: flagValue().describe("The run to steer: a queued or running run_id."),
-  message: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_STEER_CHARS)
-    .describe(
-      "What to tell the running agent: a correction, a narrower scope, a new constraint. " +
-        "Sent as the next turn of the same conversation when the current turn ends.",
-    ),
-});
+export const STEER_RUN_SCHEMA = z
+  .object({
+    run_id: flagValue().optional().describe("Single run_id to steer (queued or running)."),
+    run_ids: z
+      .array(flagValue())
+      .min(1)
+      .max(32)
+      .optional()
+      .describe(
+        "Multiple run_ids to steer in one broadcast, returning per-run delivery/queue receipts.",
+      ),
+    all_active: z
+      .boolean()
+      .optional()
+      .describe(
+        "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge.",
+      ),
+    mode: z
+      .enum(["append", "replace"])
+      .optional()
+      .describe(
+        'How to apply the message: "append" (default) folds into turn 1 while queued or runs as the next turn after the current turn; "replace" replaces a queued run\'s prompt in place before turn 1 starts (refused once turn 1 is running).',
+      ),
+    message: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_STEER_REPLACE_CHARS)
+      .describe(
+        'Steering text (max 4,000 chars for mode="append"; full replacement prompt up to 128,000 chars for mode="replace").',
+      ),
+  })
+  .refine(
+    (a) =>
+      Number(Boolean(a.run_id)) +
+        Number(Boolean(a.run_ids?.length)) +
+        Number(a.all_active === true) ===
+      1,
+    {
+      message: "steer_run requires exactly one of `run_id`, `run_ids`, or `all_active: true`.",
+    },
+  )
+  .refine((a) => a.mode === "replace" || a.message.length <= MAX_STEER_CHARS, {
+    message: `steer_run append message must be at most ${MAX_STEER_CHARS} characters (use mode="replace" for full queued prompt replacement).`,
+  });
 
 export const TOOLS: ToolDef[] = [
   defineTool({
@@ -825,13 +864,14 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "steer_run",
     description:
-      "Send a message to a queued or running delegation (a correction, a narrower scope, a " +
-      "new constraint) without cancelling it. agy cannot take input in the middle of a turn, " +
-      "so the message is sent when the current turn ends, as the next turn of the same " +
-      "conversation inside the same run: same write mode, slot, write lock and token budget. " +
-      "Whoever awaits the run gets the steered answer. Steering a finished run is refused; " +
-      "use follow_up with its session_id. For delegate_many, steer a leg's run_id. Start the " +
-      "run with background: true or wait_sec to keep your turn free to steer it.",
+      "Send a message to one or more queued or running delegations (a correction, narrower scope, " +
+      "or changed rule) without cancelling them. Target a single `run_id`, a list of `run_ids`, " +
+      'or `all_active: true` (returns per-run receipts). With `mode: "append"` (default), queued ' +
+      "runs fold the message into turn 1 and running runs receive it at the next turn boundary " +
+      'inside the same run (same slot, write lock, and token budget). With `mode: "replace"`, ' +
+      "replaces a queued run's prompt in place before turn 1 starts (refused once running). " +
+      "Steering a finished run is refused; use follow_up with its session_id. For delegate_many, " +
+      "steer a leg's run_id.",
     annotations: {
       title: "Steer Run",
       readOnlyHint: false,

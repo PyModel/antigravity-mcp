@@ -1,7 +1,5 @@
 import type { SteerRecord } from "./steering.js";
 import type { AgyUsage } from "./envelope.js";
-import { createHash } from "node:crypto";
-import path from "node:path";
 import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
@@ -9,7 +7,13 @@ import { NotRepeatedError, type Delegation } from "./delegation-types.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import { QuotaError } from "./quota.js";
 import {
-  isReusableForIdempotency,
+  computeRunFingerprint,
+  DuplicateRunError,
+  normalizeCwdKey,
+  resolveDuplicate,
+  type DuplicateCheckResult,
+} from "./run-idempotency.js";
+import {
   isTerminalState,
   isValidRunId,
   makeRunId,
@@ -19,12 +23,12 @@ import {
   type RunRecord,
   type RunStoreHealth,
   dropPendingSteers,
-  sameRunRole,
   settleLegs,
   type RunState,
   type RunStore,
   type WriteSummary,
 } from "./run-store.js";
+export { computeRunFingerprint, DuplicateRunError, normalizeCwdKey };
 
 /** Maximum unsaved terminal records kept in memory when the disk run store fails. */
 const MAX_UNSAVED_FALLBACK = 50;
@@ -66,25 +70,6 @@ function setLazyPartial(record: RunRecord, raw: string, redactOutput: boolean): 
   });
 }
 
-/** Normalizes a working directory for equality checks (resolved, case-folded on Windows). */
-export function normalizeCwdKey(cwd: string, platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? path.win32.resolve(cwd).toLowerCase() : path.resolve(cwd);
-}
-
-export class DuplicateRunError extends InvalidRequestError {
-  constructor(readonly existing: RunRecord) {
-    const ageSec = Math.max(0, Math.round((Date.now() - existing.enqueuedAt) / 1000));
-    super(
-      `Duplicate write run already ${existing.state}: ${existing.runId} ` +
-        `(tool: ${existing.tool}, cwd: ${existing.cwd}, elapsed: ${ageSec}s` +
-        `${existing.sessionId ? `, session: ${existing.sessionId}` : ""}). ` +
-        `Use \`get_run\` with run_id="${existing.runId}" to inspect/wait for it, ` +
-        `\`cancel_run\` to stop it, or pass \`allow_duplicate: true\` to intentionally dispatch a second copy.`,
-    );
-    this.name = "DuplicateRunError";
-  }
-}
-
 export interface ManagedRunMeta {
   tool: string;
   lane: Lane;
@@ -97,6 +82,8 @@ export interface ManagedRunMeta {
   effort?: string;
   sessionId?: string;
   idempotencyKey?: string;
+  attempt?: number;
+  priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
   maxTokens?: number;
@@ -128,27 +115,6 @@ export interface CancelResult {
   /** Queued or running in another bridge process: this one cannot stop it. */
   otherProcess: { runId: string; state: RunState; pid: number }[];
   notFound: string[];
-}
-
-export function computeRunFingerprint(parts: {
-  tool: string;
-  cwd: string;
-  lane: Lane;
-  prompt: string;
-  conversationId?: string;
-  writePaths?: string[];
-  outputPath?: string;
-}): string {
-  const hash = createHash("sha256");
-  hash.update(parts.tool).update("\0");
-  hash.update(parts.cwd).update("\0");
-  hash.update(parts.lane).update("\0");
-  hash.update(parts.conversationId ?? "").update("\0");
-  hash.update((parts.writePaths ?? []).slice().sort().join(",")).update("\0");
-  hash.update(parts.prompt);
-  // Preserve legacy hashes when outputPath is omitted; prompts forbid NUL bytes.
-  if (parts.outputPath) hash.update("\0output_path:").update(parts.outputPath);
-  return hash.digest("hex").slice(0, 24);
 }
 
 /**
@@ -233,61 +199,19 @@ export class RunManager {
    */
   checkDuplicate(opts: {
     idempotencyKey?: string;
+    retryFailed?: boolean;
     fingerprint?: string;
     lane: Lane;
     allowDuplicate?: boolean;
     /** Replay only a delegate_many parent (true) or only a single delegation (default). */
     fanoutParent?: boolean;
-  }):
-    | { kind: "reuse-live"; handle: LiveRunHandle }
-    | { kind: "reuse-saved"; record: RunRecord }
-    | null {
-    if (opts.idempotencyKey) {
-      const role = opts.fanoutParent === true;
-      const assertCompatible = (matched: RunRecord) => {
-        if (opts.fingerprint && matched.fingerprint && matched.fingerprint !== opts.fingerprint) {
-          throw new InvalidRequestError(
-            `idempotency_key "${opts.idempotencyKey}" is already bound to run ${matched.runId} ` +
-              `(${matched.tool} in ${matched.cwd}) with different arguments. Pass a distinct ` +
-              `idempotency_key for a different task, or call get_run(run_id="${matched.runId}") ` +
-              "to inspect the earlier run.",
-          );
-        }
-      };
-      for (const h of this.live.values()) {
-        if (
-          h.record.idempotencyKey === opts.idempotencyKey &&
-          isReusableForIdempotency(h.record) &&
-          sameRunRole(h.record, role)
-        ) {
-          assertCompatible(h.record);
-          return { kind: "reuse-live", handle: h };
-        }
-      }
-      for (const rec of this.unsavedFallback.values()) {
-        if (
-          rec.idempotencyKey === opts.idempotencyKey &&
-          isReusableForIdempotency(rec) &&
-          sameRunRole(rec, role)
-        ) {
-          assertCompatible(rec);
-          return { kind: "reuse-saved", record: { ...rec } };
-        }
-      }
-      const saved = this.store.findByIdempotencyKey(opts.idempotencyKey, role);
-      if (saved) {
-        assertCompatible(saved);
-        return { kind: "reuse-saved", record: saved };
-      }
-    }
-    if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
-      for (const h of this.live.values()) {
-        if (!isTerminalState(h.record.state) && h.record.fingerprint === opts.fingerprint) {
-          throw new DuplicateRunError(h.record);
-        }
-      }
-    }
-    return null;
+  }): DuplicateCheckResult<LiveRunHandle> {
+    return resolveDuplicate({
+      ...opts,
+      live: this.live.values(),
+      unsaved: this.unsavedFallback.values(),
+      findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
+    });
   }
 
   /** Registers a new run, launches `execute` asynchronously, and tracks its lifecycle. */
@@ -325,6 +249,8 @@ export class RunManager {
       ...(meta.effort ? { effort: meta.effort } : {}),
       ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
       ...(meta.idempotencyKey ? { idempotencyKey: meta.idempotencyKey } : {}),
+      ...(meta.attempt !== undefined ? { attempt: meta.attempt } : {}),
+      ...(meta.priorAttemptRunId ? { priorAttemptRunId: meta.priorAttemptRunId } : {}),
       ...(meta.fingerprint ? { fingerprint: meta.fingerprint } : {}),
       timeoutSec: meta.timeoutSec,
       ...(meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
@@ -419,7 +345,12 @@ export class RunManager {
       onChildSpawn,
     }).then(
       (delegation) => {
-        const tagged: Delegation = { ...delegation, runId };
+        const tagged: Delegation = {
+          ...delegation,
+          runId,
+          ...(record.attempt !== undefined ? { attempt: record.attempt } : {}),
+          ...(record.priorAttemptRunId ? { priorAttemptRunId: record.priorAttemptRunId } : {}),
+        };
         // shutdown() already persisted a terminal state; never overwrite it (RUN-2).
         if (isTerminalState(record.state)) {
           this.live.delete(runId);

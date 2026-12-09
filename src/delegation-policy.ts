@@ -452,6 +452,9 @@ export function prepareDispatchPlan(
   confinement: Confinement | undefined,
 ): PreparedDispatch {
   const plan = modeFor(req.tool, req.write) === "plan";
+  if (req.retryFailed && !req.idempotencyKey) {
+    throw new InvalidRequestError("retry_failed requires idempotency_key.");
+  }
   const roots = [req.cwd, ...dirsForRequest(req)];
   const readRoots = [...new Set([...roots, ...(req.writableDirs ?? [])])];
   if (plan && req.writableDirs?.length && writableDirCoversRoot(req.writableDirs, roots)) {

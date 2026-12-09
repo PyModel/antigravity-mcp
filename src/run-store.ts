@@ -75,6 +75,10 @@ export interface RunRecord {
   effort?: string;
   sessionId?: string;
   idempotencyKey?: string;
+  /** Logical-task attempt number when dispatched with `idempotency_key` (`AG-26`). */
+  attempt?: number;
+  /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
+  priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
   maxTokens?: number;
@@ -572,7 +576,7 @@ export class FileRunStore implements RunStore {
       if (rec) out.push(rec);
     }
     for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
-    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
+    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1));
     // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
     return out.slice(0, Math.max(1, limit)).map((rec) => {
       const healed = this.heal(rec);
@@ -661,7 +665,7 @@ export class MemoryRunStore implements RunStore {
 
   list(limit = 50): RunRecord[] {
     return [...this.map.values()]
-      .sort((a, b) => b.enqueuedAt - a.enqueuedAt)
+      .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1))
       .slice(0, Math.max(1, limit))
       .map((r) => structuredClone(r));
   }
