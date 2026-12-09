@@ -258,7 +258,7 @@ export function steerPrompt(texts: string[]): string {
   );
 }
 
-function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
+export function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
@@ -309,6 +309,8 @@ export interface SteerLoopOptions {
   first: Delegation;
   signal: AbortSignal;
   maxTokens?: number;
+  /** The run's cached-read ceiling, shared across its turns like `maxTokens`. */
+  maxCacheReadTokens?: number;
   /** The bridge's answer limit (AGY_MAX_OUTPUT_CHARS); the joined turns stay within it. */
   maxOutputChars?: number;
   /** Seconds of the run's timeout still unspent, read when a steer turn would start. */
@@ -321,7 +323,13 @@ export interface SteerLoopOptions {
   runTurn: (
     prompt: string,
     sessionId: string,
-    budget: { maxTokens?: number; timeoutSec: number },
+    budget: {
+      maxTokens?: number;
+      maxCacheReadTokens?: number;
+      timeoutSec: number;
+      /** What the run's earlier turns spent, so live usage can count from it. */
+      spent: AgyUsage;
+    },
   ) => Promise<Delegation>;
 }
 
@@ -335,6 +343,12 @@ function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
   }
   if (o.maxTokens !== undefined && acc.usage.totalTokens >= o.maxTokens) {
     return "the run's token budget is spent";
+  }
+  if (o.maxCacheReadTokens !== undefined && acc.usageKnown === false) {
+    return "the run's token use is unknown, so its cached-read budget cannot be shared with another turn";
+  }
+  if (o.maxCacheReadTokens !== undefined && acc.usage.cacheReadTokens >= o.maxCacheReadTokens) {
+    return "the run's cached-read budget is spent";
   }
   if (o.secondsLeft() < MIN_STEER_TURN_SEC) return "too little of the run's timeout is left";
   return undefined;
@@ -386,7 +400,11 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     try {
       next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
         ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
+        ...(o.maxCacheReadTokens !== undefined
+          ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
+          : {}),
         timeoutSec: Math.floor(o.secondsLeft()),
+        spent: acc.usage,
       });
     } catch (err) {
       if (o.signal.aborted) {

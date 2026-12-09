@@ -439,6 +439,7 @@ export interface PreparedDispatch {
   lane: Lane;
   priority: Priority;
   maxTokens: number | undefined;
+  maxCacheReadTokens: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
 }
@@ -525,6 +526,7 @@ export function prepareDispatchPlan(
   const lane: Lane = plan ? "read" : "write";
   const priority: Priority = req.priority ?? (plan ? "high" : "normal");
   const maxTokens = req.maxTokens ?? cfg.maxTokensPerRun;
+  const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
   const fingerprint = computeRunFingerprint({
     tool: req.tool.name,
@@ -549,6 +551,7 @@ export function prepareDispatchPlan(
     lane,
     priority,
     maxTokens,
+    maxCacheReadTokens,
     queueWaitSec,
     fingerprint,
   };
@@ -644,6 +647,7 @@ export function buildDelegatorStatus(parts: {
     perToolModels: cfg.perToolModels,
     reviewerModel: cfg.reviewerModel,
     maxTokensPerRun: cfg.maxTokensPerRun,
+    maxCacheReadTokensPerRun: cfg.maxCacheReadTokensPerRun,
     briefPrecedence: cfg.briefPrecedence,
     writeConfinement: cfg.writeConfinement,
     readOnly: {
@@ -869,6 +873,7 @@ export function buildRunAgyRequest(params: {
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     timeoutSec: req.timeoutSec,
     ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+    ...(req.maxCacheReadTokens !== undefined ? { maxCacheReadTokens: req.maxCacheReadTokens } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     env,
     onSessionId,

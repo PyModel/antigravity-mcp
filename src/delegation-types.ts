@@ -64,6 +64,8 @@ export interface DelegationRequest {
   timeoutSec: number;
   /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
   maxTokens?: number;
+  /** Per-call cached-read ceiling; agy counts cache reads apart from `maxTokens` (`AG-19`). */
+  maxCacheReadTokens?: number;
   /** Queue priority (`high` > `normal` > `low`). */
   priority?: Priority;
   /** Maximum seconds to wait in queue before failing fast without spawning agy. */

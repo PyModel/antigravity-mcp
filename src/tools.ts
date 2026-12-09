@@ -113,6 +113,14 @@ const commonShape = {
     .describe(
       "Per-call token budget ceiling. Stops agy cleanly mid-stream when reached, preserving partial output and session_id.",
     ),
+  max_cache_read_tokens: z
+    .number()
+    .int()
+    .min(1000)
+    .optional()
+    .describe(
+      "Per-call cached-read token ceiling (agy reports cache reads apart from max_tokens). Stops agy cleanly mid-stream when reached, preserving partial output and session_id. Overrides AGY_MAX_CACHE_READ_TOKENS_PER_RUN.",
+    ),
   max_queue_wait_sec: z
     .number()
     .int()

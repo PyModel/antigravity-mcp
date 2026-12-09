@@ -1,4 +1,5 @@
 import type { SteerRecord } from "./steering.js";
+import type { AgyUsage } from "./envelope.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { redact, redactDeep } from "./egress.js";
@@ -99,6 +100,7 @@ export interface ManagedRunMeta {
   fingerprint?: string;
   timeoutSec: number;
   maxTokens?: number;
+  maxCacheReadTokens?: number;
   writableDirs?: string[];
   briefPrecedence?: boolean;
   fanoutParent?: true;
@@ -297,6 +299,7 @@ export class RunManager {
       markRunning: (model?: string) => void;
       onSessionId: (sessionId: string) => void;
       onPartialText: (text: string) => void;
+      onLiveUsage: (usage: AgyUsage | undefined, steps: number) => void;
       onWriteSummary: (summary: WriteSummary) => void;
       onFanout: (summary: FanoutSummary) => void;
       onSteering: (log: SteerRecord[]) => void;
@@ -325,6 +328,7 @@ export class RunManager {
       ...(meta.fingerprint ? { fingerprint: meta.fingerprint } : {}),
       timeoutSec: meta.timeoutSec,
       ...(meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
+      ...(meta.maxCacheReadTokens ? { maxCacheReadTokens: meta.maxCacheReadTokens } : {}),
       ...(meta.writableDirs?.length ? { writableDirs: meta.writableDirs } : {}),
       ...(meta.briefPrecedence ? { briefPrecedence: true } : {}),
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
@@ -370,6 +374,19 @@ export class RunManager {
       record.writeSummary = summary;
       this.persist(record);
     };
+    // Live spend while the run streams (`AG-19`); persisted with the same
+    // throttle as partial text, and replaced by the final usage at the end.
+    let lastUsageSave = 0;
+    const onLiveUsage = (usage: AgyUsage | undefined, steps: number) => {
+      if (isTerminalState(record.state)) return;
+      if (usage !== undefined) record.liveUsage = { ...usage };
+      if (steps > 0) record.liveSteps = steps;
+      const t = this.now();
+      if (t - lastUsageSave >= 5_000) {
+        lastUsageSave = t;
+        this.persist(record);
+      }
+    };
     const onFanout = (summary: FanoutSummary) => {
       if (isTerminalState(record.state)) return;
       record.fanout = summary;
@@ -395,6 +412,7 @@ export class RunManager {
       markRunning,
       onSessionId,
       onPartialText,
+      onLiveUsage,
       onWriteSummary,
       onFanout,
       onSteering,
@@ -427,6 +445,8 @@ export class RunManager {
         }
         record.output = tagged.output;
         delete record.partialOutput;
+        delete record.liveUsage;
+        delete record.liveSteps;
         delete record.childPid;
         delete record.childPgid;
         delete record.childLogPath;
@@ -534,7 +554,13 @@ export class RunManager {
           record.usage = cause.usage as RunRecord["usage"];
         } else if (e.usage) {
           record.usage = e.usage;
+        } else if (record.liveUsage) {
+          // The last streamed counters: a lower bound, never the whole spend.
+          record.usage = record.liveUsage;
+          record.usageKnown = false;
         }
+        delete record.liveUsage;
+        delete record.liveSteps;
         if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
         else if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
         if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;

@@ -78,6 +78,15 @@ export interface RunRecord {
   fingerprint?: string;
   timeoutSec: number;
   maxTokens?: number;
+  /** Cached-read ceiling (`max_cache_read_tokens` / `AGY_MAX_CACHE_READ_TOKENS_PER_RUN`). */
+  maxCacheReadTokens?: number;
+  /**
+   * Usage streamed so far while the run is active (`AG-19`), summed over its
+   * finished steer turns. Cleared when the final `usage` lands.
+   */
+  liveUsage?: AgyUsage;
+  /** Model steps streamed so far while active, across turns. */
+  liveSteps?: number;
   enqueuedAt: number;
   startedAt?: number;
   finishedAt?: number;

@@ -157,6 +157,7 @@ describe("the server over MCP", () => {
       "files",
       "focus",
       "idempotency_key",
+      "max_cache_read_tokens",
       "max_queue_wait_sec",
       "max_tokens",
       "model",

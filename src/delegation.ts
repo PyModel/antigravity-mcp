@@ -2,6 +2,7 @@ import type { Capabilities } from "./capabilities.js";
 import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { redact } from "./egress.js";
 import { writeScrubbedOutputFile } from "./file-io.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
@@ -30,6 +31,7 @@ import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import {
+  addUsage,
   continueWithSteers,
   foldQueuedSteersForStart,
   SteerBox,
@@ -358,6 +360,7 @@ export class Delegator {
       lane,
       priority,
       maxTokens,
+      maxCacheReadTokens,
       queueWaitSec,
       fingerprint,
     } = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
@@ -452,6 +455,7 @@ export class Delegator {
         fingerprint,
         timeoutSec: req.timeoutSec,
         maxTokens,
+        ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
         writableDirs: req.writableDirs,
         briefPrecedence,
         ...(loadedPrompt
@@ -513,6 +517,9 @@ export class Delegator {
               const acceptedTurns: string[] = [];
               let pendingScrubbed = "";
               let lastStreamedText = "";
+              let priorUsage: AgyUsage = EMPTY_USAGE;
+              let priorSteps = 0;
+              let lastTurnSteps = 0;
               const onScrubbedOutput = outputTarget
                 ? (text: string) => {
                     pendingScrubbed = text;
@@ -522,10 +529,29 @@ export class Delegator {
                 ...req,
                 signal: ctx.signal,
                 maxTokens,
+                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
                 onProgress: (p) => {
                   if (outputTarget && p.text) lastStreamedText = p.text;
+                  const turnSteps = p.modelSteps ?? 0;
+                  if (turnSteps > lastTurnSteps) lastTurnSteps = turnSteps;
+                  const totalSteps = priorSteps + lastTurnSteps;
+                  const hasPriorUsage =
+                    priorUsage.totalTokens > 0 || priorUsage.cacheReadTokens > 0;
+                  const combinedUsage = p.usage
+                    ? addUsage(priorUsage, p.usage)
+                    : hasPriorUsage
+                      ? priorUsage
+                      : undefined;
+                  if (combinedUsage !== undefined || totalSteps > 0) {
+                    ctx.onLiveUsage(combinedUsage, totalSteps);
+                  }
                   ctx.onPartialText(p.text);
-                  trackedProgress(p);
+                  trackedProgress({
+                    ...p,
+                    tokens: combinedUsage?.totalTokens ?? p.tokens,
+                    ...(combinedUsage ? { usage: combinedUsage } : {}),
+                    modelSteps: totalSteps,
+                  });
                 },
               };
               const folded = foldQueuedSteersForStart({
@@ -643,6 +669,7 @@ export class Delegator {
                 first: result,
                 signal: ctx.signal,
                 ...(maxTokens !== undefined ? { maxTokens } : {}),
+                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
                 maxOutputChars: this.cfg.maxOutputChars,
                 secondsLeft: () =>
                   req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
@@ -658,12 +685,18 @@ export class Delegator {
                 runTurn: (steerText, sessionId, budget) => {
                   pendingScrubbed = "";
                   lastStreamedText = "";
+                  priorUsage = budget.spent;
+                  priorSteps += lastTurnSteps;
+                  lastTurnSteps = 0;
                   return this.attemptWithInventoryRefresh(
                     {
                       ...steerBase,
                       conversationId: sessionId,
                       timeoutSec: budget.timeoutSec,
                       ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
+                      ...(budget.maxCacheReadTokens !== undefined
+                        ? { maxCacheReadTokens: budget.maxCacheReadTokens }
+                        : {}),
                     },
                     {
                       prompt: steerText,

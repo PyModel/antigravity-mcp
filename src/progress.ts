@@ -99,6 +99,7 @@ export function progressReporter(
   let latestModel: string | undefined;
   let latestStepType = "";
   let latestTokens = 0;
+  let latestCacheRead = 0;
 
   const emit = (message: string, total?: number) => {
     lastSentAt = Date.now();
@@ -127,7 +128,7 @@ export function progressReporter(
       ? setInterval(() => {
           // Allow 10% timer jitter so a 1ms-early interval callback does not skip a full period.
           if (Date.now() - lastSentAt >= Math.floor(heartbeatMs * 0.9)) {
-            if (!latestModel && !latestStepType && latestTokens === 0) {
+            if (!latestModel && !latestStepType && latestTokens === 0 && latestCacheRead === 0) {
               emit("agy running...");
               return;
             }
@@ -136,6 +137,7 @@ export function progressReporter(
               latestModel ?? meta.model ?? meta.tool,
               latestStepType || undefined,
               latestTokens > 0 ? `${formatTokenCount(latestTokens)} tok` : undefined,
+              latestCacheRead > 0 ? `${formatTokenCount(latestCacheRead)} cache` : undefined,
               `${elapsedSec}s`,
             ].filter(Boolean);
             emit(`agy [${parts.join(" · ")}]: running...`);
@@ -149,6 +151,7 @@ export function progressReporter(
       if (p.model) latestModel = p.model;
       if (p.stepType) latestStepType = p.stepType;
       if (p.tokens > 0) latestTokens = p.tokens;
+      if (p.usage?.cacheReadTokens) latestCacheRead = p.usage.cacheReadTokens;
       // One notification per second is enough to keep a client from idling out.
       const now = Date.now();
       if (now - last < 1000) return;
@@ -165,6 +168,7 @@ export function progressReporter(
       if (p.stepIndex > 0) tags.push(`step ${p.stepIndex}`);
       if (p.stepType) tags.push(p.stepType);
       if (p.tokens > 0) tags.push(`${formatTokenCount(p.tokens)} tok`);
+      if (p.usage?.cacheReadTokens) tags.push(`${formatTokenCount(p.usage.cacheReadTokens)} cache`);
       const prefix = scrubProgressText(
         tags.length ? `agy [${tags.join(" · ")}]: ` : `agy ${p.stepType}: `,
         scrub,

@@ -78,6 +78,11 @@ export interface RunRequest {
   writeConfinement?: WriteConfinementSpec;
   /** Per-run token ceiling; kills the run cleanly if streamed usage reaches it. */
   maxTokens?: number;
+  /**
+   * Per-run cached-read ceiling. agy reports cache reads apart from `totalTokens`,
+   * so `maxTokens` never sees them; this kills the run the same way (`AG-19`).
+   */
+  maxCacheReadTokens?: number;
   /** Request stream-json even without progress callbacks so init/partial output survive timeout. */
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
@@ -99,6 +104,10 @@ export interface RunProgress {
   stepIndex: number;
   stepType: string;
   tokens: number;
+  /** The last full usage block agy streamed for this turn (cache reads included), when any. */
+  usage?: AgyUsage;
+  /** Model steps streamed so far in this turn. */
+  modelSteps?: number;
 }
 
 export interface RunResult {
@@ -258,6 +267,18 @@ async function spawnFailure(
   );
 }
 
+/** The ceiling a streamed usage block reached, if any. */
+export function budgetReached(
+  req: Pick<RunRequest, "maxTokens" | "maxCacheReadTokens">,
+  usage: AgyUsage,
+): "tokens" | "cache_read" | undefined {
+  if (req.maxTokens !== undefined && usage.totalTokens >= req.maxTokens) return "tokens";
+  if (req.maxCacheReadTokens !== undefined && usage.cacheReadTokens >= req.maxCacheReadTokens) {
+    return "cache_read";
+  }
+  return undefined;
+}
+
 function report(onProgress: ((p: RunProgress) => void) | undefined, p: RunProgress): void {
   try {
     onProgress?.(p);
@@ -303,6 +324,7 @@ function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-
     req.onSessionId ||
     req.onUpstreamAlive ||
     req.maxTokens ||
+    req.maxCacheReadTokens ||
     req.streamEvents
     ? "stream-json"
     : "json";
@@ -353,6 +375,8 @@ export async function runAgy(
   const reapMs = killGraceMs + graceMs;
   let timedOut = false;
   let tokenBudgetExceeded = false;
+  /** Which ceiling stopped the run, for the failure message. */
+  let budgetHit: "tokens" | "cache_read" | undefined;
   let streamedUsage: AgyUsage | undefined;
   let trailingLog = "";
   let child: AgyProcess | undefined;
@@ -486,14 +510,13 @@ export async function runAgy(
             stepType: ev.stepType,
             // A step without usage keeps the last count; most steps carry none.
             tokens: streamedUsage?.totalTokens ?? 0,
+            ...(streamedUsage ? { usage: streamedUsage } : {}),
+            modelSteps,
           });
-          if (
-            req.maxTokens !== undefined &&
-            ev.usage &&
-            ev.usage.totalTokens >= req.maxTokens &&
-            !tokenBudgetExceeded
-          ) {
+          const hit = ev.usage && !tokenBudgetExceeded ? budgetReached(req, ev.usage) : undefined;
+          if (hit) {
             tokenBudgetExceeded = true;
+            budgetHit = hit;
             if (!exited && !settled) {
               killChild();
               timers.push(
@@ -712,12 +735,14 @@ export async function runAgy(
     }
   }
   if (tokenBudgetExceeded) {
-    const used = spent?.totalTokens ?? 0;
+    const what =
+      budgetHit === "cache_read"
+        ? `Per-call cached-read budget exceeded (${spent?.cacheReadTokens ?? 0} >= ${req.maxCacheReadTokens} cache read tokens). `
+        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens). `;
     throw Object.assign(
       new AgyFailure(
         "agy_error",
-        `Per-call token budget exceeded (${used} >= ${req.maxTokens} tokens). ` +
-          `agy was stopped early; partial output and session id are preserved below.`,
+        what + `agy was stopped early; partial output and session id are preserved below.`,
         req.model,
       ),
       {

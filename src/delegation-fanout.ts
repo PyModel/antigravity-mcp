@@ -315,6 +315,7 @@ export function wrapTrackedProgress(
         stepIndex: p.stepIndex,
         stepType: p.stepType,
         tokens: p.tokens,
+        ...(p.usage ? { usage: p.usage } : {}),
         rawText: p.text,
       });
       req.onProgress?.({
@@ -331,6 +332,7 @@ export function wrapTrackedProgress(
       stepIndex: p.stepIndex,
       stepType: p.stepType,
       tokens: p.tokens,
+      ...(p.usage ? { usage: p.usage } : {}),
       rawText: p.text,
     });
     req.onProgress?.(p);
@@ -607,6 +609,9 @@ export async function executeFanout(params: {
       fingerprint: fanoutFingerprint,
       timeoutSec: req.timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+      ...(req.maxCacheReadTokens !== undefined
+        ? { maxCacheReadTokens: req.maxCacheReadTokens }
+        : {}),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
       fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),

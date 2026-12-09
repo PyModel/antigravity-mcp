@@ -255,6 +255,8 @@ export interface WarmProgressMeta {
   stepIndex: number;
   stepType: string;
   tokens: number;
+  usage?: AgyUsage;
+  modelSteps?: number;
 }
 
 interface Session {
@@ -812,11 +814,16 @@ export class WarmSessions {
         if (ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) session.pending.steps++;
         session.pending.text += ev.textDelta;
         if (ev.usage) session.pending.usage = ev.usage;
+        const liveUsage = session.pending.usage
+          ? usageDelta(session.pending.usage, session.usageSoFar)
+          : undefined;
         try {
           session.pending.onProgress?.(session.pending.text, {
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            tokens: session.pending.usage?.totalTokens ?? 0,
+            tokens: liveUsage?.totalTokens ?? 0,
+            ...(liveUsage ? { usage: liveUsage } : {}),
+            modelSteps: session.pending.steps,
           });
         } catch {
           // This runs in a stream 'data' handler, where a throw crashes the bridge.

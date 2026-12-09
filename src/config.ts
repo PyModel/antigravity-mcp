@@ -67,6 +67,8 @@ export interface Config {
   budgetTokens: number | undefined;
   /** Default per-run token ceiling (`AGY_MAX_TOKENS_PER_RUN`). */
   maxTokensPerRun: number | undefined;
+  /** Default per-run cached-read ceiling (`AGY_MAX_CACHE_READ_TOKENS_PER_RUN`). */
+  maxCacheReadTokensPerRun: number | undefined;
   /** Absolute roots that `cwd`, `dirs` and `files` may not escape. Empty = unrestricted. */
   allowedRoots: string[];
   /** Scrub credential-shaped strings out of returned text. */
@@ -379,6 +381,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),
     maxTokensPerRun: optionalPositiveInt("AGY_MAX_TOKENS_PER_RUN", env.AGY_MAX_TOKENS_PER_RUN),
+    maxCacheReadTokensPerRun: optionalPositiveInt(
+      "AGY_MAX_CACHE_READ_TOKENS_PER_RUN",
+      env.AGY_MAX_CACHE_READ_TOKENS_PER_RUN,
+    ),
     allowedRoots: parseRoots(env.AGY_ALLOWED_ROOTS),
     redact: bool("AGY_REDACT", env.AGY_REDACT, true),
     maxDelegationDepth: positiveInt("AGY_MAX_DELEGATION_DEPTH", env.AGY_MAX_DELEGATION_DEPTH, 1),

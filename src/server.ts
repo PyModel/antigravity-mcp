@@ -427,6 +427,9 @@ export function createToolHandler(
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
         ...(routing.priority ? { priority: routing.priority } : {}),
         ...(routing.max_tokens !== undefined ? { maxTokens: routing.max_tokens } : {}),
+        ...(routing.max_cache_read_tokens !== undefined
+          ? { maxCacheReadTokens: routing.max_cache_read_tokens }
+          : {}),
         ...(routing.max_queue_wait_sec !== undefined
           ? { maxQueueWaitSec: routing.max_queue_wait_sec }
           : {}),

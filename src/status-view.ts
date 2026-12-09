@@ -16,6 +16,7 @@ import type {
 } from "./live-runs.js";
 import type { ModelInfo, ModelListError } from "./models.js";
 import type { ModelPreference } from "./preferences.js";
+import { formatTokenCount } from "./progress.js";
 import { renderStatus } from "./render.js";
 import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
@@ -119,8 +120,11 @@ export function renderLiveStatus(
         ? `queued ${Math.max(0, Math.round((now - run.startedAt) / 1000))}s`
         : `run ${Math.max(0, Math.round((now - (run.runningAt ?? run.startedAt)) / 1000))}s`;
     const blocker = run.state === "queued" ? queuedBlockers.get(run.runId) : undefined;
+    const cache = run.usage?.cacheReadTokens
+      ? ` · ${formatTokenCount(run.usage.cacheReadTokens)} cache`
+      : "";
     lines.push(
-      `  active: ${run.tool} [${run.model ?? "routing"} · ${run.state} · step ${run.stepIndex} · ${run.tokens} tok · ${timing}${blocker ? ` · ${blocker}` : ""}]${run.preview ? ` ${run.preview}` : ""}`,
+      `  active: ${run.tool} [${run.model ?? "routing"} · ${run.state} · step ${run.stepIndex} · ${run.tokens} tok${cache} · ${timing}${blocker ? ` · ${blocker}` : ""}]${run.preview ? ` ${run.preview}` : ""}`,
     );
   }
   return `[${SERVER_NAME} ${nonce}] live status\n${lines.join("\n")}`;

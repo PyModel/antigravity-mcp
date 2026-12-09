@@ -70,6 +70,7 @@ function warmEligible(host: AttemptHost, req: DelegationRequest): boolean {
     !req.model &&
     !req.effort &&
     !req.maxTokens &&
+    !req.maxCacheReadTokens &&
     modeFor(req.tool, req.write) === "plan"
   );
 }

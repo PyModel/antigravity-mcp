@@ -7,6 +7,7 @@ import { redact } from "./egress.js";
 import { recoveryFor } from "./failure.js";
 import { SERVER_NAME } from "./identity.js";
 import { bridgeField } from "./bridge-identity.js";
+import { formatTokenCount } from "./progress.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
 import {
@@ -185,6 +186,7 @@ export function renderDelegation(
   if (d.sessionId) meta.push(`session: ${safeField(d.sessionId, 160)} (use follow_up to continue)`);
   if (d.finishedReason) meta.push(`finished reason: ${safeField(d.finishedReason, 160)}`);
   if (d.usage.totalTokens) meta.push(`tokens: ${d.usage.totalTokens}`);
+  if (d.usage.cacheReadTokens) meta.push(`cache read: ${d.usage.cacheReadTokens}`);
   if (d.usageKnown === false)
     meta.push("complete usage unavailable; reported tokens are a lower bound");
   if (d.redactions) meta.push(`redacted ${d.redactions} credential-shaped string(s)`);
@@ -255,6 +257,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
     ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
     denied_actions: d.deniedActions,
     tokens: d.usage.totalTokens,
+    usage: d.usage,
     usage_known: d.usageKnown !== false,
     timed_out: d.timedOut,
     ...(d.finishedReason ? { finished_reason: d.finishedReason } : {}),
@@ -279,6 +282,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
   if (rec.structuredOutput === undefined) return undefined;
   // A run that did not finish keeps the shape of its first reply: partial, not a result.
   const unfinished = isTerminalState(rec.state) && rec.state !== "completed";
+  const shownUsage = rec.usage ?? rec.liveUsage;
   return {
     ...(unfinished
       ? {
@@ -292,7 +296,8 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
     ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     denied_actions: rec.deniedActions ?? [],
-    tokens: rec.usage?.totalTokens ?? 0,
+    tokens: shownUsage?.totalTokens ?? 0,
+    ...(shownUsage ? { usage: shownUsage } : {}),
     usage_known: recordUsageKnown(rec),
     timed_out: rec.timedOut ?? rec.state === "timed_out",
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
@@ -512,6 +517,8 @@ export function renderRunRecord(
   const blockerText =
     rec.state === "queued" && opts.queueBlocker ? formatQueueBlocker(opts.queueBlocker) : undefined;
   const redactOut = opts.redact !== false;
+  const shownUsage = rec.usage ?? rec.liveUsage;
+  const isLiveUsage = !rec.usage && rec.liveUsage !== undefined;
   const meta: string[] = [
     `run: ${safeField(rec.runId, 80, false)}`,
     `state: ${safeField(rec.state, 30, false)}`,
@@ -527,7 +534,14 @@ export function renderRunRecord(
     rec.startedAt
       ? `run time: ${formatAgeSec(rec.startedAt, end)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, end)}`,
-    ...(rec.usage?.totalTokens ? [`tokens: ${rec.usage.totalTokens}`] : []),
+    ...(!isTerminalState(rec.state) && rec.liveSteps ? [`steps: ${rec.liveSteps}`] : []),
+    ...(isTerminalState(rec.state) && rec.numTurns ? [`turns: ${rec.numTurns}`] : []),
+    ...(shownUsage?.totalTokens
+      ? [`tokens: ${shownUsage.totalTokens}${isLiveUsage ? " (live)" : ""}`]
+      : []),
+    ...(shownUsage?.cacheReadTokens
+      ? [`cache read: ${shownUsage.cacheReadTokens}${isLiveUsage ? " (live)" : ""}`]
+      : []),
     ...(recordUsageKnown(rec) ? [] : ["incomplete usage"]),
     ...(rec.finishedReason
       ? [`finished reason: ${safeField(rec.finishedReason, 160, redactOut)}`]
@@ -663,6 +677,9 @@ export function structuredRunAny(anyRes: {
         ...(r.outputPath ? { output_path: r.outputPath } : {}),
         ...(r.outputBytes !== undefined ? { output_bytes: r.outputBytes } : {}),
         ...(r.outputError ? { output_error: r.outputError } : {}),
+        ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
+        ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
+        ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
         ...(recRecovery
           ? {
               retryable: recRecovery.retryable,
@@ -713,10 +730,13 @@ export function renderRunAny(
       r.state === "queued" && item.queueBlocker
         ? ` | ${formatQueueBlocker(item.queueBlocker)}`
         : "";
-    const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
+    const u = r.usage ?? r.liveUsage;
+    const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
+    const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
+    const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
     const files = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
     lines.push(
-      `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${tokens}${files}${blocker}`,
+      `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${steps}${tokens}${cache}${files}${blocker}`,
     );
   }
   if (result.settledIds.length > 0) {
@@ -754,10 +774,13 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
       ? `run=${formatAgeSec(r.startedAt, end)} q=${formatAgeSec(r.enqueuedAt, r.startedAt)}`
       : `q=${formatAgeSec(r.enqueuedAt, end)}`;
     const changes = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
-    const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
+    const u = r.usage ?? r.liveUsage;
+    const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
+    const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
+    const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
     const sid = r.sessionId ? ` session=${r.sessionId}` : "";
     const reason = r.failureKind ? ` reason=${r.failureKind}` : "";
-    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${tokens}${changes}${sid}${reason} cwd=${r.cwd}`;
+    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${steps}${tokens}${cache}${changes}${sid}${reason} cwd=${r.cwd}`;
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
 }

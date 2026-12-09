@@ -4,6 +4,7 @@ import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator } from "./delegation.js";
 import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { formatTokenCount } from "./progress.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import type { LoginStatus } from "./status-view.js";
 import { headerSafe } from "./steering.js";
@@ -94,6 +95,9 @@ export function renderStatus(
       : `reported tokens: ${status.spent} (no budget set)`) +
       (status.maxTokensPerRun !== undefined
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
+        : "") +
+      (status.maxCacheReadTokensPerRun !== undefined
+        ? ` | per-run cache-read limit: ${status.maxCacheReadTokensPerRun} (AGY_MAX_CACHE_READ_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
     ...(status.upstream ? [upstreamLine(status.upstream)] : []),
@@ -127,8 +131,14 @@ export function renderStatus(
     for (const r of status.activeRuns.running) {
       const runElapsed = formatAgeSec(r.startedAt ?? r.enqueuedAt, now);
       const qElapsed = r.startedAt ? formatAgeSec(r.enqueuedAt, r.startedAt) : "0s";
+      const liveUsage = r.liveUsage;
+      const stepPart = r.liveSteps ? ` | ${r.liveSteps} step(s)` : "";
+      const tokPart = liveUsage?.totalTokens ? ` | ${liveUsage.totalTokens} tok` : "";
+      const cachePart = liveUsage?.cacheReadTokens
+        ? ` | ${formatTokenCount(liveUsage.cacheReadTokens)} cache`
+        : "";
       lines.push(
-        `  ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | running=${runElapsed} (queued=${qElapsed}) | cwd=${headerSafe(r.cwd, 300)}${r.sessionId ? ` | session=${headerSafe(r.sessionId, 160)}` : ""}`,
+        `  ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | running=${runElapsed} (queued=${qElapsed})${stepPart}${tokPart}${cachePart} | cwd=${headerSafe(r.cwd, 300)}${r.sessionId ? ` | session=${headerSafe(r.sessionId, 160)}` : ""}`,
       );
     }
   }
@@ -149,7 +159,7 @@ export function renderStatus(
         ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
         : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
       lines.push(
-        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
+        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
       );
     }
   }
@@ -158,7 +168,7 @@ export function renderStatus(
     lines.push("", "usage by model:");
     for (const row of status.usage) {
       lines.push(
-        `  ${headerSafe(row.model, 120)}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
+        `  ${headerSafe(row.model, 120)}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.cacheReadTokens ? `, ${row.cacheReadTokens} cache read` : ""}${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
       );
       for (const detail of row.incompleteDetails.slice(-3)) {
         lines.push(

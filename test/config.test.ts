@@ -34,6 +34,7 @@ describe("loadConfig", () => {
       maxQueueWaitSec: undefined,
       budgetTokens: undefined,
       maxTokensPerRun: undefined,
+      maxCacheReadTokensPerRun: undefined,
       allowedRoots: [],
       redact: true,
       maxDelegationDepth: 1,

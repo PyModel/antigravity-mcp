@@ -235,6 +235,7 @@ export const testConfig: Config = {
   maxQueueWaitSec: undefined,
   budgetTokens: undefined,
   maxTokensPerRun: undefined,
+  maxCacheReadTokensPerRun: undefined,
   allowedRoots: [],
   redact: true,
   maxDelegationDepth: 1,
