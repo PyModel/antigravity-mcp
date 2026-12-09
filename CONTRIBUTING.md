@@ -85,6 +85,15 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 - Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `check:guards`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `pr-title`) must pass.
 - Keep `package.json`, `package-lock.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/*`, `.agents/plugins/marketplace.json`, `.mcp.json`, `README.md`, and `docs/multi-client-support.md` synchronized when changing versions or public copy (`npm run check:release` and `npm run check:guards`).
 
+### Release & Upstream Bot CI Setup (Maintainers)
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) and [`.github/workflows/sync-agy-upstream.yml`](.github/workflows/sync-agy-upstream.yml) fall back to `GITHUB_TOKEN` by default, which causes GitHub Actions to hold bot-opened PRs in `action_required` until a maintainer approves them. To trigger CI automatically on bot PRs without personal access tokens:
+
+1. Create a minimal GitHub App (webhooks disabled) with repository permissions `Contents: Read & write`, `Pull requests: Read & write`, and `Issues: Read & write`, and install it on this repository.
+2. Save the App Client ID as repository variable `RELEASE_BOT_CLIENT_ID` and its PEM key as repository secret `RELEASE_BOT_PRIVATE_KEY`.
+
+Each workflow mints a short-lived, job-downscoped installation token via `actions/create-github-app-token` when `RELEASE_BOT_CLIENT_ID` is set.
+
 ## Security Vulnerabilities
 
 Do **not** report security issues in public GitHub issues. Report them privately via [GitHub Security Advisories](https://github.com/PyModel/antigravity-mcp/security/advisories/new).

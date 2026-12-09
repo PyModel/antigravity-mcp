@@ -197,7 +197,26 @@ describe("scripts/credit-release-contributors.mjs", () => {
         });
       }
       if (method === "GET" && url.endsWith("/pulls/118")) {
-        return jsonResponse({ user: { login: "doc-helper", type: "User" } });
+        return jsonResponse({ user: { login: "doc-helper", type: "User" }, body: "" });
+      }
+      if (method === "GET" && url.endsWith("/pulls/117")) {
+        return jsonResponse({
+          user: { login: "crimson-paw9", type: "User" },
+          merged_by: { login: "elkaix", type: "User" },
+          body: "Fixes #90",
+        });
+      }
+      if (method === "GET" && url.includes("/reviews?per_page=100")) {
+        return jsonResponse([]);
+      }
+      if (method === "GET" && url.endsWith("/issues/90")) {
+        return jsonResponse({
+          state: "closed",
+          user: { login: "issue-finder", type: "User" },
+        });
+      }
+      if (method === "GET" && url.includes("/commits?sha=v2.4.1&author=")) {
+        return jsonResponse(url.includes("author=crimson-paw9") ? [] : [{ sha: "old1" }]);
       }
       if (method === "PATCH" && url.endsWith("/pulls/120")) {
         return jsonResponse({ number: 120 });
@@ -241,17 +260,30 @@ describe("scripts/credit-release-contributors.mjs", () => {
       prUpdated: true,
       commitUpdated: true,
       contributors: ["crimson-paw9", "doc-helper"],
+      newContributors: [{ login: "crimson-paw9", prNumber: 117 }],
+      reviewers: ["elkaix"],
+      reporters: ["issue-finder"],
     });
     const prPatch = calls.find((c) => c.method === "PATCH" && c.url.endsWith("/pulls/120"));
     expect((prPatch?.body as { body: string }).body).toContain("by @crimson-paw9");
     expect((prPatch?.body as { body: string }).body).toContain(
+      "### New Contributors\n\n* @crimson-paw9 made their first contribution in #117",
+    );
+    expect((prPatch?.body as { body: string }).body).toContain(
       "Thanks to @crimson-paw9 and @doc-helper for contributing to this release!",
+    );
+    expect((prPatch?.body as { body: string }).body).toContain(
+      "Special thanks to @elkaix for reviewing and merging PRs in this release.",
+    );
+    expect((prPatch?.body as { body: string }).body).toContain(
+      "Special thanks to @issue-finder for reporting issues addressed in this release.",
     );
     const blobPost = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/blobs"));
     expect((blobPost?.body as { content: string }).content).toContain("by @crimson-paw9");
+    expect((blobPost?.body as { content: string }).content).toContain("### New Contributors");
     const commitPost = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"));
     expect((commitPost?.body as { message: string }).message).toBe(
-      "chore(main): release 2.4.2\n\nThanks to @crimson-paw9 and @doc-helper for contributing to this release!",
+      "chore(main): release 2.4.2\n\nThanks to @crimson-paw9, @doc-helper, @elkaix, and @issue-finder for contributing to this\nrelease!",
     );
   });
 
@@ -295,7 +327,13 @@ describe("scripts/credit-release-contributors.mjs", () => {
       tagName: "v2.4.2",
       client: { token: "test-token", fetchFn },
     });
-    expect(res).toEqual({ releaseUpdated: true, contributors: ["elkaix"] });
+    expect(res).toEqual({
+      releaseUpdated: true,
+      contributors: ["elkaix"],
+      newContributors: [],
+      reviewers: [],
+      reporters: [],
+    });
     expect(patchedBody).toContain("by @elkaix");
     expect(patchedBody).toContain("Thanks to @elkaix for contributing to this release!");
   });
