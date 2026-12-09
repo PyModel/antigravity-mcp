@@ -346,6 +346,16 @@ export function renderRunRecord(
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
+  if (
+    rec.sessionId &&
+    (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
+  ) {
+    // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
+    header.push(
+      `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
+        `session_id ${rec.sessionId} to continue this conversation`,
+    );
+  }
   if (rec.writeSummary) {
     for (const line of renderWriteSummaryLines(rec.writeSummary, Number.POSITIVE_INFINITY, true)) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);

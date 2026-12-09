@@ -17,6 +17,7 @@ import { FileRunStore, PROCESS_BOOT_ID } from "../src/run-store.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
+import { classifyMessage } from "../src/failure.js";
 import { CooldownRegistry, QuotaError } from "../src/quota.js";
 import { groupSiblingsFor } from "../src/account-quota.js";
 import { ModelRegistry } from "../src/models.js";
@@ -464,5 +465,39 @@ describe("R3: a step without usage keeps the run's token count", () => {
       { spawn: fakeAgy({ stdout }).spawn, timing: FAST_TIMING },
     );
     expect(seen).toEqual([500, 500, 500]);
+  });
+});
+
+describe("R1: a run that loses its connection mid-work says it can be resumed", () => {
+  it("classifies agy's dropped-connection message as a network failure", () => {
+    for (const msg of [
+      "There was a network issue connecting to the server, please try again.",
+      "There was a network issue connecting to the server, please try again. (response may be truncated)",
+    ]) {
+      expect(classifyMessage(msg)).toBe("network");
+    }
+  });
+
+  it("get_run tells the caller to follow_up a failed run that kept its session", () => {
+    const base = {
+      runId: "run_r1resume",
+      pid: process.pid,
+      tool: "delegate",
+      lane: "write" as const,
+      priority: "normal" as const,
+      cwd: "/w",
+      timeoutSec: 60,
+      enqueuedAt: 1,
+      error: "There was a network issue connecting to the server, please try again.",
+    };
+    const failed = renderRunRecord({ ...base, state: "failed", sessionId: "conv-r1" }, "n0nce");
+    expect(failed).toMatch(/resumable: .*follow_up with session_id conv-r1/);
+    expect(renderRunRecord({ ...base, state: "failed" }, "n0nce")).not.toContain("resumable");
+    expect(
+      renderRunRecord(
+        { ...base, state: "completed", sessionId: "conv-r1", error: undefined },
+        "n0nce",
+      ),
+    ).not.toContain("resumable");
   });
 });

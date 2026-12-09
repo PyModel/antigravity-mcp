@@ -72,7 +72,7 @@ const PATTERNS: [FailureKind, RegExp][] = [
   ],
   [
     "network",
-    /dial tcp|no such host|connection refused|connection reset|network is unreachable|i\/o timeout|TLS handshake|:\s*EOF\s*$|ENOTFOUND|ECONNRESET|ETIMEDOUT/im,
+    /network issue connecting to the server|dial tcp|no such host|connection refused|connection reset|network is unreachable|i\/o timeout|TLS handshake|:\s*EOF\s*$|ENOTFOUND|ECONNRESET|ETIMEDOUT/im,
   ],
 ];
 
