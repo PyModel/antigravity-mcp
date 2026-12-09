@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.6.0](https://github.com/PyModel/antigravity-mcp/compare/v2.5.0...v2.6.0) (2026-12-09)
+
+
+### Features
+
+* **release:** add GitHub App token support, full credits, and PR thanks ([#119](https://github.com/PyModel/antigravity-mcp/issues/119)) ([6f25da1](https://github.com/PyModel/antigravity-mcp/commit/6f25da13a5befdf7c0c34761ac7ba9a544ac24cf)) by @crimson-paw9
+
+
+### CI & Automation
+
+* **release:** mint the bot token only when both credentials are set ([#121](https://github.com/PyModel/antigravity-mcp/issues/121)) ([24a4a71](https://github.com/PyModel/antigravity-mcp/commit/24a4a7132b63a54d88582b3003fb3c9fe6e0cb78)) by @elkaix
+
+### Contributors
+
+Thanks to @crimson-paw9 and @elkaix for contributing to this release!
+
 ## [2.5.0](https://github.com/PyModel/antigravity-mcp/compare/v2.4.1...v2.5.0) (2026-12-09)
 
 
