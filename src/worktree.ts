@@ -201,7 +201,7 @@ async function hashListed(
   const candidates: { rel: string; full: string }[] = [];
   for (const rel of rels) {
     const full = path.join(root, rel);
-    if (matchesAnyDir(full.replace(/[\\/]+$/, ""), excludedDirs)) continue;
+    if (matchesAnyDir(full, excludedDirs)) continue;
     candidates.push({ rel, full });
   }
   const stats = await Promise.all(
@@ -251,7 +251,7 @@ export function gitExclusions(
   for (const dir of excludedDirs) {
     const rel = pathApi.relative(normalizedRoot, pathApi.resolve(dir));
     if (rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)) {
-      const posixRel = rel.replaceAll("\\", "/");
+      const posixRel = pathApi.sep === "\\" ? rel.replaceAll("\\", "/") : rel;
       if (!seen.has(posixRel)) {
         seen.add(posixRel);
         specs.push(`:(exclude,top,literal)${posixRel}`);

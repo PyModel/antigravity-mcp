@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -17,7 +17,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { resolveWindowsSystemRoot } from "./agy-process.js";
+import {
+  resolveWindowsSystemRoot,
+  runWithTreeTimeout,
+  type SignalAgyProcessDeps,
+} from "./agy-process.js";
 import { loadConfig } from "./config.js";
 import { cacheDir } from "./cooldown-store.js";
 import { SERVER_NAME, SERVER_TITLE } from "./identity.js";
@@ -159,18 +163,69 @@ export function resolveExecInvocation(
   };
 }
 
-const defaultRunCommand: RunCommand = async (cmd, args, opts) => {
-  const resolved = resolveExecInvocation(cmd, args, { env: opts.env });
-  const { stdout, stderr } = await execFileAsync(resolved.file, resolved.args, {
+export interface ExecuteCommandDeps {
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  exists?: (p: string) => boolean;
+  spawnFn?: typeof spawn;
+  execFileFn?: typeof execFile;
+  runTaskkill?: SignalAgyProcessDeps["runTaskkill"];
+}
+
+/**
+ * Executes a self-update command: direct `execFile` for POSIX and the adjacent
+ * `npm-cli.js` path, and `spawn` + tree kill on timeout for the Windows `cmd.exe` fallback.
+ */
+export async function executeCommand(
+  cmd: string,
+  args: readonly string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+  deps: ExecuteCommandDeps = {},
+): Promise<ExecResult> {
+  const resolved = resolveExecInvocation(cmd, args, {
+    ...(deps.platform !== undefined ? { platform: deps.platform } : {}),
+    ...(deps.execPath !== undefined ? { execPath: deps.execPath } : {}),
+    ...(deps.exists !== undefined ? { exists: deps.exists } : {}),
+    env: opts.env,
+  });
+  if (resolved.windowsVerbatimArguments) {
+    return runWithTreeTimeout(
+      resolved.file,
+      resolved.args,
+      {
+        cwd: opts.cwd,
+        env: opts.env,
+        timeoutMs: opts.timeoutMs ?? 120_000,
+        windowsVerbatimArguments: true,
+        label: cmd,
+      },
+      {
+        ...(deps.platform !== undefined ? { platform: deps.platform } : {}),
+        ...(deps.spawnFn ? { spawnFn: deps.spawnFn } : {}),
+        ...(deps.runTaskkill ? { runTaskkill: deps.runTaskkill } : {}),
+      },
+    );
+  }
+  const execOpts = {
     cwd: opts.cwd,
     env: opts.env,
     timeout: opts.timeoutMs ?? 120_000,
-    encoding: "utf8",
+    encoding: "utf8" as const,
     windowsHide: true,
-    ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+  };
+  if (!deps.execFileFn) {
+    const { stdout, stderr } = await execFileAsync(resolved.file, resolved.args, execOpts);
+    return { stdout, stderr };
+  }
+  return new Promise<ExecResult>((resolve, reject) => {
+    deps.execFileFn!(resolved.file, resolved.args, execOpts, (err, stdout, stderr) => {
+      if (err) reject(err);
+      else resolve({ stdout: String(stdout), stderr: String(stderr) });
+    });
   });
-  return { stdout, stderr };
-};
+}
+
+const defaultRunCommand: RunCommand = (cmd, args, opts) => executeCommand(cmd, args, opts);
 
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 function abortUnverified(reason: string): never {
