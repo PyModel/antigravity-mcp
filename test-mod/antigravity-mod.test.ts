@@ -68,7 +68,7 @@ test("an answered call: live progress while it runs, then model, tokens and sess
 
   const running = await $.ui.mount(toolUse("tu-1", { isRunning: true }));
   expect(await joinedTexts(running)).toMatch(
-    /^agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
+    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
   );
   await running.unmount();
 
@@ -122,12 +122,12 @@ test("a background call is dispatched, not done: the run stays active after the 
 
   const row = await $.ui.mount(toolUse("tu-bg"));
   expect(await joinedTexts(row)).toMatch(
-    /^agy \| run 9f2c1a dispatched \| running \| step 3 .*\/agy to watch$/,
+    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy \| run 9f2c1a dispatched \| running \| step 3 .*\/agy to watch$/,
   );
   await row.unmount();
 
   const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-  expect(await joinedTexts(band)).toMatch(/^AGY 1 running \| long refactor/);
+  expect(await joinedTexts(band)).toMatch(/^[⣾⣽⣻⢿⡿⣟⣯⣷] AGY 1 running \| long refactor/);
   expect(await band.find({ key: "agy-open-monitor" })).toBeDefined();
   await band.unmount();
 
@@ -205,7 +205,7 @@ test("the band: aggregate with Open monitor while closed, nothing redundant whil
 
   const closed = await $.ui.mount({ ...bandProps({ bodyColumns: 50 }), surface: "terminal" });
   const closedText = await joinedTexts(closed);
-  expect(closedText).toMatch(/^AGY 1 running, 1 queued/);
+  expect(closedText).toMatch(/^[⣾⣽⣻⢿⡿⣟⣯⣷] AGY 1 running, 1 queued/);
   expect(closedText.length).toBeLessThanOrEqual(50 - 16);
   await closed.press({ key: "agy-open-monitor" });
   expect(opens.length).toBe(2);
@@ -439,7 +439,7 @@ test("ToolGroup counts task calls, background ones, settled dispatched ones and 
     },
   });
   expect(await joinedTexts(group)).toMatch(
-    /^agy: 5 task calls \| 1 running \| 1 in background \| 1 dispatched \| 1 failed \| 1\.5k tok$/,
+    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy: 5 task calls \| 1 running \| 1 in background \| 1 dispatched \| 1 failed \| 1\.5k tok$/,
   );
   await group.unmount();
 

@@ -25,6 +25,7 @@ import {
   taskTitle,
   workspaceLine,
 } from "./look.js";
+import { shimmerLineNodes, SPINNER_WIDTH } from "./shimmer.js";
 
 const MAX_SCROLL_ROWS = 200;
 
@@ -72,8 +73,37 @@ export function taskRow(ctx, task) {
   const selected = ctx.selected?.id === task.id;
   const quiet = !selected && task.state === "completed";
   const activeTime = selected || task.state === "running";
+  const animate = !ctx.isScreenReader && (task.state === "running" || task.state === "starting");
   const seg = rowSegments(task, ctx.cols, ctx.now, selected);
   const lead = `${seg.marker}${seg.id}`;
+  const statusNodes = animate
+    ? shimmerLineNodes(
+        ctx.Text,
+        [
+          { text: seg.state, bold: selected, shimmer: true },
+          ...(seg.tail
+            ? [
+                {
+                  text: seg.tail,
+                  bold: selected,
+                  ...(activeTime ? { shimmer: true } : { dimColor: true }),
+                },
+              ]
+            : []),
+        ],
+        ctx.now,
+      )
+    : [
+        ctx.Text({ color: seg.color, bold: selected, children: [seg.state] }),
+        ...(seg.tail
+          ? [
+              ctx.Text({
+                ...(activeTime ? { color: seg.color, bold: selected } : { dimColor: true }),
+                children: [seg.tail],
+              }),
+            ]
+          : []),
+      ];
   return ctx.Button({
     key: `agy-task-${task.id}`,
     plain: true,
@@ -84,15 +114,7 @@ export function taskRow(ctx, task) {
         children: [lead],
       }),
       ctx.Text({ bold: selected, dimColor: quiet, children: [seg.title] }),
-      ctx.Text({ color: seg.color, bold: selected, children: [seg.state] }),
-      ...(seg.tail
-        ? [
-            ctx.Text({
-              ...(activeTime ? { color: seg.color, bold: selected } : { dimColor: true }),
-              children: [seg.tail],
-            }),
-          ]
-        : []),
+      ...statusNodes,
     ],
   });
 }
@@ -105,8 +127,10 @@ function progressRow(ctx, task) {
   const sep = sepOf(ctx);
   const sepW = displayWidth(sep);
   const parts = progressParts(task, ctx.now);
-  const children = [];
-  let used = 0;
+  const animate =
+    !ctx.isScreenReader && (task.state === "running" || task.state === "starting") && ctx.cols >= 8;
+  const fitted = [];
+  let used = animate ? SPINNER_WIDTH : 0;
   for (let i = 0; i < parts.length; i += 1) {
     const p = parts[i];
     const needSep = i > 0 ? sepW : 0;
@@ -114,11 +138,18 @@ function progressRow(ctx, task) {
     if (room < 3) break;
     const text = truncateCols(p.text, room);
     if (!text) break;
-    if (i > 0) children.push(ctx.Text({ dimColor: true, children: [sep] }));
-    const { text: _ignored, ...style } = p;
-    children.push(ctx.Text({ ...style, children: [text] }));
+    if (i > 0) fitted.push({ text: sep, dimColor: true });
+    if (animate && p.color !== "success" && !p.dimColor) {
+      fitted.push({ text, ...(p.bold ? { bold: true } : {}), shimmer: true });
+    } else {
+      const { text: _ignored, ...style } = p;
+      fitted.push({ text, ...style });
+    }
     used += needSep + displayWidth(text);
   }
+  const children = animate
+    ? shimmerLineNodes(ctx.Text, fitted, ctx.now, { spinner: " " })
+    : fitted.map(({ text, shimmer: _s, ...style }) => ctx.Text({ ...style, children: [text] }));
   return ctx.Box({ flexDirection: "row", children });
 }
 

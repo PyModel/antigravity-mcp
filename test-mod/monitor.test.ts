@@ -161,8 +161,9 @@ test("wide Live: identity, transport and freshness, tabs, the task table and the
 
   const pane = await $.ui.mount(paneProps(64, 24));
   const all = await texts(pane);
-  expect(all).toContain("AGY ");
-  expect(all.some((t) => /^antigravity-mcp 2\.2\.0 \| agy 1\.5\.26$/.test(t))).toBe(true);
+  const rows = renderedRows((await pane.find({ type: "Box" })) as unknown as UiNode);
+  const rowTexts = rows.map((r) => r.text);
+  expect(rowTexts[0]).toMatch(/^[⣾⣽⣻⢿⡿⣟⣯⣷] AGY antigravity-mcp 2\.2\.0 \| agy 1\.5\.26$/);
   expect(all).toContain("connected");
   expect(all).toContain("live");
   expect(all.some((t) => /^  ID +TASK +STATE +ELAPSED$/.test(t))).toBe(true);
@@ -171,11 +172,13 @@ test("wide Live: identity, transport and freshness, tabs, the task table and the
   expect(all.some((t) => t.startsWith(" Refactor the session"))).toBe(true);
   expect(all).toContain("  0a0b0c");
   expect(all).toContain("failed     ");
-  // Detail: whole name wrapped, colored progress segments, workspace, honest call outcome.
+  // Detail: whole name wrapped, animated progress segments, workspace, honest call outcome.
   expect(all.some((t) => t.includes("cannot overwrite a newer one"))).toBe(true);
-  expect(all).toContain("running");
-  expect(all).toContain("step 3 tool_call");
-  expect(all.some((t) => /^elapsed \d+s$/.test(t))).toBe(true);
+  expect(
+    rowTexts.some((r) =>
+      /^[⣾⣽⣻⢿⡿⣟⣯⣷] running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/.test(r),
+    ),
+  ).toBe(true);
   expect(all).toContain("1.8k tok");
   expect(all.some((t) => t === "workspace /work/apps/api")).toBe(true);
   expect(
@@ -183,8 +186,8 @@ test("wide Live: identity, transport and freshness, tabs, the task table and the
   ).toBe(true);
   // Every rendered row fits the body (64 cols minus border & padding = 60);
   // the selected task's whole name wraps onto separate physical rows.
-  for (const t of all) {
-    expect(t.length).toBeLessThanOrEqual(60);
+  for (const r of rows) {
+    expect(r.width).toBeLessThanOrEqual(60);
   }
   const titleLines = all.filter(
     (t) =>
@@ -267,7 +270,7 @@ test("short panes keep events, metadata, finished rows and selection inside the 
   expect(s.some((x) => / s\d+ tool_call: /.test(x))).toBe(true);
   expect(s.some((x) => x.includes("run 9f2c1a"))).toBe(true);
   expect(s.some((x) => x.startsWith("> 9f2c1a"))).toBe(true);
-  expect(s.some((x) => x === "running")).toBe(true);
+  expect(renderedRows(shortRoot).some((r) => /^[⣾⣽⣻⢿⡿⣟⣯⣷] running \|/.test(r.text))).toBe(true);
   expect(await short.find({ key: "agy-inspect" })).toBeDefined();
   await short.unmount();
 });

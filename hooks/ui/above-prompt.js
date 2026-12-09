@@ -10,7 +10,7 @@
  * Sized to `e.props.bodyColumns`; plain separators for screen readers.
  */
 import { displayWidth, formatElapsed, sanitizeText, truncateCols } from "../parser.js";
-import { STALE_AFTER_MS } from "../poller.js";
+import { scheduleAnimFrame, STALE_AFTER_MS } from "../poller.js";
 import {
   readActiveCalls,
   readCompletedCalls,
@@ -30,6 +30,7 @@ import {
 } from "../store.js";
 import { connectionWords, taskTitle } from "./look.js";
 import { openMonitor } from "./pane.js";
+import { shimmerLineNodes, SPINNER_WIDTH } from "./shimmer.js";
 
 const BUTTON_COLS = 16;
 const SHORT_BUTTON_COLS = 9;
@@ -71,7 +72,8 @@ export async function renderAbovePrompt($, e, next, opts) {
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
-  const sep = info?.isScreenReader ? ", " : " | ";
+  const isScreenReader = Boolean(info?.isScreenReader);
+  const sep = isScreenReader ? ", " : " | ";
   const cols = typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 80;
   const f = freshnessOf(fresh, now, STALE_AFTER_MS);
   const problem = actionableProblem(connection, f);
@@ -91,6 +93,7 @@ export async function renderAbovePrompt($, e, next, opts) {
   const buttonLabel = compactBtn ? "Monitor" : "Open monitor";
   const btnCols = compactBtn ? SHORT_BUTTON_COLS : BUTTON_COLS;
   const lineBudget = Math.max(4, cols - btnCols);
+  const animated = summary.active > 0 && !problem && !isScreenReader && lineBudget >= 6;
 
   const prefixParts = [];
   const active = summaryText(summary);
@@ -109,6 +112,7 @@ export async function renderAbovePrompt($, e, next, opts) {
     const elapsedStr = elapsed !== undefined ? ` ${formatElapsed(elapsed)}` : "";
     const leadParts = [...prefixParts, ...warningParts];
     const reserved =
+      (animated ? SPINNER_WIDTH : 0) +
       4 +
       displayWidth(leadParts.join(sep)) +
       (leadParts.length ? sep.length : 0) +
@@ -138,8 +142,10 @@ export async function renderAbovePrompt($, e, next, opts) {
       }),
     );
   } else {
-    const segs = [{ text: "AGY", bold: true }];
-    if (active) segs.push({ text: active, color: "warning" });
+    const segs = [{ text: "AGY", bold: true, ...(animated ? { shimmer: true } : {}) }];
+    if (active) {
+      segs.push({ text: active, ...(animated ? { shimmer: true } : { color: "warning" }) });
+    }
     if (attention.length) {
       segs.push({
         text: `${attention.length} ${attention.length === 1 ? "needs" : "need"} a look`,
@@ -147,8 +153,9 @@ export async function renderAbovePrompt($, e, next, opts) {
       });
     }
     for (const w of warningParts) segs.push({ text: w, color: "warning" });
-    if (titlePart) segs.push({ text: titlePart });
-    let used = 0;
+    if (titlePart) segs.push({ text: titlePart, ...(animated ? { shimmer: true } : {}) });
+    const fitted = [];
+    let used = animated ? SPINNER_WIDTH : 0;
     const sepW = displayWidth(sep);
     for (let i = 0; i < segs.length; i += 1) {
       const glue = i === 0 ? "" : i === 1 ? " " : sep;
@@ -157,10 +164,19 @@ export async function renderAbovePrompt($, e, next, opts) {
       if (room <= 0) break;
       const text = truncateCols(segs[i].text, room);
       if (!text) break;
-      if (glue) lineChildren.push(Text({ dimColor: i > 1, children: [glue] }));
+      if (glue) fitted.push({ text: glue, dimColor: i > 1 });
       const { text: _t, ...style } = segs[i];
-      lineChildren.push(Text({ ...style, children: [text] }));
+      fitted.push({ text, ...style });
       used += needGlue + displayWidth(text);
+    }
+    if (animated) {
+      lineChildren.push(...shimmerLineNodes(Text, fitted, now, { spinner: " " }));
+      scheduleAnimFrame($);
+    } else {
+      for (const item of fitted) {
+        const { text, shimmer: _s, ...style } = item;
+        lineChildren.push(Text({ ...style, children: [text] }));
+      }
     }
   }
   return Box({

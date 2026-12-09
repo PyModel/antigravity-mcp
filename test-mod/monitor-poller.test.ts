@@ -162,9 +162,11 @@ test("a slow live poll that started before a background dispatch does not mark t
   // Slow first poll finishes at 12_000 with empty activeRuns, but its observedAt is 10_000 (< 10_500).
   await clock.advance(1_600);
   const pane = await $.ui.mount(paneProps(64, 24));
-  const t = await texts(pane);
-  expect(t).not.toContain("unknown    ");
-  expect(t).toContain("running    ");
+  const rows = renderedRows((await pane.find({ type: "Box" })) as unknown as UiNode).map(
+    (r) => r.text,
+  );
+  expect(rows.some((r) => r.includes("unknown    "))).toBe(false);
+  expect(rows.some((r) => r.includes("running    "))).toBe(true);
   await pane.unmount();
 });
 
