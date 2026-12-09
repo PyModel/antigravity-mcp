@@ -490,7 +490,7 @@ describe("Zap proofs: run lifecycle", () => {
   });
 
   // RUN-2: refuted. shutdown() persists cancelled; a resolution racing it overwrites the terminal state.
-  it.fails("RUN-2 a terminal state is never overwritten", async () => {
+  it("RUN-2 a terminal state is never overwritten", async () => {
     const store = new TraceStore();
     const rm = new RunManager(store, true, () => 1);
     const fin = gate();
@@ -507,23 +507,20 @@ describe("Zap proofs: run lifecycle", () => {
   });
 
   // RUN-3: refuted at the RunManager API. Reachability from runner callbacks is unproved.
-  it.fails(
-    "RUN-3 callbacks arriving after settlement do not rewrite the persisted record",
-    async () => {
-      const store = new MemoryRunStore();
-      let t = 1_000_000;
-      const rm = new RunManager(store, true, () => t);
-      let late!: (s: string) => void;
-      const h = rm.start(META, async (ctx) => {
-        late = ctx.onPartialText;
-        return okDelegation();
-      });
-      await h.promise;
-      t += 10_000;
-      late("late chunk");
-      expect(store.get(h.runId)!.partialOutput).toBeUndefined();
-    },
-  );
+  it("RUN-3 callbacks arriving after settlement do not rewrite the persisted record", async () => {
+    const store = new MemoryRunStore();
+    let t = 1_000_000;
+    const rm = new RunManager(store, true, () => t);
+    let late!: (s: string) => void;
+    const h = rm.start(META, async (ctx) => {
+      late = ctx.onPartialText;
+      return okDelegation();
+    });
+    await h.promise;
+    t += 10_000;
+    late("late chunk");
+    expect(store.get(h.runId)!.partialOutput).toBeUndefined();
+  });
 
   it.skipIf(!(process.ppid > 0))(
     "RUN-4 characterization: an orphan whose dead owner PID now belongs to a live process is not healed",
@@ -664,7 +661,7 @@ describe("Zap proofs: get_run and agy_status agree", () => {
   });
 
   // LIVE-2: refuted. A cancelled parent with one answered leg reads 'ok' in agy_status.
-  it.fails("LIVE-2 a cancelled fan-out parent is not reported 'ok' by agy_status", async () => {
+  it("LIVE-2 a cancelled fan-out parent is not reported 'ok' by agy_status", async () => {
     const s = await fanoutStatuses(["ok", "ok"], true);
     expect(s.rmState).toBe("cancelled");
     expect(s.liveStatus).toBe(s.rmStatus);

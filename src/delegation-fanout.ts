@@ -240,11 +240,10 @@ export function wrapTrackedProgress(
         tokens: p.tokens,
         rawText: p.text,
       });
-      const snapRun = liveRuns.activeRuns().find((r) => r.runId === parent.runId);
       req.onProgress?.({
         ...p,
         legLabel: parent.legLabel,
-        completedLegs: snapRun?.fanout?.completed ?? 0,
+        completedLegs: liveRuns.fanoutCompleted(parent.runId),
         totalLegs: parent.totalLegs,
       });
       return;
@@ -522,8 +521,13 @@ export async function executeFanout(params: {
         results = await runPreparedLegs(fanoutRunId, ctx.signal, legRecords, syncParent);
       } finally {
         resolveLegs(results);
+        // A cancelled parent reads `cancelled` in get_run, so agy_status must not
+        // report it `ok` just because a leg answered before the cancel (LIVE-2).
         liveRuns.finish(fanoutRunId, {
           ...completedFromFanout(req.tool.name, results),
+          ...(ctx.signal.aborted
+            ? { status: "error" as const, error: `Run ${fanoutRunId} cancelled.` }
+            : {}),
           startedAt,
         });
       }

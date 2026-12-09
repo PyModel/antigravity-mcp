@@ -151,6 +151,12 @@ export interface UpdateRunPatch {
 export class LiveRunTracker {
   private readonly active = new Map<string, LiveRunSnapshot>();
   private readonly recent: CompletedRunRecord[] = [];
+  /**
+   * Latest raw preview text per run, scrubbed only when a snapshot is read.
+   * Scrubbing the whole accumulated answer on every stream event was
+   * O(events x length); reads (agy_status polls) are rare by comparison.
+   */
+  private readonly pendingPreview = new Map<string, string>();
 
   constructor(
     private readonly redactEnabled: boolean,
@@ -210,9 +216,7 @@ export class LiveRunTracker {
     }
     if (patch.tokens !== undefined && patch.tokens >= 0) run.tokens = patch.tokens;
     if (patch.conversationId !== undefined) run.conversationId = patch.conversationId;
-    if (patch.rawText !== undefined) {
-      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
-    }
+    if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
     run.updatedAt = this.now();
   }
 
@@ -256,9 +260,7 @@ export class LiveRunTracker {
     run.tokens = run.fanout.legs.reduce((sum, l) => sum + l.tokens, 0);
     run.stepIndex = Math.max(run.stepIndex, leg.stepIndex);
     run.stepType = `${leg.label}: ${leg.stepType}`;
-    if (patch.rawText !== undefined) {
-      run.preview = scrubPreview(patch.rawText, this.redactEnabled);
-    }
+    if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
     run.state = "running";
     run.updatedAt = ts;
   }
@@ -272,6 +274,7 @@ export class LiveRunTracker {
   ): CompletedRunRecord {
     const existing = this.active.get(runId);
     this.active.delete(runId);
+    this.pendingPreview.delete(runId);
     const finishedAt = record.finishedAt ?? this.now();
     const startedAt = record.startedAt ?? existing?.startedAt ?? finishedAt;
     const raw: CompletedRunRecord = {
@@ -290,7 +293,22 @@ export class LiveRunTracker {
     return scrubbed;
   }
 
+  /** Applies any preview text received since the last read. */
+  private settlePreviews(): void {
+    for (const [runId, raw] of this.pendingPreview) {
+      const run = this.active.get(runId);
+      if (run) run.preview = scrubPreview(raw, this.redactEnabled);
+    }
+    this.pendingPreview.clear();
+  }
+
+  /** Completed fan-out legs of a live run, without copying every snapshot. */
+  fanoutCompleted(runId: string): number {
+    return this.active.get(runId)?.fanout?.completed ?? 0;
+  }
+
   activeRuns(): LiveRunSnapshot[] {
+    this.settlePreviews();
     return [...this.active.values()].map((r) => ({
       ...r,
       ...(r.readOnly ? { readOnly: { ...r.readOnly } } : {}),

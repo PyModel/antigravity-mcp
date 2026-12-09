@@ -1,4 +1,10 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { RunManager } from "../src/run-manager.js";
+import { FileRunStore } from "../src/run-store.js";
+import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
 import { QuotaError } from "../src/quota.js";
@@ -76,6 +82,62 @@ describe("EGR-9: the quota detail is redacted before it is cut to 500 characters
       expect(err).toBeInstanceOf(QuotaError);
       // Persist and render redact again; a fragment below the 20-character floor would survive that.
       expect(redact((err as QuotaError).message).text, `key at ${at}`).not.toContain("sk-ABC");
+    }
+  });
+});
+
+describe("P1: lazily scrubbed stream text is redacted wherever it lands", () => {
+  it("persists, lists and reads a streamed secret only in redacted form", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-p1-"));
+    try {
+      const store = new FileRunStore(dir);
+      let t = 1_000_000;
+      const rm = new RunManager(store, true, () => t);
+      const key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+      const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq0secretbody";
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const meta = {
+        tool: "delegate",
+        lane: "read" as const,
+        priority: "normal" as const,
+        cwd: dir,
+        timeoutSec: 60,
+      };
+      const h = rm.start(meta, async (ctx) => {
+        ctx.markRunning();
+        for (let i = 1; i <= 50; i++) {
+          t += 200;
+          ctx.onPartialText(`step ${i} token ${key}\n${pem}`);
+        }
+        await gate;
+        return {
+          output: "done",
+          attempts: [],
+          timedOut: false,
+          deniedActions: [],
+          usage: { ...EMPTY_USAGE },
+          numTurns: 1,
+          warm: false,
+          redactions: 0,
+        };
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
+      expect(files.length).toBeGreaterThan(0);
+      for (const f of files) {
+        const bytes = readFileSync(path.join(dir, f), "utf8");
+        expect(bytes).not.toContain("ABCDEFGHIJ");
+        expect(bytes).not.toContain("secretbody");
+      }
+      const live = store.get(h.runId)!;
+      expect(live.partialOutput).toContain("[redacted openai key]");
+      expect(JSON.stringify(live)).not.toContain("secretbody");
+      expect(JSON.stringify(rm.list())).not.toContain("ABCDEFGHIJ");
+      release();
+      await h.promise;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
