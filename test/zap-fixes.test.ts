@@ -8,6 +8,8 @@ import { EMPTY_USAGE } from "../src/envelope.js";
 import { redact } from "../src/egress.js";
 import { appendTail } from "../src/runner-args.js";
 import { QuotaError } from "../src/quota.js";
+import { ModelRegistry } from "../src/models.js";
+import { resolveRoute } from "../src/routing.js";
 import { runAgy } from "../src/runner.js";
 import { FAST_TIMING, fakeAgy, fullCaps, testConfig } from "./support.js";
 
@@ -138,6 +140,33 @@ describe("P1: lazily scrubbed stream text is redacted wherever it lands", () => 
       await h.promise;
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ROUTE-3: the effort re-tier never lands on an excluded family", () => {
+  it("drops a re-tiered sibling whose ID the family filter excludes", async () => {
+    const models = new ModelRegistry(
+      async () =>
+        "gemini-3-flash-high\tGemini 3 Flash (High)\ngemini-flash-3-low\tGemini 3 Flash (Low)\n",
+    );
+    const route = await resolveRoute(
+      {
+        toolName: "delegate",
+        chain: ["gemini-flash-3-low"],
+        excludeFamilies: ["gemini-3"],
+        effort: "high",
+      },
+      null,
+      testConfig,
+      models,
+    ).catch((e: unknown) => e);
+    if (route instanceof Error) {
+      expect(route.message).toMatch(/excluded family/);
+    } else {
+      expect(
+        (route as { candidates: { model?: string }[] }).candidates.map((c) => c.model),
+      ).not.toContain("gemini-3-flash-high");
     }
   });
 });

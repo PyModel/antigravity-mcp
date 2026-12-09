@@ -718,7 +718,7 @@ describe("Zap proofs: routing and retry", () => {
   });
 
   // ROUTE-1: refuted. Exclusion fails open when the listing cannot be read.
-  it.fails("ROUTE-1 family exclusion fails closed when `agy models` is unreadable", async () => {
+  it("ROUTE-1 family exclusion fails closed when `agy models` is unreadable", async () => {
     const models = new ModelRegistry(async () => {
       throw new Error("agy models failed");
     });

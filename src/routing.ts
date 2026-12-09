@@ -297,6 +297,14 @@ export async function resolveRoute(
   }
 
   const leadModel = dedicatedReviewer ?? perToolModel ?? (pref ? pref.model : undefined);
+  // Without the live inventory no candidate can be checked against the excluded
+  // families, so dispatching would only hope for independence (ROUTE-1).
+  if ((req.excludeFamilies ?? []).length > 0 && !available) {
+    throw new InvalidRequestError(
+      "Cannot verify the model-family exclusion: `agy models` could not be read. " +
+        "Nothing was dispatched. Retry once agy models works, or pass an explicit `model`.",
+    );
+  }
   const excludeList = (req.excludeFamilies ?? [])
     .map((f) => familyOfModel(f, available))
     .filter(Boolean);
@@ -369,7 +377,16 @@ export async function resolveRoute(
       pick = tierOf(model) ? { model } : await models.forEffort(model, undefined);
     }
     const candidate: Candidate = pick ?? { model };
+    // The effort re-tier can land on a sibling ID the family filter would have
+    // dropped; check the picked ID too (ROUTE-3).
+    const picked = candidate.model ? available?.find((m) => m.id === candidate.model) : undefined;
+    if (excludeList.length > 0 && picked && matchesExcludedFamily(picked, excludeList)) continue;
     if (!candidates.some((c) => c.model === candidate.model)) candidates.push(candidate);
+  }
+  if (excludeList.length > 0 && candidates.length === 0) {
+    throw new InvalidRequestError(
+      `No available model outside excluded family (${excludeList.join(", ")}). Nothing was dispatched.`,
+    );
   }
   return { candidates, ...(resolution.note ? { note: resolution.note } : {}) };
 }
