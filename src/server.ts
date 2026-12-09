@@ -465,6 +465,7 @@ export function createToolHandler(
           ? { maxQueueWaitSec: routing.max_queue_wait_sec }
           : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
+        ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
         ...(routing.allow_duplicate !== undefined
           ? { allowDuplicate: routing.allow_duplicate }
           : {}),

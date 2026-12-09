@@ -359,8 +359,7 @@ export class Delegator {
       writePaths: req.writePaths,
     });
 
-    // Resolved before the run starts, so a queued write run is parked in admission when a
-    // background dispatch reads its queue position. A failure is thrown and recorded in the run.
+    // Resolved up front so a queued write run is parked for its queue position; errors rethrow in-run.
     const writeLockKeys: { keys?: string[]; error?: unknown } = plan
       ? {}
       : await resolveWriteLockKeys(
@@ -432,6 +431,7 @@ export class Delegator {
             mode,
             ...(readOnly ? { readOnly } : {}),
             ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+            clientRef: req.clientRef,
           });
         }
         const liveRunId = parent ? parent.runId : ctx.runId;

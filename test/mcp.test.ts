@@ -147,6 +147,7 @@ describe("the server over MCP", () => {
       "allow_duplicate",
       "background",
       "brief_precedence",
+      "client_ref",
       "content",
       "cwd",
       "different_family_from_session",

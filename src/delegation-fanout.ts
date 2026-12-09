@@ -449,6 +449,7 @@ export async function executeFanout(params: {
     const fanoutRunId = liveRuns.start({
       tool: req.tool.name,
       mode: "plan",
+      clientRef: req.clientRef,
       fanoutLegs: prepared.map((l) => ({
         label: l.label,
         ...(l.model ? { model: l.model } : {}),
@@ -496,6 +497,7 @@ export async function executeFanout(params: {
         runId: fanoutRunId,
         tool: req.tool.name,
         mode: "plan",
+        clientRef: req.clientRef,
         fanoutLegs: prepared.map((l) => ({
           label: l.label,
           ...(l.model ? { model: l.model } : {}),

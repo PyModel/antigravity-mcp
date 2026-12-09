@@ -127,6 +127,13 @@ const commonShape = {
     .describe(
       "Allow dispatching an identical write run even when an active copy is already queued or running.",
     ),
+  client_ref: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,128}$/, "letters, digits, '_' and '-' only, at most 128")
+    .optional()
+    .describe(
+      "Set by a client such as the AGY monitor to find this call's run in agy_status (as `clientRef`). Leave unset.",
+    ),
   brief_precedence: z
     .boolean()
     .optional()

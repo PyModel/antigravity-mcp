@@ -114,6 +114,8 @@ async function runMonitorCommand($, e) {
   };
 }
 
+/** What the bridge accepts as a `client_ref`. */
+const CLIENT_REF_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export function register(on, rawOptions) {
   const opts = normalizeOptions(rawOptions);
 
@@ -195,7 +197,8 @@ export function register(on, rawOptions) {
     commandFailed,
   );
 
-  // Literal regex so `claude plugin validate` can audit the matcher; never mutates input.
+  // Literal regex so `claude plugin validate` can audit the matcher. The one change
+  // to a task call's input is `client_ref`, added when the caller set none.
   on(
     "tool.call",
     {
@@ -226,6 +229,12 @@ export function register(on, rawOptions) {
       const startedAt = await $.clock.now();
       const label = taskLabelFromInput(parsedTool.tool, e);
       const inputCwd = typeof e.cwd === "string" && e.cwd ? sanitizeText(e.cwd, 400) : undefined;
+      // The call's own id rides along as client_ref, so the bridge reports it on
+      // this call's run and the monitor ties the two exactly. A bridge too old to
+      // know the argument drops it unread.
+      const callerRef = typeof e.client_ref === "string" && e.client_ref ? e.client_ref : undefined;
+      const clientRef =
+        callerRef ?? (CLIENT_REF_RE.test(e.tool_use_id ?? "") ? e.tool_use_id : undefined);
       await recordCallStart($, {
         toolUseId: e.tool_use_id,
         tool: parsedTool.tool,
@@ -236,6 +245,7 @@ export function register(on, rawOptions) {
         ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
         ...(typeof e.effort === "string" ? { requestedEffort: sanitizeText(e.effort, 16) } : {}),
         write: e.write === true,
+        ...(clientRef ? { clientRef } : {}),
         startedAt,
       });
       startPoller($, parsedTool.server);
@@ -243,7 +253,7 @@ export function register(on, rawOptions) {
       let outcome;
       let threw = false;
       try {
-        outcome = await next(e);
+        outcome = await next(clientRef && !callerRef ? { ...e, client_ref: clientRef } : e);
         return outcome;
       } catch (err) {
         threw = true;
