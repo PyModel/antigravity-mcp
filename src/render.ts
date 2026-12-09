@@ -1,3 +1,4 @@
+import { steeringSummary } from "./steering.js";
 import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
 import type { Config } from "./config.js";
 import { Delegator } from "./delegation.js";
@@ -138,8 +139,13 @@ export function renderDelegation(
     meta.push("complete usage unavailable; reported tokens are a lower bound");
   if (d.redactions) meta.push(`redacted ${d.redactions} credential-shaped string(s)`);
   if (d.truncatedFrom) meta.push(`truncated from ${d.truncatedFrom} chars`);
+  const steered = steeringSummary(d.steering);
+  if (steered) meta.push(steered);
 
   const warnings: string[] = [];
+  if (d.steering?.some((s) => s.status === "dropped")) {
+    warnings.push(STEERING_DROPPED);
+  }
   if (updateNotice) warnings.push(updateNotice);
   if (d.timedOut) {
     warnings.push(
@@ -300,6 +306,7 @@ export function renderDetachedRun(
         : load
           ? `queue: ${load.waiting} waiting${limits}`
           : undefined;
+  const steered = steeringSummary(rec.steering);
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -314,6 +321,7 @@ export function renderDetachedRun(
       ? `running: ${formatAgeSec(rec.startedAt, now)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, now)}`,
     ...(opts.deduplicated ? ["deduplicated (reused existing run)"] : []),
+    ...(steered ? [steered] : []),
   ];
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
@@ -345,6 +353,7 @@ export function renderRunRecord(
 ): string {
   const now = Date.now();
   const end = rec.finishedAt ?? now;
+  const steered = steeringSummary(rec.steering);
   const meta: string[] = [
     `run: ${rec.runId}`,
     `state: ${rec.state}`,
@@ -364,8 +373,12 @@ export function renderRunRecord(
     ...(rec.writeSummary?.scope ? [`write-scope: ${rec.writeSummary.scope}`] : []),
     ...(rec.writeSummary?.backupDir ? [`backup: ${rec.writeSummary.backupDir}`] : []),
     ...(opts.deduplicated ? ["deduplicated"] : []),
+    ...(steered ? [steered] : []),
   ];
   const header = [`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`];
+  if (rec.steering?.some((s) => s.status === "dropped")) {
+    header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
+  }
   header.push(...renderFanoutSummaryLines(rec, nonce));
   if (rec.error) header.push(`[${SERVER_NAME} ${nonce}] error: ${rec.error}`);
   if (
@@ -420,6 +433,30 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
     return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${tokens}${changes}${sid} cwd=${r.cwd}`;
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
+}
+
+const STEERING_DROPPED =
+  "STEERING NOT APPLIED — a message sent with steer_run never reached agy, or agy answered it " +
+  "without this run's context (reason above). The answer does not reflect it; send it with " +
+  "follow_up if it still matters.";
+
+export function renderSteerResult(
+  res: { accepted: boolean; reason?: string; position?: number; record: RunRecord },
+  nonce: string,
+): string {
+  const rec = res.record;
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}`;
+  if (res.accepted) {
+    return (
+      `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
+      `run's current turn ends, as the next turn of the same conversation. ` +
+      `get_run shows whether it was delivered.`
+    );
+  }
+  const follow = rec.sessionId
+    ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".`
+    : "";
+  return `${head}\n[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
 }
 
 export function renderCancelResult(res: CancelResult, nonce: string): string {

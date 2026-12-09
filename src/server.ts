@@ -26,6 +26,7 @@ import { FileRunStore, runsDir, type WriteSummary } from "./run-store.js";
 import { z } from "zod";
 import {
   CANCEL_RUN_SCHEMA,
+  STEER_RUN_SCHEMA,
   GET_RUN_SCHEMA,
   LIST_RUNS_SCHEMA,
   ROUTING_ARGS,
@@ -45,6 +46,7 @@ import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureText,
   renderCancelResult,
+  renderSteerResult,
   renderDelegation,
   renderDetachedRun,
   renderFanout,
@@ -381,6 +383,14 @@ export function createToolHandler(
         const parsed = LIST_RUNS_SCHEMA.parse(args);
         const records = delegator.listRuns(parsed);
         return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
+      }
+      if (tool.kind === "steer_run") {
+        const parsed = STEER_RUN_SCHEMA.parse(args);
+        const result = delegator.steerRun(parsed.run_id, parsed.message);
+        return {
+          content: [{ type: "text", text: renderSteerResult(result, nonce) }],
+          ...(result.accepted ? {} : { isError: true }),
+        };
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
