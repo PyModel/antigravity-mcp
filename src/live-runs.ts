@@ -88,9 +88,19 @@ export class LiveRunTracker {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /** Neutralizes ANSI/control sequences before redaction so escapes cannot disguise a secret. */
+  private sanitizeTitle(raw: string | undefined): string | undefined {
+    if (!raw) return undefined;
+    const normalized = sanitizeUiText(raw);
+    const scrubbed = this.redactEnabled ? redact(normalized).text : normalized;
+    const clean = scrubbed.slice(0, 80).trim();
+    return clean || undefined;
+  }
+
   start(input: StartRunInput): string {
     const ts = this.now();
     const runId = input.runId ?? `run_${ts.toString(36)}_${randomBytes(4).toString("hex")}`;
+    const safeTitle = this.sanitizeTitle(input.title);
     const snapshot: LiveRunSnapshot = {
       runId,
       tool: input.tool,
@@ -108,7 +118,7 @@ export class LiveRunTracker {
       preview: "",
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(input.clientRef ? { clientRef: input.clientRef } : {}),
-      ...(input.title ? { title: input.title } : {}),
+      ...(safeTitle ? { title: safeTitle } : {}),
       ...(input.fanoutLegs
         ? {
             fanout: {
@@ -251,6 +261,9 @@ export class LiveRunTracker {
       queuedMs: Math.max(0, startedAt - dispatchedAt),
     };
     const scrubbed = this.redactEnabled ? (redactDeep(raw).value as CompletedRunRecord) : raw;
+    const cleanTitle = this.sanitizeTitle(scrubbed.title);
+    if (cleanTitle) scrubbed.title = cleanTitle;
+    else delete scrubbed.title;
     if (scrubbed.error) scrubbed.error = sanitizeUiText(scrubbed.error).slice(0, 300);
     if (scrubbed.note) scrubbed.note = sanitizeUiText(scrubbed.note).slice(0, 300);
     this.recent.unshift(scrubbed);

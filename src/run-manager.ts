@@ -154,6 +154,7 @@ export class RunManager {
   private persist(rec: RunRecord): void {
     const safe: RunRecord = {
       ...rec,
+      ...(rec.title !== undefined ? { title: this.scrubText(rec.title) } : {}),
       ...(rec.output !== undefined ? { output: this.scrubText(rec.output) } : {}),
       ...(rec.partialOutput !== undefined
         ? { partialOutput: this.scrubText(rec.partialOutput) }
@@ -318,7 +319,7 @@ export class RunManager {
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
       ...(meta.promptFile ? { promptFile: meta.promptFile } : {}),
       ...(meta.promptSha256 ? { promptSha256: meta.promptSha256 } : {}),
-      ...(meta.title ? { title: meta.title } : {}),
+      ...(meta.title ? { title: this.scrubText(meta.title) } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseNonceHeader } from "../hooks/parser.js";
 import { LiveRunTracker } from "../src/live-runs.js";
 import { renderRunRecord } from "../src/render.js";
+import { RunManager } from "../src/run-manager.js";
 import { FileRunStore, type RunRecord } from "../src/run-store.js";
 import { ROUTING_ARGS, TOOLS_BY_NAME } from "../src/tools.js";
 
@@ -96,9 +97,103 @@ describe("run title", () => {
     const runId = tracker.start({ tool: "delegate", mode: "plan" });
     expect(tracker.activeRuns().find((r) => r.runId === runId)?.title).toBeUndefined();
   });
+
+  it("redacts secrets and strips ANSI/newlines from titles in live and recent snapshots", () => {
+    const tracker = new LiveRunTracker(true, () => 1_000);
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const runId = tracker.start({
+      tool: "delegate",
+      mode: "plan",
+      title: `Audit \u001b[31m${secret}\u001b[0m\ninjected`,
+    });
+
+    const liveTitle = tracker.activeRuns().find((r) => r.runId === runId)?.title;
+    expect(liveTitle).toBeDefined();
+    expect(liveTitle).not.toContain(secret);
+    expect(liveTitle).toContain("[redacted");
+    expect(liveTitle).not.toContain("\u001b");
+    expect(liveTitle).not.toContain("\n");
+    expect(liveTitle!.length).toBeLessThanOrEqual(80);
+
+    tracker.finish(runId, {
+      tool: "delegate",
+      mode: "plan",
+      warm: false,
+      status: "ok",
+      finishedAt: 2_000,
+      numTurns: 1,
+      usageKnown: true,
+      usage: {
+        inputTokens: 1,
+        outputTokens: 1,
+        thinkingTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 2,
+      },
+      deniedActions: 0,
+      deniedNames: [],
+      redactions: 0,
+      attempts: [],
+    });
+
+    const recentTitle = tracker.recentRuns(5).find((r) => r.runId === runId)?.title;
+    expect(recentTitle).toBeDefined();
+    expect(recentTitle).not.toContain(secret);
+    expect(recentTitle).toContain("[redacted");
+    expect(recentTitle).not.toContain("\u001b");
+    expect(recentTitle).not.toContain("\n");
+    expect(recentTitle!.length).toBeLessThanOrEqual(80);
+  });
 });
 
 describe("run title persistence", () => {
+  it("scrubs secret-shaped titles before keeping them live or writing them to disk", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-title-scrub-"));
+    dirs.push(dir);
+    const store = new FileRunStore(dir);
+    const manager = new RunManager(store, true, () => 1_000);
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+
+    const handle = manager.start(
+      {
+        tool: "delegate",
+        lane: "read",
+        priority: "normal",
+        cwd: "/work",
+        timeoutSec: 60,
+        title: `Rotate ${secret}`,
+      },
+      async () => ({
+        output: "done",
+        model: "gemini-4-neon-high",
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 2,
+        },
+        usageKnown: true,
+        numTurns: 1,
+        warm: false,
+        timedOut: false,
+        redactions: 0,
+        deniedActions: [],
+        attempts: [],
+      }),
+    );
+
+    expect(handle.record.title).toBeDefined();
+    expect(handle.record.title).not.toContain(secret);
+    await handle.promise;
+
+    const reopened = new FileRunStore(dir);
+    const saved = reopened.get(handle.runId);
+    expect(saved?.title).toBeDefined();
+    expect(saved?.title).not.toContain(secret);
+    expect(saved?.title).toContain("[redacted");
+  });
+
   it("survives a store round-trip, so a restarted bridge still reports it", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "agy-title-"));
     dirs.push(dir);
