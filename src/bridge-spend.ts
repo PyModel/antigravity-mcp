@@ -81,13 +81,13 @@ export function computeBurnRate(
   opts: { spent?: number; budgetTokens?: number; self?: { pid: number; bootId: string } } = {},
 ): BurnRateSummary | undefined {
   const isSelf = (rec: RunRecord): boolean =>
-    !opts.self ||
-    (rec.pid === opts.self.pid && (rec.bootId === undefined || rec.bootId === opts.self.bootId));
+    !opts.self || (rec.pid === opts.self.pid && rec.bootId === opts.self.bootId);
   const summarize = (windowHours: number) => {
     const cutoff = now - windowHours * 3_600_000;
     let runs = 0;
     let tokens = 0;
     let cacheRead = 0;
+    let selfRuns = 0;
     let selfTokens = 0;
     for (const rec of records) {
       if (isFanoutParentRecord(rec)) continue;
@@ -98,16 +98,26 @@ export function computeBurnRate(
       runs++;
       tokens += u.totalTokens;
       cacheRead += u.cacheReadTokens;
-      if (isSelf(rec)) selfTokens += u.totalTokens;
+      if (isSelf(rec)) {
+        selfRuns++;
+        selfTokens += u.totalTokens;
+      }
     }
-    return { windowHours, runs, tokens, cacheRead, selfTokens };
+    return { windowHours, runs, tokens, cacheRead, selfRuns, selfTokens };
   };
   const recent = summarize(1);
-  const chosen = recent.runs > 0 ? recent : summarize(24);
+  const needDay = recent.runs === 0 || (opts.self !== undefined && recent.selfRuns === 0);
+  const day = needDay ? summarize(24) : undefined;
+  const chosen = recent.runs > 0 ? recent : day!;
   if (chosen.runs === 0) return undefined;
   const tokensPerHour = Math.round(chosen.tokens / chosen.windowHours);
   const cacheReadPerHour = Math.round(chosen.cacheRead / chosen.windowHours);
-  const runwayRate = opts.self ? Math.round(chosen.selfTokens / chosen.windowHours) : tokensPerHour;
+  let runwayRate = tokensPerHour;
+  if (opts.self) {
+    const selfChosen = recent.selfRuns > 0 ? recent : day!;
+    runwayRate =
+      selfChosen.selfRuns > 0 ? Math.round(selfChosen.selfTokens / selfChosen.windowHours) : 0;
+  }
   let budgetRunwayHours: number | undefined;
   if (opts.budgetTokens !== undefined && runwayRate > 0) {
     const remaining = Math.max(0, opts.budgetTokens - (opts.spent ?? 0));

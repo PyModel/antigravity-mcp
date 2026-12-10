@@ -7,7 +7,7 @@ import { computeBurnRate } from "../src/bridge-spend.js";
 import { ConfigError, loadConfig } from "../src/config.js";
 import type { Delegator } from "../src/delegation.js";
 import type { AgyProcess, SpawnAgy } from "../src/runner.js";
-import { MemoryRunStore, type RunRecord } from "../src/run-store.js";
+import { MemoryRunStore, PROCESS_BOOT_ID, type RunRecord } from "../src/run-store.js";
 import { createToolHandler, type ToolResponse } from "../src/server.js";
 import { FAST_TIMING, makeDelegator, testConfig, toolNamed } from "./support.js";
 
@@ -271,6 +271,7 @@ describe("AG-25: run dependencies (after), host-load gate, idle stall watchdog, 
     const sample: RunRecord = {
       runId: "run_burn_1",
       pid: process.pid,
+      bootId: PROCESS_BOOT_ID,
       state: "completed",
       tool: "delegate",
       lane: "write",

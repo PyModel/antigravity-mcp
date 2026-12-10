@@ -676,7 +676,7 @@ export async function awaitDispatchHandle(params: {
   runs: RunManager;
   admission: Admission;
   preGateBlocker?: (runId: string) => QueueBlocker | undefined;
-  preGateWaiting?: number;
+  preGateWaiting?: () => number;
   signal?: AbortSignal;
   opts: { background?: boolean; waitSec?: number };
   deduplicated?: boolean;
@@ -687,7 +687,7 @@ export async function awaitDispatchHandle(params: {
     runs,
     admission,
     preGateBlocker,
-    preGateWaiting = 0,
+    preGateWaiting,
     signal,
     opts,
     deduplicated,
@@ -695,7 +695,7 @@ export async function awaitDispatchHandle(params: {
   } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
   const queueLoad = (): QueueLoad => ({
-    waiting: admission.queued + preGateWaiting,
+    waiting: admission.queued + (preGateWaiting?.() ?? 0),
     limit: admission.maxConcurrency,
     writeLimit: admission.maxWriteConcurrency,
   });

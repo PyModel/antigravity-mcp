@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { bridgeSpend, renderBridgeSpend, BRIDGE_SPEND_WINDOW_MS } from "../src/bridge-spend.js";
+import {
+  bridgeSpend,
+  computeBurnRate,
+  renderBridgeSpend,
+  BRIDGE_SPEND_WINDOW_MS,
+} from "../src/bridge-spend.js";
 import type { RunRecord } from "../src/run-store.js";
 
 const now = 1_800_000_000_000;
@@ -62,5 +67,48 @@ describe("item 10: spend per bridge against the shared quota", () => {
 
   it("prints nothing when no bridge ran in the window", () => {
     expect(renderBridgeSpend(bridgeSpend([], { pid: 1, bootId: "self" }, now))).toEqual([]);
+  });
+});
+
+describe("burn-rate forecast for this bridge", () => {
+  const hour = 3_600_000;
+
+  it("falls back to the 24h window for this bridge's own runway when the last hour has only other bridges", () => {
+    const peer = rec({ pid: 2, bootId: "peer", usage: tokens(800_000) });
+    const selfEarlier = rec({
+      pid: 1,
+      bootId: "self",
+      enqueuedAt: now - 6 * hour,
+      finishedAt: now - 6 * hour + 1_000,
+      usage: tokens(240_000),
+    });
+
+    expect(
+      computeBurnRate([peer, selfEarlier], now, {
+        spent: 0,
+        budgetTokens: 2_400_000,
+        self: { pid: 1, bootId: "self" },
+      }),
+    ).toEqual({
+      windowHours: 1,
+      runs: 1,
+      tokensPerHour: 800_000,
+      cacheReadPerHour: 0,
+      // 240_000 self tokens over the 24h window = 10_000/hr against a 2.4M budget.
+      budgetRunwayHours: 240,
+    });
+  });
+
+  it("reports no runway when no run belongs to this bridge process and boot", () => {
+    const samePidOtherBoot = rec({ pid: 1, bootId: "old", usage: tokens(100_000) });
+    const noBoot = rec({ pid: 1, bootId: undefined, usage: tokens(100_000) });
+
+    expect(
+      computeBurnRate([samePidOtherBoot, noBoot], now, {
+        spent: 0,
+        budgetTokens: 1_000_000,
+        self: { pid: 1, bootId: "self" },
+      }),
+    ).toEqual({ windowHours: 1, runs: 2, tokensPerHour: 200_000, cacheReadPerHour: 0 });
   });
 });
