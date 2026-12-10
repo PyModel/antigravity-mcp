@@ -2,6 +2,8 @@
 // fit the moment. Every assertion is about what a person can read or do.
 import { expect, test, type Engine } from "claude-code/testing";
 import { displayWidth } from "../hooks/parser.js";
+import { MAX_READING_ENTRIES, capReadingEntries } from "../hooks/view-state.ts";
+import type { AgyOutputReading } from "../types/index";
 import { appendedCount } from "../hooks/poller.js";
 import { renderPlainStatusText } from "../hooks/ui/monitor.tsx";
 import {
@@ -521,6 +523,113 @@ test("the plain-text status sanitizes a title the bridge reported", () => {
   });
   expect(text).not.toContain("\u001b");
   expect(text.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(1);
+});
+
+test("a session switch forgets the output stamp, so a later poll refetches", async ($, on) => {
+  let updatedAt = 12_000;
+  const { clock, mcpCalls } = await openMonitor($, on, {
+    status: () => snapshot({ activeRuns: [liveRun({ runId: RUN_A, updatedAt })] }),
+    getRun: (args) => ({
+      text: recordText(String(args.run_id), { output: "one\ntwo\nthree" }),
+    }),
+    // The engine still reports the monitor open, so the new session polls again.
+    panes: () => [
+      {
+        id: "antigravity-mcp",
+        title: "AGY Monitor",
+        isShown: true,
+        isFocused: true,
+        isPlaced: true,
+      },
+    ],
+  });
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-view-output" });
+  await clock.advance(200);
+  const before = mcpCalls.filter((c) => c.tool === "get_run").length;
+
+  // A new session replaces the transcript; nothing half-open carries over.
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work/pos-rail" });
+  await clock.advance(100);
+  // The run did not move on, yet the next poll loads its output again.
+  await clock.advance(3_000);
+  expect(mcpCalls.filter((c) => c.tool === "get_run").length).toBeGreaterThan(before);
+  await pane.unmount();
+});
+
+test("reading state is bounded: older runs lose their saved position", () => {
+  const all: Record<string, AgyOutputReading> = {};
+  for (let i = 0; i < MAX_READING_ENTRIES + 10; i += 1) {
+    all[`run_${i}`] = {
+      follow: false,
+      offset: 3,
+      pendingNew: 0,
+      pendingExact: true,
+      frozenLines: [],
+    };
+  }
+  const capped = capReadingEntries(all);
+  expect(Object.keys(capped)).toHaveLength(MAX_READING_ENTRIES);
+  // The newest writes survive; the oldest are dropped.
+  expect(Object.keys(capped)).toContain(`run_${MAX_READING_ENTRIES + 9}`);
+  expect(Object.keys(capped)).not.toContain("run_0");
+});
+
+test("a settled stop request does not block stopping another run", async ($, on) => {
+  let aFinished = false;
+  const { clock, mcpCalls } = await openMonitor($, on, {
+    status: () =>
+      snapshot({
+        activeRuns: aFinished
+          ? [liveRun({ runId: RUN_B, startedAt: 9_000 })]
+          : [liveRun({ runId: RUN_A }), liveRun({ runId: RUN_B, startedAt: 9_000 })],
+        recentRuns: aFinished ? [recentRun({ runId: RUN_A })] : [],
+      }),
+  });
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: `agy-run-${RUN_A}` });
+  await clock.advance(50);
+  await pane.press({ key: "agy-stop" });
+  await pane.press({ key: "agy-stop-confirm" });
+  await clock.advance(100);
+
+  // The bridge reports A's outcome, so B can be stopped next.
+  aFinished = true;
+  await clock.advance(3_000);
+  await pane.press({ key: `agy-run-${RUN_B}` });
+  await clock.advance(100);
+  await pane.press({ key: "agy-stop" });
+  await clock.advance(50);
+  await pane.redraw();
+  expect((await texts(pane)).join("\n")).toContain("Stop ");
+  await pane.press({ key: "agy-stop-confirm" });
+  await clock.advance(100);
+  expect(mcpCalls.some((c) => c.tool === "cancel_run" && c.args?.run_id === RUN_B)).toBe(true);
+  await pane.unmount();
+});
+
+test("Details shows the title the run record kept, even without a call record", async ($, on) => {
+  const { clock } = await openMonitor($, on, {
+    status: () =>
+      snapshot({
+        activeRuns: [],
+        recentRuns: [recentRun({ runId: RUN_B, title: "L2 · Schema review" })],
+      }),
+    getRun: (args) => ({
+      text: recordText(String(args.run_id), { state: "completed" }).replace(
+        "| tool: delegate |",
+        "| tool: delegate | title: L2 · Schema review |",
+      ),
+    }),
+  });
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-filter-completed" });
+  await clock.advance(100);
+  await pane.press({ key: "agy-view-details" });
+  await clock.advance(300);
+  await pane.redraw();
+  expect((await texts(pane)).join("\n")).toContain("dispatched title: L2 · Schema review");
+  await pane.unmount();
 });
 
 test("long Unicode names never overflow the body", async ($, on) => {

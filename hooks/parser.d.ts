@@ -25,6 +25,7 @@ export interface ParsedHeader {
   runId?: string;
   runState?: string;
   runTool?: string;
+  title?: string;
   cwd?: string;
   readOnly?: { enforced: boolean; reason?: string };
   sessionId?: string;

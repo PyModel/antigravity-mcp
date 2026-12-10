@@ -167,6 +167,8 @@ export interface RunRecord {
   fanoutParent?: true;
   /** Steering messages sent with `steer_run`: scrubbed text and whether each reached agy. */
   steering?: SteerRecord[];
+  /** The caller's short name for this run, kept so it survives a restart. */
+  title?: string;
   /** Canonical path of `prompt_file` when the brief was loaded from disk. */
   promptFile?: string;
   /** SHA-256 hex digest of the exact bytes read from `prompt_file`. */

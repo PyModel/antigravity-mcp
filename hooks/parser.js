@@ -489,6 +489,8 @@ function parseMetaSegments(body, parsed) {
     } else if (seg.startsWith("state: ")) {
       const st = seg.slice("state: ".length).trim();
       if (/^[a-z_]{3,20}$/.test(st)) parsed.runState = st;
+    } else if (seg.startsWith("title: ")) {
+      parsed.title = sanitizeText(seg.slice("title: ".length), 80);
     } else if (seg.startsWith("tool: ")) {
       parsed.runTool = sanitizeText(seg.slice("tool: ".length), 40);
     } else if (seg.startsWith("cwd: ")) {

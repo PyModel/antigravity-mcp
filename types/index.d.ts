@@ -141,6 +141,8 @@ export type AgyRunDetail = {
   cwd?: string;
   error?: string;
   finishedReason?: string;
+  /** The title the caller dispatched the run with, as the record kept it. */
+  title?: string;
   files?: { total: number; truncated: boolean; reason?: string; list: AgyChangedFile[] } | null;
   scopeViolation?: boolean;
   output?: { lines: string[]; cutLines: number; cutChars: number; partial: boolean } | null;

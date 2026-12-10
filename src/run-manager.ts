@@ -95,6 +95,8 @@ export interface ManagedRunMeta {
   fanoutParent?: true;
   promptFile?: string;
   promptSha256?: string;
+  /** The caller's short name for this run. */
+  title?: string;
 }
 
 export interface LiveRunHandle {
@@ -316,6 +318,7 @@ export class RunManager {
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
       ...(meta.promptFile ? { promptFile: meta.promptFile } : {}),
       ...(meta.promptSha256 ? { promptSha256: meta.promptSha256 } : {}),
+      ...(meta.title ? { title: meta.title } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);

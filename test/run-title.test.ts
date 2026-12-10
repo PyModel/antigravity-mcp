@@ -1,9 +1,38 @@
 // A dispatch-supplied `title` names a run end to end: the tool accepts it,
 // the live snapshot carries it, and the completed record keeps it. Monitors
 // show it instead of the prompt's first line; the prompt itself is unchanged.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseNonceHeader } from "../hooks/parser.js";
 import { LiveRunTracker } from "../src/live-runs.js";
+import { renderRunRecord } from "../src/render.js";
+import { FileRunStore, type RunRecord } from "../src/run-store.js";
 import { ROUTING_ARGS, TOOLS_BY_NAME } from "../src/tools.js";
+
+const NONCE = "0123456789ab";
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function record(over: Partial<RunRecord> = {}): RunRecord {
+  return {
+    runId: "run_title_00000001",
+    pid: process.pid,
+    state: "completed",
+    tool: "delegate",
+    lane: "read",
+    priority: "normal",
+    cwd: "/work",
+    timeoutSec: 60,
+    enqueuedAt: 1_000,
+    startedAt: 1_000,
+    finishedAt: 2_000,
+    ...over,
+  };
+}
 
 describe("run title", () => {
   it("is accepted by the delegate schema, the server's routing args, and bounded", () => {
@@ -66,5 +95,30 @@ describe("run title", () => {
     const tracker = new LiveRunTracker(false, () => 1_000);
     const runId = tracker.start({ tool: "delegate", mode: "plan" });
     expect(tracker.activeRuns().find((r) => r.runId === runId)?.title).toBeUndefined();
+  });
+});
+
+describe("run title persistence", () => {
+  it("survives a store round-trip, so a restarted bridge still reports it", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-title-"));
+    dirs.push(dir);
+    const store = new FileRunStore(dir);
+    store.save(record({ title: "L1 · Verification evidence" }));
+
+    // A second store reads what the first wrote, as a restarted process would.
+    const reopened = new FileRunStore(dir);
+    expect(reopened.get("run_title_00000001")?.title).toBe("L1 · Verification evidence");
+  });
+
+  it("is reported through get_run and read back by the mod", () => {
+    const text = renderRunRecord(record({ title: "L1 · Verification evidence" }), NONCE, {});
+    expect(text).toContain("title: L1 · Verification evidence");
+    expect(parseNonceHeader(text)?.title).toBe("L1 · Verification evidence");
+  });
+
+  it("leaves an untitled record untitled", () => {
+    const text = renderRunRecord(record(), NONCE, {});
+    expect(text).not.toContain("title:");
+    expect(parseNonceHeader(text)?.title).toBeUndefined();
   });
 });

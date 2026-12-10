@@ -280,7 +280,7 @@ export function filesBody(ctx: Ctx): { head: RenderNode[]; rows: RenderNode[] } 
 
 /** Details: everything that stays out of the reading flow. */
 export function detailsBody(ctx: Ctx) {
-  const { ui, cols, selected, snapshot } = ctx;
+  const { ui, cols, selected, snapshot, detail } = ctx;
   if (!selected) return [dim(ui, "Select a run to see its details.", cols)];
   const out = [];
   const prompt = selected.prompt ?? selected.label ?? "";
@@ -296,8 +296,13 @@ export function detailsBody(ctx: Ctx) {
     out.push(dim(ui, "Not captured by this session.", cols));
   }
   out.push(sectionLabel(ui, "RUN", cols));
+  const recordTitle =
+    detail && detail.runId === selected.runId && detail.title
+      ? sanitizeText(detail.title, 80)
+      : null;
   const facts: Array<[string, string]> = [
     ["run id", selected.runId ?? "none yet"],
+    ...(recordTitle ? ([["dispatched title", recordTitle]] as Array<[string, string]>) : []),
     ["tool", String(selected.tool ?? "unknown")],
     ["model", selected.model ? sanitizeText(selected.model, 60) : "not reported"],
     ["effort", selected.effort ? sanitizeText(selected.effort, 20) : "not reported"],

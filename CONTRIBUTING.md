@@ -18,6 +18,11 @@ npm run check:release    # metadata, docs, and template consistency check
 npm run test:package     # clean production tarball install + stdio smoke
 ```
 
+The mod's own type-check (`npm run typecheck:mod`) needs the declarations the engine writes into
+`.claude-plugin/types` when a session loads this plugin from the folder; it skips when they are
+absent. Editors that resolve modules through `node_modules` alone cannot see them, so after such a
+session run `node scripts/dev-mod-types.mjs` to write a local, untracked shim that points at them.
+
 Optional checks when an authenticated `agy` binary is on `PATH`:
 
 ```bash

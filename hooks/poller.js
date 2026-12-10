@@ -732,6 +732,7 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       ...(header.cwd ? { cwd: header.cwd } : {}),
       ...(header.error ? { error: header.error } : {}),
       ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
+      ...(header.title ? { title: header.title } : {}),
       files: header.files ?? null,
       ...(header.scopeViolation ? { scopeViolation: true } : {}),
       output: keptOutput,

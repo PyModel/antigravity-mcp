@@ -44,7 +44,13 @@ import {
   writePaneOpen,
   writeSeenAt,
 } from "../state.js";
-import { attentionRuns, buildTasks, freshnessOf, resolveSelection } from "../store.js";
+import {
+  ACTIVE_STATES,
+  attentionRuns,
+  buildTasks,
+  freshnessOf,
+  resolveSelection,
+} from "../store.js";
 import { clearOwnScroll, markOwnScroll, takeOwnScroll } from "../scroll-intent.ts";
 import {
   readDetailOpen,
@@ -97,6 +103,11 @@ function swallow(p: Promise<unknown> | undefined) {
 /** A reading position to restore on the next plugin scroll, keyed by run. */
 let pendingRestore: { runId: string; offset: number } | null = null;
 
+/** Drops a restore that belongs to a transcript that is gone. */
+export function clearPendingRestore(): void {
+  pendingRestore = null;
+}
+
 async function restoreReading($: EngineInterface, runId: string) {
   const reading = (await readOutputReading($, runId))[runId];
   if (!reading || reading.follow || reading.offset <= 0) return;
@@ -141,7 +152,7 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       if (!runId) return;
       resetOutputFetch();
       if (view === "output") swallow(fetchRunDetail($, runId, "output"));
-      if (view === "files") swallow(fetchRunDetail($, runId, "record"));
+      if (view === "files" || view === "details") swallow(fetchRunDetail($, runId, "record"));
     },
     openDetail: async () => {
       await writeDetailOpen($, true);
@@ -185,7 +196,13 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       // One request at a time: a second confirmation must not displace the
       // first run's pending state before the bridge reports its outcome.
       const pending = await readStopRequest($);
-      if (pending && pending.runId !== runId) return;
+      if (pending && pending.runId !== runId) {
+        // One request at a time, unless the bridge already reported the other
+        // run's outcome: a settled request must not block this one.
+        const other = ctx.tasks.byId.get(pending.runId);
+        if (other && ACTIVE_STATES.has(other.state)) return;
+        await writeStopRequest($, null);
+      }
       await writeStopConfirm($, runId);
     },
     confirmStop: async () => {

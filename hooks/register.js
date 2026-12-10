@@ -32,6 +32,7 @@ import {
   bumpEpoch,
   clearStopPause,
   fetchStatusSnapshot,
+  resetOutputFetch,
   isStoppedByUser,
   pauseForStop,
   resolveServer,
@@ -56,7 +57,13 @@ import {
 } from "./state.js";
 import { callOutcomeOf } from "./store.js";
 import { renderAbovePrompt } from "./ui/above-prompt.tsx";
-import { handleScroll, openMonitor, renderPane, renderPlainStatusText } from "./ui/monitor.tsx";
+import {
+  clearPendingRestore,
+  handleScroll,
+  openMonitor,
+  renderPane,
+  renderPlainStatusText,
+} from "./ui/monitor.tsx";
 import { renderSpinner } from "./ui/spinner.js";
 import { renderToolUse } from "./ui/tool-rows.js";
 import {
@@ -165,6 +172,8 @@ export function register(on, rawOptions) {
         // Command registration can be unavailable in a restricted host.
       }
     }
+    clearPendingRestore();
+    resetOutputFetch();
     await writeSessionCwd($, typeof e.cwd === "string" ? e.cwd : null);
     await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
     try {
@@ -190,7 +199,10 @@ export function register(on, rawOptions) {
     const settled = await next(e);
     if (settled && !settled.skip) {
       bumpEpoch();
-      // A new transcript starts from the list: nothing half-open carries over.
+      // A new transcript starts from the list: nothing half-open carries over,
+      // including a reading position or output stamp from the old one.
+      clearPendingRestore();
+      resetOutputFetch();
       await Promise.all([
         writeDetailOpen($, false),
         writeSearch($, { open: false, query: "" }),

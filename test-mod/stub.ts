@@ -1,6 +1,12 @@
 // Shared engine stubs for the mod tests: each `on(...)` here stands in for
 // the engine beneath the plugin.
-import type { McpConnectResult, McpToolResult, On, SessionInfo } from "claude-code";
+import type {
+  McpConnectResult,
+  McpToolResult,
+  On,
+  SessionInfo,
+  SessionLoadResult,
+} from "claude-code";
 import { mock, type Engine } from "claude-code/testing";
 
 export const PLUGIN_DELEGATE = "mcp__plugin_antigravity-mcp_antigravity__delegate";
@@ -208,6 +214,8 @@ export interface StubOpts {
   getRunDelayMs?: (args: Record<string, unknown>) => number;
   /** What the stubbed cancel_run answers; the default accepts the request. */
   cancelRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
+  /** What a session switch settles to; the default cannot bind another session. */
+  sessionLoad?: () => SessionLoadResult;
   /**
    * The Claude Code version `$.session.version()` answers, or `null` for a host
    * too old to answer it (the call throws).
@@ -238,7 +246,9 @@ export function stubSession(on: On, opts: StubOpts = {}) {
 
   on("session.start", () => ({ cwd: "/work" }));
   on("session.stop", () => ({ isTurnRunning: true }));
-  on("session.load", () => ({ skip: "the test kit cannot bind another session" }));
+  on("session.load", () =>
+    opts.sessionLoad ? opts.sessionLoad() : { skip: "the test kit cannot bind another session" },
+  );
   on("session.end", () => ({ sessionId: "sess-1" }));
   on("session.info", () => ({
     // The stub answers only what the mod reads; the engine's own record is wider.

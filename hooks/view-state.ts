@@ -150,6 +150,18 @@ export async function readOutputReading(
   return { [runId]: normalizeReading(all[runId]) };
 }
 
+/** How many runs keep a reading position; the oldest are dropped. */
+export const MAX_READING_ENTRIES = 20;
+
+/** Keeps the newest entries of a reading map, in insertion order. */
+export function capReadingEntries(
+  all: Record<string, AgyOutputReading>,
+): Record<string, AgyOutputReading> {
+  const entries = Object.entries(all);
+  if (entries.length <= MAX_READING_ENTRIES) return all;
+  return Object.fromEntries(entries.slice(entries.length - MAX_READING_ENTRIES));
+}
+
 export async function writeOutputReading(
   $: StateDollar,
   runId: string,
@@ -159,6 +171,8 @@ export async function writeOutputReading(
   await update($, readingAtom, (prev) => {
     const all: Record<string, AgyOutputReading> = { ...(prev ?? {}) };
     const current = normalizeReading(all[runId]);
+    // Re-insert so the run just written is the newest entry.
+    delete all[runId];
     all[runId] = {
       follow: patch.follow ?? current.follow,
       offset: patch.offset ?? current.offset,
@@ -166,7 +180,7 @@ export async function writeOutputReading(
       pendingExact: patch.pendingExact ?? current.pendingExact,
       frozenLines: patch.frozenLines === undefined ? current.frozenLines : patch.frozenLines,
     };
-    return all;
+    return capReadingEntries(all);
   });
 }
 

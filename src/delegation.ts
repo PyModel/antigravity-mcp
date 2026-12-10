@@ -546,6 +546,7 @@ export class Delegator {
         ...(loadedPrompt
           ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 }
           : {}),
+        ...(req.title ? { title: req.title } : {}),
       },
       async (ctx) => {
         if (!parent) {

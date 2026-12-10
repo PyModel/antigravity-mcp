@@ -631,6 +631,7 @@ export async function executeFanout(params: {
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
       fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
+      ...(req.title ? { title: req.title } : {}),
     },
     async (ctx) => {
       const startedAt = now();
