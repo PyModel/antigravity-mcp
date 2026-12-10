@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.9.0](https://github.com/PyModel/antigravity-mcp/compare/v2.8.0...v2.9.0) (2026-12-10)
+
+
+### Features
+
+* **mod:** redesign the AGY pane as AGY Monitor ([#134](https://github.com/PyModel/antigravity-mcp/issues/134)) ([99d3283](https://github.com/PyModel/antigravity-mcp/commit/99d3283a31f0687abf96dd1c71e5d10b3b3d8ac7)) by @elkaix
+
+
+### Bug Fixes
+
+* **bridge:** harden confinement, pre-admission gates, steering, and telemetry ([#131](https://github.com/PyModel/antigravity-mcp/issues/131)) ([38d3260](https://github.com/PyModel/antigravity-mcp/commit/38d326003837bf3aa0774aef15665ffb4ba3d232)) by @crimson-paw9
+* **bridge:** own-bridge runway forecast and faster queued-steer folding ([#133](https://github.com/PyModel/antigravity-mcp/issues/133)) ([d4d7823](https://github.com/PyModel/antigravity-mcp/commit/d4d7823705e0ebb80a011abc05d9ce38fe551883)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 and @elkaix for contributing to this release!
+
 ## [2.8.0](https://github.com/PyModel/antigravity-mcp/compare/v2.7.1...v2.8.0) (2026-12-10)
 
 
