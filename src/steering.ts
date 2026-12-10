@@ -306,10 +306,24 @@ export function foldQueuedSteersForStart(opts: {
     }
   };
   const { taken: batch, droppedUnfitReplace } = opts.box.takeBeforeStart(opts.runId, (entries) => {
-    for (let count = entries.length; count >= 1; count--) {
-      if (canSend(entries.slice(0, count))) return count;
+    if (canSend(entries)) return entries.length;
+    let replaceIdx = -1;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i]!.mode === "replace") {
+        replaceIdx = i;
+        break;
+      }
     }
-    return 0;
+    const minCount = Math.max(1, replaceIdx + 1);
+    if (!canSend(entries.slice(0, minCount))) return 0;
+    let lo = minCount;
+    let hi = entries.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (canSend(entries.slice(0, mid))) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
   });
   if (droppedUnfitReplace) opts.onSteering(opts.box.log(opts.runId) ?? []);
   if (batch.length === 0) return { prompt: opts.prompt, rollback: () => {} };
