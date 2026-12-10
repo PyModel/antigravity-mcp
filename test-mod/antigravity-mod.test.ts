@@ -10,6 +10,7 @@ import {
   header,
   liveRun,
   recentRun,
+  runCommand,
   snapshot,
   stubSession,
 } from "./stub.ts";
@@ -127,7 +128,7 @@ test("a background call is dispatched, not done: the run stays active after the 
   await row.unmount();
 
   const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-  expect(await joinedTexts(band)).toMatch(/^[⣾⣽⣻⢿⡿⣟⣯⣷] AGY 1 running \| long refactor/);
+  expect(await joinedTexts(band)).toMatch(/AGY\s*·\s*1 active/);
   expect(await band.find({ key: "agy-open-monitor" })).toBeDefined();
   await band.unmount();
 
@@ -178,7 +179,7 @@ test("matches only the Antigravity tools, never changes input, and pauses on a S
 });
 
 test("the band: aggregate with Open monitor while closed, nothing redundant while open, yields to surveys", async ($, on) => {
-  const { clock, opens, closes } = stubSession(on, {
+  const { clock, opens } = stubSession(on, {
     screenReader: false,
     status: () =>
       snapshot({
@@ -189,7 +190,7 @@ test("the band: aggregate with Open monitor while closed, nothing redundant whil
       }),
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(300);
 
   // Open and healthy: the pane has the detail, so the band says nothing.
@@ -197,16 +198,12 @@ test("the band: aggregate with Open monitor while closed, nothing redundant whil
   expect(await open.keepsBeneath()).toBe(true);
   await open.unmount();
 
-  // Close is the pane's own explicit control (Esc only moves the keyboard).
-  const pane = await $.ui.mount(paneProps(64, 20));
-  await pane.press({ key: "agy-close" });
-  expect(closes).toEqual(["antigravity-mcp"]);
-  await pane.unmount();
-
+  // A session that never opened the monitor is the closed case.
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
   const closed = await $.ui.mount({ ...bandProps({ bodyColumns: 50 }), surface: "terminal" });
   const closedText = await joinedTexts(closed);
-  expect(closedText).toMatch(/^[⣾⣽⣻⢿⡿⣟⣯⣷] AGY 1 running, 1 queued/);
-  expect(closedText.length).toBeLessThanOrEqual(50 - 16);
+  expect(closedText).toMatch(/AGY\s*·\s*2 active/);
+  expect(closedText.length).toBeLessThanOrEqual(50);
   await closed.press({ key: "agy-open-monitor" });
   expect(opens.length).toBe(2);
   await closed.unmount();
@@ -253,14 +250,12 @@ test("the band keeps a failure that finished while the monitor was closed, until
   await clock.advance(25_000);
 
   const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-  expect(await joinedTexts(band)).toMatch(/^AGY 1 needs a look \| risky change$/);
+  expect(await joinedTexts(band)).toMatch(/1 needs attention/);
   expect(await band.find({ key: "agy-open-monitor" })).toBeDefined();
   await band.unmount();
 
-  await $.command.run({ command: "agy", args: "" });
-  const pane = await $.ui.mount(paneProps(64, 20));
-  await pane.press({ key: "agy-close" });
-  await pane.unmount();
+  // Once the monitor has been open, the band has nothing left to say.
+  await runCommand($, "agy", "");
   const after = await $.ui.mount({ ...bandProps(), surface: "terminal" });
   expect(await after.keepsBeneath()).toBe(true);
   await after.unmount();
@@ -288,7 +283,7 @@ test(
     await clock.advance(500);
 
     const band = await $.ui.mount({ ...bandProps(), surface: "terminal" });
-    expect(await joinedTexts(band)).toMatch(/^AGY 1 running, /);
+    expect(await joinedTexts(band)).toMatch(/1 active/);
     await band.unmount();
 
     const spin = await $.ui.mount({
@@ -308,44 +303,48 @@ test(
   },
 );
 
-test("the spinner keeps its word and gains the aggregate", async ($, on) => {
-  const { clock } = stubSession(on, {
-    status: () =>
-      snapshot({
-        activeRuns: [
-          liveRun({ tool: "delegate_many", fanout: { total: 3, completed: 2, legs: [] } }),
-        ],
-      }),
-  });
-  on("tool.call", async () => {
-    await clock.sleep(2000);
-    return { result: "done" };
-  });
-  let suffix = "";
-  on("ui.render", { component: "Spinner" }, (_$, e) => {
-    suffix = String((e.props as { suffix?: string }).suffix ?? "");
-    return { type: "Text", props: {}, children: [`${e.props.word}${suffix}`] };
-  });
-  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  const p = $.tool.call({
-    tool: `${PLUGIN_DELEGATE}_many`,
-    tool_use_id: "tu-spin",
-    tasks: ["a", "b"],
-  });
-  await clock.advance(1000);
-  const spin = await $.ui.mount({
-    plugin: "antigravity-mcp",
-    component: "Spinner",
-    requestId: "spin-1",
-    surface: "terminal",
-    viewport: { columns: 100, rows: 30 },
-    props: { word: "Working", message: null, suffix: "...", mode: "tool-use" },
-  });
-  expect(suffix).toBe(" · agy 1 running");
-  await spin.unmount();
-  await clock.advance(1500);
-  await p;
-});
+test(
+  "the spinner keeps its word and gains the aggregate",
+  { options: { show_spinner_badge: true } },
+  async ($, on) => {
+    const { clock } = stubSession(on, {
+      status: () =>
+        snapshot({
+          activeRuns: [
+            liveRun({ tool: "delegate_many", fanout: { total: 3, completed: 2, legs: [] } }),
+          ],
+        }),
+    });
+    on("tool.call", async () => {
+      await clock.sleep(2000);
+      return { result: "done" };
+    });
+    let suffix = "";
+    on("ui.render", { component: "Spinner" }, (_$, e) => {
+      suffix = String((e.props as { suffix?: string }).suffix ?? "");
+      return { type: "Text", props: {}, children: [`${e.props.word}${suffix}`] };
+    });
+    await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+    const p = $.tool.call({
+      tool: `${PLUGIN_DELEGATE}_many`,
+      tool_use_id: "tu-spin",
+      tasks: ["a", "b"],
+    });
+    await clock.advance(1000);
+    const spin = await $.ui.mount({
+      plugin: "antigravity-mcp",
+      component: "Spinner",
+      requestId: "spin-1",
+      surface: "terminal",
+      viewport: { columns: 100, rows: 30 },
+      props: { word: "Working", message: null, suffix: "...", mode: "tool-use" },
+    });
+    expect(suffix).toBe(" · agy 1 running");
+    await spin.unmount();
+    await clock.advance(1500);
+    await p;
+  },
+);
 
 test("ToolGroup counts task calls, background ones, settled dispatched ones and failures; status tools keep native rows", async ($, on) => {
   const RUN_FINISHED = "run_m1abe_55556666";
@@ -438,9 +437,11 @@ test("ToolGroup counts task calls, background ones, settled dispatched ones and 
       ],
     },
   });
-  expect(await joinedTexts(group)).toMatch(
-    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy: 5 task calls \| 1 running \| 1 in background \| 1 dispatched \| 1 failed \| 1\.5k tok$/,
-  );
+  // The host's own group header counts the calls, each call's row carries its
+  // outcome and the band carries the aggregate: the group adds no line, and
+  // what the host drew is untouched.
+  expect(await group.keepsBeneath()).toBe(true);
+  expect(await joinedTexts(group)).not.toContain("task call");
   await group.unmount();
 
   const statusRow = await $.ui.mount({
@@ -498,7 +499,7 @@ test("an open idle monitor shows transport/refresh problems in the band and yiel
     statusDelayMs: () => (hang ? 60_000 : 0),
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(400);
 
   // Open and idle and healthy: band yields.
@@ -582,7 +583,7 @@ test("live fan-out says legs settled while finished fan-out says legs answered",
   expect(await joinedTexts(liveFooter)).toContain("2/3 legs settled");
   await liveFooter.unmount();
 
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   const livePane = await $.ui.mount(paneProps(64, 24));
   expect(await joinedTexts(livePane)).toContain("2/3 legs settled");
   await livePane.unmount();

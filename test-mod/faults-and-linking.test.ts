@@ -1,7 +1,15 @@
 // Tests for failed-call monitor linking (no duplicate ghost rows) and AG-07 persisted hook fault ring.
 import { expect, test } from "claude-code/testing";
 import { buildTasks } from "../hooks/store.js";
-import { PLUGIN_DELEGATE, RUN_B, paneProps, recentRun, snapshot, stubSession } from "./stub.ts";
+import {
+  PLUGIN_DELEGATE,
+  RUN_B,
+  paneProps,
+  recentRun,
+  runCommand,
+  snapshot,
+  stubSession,
+} from "./stub.ts";
 
 async function texts(view: { findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>> }) {
   return (await view.findAll({ type: "Text" })).map((t) => t.text);
@@ -89,7 +97,7 @@ test("AG-07: unavailable server faults persist in $.store and surface in /agy", 
   });
 
   await $.session.start({ surface: "terminal", isInteractive: false, cwd: "/work" });
-  const res = (await $.command.run({ command: "agy", args: "" })) as { text?: string };
+  const res = (await runCommand($, "agy", "")) as { text?: string };
   expect(res?.text).toContain("recent hook faults:");
   expect(res?.text).toContain("[server_unavailable]");
 
@@ -119,7 +127,7 @@ test("AG-07: persisted faults hydrate on session.start and render in /agy and un
   });
 
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(300);
 
   // Unavailable pane renders the latest fault line.

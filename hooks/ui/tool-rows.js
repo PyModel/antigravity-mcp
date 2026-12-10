@@ -1,5 +1,5 @@
 /**
- * `ToolUse` and `ToolGroup` hooks: one quiet line under each AGY task call.
+ * `ToolUse` hook: one quiet line under each AGY task call.
  *
  * - Expanded rows (`ctrl+o`, `--verbose`) pass through untouched.
  * - A running call shows the run's state, step and elapsed time.
@@ -9,7 +9,6 @@
  * Telemetry comes from the mod's state and nonce-verified header lines only.
  */
 import {
-  AGY_TOOL_RE,
   TASK_TOOLS,
   extractTextFromResult,
   formatElapsed,
@@ -19,7 +18,13 @@ import {
   sanitizeText,
 } from "../parser.js";
 import { scheduleAnimFrame } from "../poller.js";
-import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
+import {
+  readActiveCalls,
+  readCompletedCalls,
+  readFreshness,
+  readPaneOpen,
+  readSnapshot,
+} from "../state.js";
 import { buildTasks, elapsedOf, lookOf } from "../store.js";
 import { progressParts, shortRunId } from "./look.js";
 import { shimmerLineNodes } from "./shimmer.js";
@@ -27,11 +32,12 @@ import { shimmerLineNodes } from "./shimmer.js";
 const SEP = " | ";
 
 async function loadTasks($) {
-  const [activeCalls, completedCalls, snapshot, fresh, now, info] = await Promise.all([
+  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, now, info] = await Promise.all([
     readActiveCalls($),
     readCompletedCalls($),
     readSnapshot($),
     readFreshness($),
+    readPaneOpen($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
@@ -39,6 +45,7 @@ async function loadTasks($) {
   return {
     activeCalls,
     completedCalls,
+    paneOpen,
     now,
     isScreenReader,
     sep: isScreenReader ? ", " : SEP,
@@ -186,8 +193,11 @@ export async function renderToolUse($, e, next, opts) {
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, activeCalls, completedCalls, now, sep, isScreenReader } = await loadTasks($);
-  const allowAnim = !isScreenReader;
+  const { tasks, activeCalls, completedCalls, paneOpen, now, sep, isScreenReader } =
+    await loadTasks($);
+  // Pause 10 FPS shimmer while the monitor pane is open (avoids 10 Hz redraws
+  // across the pane), on graphical light/dark surfaces, and in screen-reader mode.
+  const allowAnim = !isScreenReader && !paneOpen && e.surface === "terminal";
   let parts = null;
   let animated = false;
   if (e.props.isRunning) {
@@ -272,71 +282,6 @@ export async function renderToolUse($, e, next, opts) {
     }
   }
   if (!parts) return theirs;
-  if (animated) scheduleAnimFrame($);
-  const { Box, Text } = $.ui.resolve(e);
-  return Box({
-    flexDirection: "column",
-    children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
-  });
-}
-
-export async function renderToolGroup($, e, next, opts) {
-  if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
-  const agyCalls = Array.isArray(e.props.calls)
-    ? e.props.calls.filter((c) => {
-        const m = AGY_TOOL_RE.exec(c.tool);
-        return m && TASK_TOOLS.has(m[1]);
-      })
-    : [];
-  if (agyCalls.length === 0) return next(e);
-
-  const theirs = await next(e);
-  const { tasks, completedCalls: completed, now, sep, isScreenReader } = await loadTasks($);
-  let running = 0;
-  let errored = 0;
-  let inBackground = 0;
-  let dispatchedSettled = 0;
-  let totalTokens = 0;
-  for (const c of agyCalls) {
-    if (c.isRunning) running++;
-    if (c.isErrored) errored++;
-    const rec = c.tool_use_id ? completed[c.tool_use_id] : null;
-    if (rec?.outcome === "dispatched") {
-      const task = rec.runId ? tasks.byId.get(rec.runId) : null;
-      if (task && (task.state === "running" || task.state === "queued")) inBackground++;
-      else dispatchedSettled++;
-    }
-    if (rec?.tokens) {
-      totalTokens += rec.tokens;
-    } else if (c.output) {
-      const hdr = parseNonceHeader(extractTextFromResult(c.output));
-      if (hdr?.tokens) totalTokens += hdr.tokens;
-    }
-  }
-  const animated = (running > 0 || inBackground > 0) && !isScreenReader;
-  const parts = [
-    {
-      text: `agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`,
-      ...(animated ? { shimmer: true } : { dimColor: true }),
-    },
-  ];
-  if (running > 0) {
-    parts.push({
-      text: `${running} running`,
-      ...(animated ? { shimmer: true } : { color: "warning" }),
-    });
-  }
-  if (inBackground > 0) {
-    parts.push({
-      text: `${inBackground} in background`,
-      ...(animated ? { shimmer: true } : { color: "planMode" }),
-    });
-  }
-  if (dispatchedSettled > 0)
-    parts.push({ text: `${dispatchedSettled} dispatched`, dimColor: true });
-  if (errored > 0) parts.push({ text: `${errored} failed`, color: "error" });
-  if (totalTokens > 0) parts.push({ text: `${formatTokens(totalTokens)} tok`, color: "success" });
-
   if (animated) scheduleAnimFrame($);
   const { Box, Text } = $.ui.resolve(e);
   return Box({

@@ -546,6 +546,7 @@ export class Delegator {
         ...(loadedPrompt
           ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 }
           : {}),
+        ...(req.title ? { title: req.title } : {}),
       },
       async (ctx) => {
         if (!parent) {
@@ -557,6 +558,7 @@ export class Delegator {
             mode,
             ...(readOnly ? { readOnly } : {}),
             ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+            ...(req.title ? { title: req.title } : {}),
             clientRef: req.clientRef,
           });
         }

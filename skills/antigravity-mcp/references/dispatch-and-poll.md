@@ -39,6 +39,7 @@ Arguments that matter:
 | Argument            | Effect                                                                                                                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prompt`            | The complete brief. Required.                                                                                                                                                           |
+| `title`             | Optional short name (`<= 80` chars) shown by monitors in place of the prompt's first line (`run_title` feature); the prompt itself is unchanged.                                        |
 | `cwd`               | Absolute path to the working root. Defaults to the server's cwd - always pass it explicitly.                                                                                            |
 | `write`             | **Off by default.** `true` adds `--mode accept-edits` and lets agy edit files and run commands. An implementation dispatch needs it.                                                    |
 | `dirs`              | Extra workspace roots, for cross-repo work or worktree-vs-base comparison. On write runs they are writable and write-locked.                                                            |

@@ -18,11 +18,20 @@ import {
   extractStructuredContent,
   extractTextFromResult,
   neutralizeOutput,
+  PANE_ID,
   parseNonceHeader,
   sanitizeText,
 } from "./parser.js";
-import { buildTasks, foldEvents, summarize } from "./store.js";
+import { buildTasks, foldEvents, resolveSelection, summarize } from "./store.js";
 import { ANIM_REDRAW_MS } from "./ui/shimmer.js";
+import {
+  readOutputReading,
+  readSelectedTask,
+  readStopRequest,
+  readView,
+  writeOutputReading,
+  writeStopRequest,
+} from "./view-state.ts";
 import {
   patchFreshness,
   readActiveCalls,
@@ -75,6 +84,159 @@ const releaseOutstanding = { live: null, full: null };
 let detailInFlight = null;
 let releaseDetailFlight = null;
 let detailToken = 0;
+/** In-flight `mode: "output"` load `{ runId, epoch }` so background polls reuse it instead of invalidating it. */
+let activeOutputLoad = null;
+/** Latest `{ runId, updatedAt, epoch }` seen while `activeOutputLoad` was pending, for an immediate follow-up. */
+let queuedOutputRefresh = null;
+/** The run whose output was last fetched, and the activity stamp it was fetched at. */
+let lastOutputFetch = { runId: null, updatedAt: -1 };
+/** Per-run last fetched output tails (LRU), so paused counts never double-count across view switches. */
+const MAX_FETCHED_TAILS = 20;
+const lastFetchedTails = new Map();
+
+function rememberFetchedTail(runId, lines) {
+  if (!runId) return;
+  lastFetchedTails.delete(runId);
+  lastFetchedTails.set(runId, lines);
+  while (lastFetchedTails.size > MAX_FETCHED_TAILS) {
+    const oldest = lastFetchedTails.keys().next().value;
+    if (oldest !== undefined) lastFetchedTails.delete(oldest);
+  }
+}
+
+/** Forgets the output fetch stamp, so the next poll or press loads output again without losing paused watermarks. */
+export function resetOutputFetch() {
+  lastOutputFetch = { runId: null, updatedAt: -1 };
+}
+
+/** Forgets both the output fetch stamp and cached tails on a session switch. */
+export function clearOutputState() {
+  lastOutputFetch = { runId: null, updatedAt: -1 };
+  queuedOutputRefresh = null;
+  lastFetchedTails.clear();
+}
+
+/**
+ * How many lines `next` holds beyond `prev`, when both are tails of one
+ * stream: the count is exact while the older tail still sits inside the newer
+ * one, and null once lines were dropped from the front and nothing says how
+ * many. Never guessed.
+ */
+export function appendedCount(prev, next) {
+  if (!Array.isArray(next) || next.length === 0) return 0;
+  if (!Array.isArray(prev) || prev.length === 0) return next.length;
+  // `drop === prev.length` leaves an empty tail, which would always "match"
+  // and claim a count while the whole old window had slid out.
+  for (let drop = 0; drop < prev.length; drop += 1) {
+    const tail = prev.slice(drop);
+    if (tail.length > next.length) continue;
+    let same = true;
+    for (let i = 0; i < tail.length; i += 1) {
+      if (tail[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return next.length - tail.length;
+  }
+  return null;
+}
+
+/** Keeps a following reader at the newest line; a no-op when the pane is not on Output. */
+async function followOutputToEnd($) {
+  if ((await readView($)) !== "output") return;
+  try {
+    await $.ui.scroll({ in: PANE_ID, to: "end" });
+  } catch {
+    // A surface without a pane, or one that is not on screen, moves nothing.
+  }
+}
+
+/**
+ * A stop request ends when the bridge says the run is no longer active: the
+ * monitor never decides on its own that a run stopped.
+ */
+async function settleStopRequest($, snapshot) {
+  try {
+    const request = await readStopRequest($);
+    if (!request) return;
+    const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+    if (runs.some((r) => r && r.runId === request.runId)) return;
+    await writeStopRequest($, null);
+  } catch {
+    // A failed settle leaves the request visible until the next poll.
+  }
+}
+
+/**
+ * The run the monitor is showing: the stored selection, else the one the
+ * renderer falls back to. A background refresh must follow the same run the
+ * pane draws, not only an explicitly selected one.
+ */
+export async function resolvedRunId($, snapshot) {
+  const stored = await readSelectedTask($);
+  const [activeCalls, completedCalls] = await Promise.all([
+    readActiveCalls($),
+    readCompletedCalls($),
+  ]);
+  const tasks = buildTasks({ snapshot, activeCalls, completedCalls });
+  return resolveSelection(tasks, stored)?.runId ?? null;
+}
+
+/**
+ * Loads output again while the Output view is open and the selected run has
+ * moved on. Coalesced by the run's own `updatedAt`, so a quiet run costs
+ * nothing and a busy one is fetched at most once per poll.
+ */
+async function maybeRefreshOutput($, snapshot) {
+  try {
+    const [view, paneOpen] = await Promise.all([readView($), readPaneOpen($)]);
+    if (!paneOpen || view !== "output") return;
+    const selected = await resolvedRunId($, snapshot);
+    if (!selected) return;
+    const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+    const run = runs.find((r) => r && r.runId === selected);
+    // A run that left the active list is fetched once for its final output.
+    const updatedAt = run ? (typeof run.updatedAt === "number" ? run.updatedAt : -1) : -2;
+    if (lastOutputFetch.runId === selected && lastOutputFetch.updatedAt === updatedAt) return;
+    // Reuse an in-flight output load for this run so periodic status polls never
+    // invalidate and starve a slower get_run call. Remember if updatedAt moved
+    // (for example, the run finished) so we follow up as soon as the load lands.
+    if (
+      activeOutputLoad &&
+      activeOutputLoad.epoch === epoch &&
+      activeOutputLoad.runId === selected
+    ) {
+      queuedOutputRefresh = { runId: selected, updatedAt, epoch };
+      return;
+    }
+    const myEpoch = epoch;
+    const loaded = await fetchRunDetail($, selected, "output");
+    // Only a load that landed may stamp: a transient failure stays retryable.
+    if (loaded && myEpoch === epoch) lastOutputFetch = { runId: selected, updatedAt };
+  } catch {
+    // A failed output refresh leaves the last record on screen.
+  }
+}
+
+/** Triggers one immediate follow-up output fetch when a run moved/finished mid-load. */
+async function drainQueuedOutputRefresh($, myEpoch, runId) {
+  const queued = queuedOutputRefresh;
+  if (!queued || queued.epoch !== myEpoch || queued.runId !== runId) return;
+  queuedOutputRefresh = null;
+  if (myEpoch !== epoch) return;
+  if (lastOutputFetch.runId === runId && lastOutputFetch.updatedAt === queued.updatedAt) return;
+  try {
+    const [view, paneOpen] = await Promise.all([readView($), readPaneOpen($)]);
+    if (!paneOpen || view !== "output" || myEpoch !== epoch) return;
+    const loaded = await fetchRunDetail($, runId, "output");
+    if (loaded && myEpoch === epoch) {
+      lastOutputFetch = { runId, updatedAt: queued.updatedAt };
+    }
+  } catch {
+    // A failed follow-up leaves the landed output on screen.
+  }
+}
 
 function holdUntilSettled($, kind, raw) {
   releaseOutstanding[kind]?.();
@@ -152,6 +314,8 @@ export function bumpEpoch() {
   inFlightFullForced = false;
   pendingForcedFull = null;
   detailToken += 1;
+  activeOutputLoad = null;
+  clearOutputState();
   releaseOutstanding.live?.();
   releaseOutstanding.full?.();
   releaseDetailFlight?.();
@@ -411,6 +575,9 @@ async function runStatusRequest($, detail, opts) {
   if (isNewest) {
     await updateEvents($, (ev) => foldEvents(ev, structured));
     await stampUnknownCalls($, structured, startedAt);
+    await settleStopRequest($, structured);
+    // Output loading must not hold the status poll open.
+    void maybeRefreshOutput($, structured);
   }
   const finishedAt = await $.clock.now();
   if (myEpoch !== epoch) return null;
@@ -534,10 +701,11 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
   try {
     const server = await resolveServer($, null, myEpoch);
     const fail = async (error) => {
-      if (myToken !== detailToken || myEpoch !== epoch) return;
+      if (myToken !== detailToken || myEpoch !== epoch) return false;
       await writeRunDetail($, { runId, mode, status: "error", fetchedAt: startedAt, error });
+      return false;
     };
-    if (myToken !== detailToken || myEpoch !== epoch) return;
+    if (myToken !== detailToken || myEpoch !== epoch) return false;
     if (!server) return await fail("Antigravity MCP server not connected");
     let res;
     const raw = $.mcp.call(server, "get_run", {
@@ -555,15 +723,15 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       if (myEpoch === epoch && !released) {
         ceilingTimer = $.clock.after(OUTSTANDING_CEILING_MS, releaseFlight);
       }
-      if (myToken !== detailToken || myEpoch !== epoch) return;
+      if (myToken !== detailToken || myEpoch !== epoch) return false;
       return await fail("Loading the run timed out");
     }
-    if (myEpoch !== epoch) return;
+    if (myEpoch !== epoch) return false;
     const text = extractTextFromResult(res);
     const header = parseNonceHeader(text);
     // get_run marks failed runs isError but still returns their record.
     if (!header || header.runId !== runId) {
-      if (myToken !== detailToken) return;
+      if (myToken !== detailToken) return false;
       return await fail(sanitizeText(text || "get_run returned no record", 140));
     }
     let output = null;
@@ -585,15 +753,26 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
           await writeRunDetail($, { ...cur, output });
         }
       }
-      return;
+      return false;
     }
-    const [fetchedAt, latest] = await Promise.all([$.clock.now(), readRunDetail($)]);
-    if (myToken !== detailToken || myEpoch !== epoch) return;
+    const [fetchedAt, latest, readingMap] = await Promise.all([
+      $.clock.now(),
+      readRunDetail($),
+      mode === "output" ? readOutputReading($, runId) : Promise.resolve({}),
+    ]);
+    if (myToken !== detailToken || myEpoch !== epoch) return false;
+    const reading = readingMap[runId] ?? null;
+    // A paused reader keeps the lines they are on: the record is not replaced,
+    // and what arrived is only counted.
+    const paused = mode === "output" && reading !== null && reading.follow === false;
     // The output already shown for this run, from the latest read or the last one.
     const prevOutput = prev?.runId === runId ? (prev.output ?? null) : null;
     let keptOutput = prevOutput;
-    if (mode === "output") keptOutput = output;
-    else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
+    if (mode === "output") {
+      if (!paused) keptOutput = output;
+      else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
+      else keptOutput = prevOutput;
+    } else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
     await writeRunDetail($, {
       runId,
       mode,
@@ -603,75 +782,80 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       ...(header.cwd ? { cwd: header.cwd } : {}),
       ...(header.error ? { error: header.error } : {}),
       ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
+      ...(header.title ? { title: header.title } : {}),
       files: header.files ?? null,
       ...(header.scopeViolation ? { scopeViolation: true } : {}),
       output: keptOutput,
     });
+    if (mode !== "output" || !reading) return true;
+    const fetched = Array.isArray(output?.lines) ? output.lines : [];
+    const prevTail = lastFetchedTails.get(runId);
+    const baseline =
+      prevTail ??
+      (Array.isArray(reading.frozenLines)
+        ? reading.frozenLines
+        : Array.isArray(keptOutput?.lines)
+          ? keptOutput.lines
+          : []);
+    rememberFetchedTail(runId, fetched);
+    if (paused) {
+      const shown = Array.isArray(keptOutput?.lines) ? keptOutput.lines : [];
+      const added = appendedCount(baseline, fetched);
+      await writeOutputReading($, runId, {
+        frozenLines: reading.frozenLines ?? shown,
+        pendingNew: reading.pendingNew + (added ?? 0),
+        pendingExact: reading.pendingExact && added !== null,
+      });
+      return true;
+    }
+    await writeOutputReading($, runId, {
+      follow: true,
+      pendingNew: 0,
+      pendingExact: true,
+      frozenLines: null,
+    });
+    await followOutputToEnd($);
+    return true;
   } finally {
     if (!rawAttached) releaseFlight();
   }
 }
 
 export async function fetchRunDetail($, runId, mode) {
-  if (typeof runId !== "string" || !runId) return;
+  if (typeof runId !== "string" || !runId) return false;
   const myToken = ++detailToken;
   const myEpoch = epoch;
-  const prev = await readRunDetail($);
-  const startedAt = await $.clock.now();
-  if (myToken !== detailToken || myEpoch !== epoch) return;
-  await writeRunDetail($, {
-    runId,
-    mode,
-    status: "loading",
-    fetchedAt: startedAt,
-    ...(prev && prev.runId === runId
-      ? {
-          ...(prev.files !== undefined ? { files: prev.files } : {}),
-          ...(prev.output !== undefined ? { output: prev.output } : {}),
-        }
-      : {}),
-  });
-  // Wait for any active or timed-out raw get_run call to settle so only the
-  // latest requested load (keeping record vs output distinct) runs next.
-  while (detailInFlight) {
-    await detailInFlight;
-    if (myToken !== detailToken || myEpoch !== epoch) return;
-  }
-  await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
-}
-
-/**
- * Person-initiated default-model change (a Models tab button). Never called
- * from background hooks.
- */
-export async function switchDefaultModel($, modelId) {
-  const server = await resolveServer($);
-  if (!server) {
-    $.ui.toast("Antigravity MCP server is not connected");
-    return false;
-  }
+  const outputLoadToken = mode === "output" ? { runId, epoch: myEpoch } : null;
+  activeOutputLoad = outputLoadToken;
   try {
-    const res = await withDeadline(
-      $,
-      $.mcp.call(server, "set_model", { model: modelId }),
-      RUN_DEADLINE_MS,
-    );
-    if (res === TIMED_OUT || res?.isError) {
-      const msg =
-        res === TIMED_OUT
-          ? "set_model timed out"
-          : `set_model rejected "${sanitizeText(modelId, 60)}"`;
-      $.ui.toast(msg);
-      await recordHookFault($, { kind: "set_model_error", message: msg });
-      return false;
+    const prev = await readRunDetail($);
+    const startedAt = await $.clock.now();
+    if (myToken !== detailToken || myEpoch !== epoch) return false;
+    await writeRunDetail($, {
+      runId,
+      mode,
+      status: "loading",
+      fetchedAt: startedAt,
+      ...(prev && prev.runId === runId
+        ? {
+            ...(prev.files === undefined ? {} : { files: prev.files }),
+            ...(prev.output === undefined ? {} : { output: prev.output }),
+          }
+        : {}),
+    });
+    // Wait for any active or timed-out raw get_run call to settle so only the
+    // latest requested load (keeping record vs output distinct) runs next.
+    while (detailInFlight) {
+      await detailInFlight;
+      if (myToken !== detailToken || myEpoch !== epoch) return false;
     }
-    await fetchStatusSnapshot($, { detail: "full", userAsked: true });
-    $.ui.toast(`Antigravity default model set to ${sanitizeText(modelId, 60)}`);
-    return true;
-  } catch (err) {
-    const msg = sanitizeText(err?.message ?? String(err), 140);
-    $.ui.toast(msg);
-    await recordHookFault($, { kind: "set_model_error", message: msg });
-    return false;
+    const ok = await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
+    if (outputLoadToken && activeOutputLoad === outputLoadToken) activeOutputLoad = null;
+    if (ok && mode === "output" && myToken === detailToken && myEpoch === epoch) {
+      void drainQueuedOutputRefresh($, myEpoch, runId);
+    }
+    return ok;
+  } finally {
+    if (outputLoadToken && activeOutputLoad === outputLoadToken) activeOutputLoad = null;
   }
 }

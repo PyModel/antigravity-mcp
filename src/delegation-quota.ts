@@ -108,6 +108,8 @@ export class QuotaInventory {
       return this.quotaCache.value;
     }
     if (!this.quotaPending || forceRefresh) {
+      // SAFETY: a failed probe must read as "no quota" rather than throw; the
+      // cache below then holds that answer until the next refresh.
       const pending = this.accountQuota(forceRefresh).catch(
         () => undefined as unknown as AccountQuota,
       );

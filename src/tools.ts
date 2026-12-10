@@ -31,6 +31,16 @@ const safePath = () =>
 const paths = () => z.array(safePath()).max(256);
 
 const commonShape = {
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine((t) => !t.includes("\0"), "must not contain NUL bytes")
+    .optional()
+    .describe(
+      "A short name for this run (e.g. `L1 · Verification evidence`). Shown by monitors in place of the prompt's first line; the prompt itself is unchanged.",
+    ),
   cwd: safePath()
     .optional()
     .describe(

@@ -44,15 +44,26 @@ export const AGY_TOOL_RE =
   /^mcp__(?:plugin_antigravity[-_]mcp_)?antigravity__(delegate|delegate_many|analyze_files|deep_search|web_lookup|adversarial_review|follow_up|set_model|agy_status|get_run|list_runs|cancel_run|steer_run)$/;
 
 // CSI, OSC (BEL or ST terminated), DCS/SOS/PM/APC strings, and lone ESC pairs.
-const ESCAPE_SEQ_RE =
-  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
-const C1_RE = /[\u0080-\u009f]/g;
+//
+// These patterns match control characters on purpose: everything the monitor
+// shows from agy is untrusted model output, so escape sequences, C1 codes and
+// ASCII controls are stripped before anything is drawn. The sources are built
+// as strings so no control character sits inside a regular expression literal,
+// while the compiled pattern stays byte-identical to the documented one.
+const ESCAPE_SEQ_SOURCE =
+  "\\x1b\\[[0-?]*[ -/]*[@-~]" +
+  "|\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)?" +
+  "|\\x1b[PX^_][^\\x1b]*(?:\\x1b\\\\)?" +
+  "|\\x1b[@-Z\\\\-_]";
+const ESCAPE_SEQ_RE = new RegExp(ESCAPE_SEQ_SOURCE, "g");
+const C1_RE = new RegExp("[\\u0080-\\u009f]", "g");
 // Bidi overrides/isolates and zero-width joiners that can reorder or hide text.
 const BIDI_RE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-const LINE_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
-const ALL_CONTROL_RE = /[\x00-\x1f\x7f]/g;
+const LINE_CONTROL_RE = new RegExp("[\\x00-\\x08\\x0b-\\x1f\\x7f]", "g");
+const ALL_CONTROL_RE = new RegExp("[\\x00-\\x1f\\x7f]", "g");
 const OPENING_NONCE_RE = /^\[antigravity-mcp ([0-9a-f]{12})\] (.*)$/;
-const CHANGED_HEAD_RE = /^changed files \((\d+)(, list truncated)?\):$/;
+// `changed files (2):`, or with the server's notes: `changed files (2, list truncated; scan note: …):`.
+const CHANGED_HEAD_RE = /^changed files \((\d+)(?:, (.*))?\):$/;
 
 /**
  * Parses one changed-file line (`  M path [gitignored] (annotation)`),
@@ -121,7 +132,7 @@ export function redactSecrets(text) {
   if (typeof text !== "string" || !text) return "";
   let out = text;
   for (const re of SECRET_PATTERNS) {
-    out = out.replace(re, (match, p1, p2) => {
+    out = out.replace(re, (_match, p1, p2) => {
       if (typeof p1 === "string" && typeof p2 === "string") return `${p1}${p2}[redacted]`;
       if (typeof p1 === "string" && /^(bearer|basic)$/i.test(p1)) return `${p1} [redacted]`;
       return "[redacted]";
@@ -163,7 +174,8 @@ const GRAPHEME_SEG =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
     : null;
-const ZERO_WIDTH_CLUSTER_RE = /^[\p{Mn}\p{Me}\u200d\ufe00-\ufe0f]+$/u;
+const ZERO_WIDTH_CLUSTER_RE = /^[\p{Mn}\p{Me}\u200d]+$/u;
+const VARIATION_SELECTOR_RE = /^[\ufe00-\ufe0f]+$/u;
 const EMOJI_WIDE_RE = /\ufe0f|[\u{1f000}-\u{1ffff}]/u;
 const PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
 const WIDE_RE =
@@ -178,7 +190,8 @@ export function graphemesOf(text) {
 }
 
 export function cellWidth(cluster) {
-  if (!cluster || ZERO_WIDTH_CLUSTER_RE.test(cluster)) return 0;
+  if (!cluster) return 0;
+  if (ZERO_WIDTH_CLUSTER_RE.test(cluster) || VARIATION_SELECTOR_RE.test(cluster)) return 0;
   if (PICTOGRAPHIC_RE.test(cluster) && EMOJI_WIDE_RE.test(cluster)) return 2;
   const first = [...cluster][0];
   return WIDE_RE.test(first) ? 2 : 1;
@@ -341,7 +354,9 @@ export function extractTextFromResult(raw) {
   if (typeof raw === "string") return raw;
   if (!raw || typeof raw !== "object") return "";
   if (typeof raw.text === "string" && raw.text.length > 0) return raw.text;
-  const blocks = Array.isArray(raw) ? raw : Array.isArray(raw.content) ? raw.content : null;
+  let blocks = null;
+  if (Array.isArray(raw)) blocks = raw;
+  else if (Array.isArray(raw.content)) blocks = raw.content;
   if (!blocks) return "";
   const parts = [];
   for (const block of blocks) {
@@ -434,6 +449,35 @@ export function taskLabelFromInput(tool, input) {
   return first ? sanitizeText(first.split(/\r?\n/)[0], 200) : sanitizeText(tool, 40);
 }
 
+/** The short name a caller gave the run at dispatch (`title`), or null. */
+export function taskTitleFromInput(input) {
+  const e = input && typeof input === "object" ? input : {};
+  const raw = typeof e.title === "string" ? e.title.trim() : "";
+  return raw ? sanitizeText(raw, 80) : null;
+}
+
+/**
+ * The complete prompt a caller sent, for Details. Whitespace folded to one
+ * line and secrets redacted; bounded so a huge brief cannot bloat state.
+ * Empty when the call carried no prompt text the mod could read.
+ */
+export function taskPromptFromInput(input) {
+  const e = input && typeof input === "object" ? input : {};
+  const pick = (v) => (typeof v === "string" && v.trim() ? v : null);
+  const first =
+    pick(e.prompt) ??
+    pick(e.question) ??
+    pick(e.query) ??
+    pick(e.focus) ??
+    (Array.isArray(e.tasks) && e.tasks.length ? e.tasks.join(" | ") : null) ??
+    pick(e.content) ??
+    pick(e.prompt_file);
+  if (!first) return "";
+  const clean = sanitizeText(first, 100_000);
+  if (displayWidth(clean) <= 2000) return clean;
+  return `${clipCols(clean, 1990)}… [prompt cut at 2000 characters]`;
+}
+
 function parseMetaSegments(body, parsed) {
   for (const part of body.split(" | ")) {
     const seg = part.trim();
@@ -445,6 +489,8 @@ function parseMetaSegments(body, parsed) {
     } else if (seg.startsWith("state: ")) {
       const st = seg.slice("state: ".length).trim();
       if (/^[a-z_]{3,20}$/.test(st)) parsed.runState = st;
+    } else if (seg.startsWith("title: ")) {
+      parsed.title = sanitizeText(seg.slice("title: ".length), 80);
     } else if (seg.startsWith("tool: ")) {
       parsed.runTool = sanitizeText(seg.slice("tool: ".length), 40);
     } else if (seg.startsWith("cwd: ")) {
@@ -540,7 +586,12 @@ export function parseNonceHeader(rawText) {
 
     const headMatch = CHANGED_HEAD_RE.exec(body);
     if (headMatch) {
-      parsed.files = { total: Number(headMatch[1]), truncated: Boolean(headMatch[2]), list: [] };
+      const notes = headMatch[2] ?? "";
+      parsed.files = {
+        total: Number(headMatch[1]),
+        truncated: notes.includes("list truncated"),
+        list: [],
+      };
       inFiles = true;
       continue;
     }

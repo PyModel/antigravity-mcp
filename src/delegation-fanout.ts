@@ -591,6 +591,7 @@ export async function executeFanout(params: {
       tool: req.tool.name,
       mode: "plan",
       clientRef: req.clientRef,
+      ...(req.title ? { title: req.title } : {}),
       fanoutLegs: prepared.map((l) => ({
         label: l.label,
         ...(l.model ? { model: l.model } : {}),
@@ -630,6 +631,7 @@ export async function executeFanout(params: {
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
       fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
+      ...(req.title ? { title: req.title } : {}),
     },
     async (ctx) => {
       const startedAt = now();
@@ -645,6 +647,7 @@ export async function executeFanout(params: {
         tool: req.tool.name,
         mode: "plan",
         clientRef: req.clientRef,
+        ...(req.title ? { title: req.title } : {}),
         fanoutLegs: prepared.map((l) => ({
           label: l.label,
           ...(l.model ? { model: l.model } : {}),

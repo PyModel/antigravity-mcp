@@ -9,3 +9,6 @@ CHANGELOG.md
 # Re-serialized by release-please extra-files on every release (expands short arrays)
 .claude-plugin/plugin.json
 .codex-plugin/plugin.json
+
+# Declarations the installed Claude Code writes beside the mod; never formatted or committed.
+.claude-plugin/types/

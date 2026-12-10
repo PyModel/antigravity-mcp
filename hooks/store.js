@@ -33,6 +33,20 @@ export function attentionOf(tasks, since) {
   );
 }
 
+/** Every finished run that needs a look, newest first: the Attention filter's rows. */
+export function attentionRuns(tasks) {
+  return tasks.finished.filter((t) => PROBLEM_STATES.has(t.state));
+}
+
+/**
+ * Whether a run needs the person: it ended in a state that never reads as
+ * plain success, or the server no longer reports it. Never inferred from a
+ * worker that merely finished.
+ */
+export function needsAttention(task) {
+  return Boolean(task) && PROBLEM_STATES.has(task.state);
+}
+
 /** Word, theme color and one-glyph ASCII mark for each state; color never stands alone. */
 export const STATE_LOOK = {
   starting: { word: "starting", short: "init", mark: ".", color: "subtle" },
@@ -108,6 +122,8 @@ function fromActiveRun(run) {
     runId: run.runId,
     tool: shortTool(run.tool),
     label: null,
+    title: typeof run.title === "string" ? run.title : null,
+    prompt: null,
     model: run.model,
     effort: run.effort,
     state: normalizeRunState(run.state),
@@ -141,6 +157,8 @@ function fromRecentRun(rec) {
     runId: rec.runId,
     tool: shortTool(rec.tool),
     label: null,
+    title: typeof rec.title === "string" ? rec.title : null,
+    prompt: null,
     model: rec.model,
     effort: rec.effort,
     state: finishedStateOf(rec),
@@ -195,6 +213,8 @@ function fromCallRecord(call, snapshotAt) {
     runId: call.runId,
     tool: shortTool(call.tool),
     label: call.label ?? null,
+    title: call.title ?? null,
+    prompt: call.prompt ?? null,
     model: call.model ?? call.requestedModel,
     effort: call.effort ?? call.requestedEffort,
     state,
@@ -265,6 +285,8 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     const known = (call.runId ? byId.get(call.runId) : undefined) ?? byRef;
     if (known) {
       known.label = call.label ?? known.label;
+      known.title = call.title ?? known.title;
+      known.prompt = call.prompt ?? known.prompt;
       known.callOutcome = call.outcome ?? known.callOutcome;
       known.toolUseId = call.toolUseId;
       if (call.cwd) known.cwd = call.cwd;
@@ -297,6 +319,8 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
   }
   const attach = (call, run) => {
     run.label = call.label ?? run.label;
+    run.title = call.title ?? run.title;
+    run.prompt = call.prompt ?? run.prompt;
     run.callOutcome = "running";
     run.toolUseId = call.toolUseId;
     if (call.cwd) run.cwd = call.cwd;
@@ -386,6 +410,8 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
         id,
         tool: tool,
         label: c.label ?? null,
+        title: c.title ?? null,
+        prompt: c.prompt ?? null,
         model: c.requestedModel,
         effort: c.requestedEffort,
         state: "starting",

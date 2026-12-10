@@ -174,6 +174,7 @@ describe("the server over MCP", () => {
       "scratch_dir",
       "slash_commands",
       "timeout_sec",
+      "title",
       "wait_sec",
       "writable_dirs",
     ]);

@@ -1,6 +1,7 @@
 import type { SteerRecord } from "./steering.js";
 import type { AgyUsage } from "./envelope.js";
 import { redact, redactDeep } from "./egress.js";
+import { sanitizeRunTitle } from "./live-runs.js";
 import { AgyFailure, InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
 import { NotRepeatedError, type Delegation } from "./delegation-types.js";
@@ -95,6 +96,8 @@ export interface ManagedRunMeta {
   fanoutParent?: true;
   promptFile?: string;
   promptSha256?: string;
+  /** The caller's short name for this run. */
+  title?: string;
 }
 
 export interface LiveRunHandle {
@@ -150,8 +153,10 @@ export class RunManager {
   }
 
   private persist(rec: RunRecord): void {
+    const safeTitle = sanitizeRunTitle(rec.title, this.redactOutput);
     const safe: RunRecord = {
       ...rec,
+      ...(rec.title !== undefined ? { title: safeTitle } : {}),
       ...(rec.output !== undefined ? { output: this.scrubText(rec.output) } : {}),
       ...(rec.partialOutput !== undefined
         ? { partialOutput: this.scrubText(rec.partialOutput) }
@@ -316,6 +321,7 @@ export class RunManager {
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
       ...(meta.promptFile ? { promptFile: meta.promptFile } : {}),
       ...(meta.promptSha256 ? { promptSha256: meta.promptSha256 } : {}),
+      ...(meta.title ? { title: sanitizeRunTitle(meta.title, this.redactOutput) } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);

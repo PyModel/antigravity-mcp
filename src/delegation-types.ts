@@ -105,6 +105,8 @@ export interface DelegationRequest {
   retryFailed?: boolean;
   /** The caller's own reference for this call, reported on its live run (`clientRef`). */
   clientRef?: string;
+  /** The caller's short name for this run, reported on its live and completed records (`title`). */
+  title?: string;
   /** Bypass automatic active-write duplicate guard. */
   allowDuplicate?: boolean;
   signal?: AbortSignal;

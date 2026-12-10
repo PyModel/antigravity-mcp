@@ -807,7 +807,7 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
     for (const file of [
       "hooks/store.js",
       "hooks/ui/look.js",
-      "hooks/ui/pane-tabs.js",
+      "hooks/ui/monitor.tsx",
       "skills/antigravity-mcp/scripts/workspace.mjs",
       "skills/antigravity-mcp/scripts/model-selection.mjs",
       "skills/antigravity-mcp/scripts/kill-tree.mjs",

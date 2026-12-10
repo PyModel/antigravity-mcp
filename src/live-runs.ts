@@ -52,6 +52,8 @@ export interface StartRunInput {
   conversationId?: string;
   /** The caller's reference for the call that started this run. */
   clientRef?: string | undefined;
+  /** The caller's short name for this run, shown by monitors. */
+  title?: string | undefined;
   fanoutLegs?: { label: string; model?: string }[];
 }
 
@@ -67,6 +69,21 @@ export interface UpdateRunPatch {
   /** Full accumulated text or step excerpt — redacted before clipping. */
   rawText?: string;
   conversationId?: string;
+}
+
+/**
+ * Neutralizes ANSI/control sequences before redaction so escapes cannot
+ * disguise a secret past word boundaries, then bounds to 80 characters.
+ */
+export function sanitizeRunTitle(
+  raw: string | undefined,
+  redactEnabled: boolean,
+): string | undefined {
+  if (!raw) return undefined;
+  const normalized = sanitizeUiText(raw);
+  const scrubbed = redactEnabled ? redact(normalized).text : normalized;
+  const clean = scrubbed.slice(0, 80).trim();
+  return clean || undefined;
 }
 
 export class LiveRunTracker {
@@ -86,9 +103,15 @@ export class LiveRunTracker {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /** Neutralizes ANSI/control sequences before redaction so escapes cannot disguise a secret. */
+  private sanitizeTitle(raw: string | undefined): string | undefined {
+    return sanitizeRunTitle(raw, this.redactEnabled);
+  }
+
   start(input: StartRunInput): string {
     const ts = this.now();
     const runId = input.runId ?? `run_${ts.toString(36)}_${randomBytes(4).toString("hex")}`;
+    const safeTitle = this.sanitizeTitle(input.title);
     const snapshot: LiveRunSnapshot = {
       runId,
       tool: input.tool,
@@ -106,6 +129,7 @@ export class LiveRunTracker {
       preview: "",
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(input.clientRef ? { clientRef: input.clientRef } : {}),
+      ...(safeTitle ? { title: safeTitle } : {}),
       ...(input.fanoutLegs
         ? {
             fanout: {
@@ -236,6 +260,7 @@ export class LiveRunTracker {
       ...(existing?.clientRef && record.clientRef === undefined
         ? { clientRef: existing.clientRef }
         : {}),
+      ...(existing?.title && record.title === undefined ? { title: existing.title } : {}),
       ...record,
       ...(neverStarted && record.status !== "ok" && !record.finishedReason
         ? { finishedReason: "not_started" }
@@ -247,6 +272,9 @@ export class LiveRunTracker {
       queuedMs: Math.max(0, startedAt - dispatchedAt),
     };
     const scrubbed = this.redactEnabled ? (redactDeep(raw).value as CompletedRunRecord) : raw;
+    const cleanTitle = this.sanitizeTitle(scrubbed.title);
+    if (cleanTitle) scrubbed.title = cleanTitle;
+    else delete scrubbed.title;
     if (scrubbed.error) scrubbed.error = sanitizeUiText(scrubbed.error).slice(0, 300);
     if (scrubbed.note) scrubbed.note = sanitizeUiText(scrubbed.note).slice(0, 300);
     this.recent.unshift(scrubbed);
@@ -337,6 +365,8 @@ export const LIVE_RUN_SCHEMA = z.object({
   conversationId: z.string().optional(),
   /** The `client_ref` of the call that started this run, when it sent one. */
   clientRef: z.string().optional(),
+  /** The caller's short name for this run, when it sent one. */
+  title: z.string().optional(),
   fanout: z
     .object({
       total: z.number(),
@@ -389,6 +419,8 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   note: z.string().optional(),
   /** The `client_ref` of the call that started this run, when it sent one. */
   clientRef: z.string().optional(),
+  /** The caller's short name for this run, when it sent one. */
+  title: z.string().optional(),
   /** Structured failure cause when the run failed (e.g. `unauthenticated`, `quota`, `network`). */
   failureKind: z.string().optional(),
   finishedReason: z.string().optional(),
