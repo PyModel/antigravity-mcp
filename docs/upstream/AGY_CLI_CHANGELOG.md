@@ -2,14 +2,15 @@
 
 Synchronized automatically from [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) by [sync-agy-changelog.mjs](../../scripts/sync-agy-changelog.mjs) and [.github/workflows/sync-agy-upstream.yml](../../.github/workflows/sync-agy-upstream.yml).
 
-- **Latest upstream release:** [`1.5.27`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) (2026-12-09)
-- **Upstream `CHANGELOG.md` SHA-256:** `6ea5a4c8be167168`
+- **Latest upstream release:** [`1.5.28`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) (2026-12-10)
+- **Upstream `CHANGELOG.md` SHA-256:** `46de8a684880729f`
 - **Official repository:** `https://github.com/google-antigravity/antigravity-cli.git`
 
 ## Tracked Official Releases
 
 | Upstream `agy` | Published  | Official Release                                                                            | MCP-Relevant Items |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------- | -----------------: |
+| `1.5.28`       | 2026-12-10 | [Release 1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) |                 15 |
 | `1.5.27`       | 2026-12-09 | [Release 1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) |                  9 |
 | `1.5.26`       | 2026-12-08 | [Release 1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) |                  8 |
 | `1.5.25`       | 2026-12-05 | [Release 1.5.25](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) |                  8 |
@@ -19,9 +20,26 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 | `1.5.21`       | 2026-12-01 | [Release 1.5.21](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21) |                  3 |
 | `1.5.20`       | 2026-11-29 | [Release 1.5.20](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20) |                  4 |
 | `1.5.19`       | 2026-11-28 | [Release 1.5.19](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.19) |                  3 |
-| `1.5.18`       | 2026-11-26 | [Release 1.5.18](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) |                  1 |
 
 ## Recent MCP-Relevant Upstream Changes
+
+### [1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) (2026-12-10)
+
+- Added top-level `agy login` (`--no-browser`, `--status`) and `agy logout` subcommands to sign in (via browser OAuth with automatic paste-code fallback over SSH or headless Linux), check authentication status (exiting `0` when signed in or `1` otherwise), and clear saved OAuth credentials directly from the shell without opening the interactive TUI.
+- Added an opt-in multi-select `Usage Indicators` setting in `/config` (`usageIndicators` in `settings.json`, `off` by default) with three options: `Context window` (`"context"`) to show context usage on the bottom prompt divider (such as `ctx 420k/1M`), `Model quota` (`"quota"`) to show the active model's remaining quota bar and percentage in the built-in status line, and `Quota reset time` (`"reset"`) to show time until the active model's quota resets on personal accounts.
+- Added live `/swarm board` and active-items swarm tray support in `--remote-agent` sessions, tailing the remote sandbox's swarm board incrementally without waking stopped sandboxes during background polling.
+- Added per-turn session forking in `agy acp` by attaching step-keyed `messageId` values to `agent_message_chunk` and `agent_thought_chunk` updates and honoring `_meta.jetbrains.air.fork` (`messageId`) in `session/fork` to branch after the turn containing that message (rejecting unknown or malformed IDs with JSON-RPC `-32602`).
+- Improved CPU and memory usage on multi-core machines by capping the CLI process's default in-process `GOMAXPROCS` at `4` (matching `agy acp`) without changing the `GOMAXPROCS` environment variable inherited by shell commands or MCP subprocesses.
+- Improved opening, switching, and rewinding conversations (`/resume`, `/rewind`, `--conversation`, and `--continue`) by displaying the `"Loading conversation"` status line and suppressing the brief startup banner flash until history loads.
+- Improved MCP OAuth security by binding pre-registered OAuth clients to their canonical HTTPS MCP server and authorization server URLs and validating discovered authorization and token endpoints against allowlisted hosts.
+- Fixed `agy acp` (including `--process-per-session` workers) automatically resuming unrelated interrupted conversations from earlier sessions in the background on startup, which could race with `session/resume`.
+- Fixed `agy usage`, headless `-p "/usage"`, and custom `statusLine` JSON payloads reporting `0` remaining (`remaining_amount: 0`) when a quota bucket's remaining count is missing; text output now prints `"quota info unavailable"` and JSON output omits `remaining_amount` and `remaining_fraction` when absent.
+- Fixed non-retryable quota-exceeded responses (`NON_RETRYABLE_QUOTA_EXCEEDED`) being repeatedly retried as transient rate limits instead of failing immediately.
+- Fixed Streamable HTTP and plugin MCP OAuth sessions unnecessarily rotating or losing credentials during transient non-auth failures or concurrent sessions by restricting forced refreshes to HTTP 401/403 responses, coordinating refreshes across processes with file locks, and writing the MCP token store atomically.
+- Fixed plugin MCP servers keeping the previous account's live sessions, credentials, and admin restrictions active after signing out or switching accounts by disconnecting prior sessions and verifying the active account scope on every request.
+- Fixed subagents stalling indefinitely on unanswered MCP tool elicitation prompts by enforcing the subagent interaction timeout and canceling expired prompts while leaving interactive root sessions unbounded.
+- Fixed `--remote-agent` cloud terminal routing and buffered input state staying cached across `/logout`, account switches, and conversation or project deletions, while keeping live terminals intact across routine same-account token refreshes.
+- Fixed voice dictation in the Remote Control browser view collapsing backend failures into generic reconnect loops and misclassifying server permission-denied or daily quota errors as blocked browser microphone permissions or busy sessions.
 
 ### [1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) (2026-12-09)
 
@@ -103,7 +121,3 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 - Added `agy conversations list` to show saved conversations and their disk usage, and `agy conversations clean` (with `--dry-run`, `--older-than`, `--keep-recent`, `--min-size`, or explicit conversation IDs) to delete old or oversized conversations together with their subagents.
 - Improved how the CLI explains that Auto mode can't run because the terminal sandbox is unavailable: `Agent Mode` in `/config` now shows a warning with the reason (for example, an AppArmor restriction on unprivileged user namespaces), and `-p --mode auto` includes that reason in its fallback warning.
 - Fixed `agy acp` leaving the output of successful MCP tool calls and file reads out of tool call updates, both live and when a session is reloaded, and stopped timestamp headers from leaking into MCP tool output shown in the terminal.
-
-### [1.5.18](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) (2026-11-26)
-
-- Fixed the model quota section of the Remote Control browser view's settings spinning forever when quota fails to load; it now shows an empty state or the last known quota, and `Refresh` works again.
