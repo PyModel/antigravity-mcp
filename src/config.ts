@@ -1,6 +1,7 @@
 import path from "node:path";
 import { TOOLS_BY_NAME } from "./tools.js";
 import { EFFORTS, type Effort } from "./models.js";
+import { isWriteProfile, WRITE_PROFILES, type WriteProfile } from "./sandbox-profiles.js";
 
 export type WriteLockMode = "overlap" | "repo" | "off";
 
@@ -59,12 +60,18 @@ export interface Config {
   maxWriteConcurrency: number | undefined;
   /** Hard cap on queued runs waiting for admission (`AGY_MAX_QUEUE_DEPTH`). */
   maxQueueDepth: number | undefined;
+  /** Seconds of queue wait per one-class priority promotion; 0 keeps strict order (`AGY_PRIORITY_AGING_SEC`). */
+  priorityAgingSec: number;
   /** Maximum seconds a run may wait in the admission queue before failing fast. */
   maxQueueWaitSec: number | undefined;
+  /** Optional 1-minute host load average ceiling before admitting new runs (`AGY_MAX_HOST_LOAD`). */
+  maxHostLoad: number | undefined;
   /** Hard stop once this many tokens have been spent since startup. */
   budgetTokens: number | undefined;
   /** Default per-run token ceiling (`AGY_MAX_TOKENS_PER_RUN`). */
   maxTokensPerRun: number | undefined;
+  /** Default per-run cached-read ceiling (`AGY_MAX_CACHE_READ_TOKENS_PER_RUN`). */
+  maxCacheReadTokensPerRun: number | undefined;
   /** Absolute roots that `cwd`, `dirs` and `files` may not escape. Empty = unrestricted. */
   allowedRoots: string[];
   /** Scrub credential-shaped strings out of returned text. */
@@ -79,6 +86,8 @@ export interface Config {
   authStallSec: number;
   /** Fail a run as quota when agy logged a 429 and streamed nothing for this long. */
   quotaStallSec: number;
+  /** Optional mid-run idle/stall watchdog in seconds with zero stdout/stderr/log activity (`AGY_IDLE_STALL_SEC`). */
+  idleStallSec: number | undefined;
   /** Longest a run waits for agy's upstream to recover after network failures. */
   upstreamWaitSec: number;
   /**
@@ -91,6 +100,8 @@ export interface Config {
   readOnlyEnforcement: "auto" | "strict" | "workspace" | "require" | "off";
   /** Default confinement for `write: true` runs (`AGY_WRITE_CONFINEMENT`). */
   writeConfinement: "off" | "workspace" | "require";
+  /** Default opt-in Seatbelt capability profiles for confined write runs (`AGY_WRITE_PROFILES`). */
+  writeProfiles: WriteProfile[];
   /**
    * How concurrent `write: true` runs serialize (`AGY_WRITE_LOCK`, defaults to `"overlap"`).
    * `"overlap"` locks only effective writable paths under enforced confinement (expanding to
@@ -277,6 +288,41 @@ function writeConfinement(raw: string | undefined): "off" | "workspace" | "requi
   return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
 }
 
+function optionalPositiveFloat(
+  key: string,
+  raw: string | undefined,
+  max = 1000,
+): number | undefined {
+  if (unset(raw)) return undefined;
+  const trimmed = (raw as string).trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new ConfigError(key, raw as string, `a positive number between 0 and ${max}`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0 || n > max) {
+    throw new ConfigError(key, raw as string, `a positive number between 0 and ${max}`);
+  }
+  return n;
+}
+
+function parseWriteProfiles(raw: string | undefined): WriteProfile[] {
+  if (unset(raw)) return [];
+  const out: WriteProfile[] = [];
+  for (const part of (raw as string).split(",")) {
+    const v = part.trim().toLowerCase();
+    if (!v) continue;
+    if (!isWriteProfile(v)) {
+      throw new ConfigError(
+        "AGY_WRITE_PROFILES",
+        raw as string,
+        `comma-separated list of ${WRITE_PROFILES.join(", ")}`,
+      );
+    }
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 function writeLock(raw: string | undefined): WriteLockMode {
   if (unset(raw)) return "overlap";
   return oneOf("AGY_WRITE_LOCK", raw as string, ["overlap", "repo", "off"] as const);
@@ -364,13 +410,24 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_MAX_WRITE_CONCURRENCY,
     ),
     maxQueueDepth: optionalPositiveInt("AGY_MAX_QUEUE_DEPTH", env.AGY_MAX_QUEUE_DEPTH),
+    priorityAgingSec: nonNegativeInt(
+      "AGY_PRIORITY_AGING_SEC",
+      env.AGY_PRIORITY_AGING_SEC,
+      600,
+      MAX_DURATION_SEC,
+    ),
     maxQueueWaitSec: optionalPositiveInt(
       "AGY_MAX_QUEUE_WAIT_SEC",
       env.AGY_MAX_QUEUE_WAIT_SEC,
       MAX_DURATION_SEC,
     ),
+    maxHostLoad: optionalPositiveFloat("AGY_MAX_HOST_LOAD", env.AGY_MAX_HOST_LOAD),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),
     maxTokensPerRun: optionalPositiveInt("AGY_MAX_TOKENS_PER_RUN", env.AGY_MAX_TOKENS_PER_RUN),
+    maxCacheReadTokensPerRun: optionalPositiveInt(
+      "AGY_MAX_CACHE_READ_TOKENS_PER_RUN",
+      env.AGY_MAX_CACHE_READ_TOKENS_PER_RUN,
+    ),
     allowedRoots: parseRoots(env.AGY_ALLOWED_ROOTS),
     redact: bool("AGY_REDACT", env.AGY_REDACT, true),
     maxDelegationDepth: positiveInt("AGY_MAX_DELEGATION_DEPTH", env.AGY_MAX_DELEGATION_DEPTH, 1),
@@ -379,9 +436,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     authStallSec: durationSec("AGY_AUTH_STALL_SEC", env.AGY_AUTH_STALL_SEC, 60),
     quotaStallSec: durationSec("AGY_QUOTA_STALL_SEC", env.AGY_QUOTA_STALL_SEC, 180),
+    idleStallSec: optionalPositiveInt(
+      "AGY_IDLE_STALL_SEC",
+      env.AGY_IDLE_STALL_SEC,
+      MAX_DURATION_SEC,
+    ),
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
+    writeProfiles: parseWriteProfiles(env.AGY_WRITE_PROFILES),
     writeLock: writeLock(env.AGY_WRITE_LOCK),
     writeBackup: bool("AGY_WRITE_BACKUP", env.AGY_WRITE_BACKUP, false),
     briefPrecedence: bool("AGY_BRIEF_PRECEDENCE", env.AGY_BRIEF_PRECEDENCE, false),

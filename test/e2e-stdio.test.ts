@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -414,4 +422,69 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
       }
     }, 30_000);
   });
+
+  it("AG-17: runs left by a SIGKILLed server are written back terminal with finishedAt on restart", async () => {
+    const s = sandbox();
+    const runs = path.join(s.dir, "runs");
+    const env = { ...s.env, AGY_RUN_STORE_DIR: runs };
+    const readRuns = () =>
+      readdirSync(runs)
+        .filter((n) => n.endsWith(".json"))
+        .map(
+          (n) =>
+            JSON.parse(readFileSync(path.join(runs, n), "utf8")) as {
+              state: string;
+              finishedAt?: number;
+              finishedReason?: string;
+            },
+        );
+    const open = async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [SERVER],
+        env,
+        stderr: "ignore",
+      });
+      const client = new Client({ name: "e2e-ag17", version: "0" });
+      await client.connect(transport);
+      return { client, transport };
+    };
+    let first: Awaited<ReturnType<typeof open>> | undefined;
+    let second: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      first = await open();
+      // Two writers on one worktree: one runs, the other waits on the write lock.
+      for (const tag of ["first", "second"]) {
+        await first.client.callTool({
+          name: "delegate",
+          arguments: { prompt: `@@SLEEP ${tag}`, cwd: s.work, write: true, background: true },
+        });
+      }
+      const seen = () =>
+        readRuns()
+          .map((r) => r.state)
+          .sort()
+          .join(",");
+      expect(await until(() => existsSync(runs) && seen() === "queued,running", 10_000)).toBe(true);
+
+      process.kill(first.transport.pid!, "SIGKILL");
+      for (const pid of s.agyPids()) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+
+      second = await open();
+      const settled = () =>
+        readRuns().every((r) => r.state === "interrupted" && typeof r.finishedAt === "number");
+      expect(await until(settled, 10_000)).toBe(true);
+      for (const r of readRuns()) expect(r.finishedReason).toBe("server_exited");
+    } finally {
+      await second?.client.close().catch(() => {});
+      await first?.transport.close().catch(() => {});
+      s.cleanup();
+    }
+  }, 30_000);
 });

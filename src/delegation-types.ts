@@ -1,3 +1,4 @@
+import { AgyFailure, markNotStarted } from "./failure.js";
 import type { Capabilities } from "./capabilities.js";
 import type { FaultLog } from "./fault-log.js";
 import type { SteerRecord } from "./steering.js";
@@ -6,16 +7,38 @@ import type { Priority } from "./concurrency.js";
 import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { SERVER_NAME } from "./identity.js";
 import type { Effort, ModelInfo } from "./models.js";
+import type { WriteProfile } from "./sandbox-profiles.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry, CooldownStore } from "./quota.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import type { RunnerDeps } from "./runner.js";
-import type { RunStore, WriteSummary } from "./run-store.js";
+import type { RunStore, SeatbeltDenial, WriteSummary } from "./run-store.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
 
 export type WriteScope = "unrestricted" | "workspace" | "paths";
+
+export interface DrainState {
+  draining: boolean;
+  since?: number;
+  inFlight: number;
+  queued: number;
+  safeToUpdate: boolean;
+}
+
+/** Builds a `not_started` failure when the bridge is draining for upgrade/restart (`AG-21`). */
+export function drainingError(state: DrainState): AgyFailure {
+  const remaining = `${state.inFlight} running, ${state.queued} queued`;
+  return markNotStarted(
+    new AgyFailure(
+      "agy_error",
+      `Bridge is draining for upgrade/restart (${remaining}); refusing new dispatches. ` +
+        `Existing runs will finish normally. Call cancel_run({ drain: false }) to resume intake, ` +
+        `or check agy_status for safe_to_update.`,
+    ),
+  );
+}
 
 export interface DelegationRequest {
   tool: ToolDef;
@@ -23,6 +46,15 @@ export interface DelegationRequest {
   args: unknown;
   cwd: string;
   dirs?: string[];
+  /**
+   * Read-only context directories (`reference_dirs`). Passed to agy like `dirs`,
+   * but on write runs never write-locked and never writable under confinement,
+   * so lanes that read the same shared material run in parallel (`AG-24`).
+   * On read-only runs they are workspace roots, exactly like `dirs`.
+   */
+  referenceDirs?: string[];
+  /** `refuse` fails a write run at dispatch when its worktree's write lock is busy. */
+  onWriteConflict?: "queue" | "refuse";
   /** Caller-approved writable scratch folders (carved out even under read-only mode). */
   writableDirs?: string[];
   /** Continue this agy conversation instead of routing to a model. */
@@ -47,6 +79,8 @@ export interface DelegationRequest {
   writeScope?: WriteScope;
   /** Explicit files or directories allowed to be modified when `write: true`. */
   writePaths?: string[];
+  /** Opt-in capability profiles (build caches, Docker sockets) carved out under `writeScope` (`AG-15`/`AG-16`). */
+  writeProfiles?: WriteProfile[];
   /** Snapshot pre-run copies of modified/deleted files to cache before a write run. */
   backup?: boolean;
   /** Prepend an explicit brief-precedence directive over AGENTS.md / global rules. */
@@ -55,12 +89,20 @@ export interface DelegationRequest {
   timeoutSec: number;
   /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
   maxTokens?: number;
+  /** Per-call cached-read ceiling; agy counts cache reads apart from `maxTokens` (`AG-19`). */
+  maxCacheReadTokens?: number;
   /** Queue priority (`high` > `normal` > `low`). */
   priority?: Priority;
   /** Maximum seconds to wait in queue before failing fast without spawning agy. */
   maxQueueWaitSec?: number;
+  /** Optional dependency run IDs that must complete before this run starts (`AG-25`). */
+  after?: string[];
+  /** Optional mid-run idle/stall watchdog in seconds (zero stdout/stderr/log activity; `AG-25`). */
+  idleTimeoutSec?: number;
   /** Optional idempotency key for deduplicating retries/re-dispatches. */
   idempotencyKey?: string;
+  /** When true with `idempotencyKey`, starts attempt N+1 if the prior run failed/timed out/interrupted (`AG-26`). */
+  retryFailed?: boolean;
   /** The caller's own reference for this call, reported on its live run (`clientRef`). */
   clientRef?: string;
   /** Bypass automatic active-write duplicate guard. */
@@ -73,6 +115,8 @@ export interface DelegationRequest {
   outputPath?: string;
   /** Internal fan-out parent tracking for per-leg live progress. */
   fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
+  /** Internal per-run macOS Seatbelt denial tag (`AG-16`). */
+  denialTag?: string;
 }
 
 export interface ReadOnlyState {
@@ -87,6 +131,10 @@ export interface ReadOnlyState {
 export interface Delegation {
   /** Unique persistent run identifier, usable with `get_run` and `cancel_run`. */
   runId?: string;
+  /** Logical-task attempt number when dispatched with `idempotency_key` (`AG-26`). */
+  attempt?: number;
+  /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
+  priorAttemptRunId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
@@ -99,6 +147,8 @@ export interface Delegation {
   finishedReason?: string;
   /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
   deniedActions: DeniedAction[];
+  /** Seatbelt write denials captured from macOS Unified Logging during this confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
   usage: AgyUsage;
   usageKnown?: boolean;
   structuredOutput?: unknown;
@@ -199,6 +249,12 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   reprobeCapabilities?: () => Promise<Capabilities>;
   /** Automatic bridge diagnostic fault log surfaced in `agy_status`. */
   faultLog?: FaultLog;
+  /** Queries macOS Seatbelt violations for a confined run; injected in tests (`AG-16`). */
+  querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
+  /** Reads host 1-minute load average for `AGY_MAX_HOST_LOAD`; injected in tests (`AG-25`). */
+  readLoadAvg?: () => number;
+  /** Poll interval for pre-admission gates (`after` / `AGY_MAX_HOST_LOAD`), for tests. */
+  gatePollMs?: number;
 }
 
 /**

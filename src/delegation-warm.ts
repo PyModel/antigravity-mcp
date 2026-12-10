@@ -75,6 +75,8 @@ export async function runWarmAttempt(
                 stepIndex: meta?.stepIndex ?? 0,
                 stepType: meta?.stepType || "agent_response",
                 tokens: meta?.tokens ?? 0,
+                ...(meta?.usage ? { usage: meta.usage } : {}),
+                ...(meta?.modelSteps !== undefined ? { modelSteps: meta.modelSteps } : {}),
                 ...(knownModel ? { model: knownModel } : {}),
               }),
           }

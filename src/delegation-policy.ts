@@ -2,7 +2,6 @@ import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
 import {
   AbortError,
-  pathsOverlap,
   type Admission,
   type Lane,
   type Priority,
@@ -18,7 +17,7 @@ import {
   type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
-import { assertWithinRoots, canonical, redact, redactDeep } from "./egress.js";
+import { assertWithinRoots, redact, redactDeep } from "./egress.js";
 import {
   assertSafePathArg,
   freezeFileScope,
@@ -52,25 +51,25 @@ import {
   schemaFilePath,
   truncate,
 } from "./runner-args.js";
+import {
+  resolveLinkedWorktreeCarveOuts,
+  resolveWriteProfileCarveOuts,
+  type WriteProfile,
+} from "./sandbox-profiles.js";
 import { computeRunFingerprint, type RunManager } from "./run-manager.js";
-import { PROCESS_BOOT_ID, type RunRecord, type WriteSummary } from "./run-store.js";
-import { bridgeSpend } from "./bridge-spend.js";
+import { PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
+import { bridgeSpend, computeBurnRate } from "./bridge-spend.js";
 import type { UpstreamState } from "./upstream-breaker.js";
 import { modeFor, TOOLS, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
 import type { WarmSessions } from "./warm.js";
-import {
-  captureFileManifest,
-  createPreRunBackup,
-  diffFileManifests,
-  finalizeBackup,
-  type BackupHandle,
-  type FileManifest,
-} from "./write-tracker.js";
+import { startWriteTracking } from "./write-tracker.js";
+export { startWriteTracking };
 import {
   DelegationDepthError,
   type Delegation,
   type DelegationRequest,
+  type DrainState,
   type ReadOnlyState,
 } from "./delegation-types.js";
 
@@ -82,13 +81,17 @@ export interface SetPreferenceOptions {
 
 export function dirsForRequest(req: DelegationRequest): string[] {
   const cwd = path.resolve(req.cwd);
-  const raw = [...(req.dirs ?? []), ...req.tool.extraDirs(req.args, cwd)];
+  // Reference dirs are workspace roots only on read-only runs: a write run reads
+  // them but neither locks nor may write them (`AG-24`).
+  const reference = modeFor(req.tool, req.write) === "plan" ? (req.referenceDirs ?? []) : [];
+  const raw = [...(req.dirs ?? []), ...reference, ...req.tool.extraDirs(req.args, cwd)];
   return [...new Set(raw.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d))))];
 }
 
 export function normalizeDelegationRequest(req: DelegationRequest): DelegationRequest {
   assertSafePathArg("cwd", req.cwd);
   for (const dir of req.dirs ?? []) assertSafePathArg("dirs entry", dir);
+  for (const dir of req.referenceDirs ?? []) assertSafePathArg("reference_dirs entry", dir);
   for (const dir of req.writableDirs ?? []) assertSafePathArg("writable_dirs entry", dir);
   for (const p of req.writePaths ?? []) assertSafePathArg("write_paths entry", p);
   if (req.agent) assertSafePathArg("agent", req.agent);
@@ -112,12 +115,14 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
         : resolved;
     });
   const dirs = resolveRel(req.dirs);
+  const referenceDirs = resolveRel(req.referenceDirs);
   const writableDirs = resolveRel(req.writableDirs);
   const writePaths = resolveWritePaths(req.writePaths);
   return {
     ...req,
     cwd,
     ...(dirs ? { dirs } : {}),
+    ...(referenceDirs ? { referenceDirs: [...new Set(referenceDirs)] } : {}),
     ...(writableDirs ? { writableDirs: [...new Set(writableDirs)] } : {}),
     ...(writePaths ? { writePaths: [...new Set(writePaths)] } : {}),
   };
@@ -162,6 +167,7 @@ export function confineTargetsFor(
     confineOpts: {
       mode: readOnlyModeFor(cfg),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+      ...(req.denialTag ? { denialTag: req.denialTag } : {}),
     },
   };
 }
@@ -212,22 +218,34 @@ export function writeConfinementPlanFor(
       allowedPaths,
     };
   }
+  const profiles: WriteProfile[] = [
+    ...new Set([...cfg.writeProfiles, ...(req.writeProfiles ?? [])]),
+  ];
+  const profileTag = profiles.length ? `; profiles: ${profiles.join(",")}` : "";
+  const worktreeCarves = resolveLinkedWorktreeCarveOuts(roots);
+  const profileCarves = resolveWriteProfileCarveOuts(profiles);
+  const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
+  const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
   if (scope === "paths") {
     const classified = classifyWriteTargets(req.writePaths!);
     return {
       spec: {
         scope: "paths",
         denyRoots: roots,
-        allowedDirs: [...classified.dirs, ...extraWritable],
-        allowedFiles: classified.files,
+        allowedDirs: [...classified.dirs, ...extraWritable, ...extraDirs],
+        allowedFiles: [...classified.files, ...extraFiles],
       },
-      label: `enforced (${req.writePaths!.length} path(s))`,
+      label: `enforced (${req.writePaths!.length} path(s)${profileTag})`,
       allowedPaths,
     };
   }
   return {
-    spec: { scope: "workspace", allowedDirs: [...roots, ...extraWritable], allowedFiles: [] },
-    label: "enforced (workspace)",
+    spec: {
+      scope: "workspace",
+      allowedDirs: [...roots, ...extraWritable, ...extraDirs],
+      allowedFiles: extraFiles,
+    },
+    label: `enforced (workspace${profileTag})`,
     allowedPaths,
   };
 }
@@ -352,65 +370,6 @@ export function finishDelegation(
   };
 }
 
-/** Captures a pre-run manifest (and optional backup) and returns a collector for post-run diffing. */
-export async function startWriteTracking(opts: {
-  runId: string;
-  roots: string[];
-  cwd: string;
-  writePaths?: string[];
-  writableDirs?: string[];
-  backup: boolean;
-  scopeLabel?: string;
-  allowedPaths?: string[];
-  /**
-   * The sandbox confines this run to `allowedPaths`, and the write lock lets a
-   * disjoint writer share its checkout: attribute and back up only that scope,
-   * or the other writer's files show up as this run's changes (PR #102 review).
-   */
-  scopeOnly?: boolean;
-  onSummary: (summary: WriteSummary) => void;
-}): Promise<() => Promise<WriteSummary | undefined>> {
-  const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
-  const excludeScratch = (opts.writableDirs ?? [])
-    .map((dir) => path.resolve(opts.cwd, dir))
-    .filter((resolvedDir) => {
-      const cDir = canonical(resolvedDir, opts.cwd);
-      return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
-    });
-  const scoped = opts.scopeOnly === true && (opts.allowedPaths?.length ?? 0) > 0;
-  const manifestOpts = scoped
-    ? {
-        includePaths: opts.writePaths?.length ? opts.writePaths : opts.allowedPaths,
-        includeOnly: true,
-        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
-      }
-    : {
-        includePaths: opts.writePaths,
-        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
-      };
-  const beforeManifest: FileManifest = await captureFileManifest(opts.roots, manifestOpts);
-  const backupHandle: BackupHandle | undefined = opts.backup
-    ? await createPreRunBackup(opts.runId, beforeManifest)
-    : undefined;
-  return async () => {
-    const afterManifest = await captureFileManifest(opts.roots, {
-      ...manifestOpts,
-      previous: beforeManifest,
-    });
-    const summary = await diffFileManifests(beforeManifest, afterManifest, {
-      cwd: opts.cwd,
-      scopeLabel: opts.scopeLabel,
-      allowedWritePaths: opts.allowedPaths,
-    });
-    if (backupHandle) {
-      const keptDir = await finalizeBackup(backupHandle, summary);
-      if (keptDir) summary.backupDir = keptDir;
-    }
-    opts.onSummary(summary);
-    return summary;
-  };
-}
-
 /** Admission load when a run was handed back queued: waiting runs and the slot limits. */
 export interface QueueLoad {
   waiting: number;
@@ -433,6 +392,8 @@ export interface PreparedDispatch {
   lane: Lane;
   priority: Priority;
   maxTokens: number | undefined;
+  maxCacheReadTokens: number | undefined;
+  idleStallSec: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
 }
@@ -445,6 +406,9 @@ export function prepareDispatchPlan(
   confinement: Confinement | undefined,
 ): PreparedDispatch {
   const plan = modeFor(req.tool, req.write) === "plan";
+  if (req.retryFailed && !req.idempotencyKey) {
+    throw new InvalidRequestError("retry_failed requires idempotency_key.");
+  }
   const roots = [req.cwd, ...dirsForRequest(req)];
   const readRoots = [...new Set([...roots, ...(req.writableDirs ?? [])])];
   if (plan && req.writableDirs?.length && writableDirCoversRoot(req.writableDirs, roots)) {
@@ -519,6 +483,8 @@ export function prepareDispatchPlan(
   const lane: Lane = plan ? "read" : "write";
   const priority: Priority = req.priority ?? (plan ? "high" : "normal");
   const maxTokens = req.maxTokens ?? cfg.maxTokensPerRun;
+  const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
+  const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
   const fingerprint = computeRunFingerprint({
     tool: req.tool.name,
@@ -543,6 +509,8 @@ export function prepareDispatchPlan(
     lane,
     priority,
     maxTokens,
+    maxCacheReadTokens,
+    idleStallSec,
     queueWaitSec,
     fingerprint,
   };
@@ -574,6 +542,10 @@ export function buildDelegatorStatus(parts: {
   depth: number;
   /** The upstream breaker's state, when it is holding or probing. */
   upstream?: UpstreamState | undefined;
+  /** Drain-mode state when draining for upgrade/restart (`AG-21`). */
+  drain?: DrainState;
+  /** Optional pre-admission blocker lookup (`after` dependencies / `AGY_MAX_HOST_LOAD`). */
+  preGateBlocker?: (runId: string) => QueueBlocker | undefined;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -585,7 +557,7 @@ export function buildDelegatorStatus(parts: {
   const active = runs.active();
   const queuedWithPos = active.queued
     .map((r) => {
-      const queueBlocker = admission.queueBlocker(r.runId);
+      const queueBlocker = parts.preGateBlocker?.(r.runId) ?? admission.queueBlocker(r.runId);
       return {
         ...r,
         queuePosition: admission.queuePosition(r.runId),
@@ -597,6 +569,16 @@ export function buildDelegatorStatus(parts: {
         (a.queuePosition ?? 9999) - (b.queuePosition ?? 9999) || a.enqueuedAt - b.enqueuedAt,
     );
   const storeHealth = runs.storeHealth();
+  const allStored =
+    parts.includeRecent === false ? [] : runs.list({ limit: Number.MAX_SAFE_INTEGER });
+  const now = Date.now();
+  const burnRate =
+    parts.includeRecent === false
+      ? undefined
+      : computeBurnRate(allStored, now, {
+          spent: ledger.spent,
+          ...(ledger.budget !== undefined ? { budgetTokens: ledger.budget } : {}),
+        });
   return {
     preference: prefs.load(),
     askModel: cfg.askModel,
@@ -606,6 +588,7 @@ export function buildDelegatorStatus(parts: {
     ...(storeHealth && storeHealth.failedWrites > 0 ? { runStore: storeHealth } : {}),
     spent: ledger.spent,
     ...(ledger.budget !== undefined ? { budget: ledger.budget } : {}),
+    ...(burnRate ? { burnRate } : {}),
     usage: ledger.rows(),
     cooldowns: cooldowns.active(),
     inFlight: admission.inFlight,
@@ -617,27 +600,26 @@ export function buildDelegatorStatus(parts: {
       maxWrite: admission.maxWriteConcurrency,
       ...(admission.maxQueueDepth !== undefined ? { maxQueueDepth: admission.maxQueueDepth } : {}),
       ...(cfg.maxQueueWaitSec !== undefined ? { maxQueueWaitSec: cfg.maxQueueWaitSec } : {}),
+      ...(cfg.maxHostLoad !== undefined ? { maxHostLoad: cfg.maxHostLoad } : {}),
     },
     activeRuns: { running: active.running, queued: queuedWithPos },
     recentRuns:
       parts.includeRecent === false
         ? []
-        : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
+        : allStored.filter((r) => r.state !== "queued" && r.state !== "running").slice(0, 8),
     bridgeSpend:
       parts.includeRecent === false
         ? []
-        : bridgeSpend(
-            runs.list({ limit: Number.MAX_SAFE_INTEGER }),
-            { pid: process.pid, bootId: PROCESS_BOOT_ID },
-            Date.now(),
-          ),
+        : bridgeSpend(allStored, { pid: process.pid, bootId: PROCESS_BOOT_ID }, now),
     warm: warm.stats(),
     upstream: parts.upstream,
+    ...(parts.drain?.draining ? { drain: parts.drain } : {}),
     depth,
     perToolEfforts: cfg.perToolEfforts,
     perToolModels: cfg.perToolModels,
     reviewerModel: cfg.reviewerModel,
     maxTokensPerRun: cfg.maxTokensPerRun,
+    maxCacheReadTokensPerRun: cfg.maxCacheReadTokensPerRun,
     briefPrecedence: cfg.briefPrecedence,
     writeConfinement: cfg.writeConfinement,
     readOnly: {
@@ -686,12 +668,22 @@ export async function awaitDispatchHandle(params: {
   };
   runs: RunManager;
   admission: Admission;
+  preGateBlocker?: (runId: string) => QueueBlocker | undefined;
   signal?: AbortSignal;
   opts: { background?: boolean; waitSec?: number };
   deduplicated?: boolean;
   abortHandleOnSignal: boolean;
 }): Promise<DispatchOutcome> {
-  const { handle, runs, admission, signal, opts, deduplicated, abortHandleOnSignal } = params;
+  const {
+    handle,
+    runs,
+    admission,
+    preGateBlocker,
+    signal,
+    opts,
+    deduplicated,
+    abortHandleOnSignal,
+  } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
   const queueLoad = (): QueueLoad => ({
     waiting: admission.queued,
@@ -700,7 +692,9 @@ export async function awaitDispatchHandle(params: {
   });
   if (opts.background || opts.waitSec === 0) {
     const queueBlocker =
-      handle.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
+      handle.record.state === "queued"
+        ? (preGateBlocker?.(handle.runId) ?? admission.queueBlocker(handle.runId))
+        : undefined;
     return {
       kind: "detached",
       record: { ...handle.record },
@@ -714,7 +708,9 @@ export async function awaitDispatchHandle(params: {
     const waited = await runs.waitFor(handle.runId, opts.waitSec, signal);
     if (!waited.done) {
       const queueBlocker =
-        waited.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
+        waited.record.state === "queued"
+          ? (preGateBlocker?.(handle.runId) ?? admission.queueBlocker(handle.runId))
+          : undefined;
       return {
         kind: "detached",
         record: waited.record,
@@ -778,6 +774,7 @@ export function assertDelegationAllowed(
     [
       req.cwd,
       ...dirsForRequest(req),
+      ...(req.referenceDirs ?? []),
       ...(req.writableDirs ?? []),
       ...(req.writePaths ?? []),
       ...req.tool.touchedPaths(req.args, req.cwd),
@@ -842,7 +839,9 @@ export function buildRunAgyRequest(params: {
   onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void;
 }): RunRequest {
   const { req, prompt, model, effort, cfg, confinement, env, onSessionId } = params;
-  const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
+  const dirs = [
+    ...new Set([...dirsForRequest(req), ...(req.referenceDirs ?? []), ...(req.writableDirs ?? [])]),
+  ];
   const { confineTo, confineOpts } = confineTargetsFor(req, cfg, confinement);
   return {
     prompt,
@@ -860,6 +859,8 @@ export function buildRunAgyRequest(params: {
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     timeoutSec: req.timeoutSec,
     ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+    ...(req.maxCacheReadTokens !== undefined ? { maxCacheReadTokens: req.maxCacheReadTokens } : {}),
+    ...(req.idleTimeoutSec !== undefined ? { idleStallSec: req.idleTimeoutSec } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     env,
     onSessionId,

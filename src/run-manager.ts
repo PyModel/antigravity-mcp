@@ -1,6 +1,5 @@
 import type { SteerRecord } from "./steering.js";
-import { createHash } from "node:crypto";
-import path from "node:path";
+import type { AgyUsage } from "./envelope.js";
 import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
@@ -8,7 +7,13 @@ import { NotRepeatedError, type Delegation } from "./delegation-types.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import { QuotaError } from "./quota.js";
 import {
-  isReusableForIdempotency,
+  computeRunFingerprint,
+  DuplicateRunError,
+  normalizeCwdKey,
+  resolveDuplicate,
+  type DuplicateCheckResult,
+} from "./run-idempotency.js";
+import {
   isTerminalState,
   isValidRunId,
   makeRunId,
@@ -18,12 +23,13 @@ import {
   type RunRecord,
   type RunStoreHealth,
   dropPendingSteers,
-  sameRunRole,
   settleLegs,
   type RunState,
   type RunStore,
+  type SeatbeltDenial,
   type WriteSummary,
 } from "./run-store.js";
+export { computeRunFingerprint, DuplicateRunError, normalizeCwdKey };
 
 /** Maximum unsaved terminal records kept in memory when the disk run store fails. */
 const MAX_UNSAVED_FALLBACK = 50;
@@ -65,38 +71,25 @@ function setLazyPartial(record: RunRecord, raw: string, redactOutput: boolean): 
   });
 }
 
-/** Normalizes a working directory for equality checks (resolved, case-folded on Windows). */
-export function normalizeCwdKey(cwd: string, platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? path.win32.resolve(cwd).toLowerCase() : path.resolve(cwd);
-}
-
-export class DuplicateRunError extends InvalidRequestError {
-  constructor(readonly existing: RunRecord) {
-    const ageSec = Math.max(0, Math.round((Date.now() - existing.enqueuedAt) / 1000));
-    super(
-      `Duplicate write run already ${existing.state}: ${existing.runId} ` +
-        `(tool: ${existing.tool}, cwd: ${existing.cwd}, elapsed: ${ageSec}s` +
-        `${existing.sessionId ? `, session: ${existing.sessionId}` : ""}). ` +
-        `Use \`get_run\` with run_id="${existing.runId}" to inspect/wait for it, ` +
-        `\`cancel_run\` to stop it, or pass \`allow_duplicate: true\` to intentionally dispatch a second copy.`,
-    );
-    this.name = "DuplicateRunError";
-  }
-}
-
 export interface ManagedRunMeta {
   tool: string;
   lane: Lane;
   priority: Priority;
   cwd: string;
   dirs?: string[];
+  /** Read-only context dirs (`reference_dirs`): neither write-locked nor writable on write runs. */
+  referenceDirs?: string[];
   model?: string;
   effort?: string;
   sessionId?: string;
   idempotencyKey?: string;
+  attempt?: number;
+  priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
+  after?: string[];
   maxTokens?: number;
+  maxCacheReadTokens?: number;
   writableDirs?: string[];
   briefPrecedence?: boolean;
   fanoutParent?: true;
@@ -119,32 +112,14 @@ export interface CancelResult {
     previousState: RunState;
     sessionId?: string;
     hadSideEffects: boolean;
+    /** Collected diff/git summary when a running write turn settled before cancel returned (`AG-23`). */
+    writeSummary?: WriteSummary;
+    outputPath?: string;
   }[];
   alreadyFinished: { runId: string; state: RunState }[];
   /** Queued or running in another bridge process: this one cannot stop it. */
   otherProcess: { runId: string; state: RunState; pid: number }[];
   notFound: string[];
-}
-
-export function computeRunFingerprint(parts: {
-  tool: string;
-  cwd: string;
-  lane: Lane;
-  prompt: string;
-  conversationId?: string;
-  writePaths?: string[];
-  outputPath?: string;
-}): string {
-  const hash = createHash("sha256");
-  hash.update(parts.tool).update("\0");
-  hash.update(parts.cwd).update("\0");
-  hash.update(parts.lane).update("\0");
-  hash.update(parts.conversationId ?? "").update("\0");
-  hash.update((parts.writePaths ?? []).slice().sort().join(",")).update("\0");
-  hash.update(parts.prompt);
-  // Preserve legacy hashes when outputPath is omitted; prompts forbid NUL bytes.
-  if (parts.outputPath) hash.update("\0output_path:").update(parts.outputPath);
-  return hash.digest("hex").slice(0, 24);
 }
 
 /**
@@ -183,6 +158,56 @@ export class RunManager {
         : {}),
       ...(rec.error !== undefined ? { error: this.scrubText(rec.error) } : {}),
       ...(rec.outputError !== undefined ? { outputError: this.scrubText(rec.outputError) } : {}),
+      ...(rec.writeSummary &&
+      this.redactOutput &&
+      (rec.writeSummary.git || rec.writeSummary.seatbeltDenials?.length)
+        ? {
+            writeSummary: {
+              ...rec.writeSummary,
+              ...(rec.writeSummary.git
+                ? {
+                    git: {
+                      ...rec.writeSummary.git,
+                      ...(rec.writeSummary.git.commits
+                        ? {
+                            commits: rec.writeSummary.git.commits.map((c) => ({
+                              sha: c.sha,
+                              subject: this.scrubText(c.subject)!,
+                            })),
+                          }
+                        : {}),
+                      ...(rec.writeSummary.git.diffStat !== undefined
+                        ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat)! }
+                        : {}),
+                      ...(rec.writeSummary.git.porcelain
+                        ? {
+                            porcelain: rec.writeSummary.git.porcelain.map((l) =>
+                              this.scrubText(l)!,
+                            ),
+                          }
+                        : {}),
+                    },
+                  }
+                : {}),
+              ...(rec.writeSummary.seatbeltDenials?.length
+                ? {
+                    seatbeltDenials: rec.writeSummary.seatbeltDenials.map((d) => ({
+                      ...d,
+                      path: this.scrubText(d.path)!,
+                    })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      ...(rec.seatbeltDenials?.length && this.redactOutput
+        ? {
+            seatbeltDenials: rec.seatbeltDenials.map((d) => ({
+              ...d,
+              path: this.scrubText(d.path)!,
+            })),
+          }
+        : {}),
       ...(rec.structuredOutput !== undefined && this.redactOutput
         ? { structuredOutput: redactDeep(rec.structuredOutput).value }
         : {}),
@@ -229,61 +254,19 @@ export class RunManager {
    */
   checkDuplicate(opts: {
     idempotencyKey?: string;
+    retryFailed?: boolean;
     fingerprint?: string;
     lane: Lane;
     allowDuplicate?: boolean;
     /** Replay only a delegate_many parent (true) or only a single delegation (default). */
     fanoutParent?: boolean;
-  }):
-    | { kind: "reuse-live"; handle: LiveRunHandle }
-    | { kind: "reuse-saved"; record: RunRecord }
-    | null {
-    if (opts.idempotencyKey) {
-      const role = opts.fanoutParent === true;
-      const assertCompatible = (matched: RunRecord) => {
-        if (opts.fingerprint && matched.fingerprint && matched.fingerprint !== opts.fingerprint) {
-          throw new InvalidRequestError(
-            `idempotency_key "${opts.idempotencyKey}" is already bound to run ${matched.runId} ` +
-              `(${matched.tool} in ${matched.cwd}) with different arguments. Pass a distinct ` +
-              `idempotency_key for a different task, or call get_run(run_id="${matched.runId}") ` +
-              "to inspect the earlier run.",
-          );
-        }
-      };
-      for (const h of this.live.values()) {
-        if (
-          h.record.idempotencyKey === opts.idempotencyKey &&
-          isReusableForIdempotency(h.record) &&
-          sameRunRole(h.record, role)
-        ) {
-          assertCompatible(h.record);
-          return { kind: "reuse-live", handle: h };
-        }
-      }
-      for (const rec of this.unsavedFallback.values()) {
-        if (
-          rec.idempotencyKey === opts.idempotencyKey &&
-          isReusableForIdempotency(rec) &&
-          sameRunRole(rec, role)
-        ) {
-          assertCompatible(rec);
-          return { kind: "reuse-saved", record: { ...rec } };
-        }
-      }
-      const saved = this.store.findByIdempotencyKey(opts.idempotencyKey, role);
-      if (saved) {
-        assertCompatible(saved);
-        return { kind: "reuse-saved", record: saved };
-      }
-    }
-    if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
-      for (const h of this.live.values()) {
-        if (!isTerminalState(h.record.state) && h.record.fingerprint === opts.fingerprint) {
-          throw new DuplicateRunError(h.record);
-        }
-      }
-    }
-    return null;
+  }): DuplicateCheckResult<LiveRunHandle> {
+    return resolveDuplicate({
+      ...opts,
+      live: this.live.values(),
+      unsaved: this.unsavedFallback.values(),
+      findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
+    });
   }
 
   /** Registers a new run, launches `execute` asynchronously, and tracks its lifecycle. */
@@ -295,6 +278,7 @@ export class RunManager {
       markRunning: (model?: string) => void;
       onSessionId: (sessionId: string) => void;
       onPartialText: (text: string) => void;
+      onLiveUsage: (usage: AgyUsage | undefined, steps: number) => void;
       onWriteSummary: (summary: WriteSummary) => void;
       onFanout: (summary: FanoutSummary) => void;
       onSteering: (log: SteerRecord[]) => void;
@@ -315,13 +299,18 @@ export class RunManager {
       priority: meta.priority,
       cwd: meta.cwd,
       ...(meta.dirs?.length ? { dirs: meta.dirs } : {}),
+      ...(meta.referenceDirs?.length ? { referenceDirs: meta.referenceDirs } : {}),
       ...(meta.model ? { model: meta.model } : {}),
       ...(meta.effort ? { effort: meta.effort } : {}),
       ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
       ...(meta.idempotencyKey ? { idempotencyKey: meta.idempotencyKey } : {}),
+      ...(meta.attempt !== undefined ? { attempt: meta.attempt } : {}),
+      ...(meta.priorAttemptRunId ? { priorAttemptRunId: meta.priorAttemptRunId } : {}),
       ...(meta.fingerprint ? { fingerprint: meta.fingerprint } : {}),
       timeoutSec: meta.timeoutSec,
+      ...(meta.after?.length ? { after: meta.after } : {}),
       ...(meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
+      ...(meta.maxCacheReadTokens ? { maxCacheReadTokens: meta.maxCacheReadTokens } : {}),
       ...(meta.writableDirs?.length ? { writableDirs: meta.writableDirs } : {}),
       ...(meta.briefPrecedence ? { briefPrecedence: true } : {}),
       ...(meta.fanoutParent ? { fanoutParent: true } : {}),
@@ -362,10 +351,27 @@ export class RunManager {
         this.persist(record);
       }
     };
+    // Post-abort write/git summaries may arrive right after shutdown() marks the
+    // record cancelled; persist them once so no cancelled write summary is lost (`AG-23`).
     const onWriteSummary = (summary: WriteSummary) => {
-      if (isTerminalState(record.state)) return;
+      if (isTerminalState(record.state) && (record.state !== "cancelled" || record.writeSummary)) {
+        return;
+      }
       record.writeSummary = summary;
       this.persist(record);
+    };
+    // Live spend while the run streams (`AG-19`); persisted with the same
+    // throttle as partial text, and replaced by the final usage at the end.
+    let lastUsageSave = 0;
+    const onLiveUsage = (usage: AgyUsage | undefined, steps: number) => {
+      if (isTerminalState(record.state)) return;
+      if (usage !== undefined) record.liveUsage = { ...usage };
+      if (steps > 0) record.liveSteps = steps;
+      const t = this.now();
+      if (t - lastUsageSave >= 5_000) {
+        lastUsageSave = t;
+        this.persist(record);
+      }
     };
     const onFanout = (summary: FanoutSummary) => {
       if (isTerminalState(record.state)) return;
@@ -392,13 +398,19 @@ export class RunManager {
       markRunning,
       onSessionId,
       onPartialText,
+      onLiveUsage,
       onWriteSummary,
       onFanout,
       onSteering,
       onChildSpawn,
     }).then(
       (delegation) => {
-        const tagged: Delegation = { ...delegation, runId };
+        const tagged: Delegation = {
+          ...delegation,
+          runId,
+          ...(record.attempt !== undefined ? { attempt: record.attempt } : {}),
+          ...(record.priorAttemptRunId ? { priorAttemptRunId: record.priorAttemptRunId } : {}),
+        };
         // shutdown() already persisted a terminal state; never overwrite it (RUN-2).
         if (isTerminalState(record.state)) {
           this.live.delete(runId);
@@ -424,6 +436,8 @@ export class RunManager {
         }
         record.output = tagged.output;
         delete record.partialOutput;
+        delete record.liveUsage;
+        delete record.liveSteps;
         delete record.childPid;
         delete record.childPgid;
         delete record.childLogPath;
@@ -440,6 +454,7 @@ export class RunManager {
         record.redactions = tagged.redactions;
         if (tagged.truncatedFrom !== undefined) record.truncatedFrom = tagged.truncatedFrom;
         if (tagged.deniedActions.length) record.deniedActions = tagged.deniedActions;
+        if (tagged.seatbeltDenials?.length) record.seatbeltDenials = tagged.seatbeltDenials;
         if (tagged.structuredOutput !== undefined)
           record.structuredOutput = tagged.structuredOutput;
         if (tagged.readOnly) record.readOnly = tagged.readOnly;
@@ -468,10 +483,35 @@ export class RunManager {
           usageKnown?: boolean;
           numTurns?: number;
           deniedActions?: RunRecord["deniedActions"];
+          seatbeltDenials?: SeatbeltDenial[];
           structuredOutput?: unknown;
           writeSummary?: WriteSummary;
+          outputPath?: string;
+          outputBytes?: number;
+          outputError?: string;
+        };
+        // The partial report written to output_path belongs on the record
+        // whichever way the run ended, a shutdown that settled it first included.
+        const applyOutputFile = () => {
+          if (typeof e.outputPath === "string") record.outputPath = e.outputPath;
+          if (typeof e.outputBytes === "number") record.outputBytes = e.outputBytes;
+          if (typeof e.outputError === "string") record.outputError = e.outputError;
         };
         if (isTerminalState(record.state)) {
+          let dirty = false;
+          if (e.outputPath || e.outputError) {
+            applyOutputFile();
+            dirty = true;
+          }
+          if (e.writeSummary && !record.writeSummary) {
+            record.writeSummary = e.writeSummary;
+            dirty = true;
+          }
+          if (e.seatbeltDenials?.length && !record.seatbeltDenials) {
+            record.seatbeltDenials = e.seatbeltDenials;
+            dirty = true;
+          }
+          if (dirty) this.persist(record);
           this.live.delete(runId);
           throw Object.assign(e, { runId });
         }
@@ -517,7 +557,13 @@ export class RunManager {
           record.usage = cause.usage as RunRecord["usage"];
         } else if (e.usage) {
           record.usage = e.usage;
+        } else if (record.liveUsage) {
+          // The last streamed counters: a lower bound, never the whole spend.
+          record.usage = record.liveUsage;
+          record.usageKnown = false;
         }
+        delete record.liveUsage;
+        delete record.liveSteps;
         if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
         else if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
         if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;
@@ -533,6 +579,8 @@ export class RunManager {
           record.structuredOutput = e.structuredOutput;
         }
         if (e.writeSummary) record.writeSummary = e.writeSummary;
+        if (e.seatbeltDenials?.length) record.seatbeltDenials = e.seatbeltDenials;
+        applyOutputFile();
         this.persist(record);
         this.live.delete(runId);
         throw Object.assign(e, { runId });
@@ -845,7 +893,7 @@ export class RunManager {
             () => {},
           ),
           new Promise<void>((r) => {
-            timer = setTimeout(r, 1500);
+            timer = setTimeout(r, 3_000);
             timer.unref?.();
           }),
         ]).finally(() => {
@@ -860,6 +908,8 @@ export class RunManager {
         previousState: prev,
         ...(latest.sessionId ? { sessionId: latest.sessionId } : {}),
         hadSideEffects: prev === "running" && handle.record.lane === "write",
+        ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
+        ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
       });
     }
     return result;

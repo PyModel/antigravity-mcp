@@ -1,9 +1,10 @@
 import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
-import { renderBridgeSpend } from "./bridge-spend.js";
+import { renderBridgeSpend, renderBurnRate } from "./bridge-spend.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator } from "./delegation.js";
 import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { formatTokenCount } from "./progress.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import type { LoginStatus } from "./status-view.js";
 import { headerSafe } from "./steering.js";
@@ -34,6 +35,32 @@ function upstreamLine(u: UpstreamState): string {
   return `${head}the next run probes before the rest start`;
 }
 
+function preflightLine(
+  status: ReturnType<Delegator["status"]>,
+  diagnostics?: { modelsError?: string; login?: LoginStatus },
+): string {
+  const blockers: string[] = [];
+  if (status.notInstalled) blockers.push("agy not installed");
+  if (diagnostics?.login?.status === "unauthenticated") blockers.push("not signed in");
+  if (status.drain?.draining) blockers.push("draining");
+  if (status.upstream) {
+    blockers.push(
+      status.upstream.shared
+        ? `upstream ${status.upstream.kind} (shared hold)`
+        : `upstream ${status.upstream.kind} (${status.upstream.failures} failure(s))`,
+    );
+  }
+  if (status.budget !== undefined && status.spent >= status.budget) {
+    blockers.push(`budget exhausted (${status.spent}/${status.budget})`);
+  }
+  if (status.cooldowns.length > 0) {
+    blockers.push(`${status.cooldowns.length} model(s) on cooldown`);
+  }
+  return blockers.length === 0
+    ? "preflight: ready"
+    : `preflight: attention (${blockers.join("; ")})`;
+}
+
 export function renderStatus(
   status: ReturnType<Delegator["status"]>,
   available: { id: string; name: string }[] | null,
@@ -50,6 +77,7 @@ export function renderStatus(
   const lines: string[] = [
     `server: ${SERVER_NAME} ${version} (${protocolLabel})`,
     ...extraLines,
+    preflightLine(status, diagnostics),
     `agy ${status.agyVersion}`,
     `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
     status.preference
@@ -87,6 +115,9 @@ export function renderStatus(
         : "") +
       (status.concurrency.maxQueueWaitSec !== undefined
         ? `, max_queue_wait=${status.concurrency.maxQueueWaitSec}s (AGY_MAX_QUEUE_WAIT_SEC)`
+        : "") +
+      (status.concurrency.maxHostLoad !== undefined
+        ? `, max_host_load=${status.concurrency.maxHostLoad} (AGY_MAX_HOST_LOAD)`
         : ""),
     `delegation depth: ${status.depth}`,
     (status.budget !== undefined
@@ -94,8 +125,19 @@ export function renderStatus(
       : `reported tokens: ${status.spent} (no budget set)`) +
       (status.maxTokensPerRun !== undefined
         ? ` | per-run limit: ${status.maxTokensPerRun} (AGY_MAX_TOKENS_PER_RUN)`
+        : "") +
+      (status.maxCacheReadTokensPerRun !== undefined
+        ? ` | per-run cache-read limit: ${status.maxCacheReadTokensPerRun} (AGY_MAX_CACHE_READ_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
+    ...renderBurnRate(status.burnRate),
+    ...(status.drain?.draining
+      ? [
+          status.drain.safeToUpdate
+            ? `drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued${status.drain.since ? `; draining ${formatAgeSec(status.drain.since, now)}` : ""})`
+            : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`,
+        ]
+      : []),
     ...(status.upstream ? [upstreamLine(status.upstream)] : []),
     ...(diagnostics?.login?.status === "unauthenticated"
       ? [
@@ -127,8 +169,14 @@ export function renderStatus(
     for (const r of status.activeRuns.running) {
       const runElapsed = formatAgeSec(r.startedAt ?? r.enqueuedAt, now);
       const qElapsed = r.startedAt ? formatAgeSec(r.enqueuedAt, r.startedAt) : "0s";
+      const liveUsage = r.liveUsage;
+      const stepPart = r.liveSteps ? ` | ${r.liveSteps} step(s)` : "";
+      const tokPart = liveUsage?.totalTokens ? ` | ${liveUsage.totalTokens} tok` : "";
+      const cachePart = liveUsage?.cacheReadTokens
+        ? ` | ${formatTokenCount(liveUsage.cacheReadTokens)} cache`
+        : "";
       lines.push(
-        `  ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | running=${runElapsed} (queued=${qElapsed}) | cwd=${headerSafe(r.cwd, 300)}${r.sessionId ? ` | session=${headerSafe(r.sessionId, 160)}` : ""}`,
+        `  ${headerSafe(r.runId, 80)} | ${headerSafe(r.tool, 60)} (${r.lane}/${r.priority}) | model=${headerSafe(r.model ?? "pending", 120)} | running=${runElapsed} (queued=${qElapsed})${stepPart}${tokPart}${cachePart} | cwd=${headerSafe(r.cwd, 300)}${r.sessionId ? ` | session=${headerSafe(r.sessionId, 160)}` : ""}`,
       );
     }
   }
@@ -149,7 +197,7 @@ export function renderStatus(
         ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
         : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
       lines.push(
-        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
+        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
       );
     }
   }
@@ -158,7 +206,7 @@ export function renderStatus(
     lines.push("", "usage by model:");
     for (const row of status.usage) {
       lines.push(
-        `  ${headerSafe(row.model, 120)}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
+        `  ${headerSafe(row.model, 120)}: ${row.runs} run(s), ${row.totalTokens} reported tokens${row.cacheReadTokens ? `, ${row.cacheReadTokens} cache read` : ""}${row.unknownRuns ? `, ${row.unknownRuns} run(s) with incomplete usage` : ""}`,
       );
       for (const detail of row.incompleteDetails.slice(-3)) {
         lines.push(

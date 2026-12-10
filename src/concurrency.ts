@@ -21,6 +21,8 @@ export interface LockBlocker {
 export type QueueBlocker =
   | { kind: "write_lock"; key: string; holderId?: string; queuedBehind?: boolean }
   | { kind: "conversation_lock"; key: string; holderId?: string; queuedBehind?: boolean }
+  | { kind: "dependency"; runIds: string[] }
+  | { kind: "host_load"; current: number; limit: number }
   | { kind: "slots"; lane: Lane };
 
 function safeBlockerField(text: string, max = 240): string {
@@ -42,6 +44,17 @@ export function formatQueueBlocker(b: QueueBlocker): string {
       : "";
     return `blocked by ${label} on ${key}${owner}`;
   }
+  if (b.kind === "dependency") {
+    const ids = b.runIds
+      .slice(0, 4)
+      .map((id) => safeBlockerField(id, 80))
+      .join(", ");
+    const more = b.runIds.length > 4 ? ` (+${b.runIds.length - 4})` : "";
+    return `waiting on dependency: ${ids}${more}`;
+  }
+  if (b.kind === "host_load") {
+    return `waiting on host load: ${b.current.toFixed(2)} >= ${b.limit} (AGY_MAX_HOST_LOAD)`;
+  }
   return `waiting for ${b.lane} concurrency slot`;
 }
 export type Release = () => void;
@@ -49,6 +62,13 @@ export type Lane = "read" | "write";
 export type Priority = "high" | "normal" | "low";
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, normal: 1, low: 2 };
+
+/**
+ * Default wait after which a queued run is promoted one priority class (`AG-18`).
+ * Ten minutes lets a fresh `high` run jump a `normal` one, while a `normal` run
+ * that has waited longer than that is no longer passed by later `high` arrivals.
+ */
+export const DEFAULT_PRIORITY_AGING_MS = 10 * 60_000;
 
 /** A call that was cancelled before it ever started running. */
 export class AbortError extends Error {
@@ -96,6 +116,8 @@ export interface AcquireOptions {
   signal?: AbortSignal;
   queueWaitTimeoutMs?: number;
   id?: string;
+  /** When the run entered admission (defaults to now); aging counts from here. */
+  enqueuedAt?: number;
   /** Optional custom queue-depth check (used by Admission to account for mutex waiters). */
   checkQueueCapacity?: () => void;
   /** Optional custom timeout snapshot (used by Admission to report total queued & original wait). */
@@ -107,6 +129,7 @@ interface Waiter {
   readonly lane: Lane;
   readonly priority: Priority;
   readonly seq: number;
+  readonly enqueuedAt: number;
   readonly wake: () => void;
 }
 
@@ -188,6 +211,12 @@ function park<W>(
 export interface SemaphoreOptions {
   maxWriteConcurrency?: number;
   maxQueueDepth?: number;
+  /**
+   * Wait after which a queued run counts one priority class higher, repeatedly,
+   * so `normal` and `low` runs cannot starve behind steady `high` traffic.
+   * `0` keeps strict priority order. Defaults to `DEFAULT_PRIORITY_AGING_MS`.
+   */
+  priorityAgingMs?: number;
 }
 
 /**
@@ -198,7 +227,9 @@ export interface SemaphoreOptions {
  *  - 0 <= activeWrite <= writeLimit <= limit
  *  - When limit >= 2 and writeLimit < limit, at least (limit - writeLimit) slots
  *    remain available to read-only runs even under an unbounded write backlog.
- *  - Eligible waiters wake in strict (priority, FIFO seq) order.
+ *  - Eligible waiters wake in (effective priority, admission time, FIFO seq)
+ *    order, where effective priority rises one class per `priorityAgingMs`
+ *    waited, so no waiter starves behind a steady stream of higher priorities.
  *  - Slot handover is atomic inside release(): a woken waiter already owns its slot.
  */
 export class Semaphore {
@@ -208,6 +239,7 @@ export class Semaphore {
   private readonly waiting: Waiter[] = [];
   readonly writeLimit: number;
   readonly maxQueueDepth: number | undefined;
+  readonly priorityAgingMs: number;
 
   constructor(
     readonly limit: number,
@@ -216,6 +248,24 @@ export class Semaphore {
     const rawWrite = opts.maxWriteConcurrency ?? limit;
     this.writeLimit = Math.max(1, Math.min(limit, rawWrite));
     this.maxQueueDepth = opts.maxQueueDepth;
+    this.priorityAgingMs = Math.max(0, opts.priorityAgingMs ?? DEFAULT_PRIORITY_AGING_MS);
+  }
+
+  /** Priority rank after aging: 0 is `high`; never below 0. */
+  private effectiveRank(w: Waiter, now: number): number {
+    const base = PRIORITY_RANK[w.priority];
+    if (this.priorityAgingMs <= 0) return base;
+    const promoted = Math.floor(Math.max(0, now - w.enqueuedAt) / this.priorityAgingMs);
+    return Math.max(0, base - promoted);
+  }
+
+  /** Negative when `a` should start before `b`. */
+  private compareWaiters(a: Waiter, b: Waiter, now: number): number {
+    return (
+      this.effectiveRank(a, now) - this.effectiveRank(b, now) ||
+      a.enqueuedAt - b.enqueuedAt ||
+      a.seq - b.seq
+    );
   }
 
   get inFlight(): number {
@@ -236,8 +286,9 @@ export class Semaphore {
 
   /** Ordered list of queued waiter IDs in execution priority order. */
   queuedOrder(): { id?: string; lane: Lane; priority: Priority }[] {
+    const now = Date.now();
     return [...this.waiting]
-      .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.seq - b.seq)
+      .sort((a, b) => this.compareWaiters(a, b, now))
       .map(({ id, lane, priority }) => ({ ...(id ? { id } : {}), lane, priority }));
   }
 
@@ -258,16 +309,13 @@ export class Semaphore {
   }
 
   private pickNextWaiterIndex(): number {
+    const now = Date.now();
     let bestIdx = -1;
     let best: Waiter | undefined;
     for (let i = 0; i < this.waiting.length; i++) {
       const w = this.waiting[i]!;
       if (w.lane === "write" && this.activeWrite >= this.writeLimit) continue;
-      if (
-        !best ||
-        PRIORITY_RANK[w.priority] < PRIORITY_RANK[best.priority] ||
-        (PRIORITY_RANK[w.priority] === PRIORITY_RANK[best.priority] && w.seq < best.seq)
-      ) {
+      if (!best || this.compareWaiters(w, best, now) < 0) {
         best = w;
         bestIdx = i;
       }
@@ -302,6 +350,7 @@ export class Semaphore {
         lane,
         priority,
         seq: ++this.seq,
+        enqueuedAt: opts.enqueuedAt ?? Date.now(),
         wake,
       }),
       opts,
@@ -348,6 +397,28 @@ export interface KeyedMutexRunOptions {
   seq?: number;
   onBeforeQueue?: () => void;
   timeoutContext?: () => { waitedSec: number; inFlight: number; queued: number };
+  /** Throw `WriteConflictError` instead of queueing behind a conflicting holder or waiter. */
+  refuseIfBusy?: boolean;
+}
+
+/**
+ * A write run asked to be refused (`on_write_conflict: "refuse"`) found its
+ * worktree's write lock busy. Nothing was spawned and no file was touched.
+ */
+export class WriteConflictError extends Error {
+  readonly finishedReason = "not_started";
+  readonly numTurns = 0;
+  constructor(readonly blocker: LockBlocker) {
+    const who = blocker.holderId
+      ? ` by ${blocker.holderId}${blocker.queuedBehind ? " (queued ahead of this run)" : ""}`
+      : "";
+    super(
+      `Refused: the write lock on ${safeBlockerField(blocker.key)} is held${safeBlockerField(who, 160)}, ` +
+        `and this run asked for on_write_conflict: "refuse". No process was spawned and no files were touched. ` +
+        `Wait for that run (get_run), cancel it (cancel_run), or dispatch with on_write_conflict: "queue".`,
+    );
+    this.name = "WriteConflictError";
+  }
 }
 
 /** One mutex per key: an overlap mutex whose keys conflict only when equal. */
@@ -460,6 +531,20 @@ export class OverlapMutex {
     return { key: waiter.roots[0] ?? "" };
   }
 
+  /** What would block a new acquire of `roots` right now: a holder first, else a waiter. */
+  conflictWith(roots: readonly string[]): LockBlocker | undefined {
+    for (const held of this.active) {
+      const key = this.conflictKey(roots, held.roots);
+      if (key !== undefined) return { key, ...(held.id ? { holderId: held.id } : {}) };
+    }
+    for (const w of this.waiting) {
+      const key = this.conflictKey(roots, w.roots);
+      if (key !== undefined)
+        return { key, ...(w.id ? { holderId: w.id, queuedBehind: true } : {}) };
+    }
+    return undefined;
+  }
+
   private canStart(roots: readonly string[]): boolean {
     for (const held of this.active) {
       if (this.conflict(roots, held.roots)) return false;
@@ -522,6 +607,9 @@ export class OverlapMutex {
       return this.releaseOnce(hold);
     }
     rejectZeroWait(opts);
+    if (opts.refuseIfBusy) {
+      throw new WriteConflictError(this.conflictWith(keySet) ?? { key: keySet[0] ?? "" });
+    }
     opts.onBeforeQueue?.();
 
     await park(
@@ -567,6 +655,8 @@ export interface AdmissionRunOptions {
   writeLockKey?: string;
   /** Serializes concurrent write runs whose canonical root sets overlap. */
   writeLockKeys?: string[];
+  /** Fail with `WriteConflictError` instead of queueing behind a conflicting write lock. */
+  refuseOnWriteConflict?: boolean;
 }
 
 /**
@@ -639,6 +729,11 @@ export class Admission {
     return undefined;
   }
 
+  /** What would block a write run on `keys` from taking its write lock now, if anything. */
+  writeConflict(keys: readonly string[]): LockBlocker | undefined {
+    return keys.length ? this.writeWorkspaceMutex.conflictWith(keys) : undefined;
+  }
+
   run<T>(
     conversationId: string | undefined,
     fn: () => Promise<T>,
@@ -652,7 +747,8 @@ export class Admission {
         ? [opts.writeLockKey]
         : undefined;
     const hasTimeout = opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0;
-    const deadline = hasTimeout ? Date.now() + opts.queueWaitTimeoutMs! : undefined;
+    const enqueuedAt = Date.now();
+    const deadline = hasTimeout ? enqueuedAt + opts.queueWaitTimeoutMs! : undefined;
     const configuredWaitSec = hasTimeout
       ? Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000))
       : 0;
@@ -707,12 +803,18 @@ export class Admission {
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(waitMs !== undefined ? { queueWaitTimeoutMs: waitMs } : {}),
         ...(opts.id ? { id: opts.id } : {}),
+        enqueuedAt,
         checkQueueCapacity,
         ...(hasTimeout ? { timeoutContext } : {}),
       });
     };
     const runWithWriteLock = () =>
-      writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, nextStageOpts()) : runInSem();
+      writeKeys
+        ? this.writeWorkspaceMutex.run(writeKeys, runInSem, {
+            ...nextStageOpts(),
+            ...(opts.refuseOnWriteConflict ? { refuseIfBusy: true } : {}),
+          })
+        : runInSem();
     const admitted = conversationId
       ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts())
       : runWithWriteLock();

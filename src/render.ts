@@ -1,4 +1,4 @@
-import { droppedSteerLines, headerSafe, steeringSummary, type SteerRecord } from "./steering.js";
+import { droppedSteerLines, steeringSummary, type SteerRecord } from "./steering.js";
 import { formatQueueBlocker, type QueueBlocker } from "./concurrency.js";
 import type { Config } from "./config.js";
 import { clipFanoutLegOutputs } from "./delegation-fanout.js";
@@ -6,23 +6,22 @@ import { treeMovedWarning, type Delegation } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { recoveryFor } from "./failure.js";
 import { SERVER_NAME } from "./identity.js";
+import { bridgeField } from "./bridge-identity.js";
+import { formatTokenCount } from "./progress.js";
 import { truncate } from "./runner-args.js";
-import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS, type CancelResult } from "./run-manager.js";
-import {
-  isTerminalState,
-  recordUsageKnown,
-  type ChangedFile,
-  type RunRecord,
-  type WriteSummary,
-} from "./run-store.js";
+import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS } from "./run-manager.js";
+import { isTerminalState, recordUsageKnown, type RunRecord } from "./run-store.js";
 import { formatAgeSec } from "./render-status.js";
+import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from "./render-ops.js";
 export { renderStatus } from "./render-status.js";
-
-/** Scrubs secrets BEFORE clipping via headerSafe so credential fragments never survive caps. */
-function safeField(text: string, max = 300, redactOutput = true): string {
-  const scrubbed = redactOutput ? redact(text).text : text;
-  return headerSafe(scrubbed, max);
-}
+export {
+  renderCancelResult,
+  renderSeatbeltDenialLines,
+  renderSteerBroadcast,
+  renderSteerResult,
+  renderWriteSummaryLines,
+  structuredSteerBroadcast,
+} from "./render-ops.js";
 
 function formatPromptFileMeta(
   file: string | undefined,
@@ -42,84 +41,6 @@ function formatOutputFileMeta(
   if (!file) return undefined;
   const size = bytes !== undefined ? ` (${bytes} bytes)` : "";
   return `output-file: ${safeField(file, 200, redactOutput)}${size}`;
-}
-
-function shortHash(hash: string | undefined): string {
-  if (!hash) return "none";
-  return hash.startsWith("meta:") || hash.startsWith("symlink:") || hash.startsWith("unreadable:")
-    ? hash
-    : hash.slice(0, 12);
-}
-
-function formatChangedFile(f: ChangedFile): string {
-  const code =
-    f.status === "added"
-      ? "A"
-      : f.status === "deleted"
-        ? "D"
-        : f.status === "mode_changed"
-          ? "T"
-          : "M";
-  const tag = f.gitignored ? " [gitignored]" : "";
-  const hashes =
-    f.status === "added"
-      ? `sha256:${shortHash(f.afterHash)}`
-      : f.status === "deleted"
-        ? `was sha256:${shortHash(f.beforeHash)}`
-        : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
-  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
-}
-
-/**
- * `runView` is the get_run rendering: it lists every recorded file, so its
- * overflow note must not send the caller back to get_run.
- */
-export function renderWriteSummaryLines(
-  summary: WriteSummary,
-  maxShown = 40,
-  runView = false,
-  redactOutput = true,
-): string[] {
-  const lines: string[] = [];
-  if (summary.scopeViolations?.length) {
-    lines.push(
-      `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ` +
-        `${summary.scopeViolations
-          .slice(0, 10)
-          .map((v) => safeField(v, 200, redactOutput))
-          .join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
-    );
-  }
-  if (summary.totalChanged === 0) {
-    lines.push(
-      summary.reason
-        ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})`
-        : "changed files: none",
-    );
-    return lines;
-  }
-  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
-  const noteParts = [
-    ...(summary.truncated ? ["list truncated"] : []),
-    ...(summary.reason ? [`scan note: ${safeField(summary.reason, 200, redactOutput)}`] : []),
-  ];
-  lines.push(
-    "write summary: every file changed under the run's roots while it ran, by any process " +
-      `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
-    `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
-    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
-  );
-  const shown = Math.min(summary.changedFiles.length, maxShown);
-  const total = Math.max(summary.totalChanged, summary.changedFiles.length);
-  if (total > shown) {
-    lines.push(
-      runView
-        ? `  … and ${total - shown} more not recorded (a run keeps its first ${shown}; ` +
-            "with backup: true its backup manifest lists every file)"
-        : `  … and ${total - shown} more (inspect via get_run)`,
-    );
-  }
-  return lines;
 }
 
 function deniedNote(d: Delegation): string | undefined {
@@ -157,6 +78,11 @@ export function renderDelegation(
         : "agy default");
   const meta: string[] = [`model: ${safeField(modelLabel, 160)}`];
   if (d.runId) meta.push(`run: ${safeField(d.runId, 120, false)}`);
+  if (d.attempt && d.attempt > 1) {
+    meta.push(
+      `attempt: #${d.attempt}${d.priorAttemptRunId ? ` (retry of ${safeField(d.priorAttemptRunId, 80, false)})` : ""}`,
+    );
+  }
   if (d.warm) meta.push("warm session");
   if (d.readOnly) {
     meta.push(
@@ -184,6 +110,7 @@ export function renderDelegation(
   if (d.sessionId) meta.push(`session: ${safeField(d.sessionId, 160)} (use follow_up to continue)`);
   if (d.finishedReason) meta.push(`finished reason: ${safeField(d.finishedReason, 160)}`);
   if (d.usage.totalTokens) meta.push(`tokens: ${d.usage.totalTokens}`);
+  if (d.usage.cacheReadTokens) meta.push(`cache read: ${d.usage.cacheReadTokens}`);
   if (d.usageKnown === false)
     meta.push("complete usage unavailable; reported tokens are a lower bound");
   if (d.redactions) meta.push(`redacted ${d.redactions} credential-shaped string(s)`);
@@ -208,6 +135,7 @@ export function renderDelegation(
   const denied = deniedNote(d);
   if (denied) warnings.push(denied);
   if (d.wroteInReadOnlyMode) warnings.push(treeMovedWarning(d.readOnly));
+  if (d.seatbeltDenials?.length) warnings.push(...renderSeatbeltDenialLines(d.seatbeltDenials));
   if (d.writeSummary) warnings.push(...renderWriteSummaryLines(d.writeSummary));
 
   if (d.continuation && !d.continuation.resumed) {
@@ -221,7 +149,7 @@ export function renderDelegation(
   }
 
   const header = [
-    `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    `[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`,
     ...warnings.map((w) => `[${SERVER_NAME} ${nonce}] ${w}`),
   ];
   return (
@@ -254,6 +182,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
     ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
     denied_actions: d.deniedActions,
     tokens: d.usage.totalTokens,
+    usage: d.usage,
     usage_known: d.usageKnown !== false,
     timed_out: d.timedOut,
     ...(d.finishedReason ? { finished_reason: d.finishedReason } : {}),
@@ -263,6 +192,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
       : {}),
     ...(d.writableDirs?.length ? { writable_dirs: d.writableDirs } : {}),
     ...(d.writeSummary ? { write_summary: d.writeSummary } : {}),
+    ...(d.seatbeltDenials?.length ? { seatbelt_denials: d.seatbeltDenials } : {}),
     ...(d.steering?.length ? { steering: d.steering } : {}),
     ...(d.promptFile ? { prompt_file: d.promptFile } : {}),
     ...(d.promptSha256 ? { prompt_sha256: d.promptSha256 } : {}),
@@ -278,6 +208,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
   if (rec.structuredOutput === undefined) return undefined;
   // A run that did not finish keeps the shape of its first reply: partial, not a result.
   const unfinished = isTerminalState(rec.state) && rec.state !== "completed";
+  const shownUsage = rec.usage ?? rec.liveUsage;
   return {
     ...(unfinished
       ? {
@@ -291,7 +222,8 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
     ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     denied_actions: rec.deniedActions ?? [],
-    tokens: rec.usage?.totalTokens ?? 0,
+    tokens: shownUsage?.totalTokens ?? 0,
+    ...(shownUsage ? { usage: shownUsage } : {}),
     usage_known: recordUsageKnown(rec),
     timed_out: rec.timedOut ?? rec.state === "timed_out",
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
@@ -301,6 +233,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
       : {}),
     ...(rec.writableDirs?.length ? { writable_dirs: rec.writableDirs } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.seatbeltDenials?.length ? { seatbelt_denials: rec.seatbeltDenials } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
     ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
     ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
@@ -346,6 +279,7 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
     ...(rec.usage ? { reported_usage: rec.usage } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
+    ...(rec.seatbeltDenials?.length ? { seatbelt_denials: rec.seatbeltDenials } : {}),
     ...(rec.steering?.length ? { steering: rec.steering } : {}),
     ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
     ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
@@ -471,7 +405,7 @@ export function renderDetachedRun(
   ];
   const lines = [
     ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
-    `[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`,
+    `[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`,
     ...(blockerText && opts.queueBlocker?.kind !== "slots"
       ? [
           `[${SERVER_NAME} ${nonce}] WARNING: ${blockerText} (queued even if concurrency slots are free).`,
@@ -511,6 +445,8 @@ export function renderRunRecord(
   const blockerText =
     rec.state === "queued" && opts.queueBlocker ? formatQueueBlocker(opts.queueBlocker) : undefined;
   const redactOut = opts.redact !== false;
+  const shownUsage = rec.usage ?? rec.liveUsage;
+  const isLiveUsage = !rec.usage && rec.liveUsage !== undefined;
   const meta: string[] = [
     `run: ${safeField(rec.runId, 80, false)}`,
     `state: ${safeField(rec.state, 30, false)}`,
@@ -526,7 +462,14 @@ export function renderRunRecord(
     rec.startedAt
       ? `run time: ${formatAgeSec(rec.startedAt, end)} (queued ${formatAgeSec(rec.enqueuedAt, rec.startedAt)})`
       : `queued: ${formatAgeSec(rec.enqueuedAt, end)}`,
-    ...(rec.usage?.totalTokens ? [`tokens: ${rec.usage.totalTokens}`] : []),
+    ...(!isTerminalState(rec.state) && rec.liveSteps ? [`steps: ${rec.liveSteps}`] : []),
+    ...(isTerminalState(rec.state) && rec.numTurns ? [`turns: ${rec.numTurns}`] : []),
+    ...(shownUsage?.totalTokens
+      ? [`tokens: ${shownUsage.totalTokens}${isLiveUsage ? " (live)" : ""}`]
+      : []),
+    ...(shownUsage?.cacheReadTokens
+      ? [`cache read: ${shownUsage.cacheReadTokens}${isLiveUsage ? " (live)" : ""}`]
+      : []),
     ...(recordUsageKnown(rec) ? [] : ["incomplete usage"]),
     ...(rec.finishedReason
       ? [`finished reason: ${safeField(rec.finishedReason, 160, redactOut)}`]
@@ -544,6 +487,11 @@ export function renderRunRecord(
       ? [formatOutputFileMeta(rec.outputPath, rec.outputBytes, redactOut)!]
       : []),
     ...(opts.deduplicated ? ["deduplicated"] : []),
+    ...(rec.attempt && rec.attempt > 1
+      ? [
+          `attempt: #${rec.attempt}${rec.priorAttemptRunId ? ` (retry of ${safeField(rec.priorAttemptRunId, 80, false)})` : ""}`,
+        ]
+      : []),
     ...(steered ? [steered] : []),
   ];
   const header: string[] = [];
@@ -552,7 +500,7 @@ export function renderRunRecord(
       `[${SERVER_NAME} ${nonce}] STILL RUNNING (poll wait ${opts.waitedSec}s elapsed; state is ${safeField(rec.state, 30, false)}, NOT finished) - call get_run again with run_id="${safeField(rec.runId, 80, false)}" to continue waiting.`,
     );
   }
-  header.push(`[${SERVER_NAME} ${nonce}] ${meta.join(" | ")}`);
+  header.push(`[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`);
   if (rec.steering?.some((s) => s.status === "dropped")) {
     header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
     for (const line of droppedSteerLines(rec.steering)) {
@@ -592,6 +540,16 @@ export function renderRunRecord(
     );
   }
   if (
+    opts.deduplicated &&
+    rec.idempotencyKey &&
+    isTerminalState(rec.state) &&
+    rec.state !== "completed"
+  ) {
+    header.push(
+      `[${SERVER_NAME} ${nonce}] retry: pass retry_failed: true with idempotency_key="${safeField(rec.idempotencyKey, 120, redactOut)}" to start attempt #${(rec.attempt ?? 1) + 1}`,
+    );
+  }
+  if (
     rec.sessionId &&
     (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
   ) {
@@ -600,6 +558,11 @@ export function renderRunRecord(
       `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
         `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`,
     );
+  }
+  if (rec.seatbeltDenials?.length) {
+    for (const line of renderSeatbeltDenialLines(rec.seatbeltDenials, redactOut)) {
+      header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
+    }
   }
   if (rec.writeSummary) {
     for (const line of renderWriteSummaryLines(
@@ -662,6 +625,9 @@ export function structuredRunAny(anyRes: {
         ...(r.outputPath ? { output_path: r.outputPath } : {}),
         ...(r.outputBytes !== undefined ? { output_bytes: r.outputBytes } : {}),
         ...(r.outputError ? { output_error: r.outputError } : {}),
+        ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
+        ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
+        ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
         ...(recRecovery
           ? {
               retryable: recRecovery.retryable,
@@ -712,10 +678,13 @@ export function renderRunAny(
       r.state === "queued" && item.queueBlocker
         ? ` | ${formatQueueBlocker(item.queueBlocker)}`
         : "";
-    const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
+    const u = r.usage ?? r.liveUsage;
+    const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
+    const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
+    const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
     const files = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
     lines.push(
-      `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${tokens}${files}${blocker}`,
+      `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${steps}${tokens}${cache}${files}${blocker}`,
     );
   }
   if (result.settledIds.length > 0) {
@@ -753,10 +722,13 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
       ? `run=${formatAgeSec(r.startedAt, end)} q=${formatAgeSec(r.enqueuedAt, r.startedAt)}`
       : `q=${formatAgeSec(r.enqueuedAt, end)}`;
     const changes = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
-    const tokens = r.usage?.totalTokens ? ` tokens=${r.usage.totalTokens}` : "";
+    const u = r.usage ?? r.liveUsage;
+    const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
+    const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
+    const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
     const sid = r.sessionId ? ` session=${r.sessionId}` : "";
     const reason = r.failureKind ? ` reason=${r.failureKind}` : "";
-    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${tokens}${changes}${sid}${reason} cwd=${r.cwd}`;
+    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${steps}${tokens}${cache}${changes}${sid}${reason} cwd=${r.cwd}`;
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
 }
@@ -778,65 +750,4 @@ export function renderDroppedSteeringLines(
     `[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`,
     ...droppedSteerLines(log).map((l) => `[${SERVER_NAME} ${nonce}] ${l}`),
   ];
-}
-
-export function renderSteerResult(
-  res: { accepted: boolean; reason?: string; position?: number; record: RunRecord },
-  nonce: string,
-): string {
-  const rec = res.record;
-  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}`;
-  if (res.accepted) {
-    if (rec.state === "queued") {
-      return (
-        `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: this run is still ` +
-        `queued, so it will be folded into turn 1's prompt when the run starts (or sent when the ` +
-        `current turn ends if it starts first). get_run shows whether it was delivered.`
-      );
-    }
-    return (
-      `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
-      `run's current turn ends, as the next turn of the same conversation. ` +
-      `get_run shows whether it was delivered.`
-    );
-  }
-  const follow = rec.sessionId
-    ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".`
-    : "";
-  return `${head}\n[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
-}
-
-export function renderCancelResult(res: CancelResult, nonce: string): string {
-  const lines: string[] = [];
-  if (res.cancelled.length) {
-    lines.push(`cancelled (${res.cancelled.length}):`);
-    for (const c of res.cancelled) {
-      const note =
-        c.previousState === "queued"
-          ? "dequeued before start — zero side effects"
-          : c.hadSideEffects
-            ? "killed while running write turn — inspect working tree / get_run for partial output & changed files"
-            : "killed while running";
-      lines.push(
-        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}): ${note}`,
-      );
-    }
-  }
-  if (res.alreadyFinished.length) {
-    lines.push(
-      `already finished (${res.alreadyFinished.length}): ` +
-        res.alreadyFinished.map((f) => `${f.runId} (${f.state})`).join(", "),
-    );
-  }
-  for (const o of res.otherProcess) {
-    lines.push(
-      `not cancelled: ${o.runId} is ${o.state} in another bridge process (pid ${o.pid}); ` +
-        "cancel it from the session that started it",
-    );
-  }
-  if (res.notFound.length) {
-    lines.push(`not found: ${res.notFound.join(", ")}`);
-  }
-  if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
-  return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
 }

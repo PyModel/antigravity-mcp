@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -39,6 +38,7 @@ import {
   type ToolDef,
 } from "./tools.js";
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
+import { BRIDGE_VERSION, VersionDriftMonitor } from "./bridge-identity.js";
 import {
   defaultSkillTargets,
   formatSkillsStatusLine,
@@ -49,6 +49,7 @@ import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureStructuredOfRecord,
   renderCancelResult,
+  renderSteerBroadcast,
   renderSteerResult,
   renderDelegation,
   renderDetachedRun,
@@ -59,6 +60,7 @@ import {
   structuredOf,
   structuredOfRecord,
   structuredRunAny,
+  structuredSteerBroadcast,
 } from "./render.js";
 import {
   buildDelegationPluginMeta,
@@ -68,17 +70,8 @@ import {
   makeNonce,
 } from "./status-view.js";
 
-/**
- * Read from package.json rather than restated here, so the handshake cannot
- * advertise a version the package does not have. `../package.json` resolves to
- * the package root from both `src/` and the bundled `dist/`, and npm always
- * ships package.json regardless of the `files` array.
- */
-export const VERSION: string = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
+/** The version this process loaded at startup, read from package.json. */
+export const VERSION: string = BRIDGE_VERSION;
 
 export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
 
@@ -189,6 +182,8 @@ async function applyModelElicitationResponse(
 export interface ToolHandlerOptions {
   canElicit?: (ctx?: HandlerContext) => boolean;
   updateMonitor?: UpdateMonitor;
+  /** Announces a different bridge version installed on disk (`AG-20`). */
+  versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   heartbeatMs?: number;
@@ -207,6 +202,11 @@ export function createToolHandler(
     isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text: string, delegationFailed = true): CallToolResult =>
     makeFailedToolResult(cfg, text, delegationFailed);
+  /** One-time header notices: a different version on disk first, then an npm update. */
+  const headerNotice = (): string | undefined =>
+    [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
+      .filter(Boolean)
+      .join("; ") || undefined;
 
   const handle = async (
     args: Record<string, unknown>,
@@ -236,6 +236,7 @@ export function createToolHandler(
     try {
       if (tool.kind === "status") {
         const parsed = STATUS_SCHEMA.parse(args ?? {});
+        const driftLine = options.versionDrift?.statusLine();
         const updateLine = options.updateMonitor
           ? formatUpdateStatusLine(options.updateMonitor.status)
           : undefined;
@@ -248,6 +249,7 @@ export function createToolHandler(
           version: VERSION,
           protocolLabel: SUPPORTED_PROTOCOL_LABEL,
           ...(updateLine ? { updateLine } : {}),
+          ...(driftLine ? { driftLine } : {}),
           ...(parsed.detail !== "live" && options.inspectSkills
             ? { skillsLine: options.inspectSkills() }
             : {}),
@@ -360,20 +362,55 @@ export function createToolHandler(
       }
       if (tool.kind === "steer_run") {
         const parsed = STEER_RUN_SCHEMA.parse(args);
-        const result = delegator.steerRun(parsed.run_id, parsed.message);
+        const mode = parsed.mode ?? "append";
+        if (parsed.run_id) {
+          const result = delegator.steerRun(parsed.run_id, parsed.message, mode);
+          return {
+            content: [{ type: "text", text: renderSteerResult(result, nonce) }],
+            ...(result.accepted ? {} : { isError: true }),
+          };
+        }
+        const broadcast = delegator.steerRuns(
+          {
+            ...(parsed.run_ids ? { runIds: parsed.run_ids } : {}),
+            ...(parsed.all_active ? { allActive: true } : {}),
+          },
+          parsed.message,
+          mode,
+        );
         return {
-          content: [{ type: "text", text: renderSteerResult(result, nonce) }],
-          ...(result.accepted ? {} : { isError: true }),
+          content: [{ type: "text", text: renderSteerBroadcast(broadcast, nonce) }],
+          structuredContent: structuredSteerBroadcast(broadcast),
+          ...(broadcast.total > 0 && broadcast.accepted === 0 ? { isError: true } : {}),
         };
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
-        const result = await delegator.cancelRun({
-          runId: parsed.run_id,
-          allQueued: parsed.all_queued,
-          all: parsed.all,
-        });
-        return { content: [{ type: "text", text: renderCancelResult(result, nonce) }] };
+        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain);
+        const wantsCancel = Boolean(parsed.run_id || parsed.all_queued || parsed.all);
+        const result = wantsCancel
+          ? await delegator.cancelRun({
+              runId: parsed.run_id,
+              allQueued: parsed.all_queued,
+              all: parsed.all,
+            })
+          : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
+        const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : undefined;
+        return {
+          content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
+          ...(drain
+            ? {
+                structuredContent: {
+                  draining: drain.draining,
+                  safe_to_update: drain.safeToUpdate,
+                  in_flight: drain.inFlight,
+                  queued: drain.queued,
+                  ...(drain.since !== undefined ? { since: drain.since } : {}),
+                  cancelled_count: result.cancelled.length,
+                },
+              }
+            : {}),
+        };
       }
 
       const routing = ROUTING_ARGS.parse(args);
@@ -400,6 +437,7 @@ export function createToolHandler(
         args,
         cwd,
         ...(routing.dirs?.length ? { dirs: routing.dirs } : {}),
+        ...(routing.reference_dirs?.length ? { referenceDirs: routing.reference_dirs } : {}),
         ...(writableDirs.length ? { writableDirs } : {}),
         ...(routing.session_id ? { conversationId: routing.session_id } : {}),
         ...(routing.model ? { model: routing.model } : {}),
@@ -418,17 +456,27 @@ export function createToolHandler(
         ...(routing.write !== undefined ? { write: routing.write } : {}),
         ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
         ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
+        ...(routing.write_profiles?.length ? { writeProfiles: routing.write_profiles } : {}),
         ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
+        ...(routing.on_write_conflict ? { onWriteConflict: routing.on_write_conflict } : {}),
         ...(routing.brief_precedence !== undefined
           ? { briefPrecedence: routing.brief_precedence }
           : {}),
         ...(routing.sandbox !== undefined ? { sandbox: routing.sandbox } : {}),
         ...(routing.priority ? { priority: routing.priority } : {}),
         ...(routing.max_tokens !== undefined ? { maxTokens: routing.max_tokens } : {}),
+        ...(routing.max_cache_read_tokens !== undefined
+          ? { maxCacheReadTokens: routing.max_cache_read_tokens }
+          : {}),
         ...(routing.max_queue_wait_sec !== undefined
           ? { maxQueueWaitSec: routing.max_queue_wait_sec }
           : {}),
+        ...(routing.after?.length ? { after: routing.after } : {}),
+        ...(routing.idle_timeout_sec !== undefined
+          ? { idleTimeoutSec: routing.idle_timeout_sec }
+          : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
+        ...(routing.retry_failed !== undefined ? { retryFailed: routing.retry_failed } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
         ...(tool.kind !== "fanout" && routing.prompt_file
           ? { promptFile: routing.prompt_file }
@@ -462,7 +510,7 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const fanout = outcome.value;
-          const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+          const updateNotice = headerNotice();
           if (fanout.kind === "detached") {
             return {
               content: [
@@ -527,7 +575,7 @@ export function createToolHandler(
         );
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
-        const updateNotice = options.updateMonitor?.consumeHeaderNotice();
+        const updateNotice = headerNotice();
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -714,6 +762,7 @@ export function createServerRuntime(
   };
   unregisterShutdown = installShutdown(shutdown);
 
+  const versionDrift = new VersionDriftMonitor();
   const inspectSkills = () =>
     formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
 
@@ -723,6 +772,7 @@ export function createServerRuntime(
     createMcpServer: (era?: "modern" | "legacy") => {
       const server = createMcpServerWithTools(cfg, ready, {
         updateMonitor,
+        versionDrift,
         inspectSkills,
         faultLog,
       });
@@ -784,6 +834,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
 
 export interface BuildServerOptions {
   updateMonitor?: UpdateMonitor;
+  versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
   env?: Record<string, string | undefined>;
   faultLog?: FaultLog;
@@ -842,6 +893,7 @@ function createMcpServerWithTools(
   const handlerOpts: ToolHandlerOptions = {
     canElicit,
     updateMonitor: options.updateMonitor,
+    ...(options.versionDrift ? { versionDrift: options.versionDrift } : {}),
     inspectSkills: options.inspectSkills,
     defaultCwd,
     faultLog: options.faultLog,

@@ -78,6 +78,13 @@ export interface RunRequest {
   writeConfinement?: WriteConfinementSpec;
   /** Per-run token ceiling; kills the run cleanly if streamed usage reaches it. */
   maxTokens?: number;
+  /**
+   * Per-run cached-read ceiling. agy reports cache reads apart from `totalTokens`,
+   * so `maxTokens` never sees them; this kills the run the same way (`AG-19`).
+   */
+  maxCacheReadTokens?: number;
+  /** Optional mid-run idle/stall watchdog in seconds (zero stdout/stderr/log activity). */
+  idleStallSec?: number;
   /** Request stream-json even without progress callbacks so init/partial output survive timeout. */
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
@@ -99,6 +106,10 @@ export interface RunProgress {
   stepIndex: number;
   stepType: string;
   tokens: number;
+  /** The last full usage block agy streamed for this turn (cache reads included), when any. */
+  usage?: AgyUsage;
+  /** Model steps streamed so far in this turn. */
+  modelSteps?: number;
 }
 
 export interface RunResult {
@@ -141,6 +152,8 @@ export interface RunTiming {
   authStallMs?: number;
   /** Overrides cfg.quotaStallSec, for tests. */
   quotaStallMs?: number;
+  /** Overrides idleStallSec, for tests. */
+  idleStallMs?: number;
   /** First upstream-breaker hold after a network failure, for tests. */
   upstreamHoldMs?: number;
 }
@@ -258,6 +271,18 @@ async function spawnFailure(
   );
 }
 
+/** The ceiling a streamed usage block reached, if any. */
+export function budgetReached(
+  req: Pick<RunRequest, "maxTokens" | "maxCacheReadTokens">,
+  usage: AgyUsage,
+): "tokens" | "cache_read" | undefined {
+  if (req.maxTokens !== undefined && usage.totalTokens >= req.maxTokens) return "tokens";
+  if (req.maxCacheReadTokens !== undefined && usage.cacheReadTokens >= req.maxCacheReadTokens) {
+    return "cache_read";
+  }
+  return undefined;
+}
+
 function report(onProgress: ((p: RunProgress) => void) | undefined, p: RunProgress): void {
   try {
     onProgress?.(p);
@@ -303,6 +328,8 @@ function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-
     req.onSessionId ||
     req.onUpstreamAlive ||
     req.maxTokens ||
+    req.maxCacheReadTokens ||
+    req.idleStallSec ||
     req.streamEvents
     ? "stream-json"
     : "json";
@@ -353,6 +380,9 @@ export async function runAgy(
   const reapMs = killGraceMs + graceMs;
   let timedOut = false;
   let tokenBudgetExceeded = false;
+  let idleStalled = false;
+  /** Which ceiling stopped the run, for the failure message. */
+  let budgetHit: "tokens" | "cache_read" | undefined;
   let streamedUsage: AgyUsage | undefined;
   let trailingLog = "";
   let child: AgyProcess | undefined;
@@ -376,6 +406,9 @@ export async function runAgy(
   let anyNonUserStep = false;
   let upstreamAlive = false;
   const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1000;
+  const idleStallMs =
+    deps.timing?.idleStallMs ??
+    (req.idleStallSec !== undefined ? req.idleStallSec * 1000 : undefined);
 
   const command = commandFor(
     req.confineTo,
@@ -486,14 +519,13 @@ export async function runAgy(
             stepType: ev.stepType,
             // A step without usage keeps the last count; most steps carry none.
             tokens: streamedUsage?.totalTokens ?? 0,
+            ...(streamedUsage ? { usage: streamedUsage } : {}),
+            modelSteps,
           });
-          if (
-            req.maxTokens !== undefined &&
-            ev.usage &&
-            ev.usage.totalTokens >= req.maxTokens &&
-            !tokenBudgetExceeded
-          ) {
+          const hit = ev.usage && !tokenBudgetExceeded ? budgetReached(req, ev.usage) : undefined;
+          if (hit) {
             tokenBudgetExceeded = true;
+            budgetHit = hit;
             if (!exited && !settled) {
               killChild();
               timers.push(
@@ -517,6 +549,9 @@ export async function runAgy(
       };
 
       const spawnedAt = Date.now();
+      let lastActivityAt = spawnedAt;
+      let lastStdoutLen = 0;
+      let lastStderrLen = 0;
       const poller = setInterval(async () => {
         if (polling || settled) return;
         polling = true;
@@ -526,10 +561,19 @@ export async function runAgy(
             stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
             return;
           }
+          const curOutLen = proc.stdout().length + (proc.stdoutDropped?.() ?? 0);
+          const curErrLen = proc.stderr().length;
+          if (curOutLen !== lastStdoutLen || curErrLen !== lastStderrLen) {
+            lastStdoutLen = curOutLen;
+            lastStderrLen = curErrLen;
+            lastActivityAt = Date.now();
+          }
           drainProgress();
           const appended = await tail.read();
-          if (appended)
+          if (appended) {
+            lastActivityAt = Date.now();
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
+          }
           if (settled) return;
           // Headless agy prints an interactive OAuth URL on stderr and ignores
           // `--print-timeout`, hanging 60s on closed stdin. Abort immediately.
@@ -607,6 +651,17 @@ export async function runAgy(
             earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
               finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
             });
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
+          if (
+            idleStallMs !== undefined &&
+            !idleStalled &&
+            Date.now() - lastActivityAt >= idleStallMs
+          ) {
+            idleStalled = true;
             drainProgress(true);
             if (!exited) killChild();
             finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
@@ -712,12 +767,14 @@ export async function runAgy(
     }
   }
   if (tokenBudgetExceeded) {
-    const used = spent?.totalTokens ?? 0;
+    const what =
+      budgetHit === "cache_read"
+        ? `Per-call cached-read budget exceeded (${spent?.cacheReadTokens ?? 0} >= ${req.maxCacheReadTokens} cache read tokens). `
+        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens). `;
     throw Object.assign(
       new AgyFailure(
         "agy_error",
-        `Per-call token budget exceeded (${used} >= ${req.maxTokens} tokens). ` +
-          `agy was stopped early; partial output and session id are preserved below.`,
+        what + `agy was stopped early; partial output and session id are preserved below.`,
         req.model,
       ),
       {
@@ -728,6 +785,30 @@ export async function runAgy(
           ? { conversationId: conversationId ?? req.conversationId }
           : {}),
         finishedReason: "token_budget_exceeded",
+        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+      },
+    );
+  }
+  if (idleStalled) {
+    const label =
+      req.idleStallSec !== undefined
+        ? `${req.idleStallSec}s`
+        : `${Math.round((idleStallMs ?? 0) / 1000)}s`;
+    throw Object.assign(
+      new AgyFailure(
+        "agy_error",
+        `Run stalled with no stdout, stderr, or log activity for ${label} (idle_timeout_sec / AGY_IDLE_STALL_SEC). ` +
+          "agy was stopped; partial output and session id are preserved below.",
+        req.model,
+      ),
+      {
+        ...(spent ? { usage: spent } : {}),
+        usageKnown: Boolean(envelope?.usageKnown),
+        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+        ...(conversationId || req.conversationId
+          ? { conversationId: conversationId ?? req.conversationId }
+          : {}),
+        finishedReason: "idle_stall",
         ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
       },
     );

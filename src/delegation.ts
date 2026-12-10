@@ -1,9 +1,16 @@
 import type { Capabilities } from "./capabilities.js";
-import { AbortError, Admission, type QueueBlocker } from "./concurrency.js";
+import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
-import { redact } from "./egress.js";
-import { writeScrubbedOutputFile } from "./file-io.js";
+import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { PreAdmissionGates } from "./admission-gates.js";
+import {
+  collectRunSeatbeltDenials,
+  joinSteerTurns,
+  writeDelegationOutputFile,
+  type OutputFileMeta,
+} from "./delegation-helpers.js";
+import { makeDenialTag } from "./sandbox-denials.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
 import { InvalidRequestError, type FailureKind } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
@@ -24,16 +31,20 @@ import { CooldownRegistry } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
 import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
 import type { AgyProcess } from "./runner.js";
-import { assertJsonSchemaIsSendable } from "./runner-args.js";
+import { applyBriefPrecedence, assertJsonSchemaIsSendable } from "./runner-args.js";
 import { RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import {
+  addUsage,
   continueWithSteers,
   foldQueuedSteersForStart,
   SteerBox,
   steerRecord,
+  steerRecords,
+  type SteerBroadcastResult,
+  type SteerMode,
   type SteerOutcome,
 } from "./steering.js";
 import {
@@ -60,11 +71,13 @@ import {
   type SetPreferenceOptions,
 } from "./delegation-policy.js";
 import {
+  drainingError,
   ModelNotChosenError,
   treeMovedWarning,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
+  type DrainState,
 } from "./delegation-types.js";
 import { UpstreamBreaker } from "./upstream-breaker.js";
 
@@ -87,6 +100,8 @@ export class Delegator {
   private readonly inventory: QuotaInventory;
   private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
+  private readonly preGates: PreAdmissionGates;
+  private drainingSince: number | undefined;
   private lastReprobeAt = 0;
   readonly liveRuns: LiveRunTracker;
 
@@ -103,6 +118,7 @@ export class Delegator {
     this.admission = new Admission(cfg.maxConcurrency, {
       maxWriteConcurrency: cfg.maxWriteConcurrency ?? defaultWriteCap,
       ...(cfg.maxQueueDepth !== undefined ? { maxQueueDepth: cfg.maxQueueDepth } : {}),
+      priorityAgingMs: cfg.priorityAgingSec * 1000,
     });
     this.ledger = new UsageLedger(cfg.budgetTokens);
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
@@ -124,6 +140,7 @@ export class Delegator {
       ...(deps.now ? { now: deps.now } : {}),
     });
     this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
+    this.preGates = new PreAdmissionGates(deps.readLoadAvg, deps.gatePollMs, deps.now);
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -141,6 +158,8 @@ export class Delegator {
       warm: this.warm,
       depth: this.depth,
       upstream: this.upstream.state(),
+      drain: this.drainState(),
+      preGateBlocker: (id) => this.preGates.blockerFor(id),
     });
   }
 
@@ -164,7 +183,9 @@ export class Delegator {
 
   private decorateRunRecord(record: RunRecord) {
     const queueBlocker =
-      record.state === "queued" ? this.admission.queueBlocker(record.runId) : undefined;
+      record.state === "queued"
+        ? (this.preGates.blockerFor(record.runId) ?? this.admission.queueBlocker(record.runId))
+        : undefined;
     return {
       record,
       ...(record.state === "queued"
@@ -226,13 +247,60 @@ export class Delegator {
     return this.runs.cancel(opts);
   }
 
+  /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
+  setDraining(enabled: boolean): DrainState {
+    if (enabled) this.drainingSince ??= this.deps.now?.() ?? Date.now();
+    else this.drainingSince = undefined;
+    return this.drainState();
+  }
+
+  /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
+  drainState(): DrainState {
+    const inFlight = this.admission.inFlight;
+    const queued = this.admission.queued;
+    const draining = this.drainingSince !== undefined;
+    return {
+      draining,
+      ...(this.drainingSince !== undefined ? { since: this.drainingSince } : {}),
+      inFlight,
+      queued,
+      safeToUpdate: draining && inFlight === 0 && queued === 0,
+    };
+  }
+
   /**
-   * Queues a message for a queued or running run. It reaches agy when the run's
-   * current turn ends, as a further turn of the same conversation in the same run.
+   * Queues a message for a queued or running run (or replaces a queued run's prompt
+   * in place when `mode === "replace"`).
    */
-  steerRun(runId: string, message: string): SteerOutcome & { record: RunRecord } {
+  steerRun(
+    runId: string,
+    message: string,
+    mode: SteerMode = "append",
+  ): SteerOutcome & { record: RunRecord } {
     assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
-    return steerRecord(this.steers, this.runs, runId, message);
+    return steerRecord(this.steers, this.runs, runId, message, {
+      mode,
+      allowLeadingDash: this.caps.has("--print"),
+    });
+  }
+
+  /** Broadcasts a steering message to named `runIds` or every active run owned by this bridge. */
+  steerRuns(
+    targets: { runIds?: readonly string[]; allActive?: boolean },
+    message: string,
+    mode: SteerMode = "append",
+  ): SteerBroadcastResult {
+    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    const ids = targets.allActive
+      ? this.runs
+          .list({ state: "active", limit: 200 })
+          .filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout)
+          .map((r) => r.runId)
+      : (targets.runIds ?? []);
+    return steerRecords(this.steers, this.runs, ids, message, {
+      mode,
+      allowLeadingDash: this.caps.has("--print"),
+    });
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
@@ -357,9 +425,12 @@ export class Delegator {
       lane,
       priority,
       maxTokens,
+      maxCacheReadTokens,
+      idleStallSec,
       queueWaitSec,
       fingerprint,
     } = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
+    const depsList = this.preGates.validateDependencies(req.after, this.runs);
 
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
@@ -401,6 +472,7 @@ export class Delegator {
 
     const dup = this.runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
+      retryFailed: req.retryFailed,
       fingerprint,
       lane,
       allowDuplicate: req.allowDuplicate,
@@ -413,11 +485,24 @@ export class Delegator {
         handle: dup.handle,
         runs: this.runs,
         admission: this.admission,
+        preGateBlocker: (id) => this.preGates.blockerFor(id),
         signal: req.signal,
         opts,
         deduplicated: true,
         abortHandleOnSignal: false,
       });
+    }
+    const attempt = dup?.kind === "next-attempt" ? dup.attempt : req.idempotencyKey ? 1 : undefined;
+    const priorAttemptRunId = dup?.kind === "next-attempt" ? dup.priorRunId : undefined;
+    if (!parent && this.drainingSince !== undefined) {
+      throw drainingError(this.drainState());
+    }
+
+    // Refuse before a run exists, so even a background caller learns it at once.
+    const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
+    if (refuseOnWriteConflict && writeLockKeys.keys?.length) {
+      const blocker = this.admission.writeConflict(writeLockKeys.keys);
+      if (blocker) throw new WriteConflictError(blocker);
     }
 
     const snap = this.deps.snapshot ?? snapshotTree;
@@ -436,13 +521,18 @@ export class Delegator {
         priority,
         cwd: req.cwd,
         dirs: dirsForRequest(req),
+        ...(req.referenceDirs?.length ? { referenceDirs: req.referenceDirs } : {}),
         model: initialModel,
         effort: initialEffort,
         sessionId: req.conversationId,
         idempotencyKey: req.idempotencyKey,
+        ...(attempt !== undefined ? { attempt } : {}),
+        ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
         fingerprint,
         timeoutSec: req.timeoutSec,
+        ...(depsList.length ? { after: depsList } : {}),
         maxTokens,
+        ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
         writableDirs: req.writableDirs,
         briefPrecedence,
         ...(loadedPrompt
@@ -472,6 +562,26 @@ export class Delegator {
         this.steers.open(ctx.runId);
         try {
           if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
+          const gateDeadlineMs =
+            queueWaitSec !== undefined
+              ? (this.deps.now?.() ?? Date.now()) + queueWaitSec * 1000
+              : undefined;
+          if (depsList.length > 0) {
+            await this.preGates.waitForDependencies(ctx.runId, depsList, this.runs, {
+              signal: ctx.signal,
+              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
+            });
+          }
+          if (this.cfg.maxHostLoad !== undefined) {
+            await this.preGates.waitForHostLoad(ctx.runId, this.cfg.maxHostLoad, {
+              signal: ctx.signal,
+              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
+            });
+          }
+          const remainingQueueWaitMs =
+            gateDeadlineMs !== undefined
+              ? Math.max(0, gateDeadlineMs - (this.deps.now?.() ?? Date.now()))
+              : undefined;
           const finished = await this.admission.run(
             req.conversationId,
             async () => {
@@ -504,19 +614,49 @@ export class Delegator {
               const acceptedTurns: string[] = [];
               let pendingScrubbed = "";
               let lastStreamedText = "";
+              let priorUsage: AgyUsage = EMPTY_USAGE;
+              let priorSteps = 0;
+              let lastTurnSteps = 0;
               const onScrubbedOutput = outputTarget
                 ? (text: string) => {
                     pendingScrubbed = text;
                   }
                 : undefined;
+              const denialTag =
+                writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
+              const writeConfinementSpec =
+                writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
+              const collectSeatbeltDenials = () =>
+                collectRunSeatbeltDenials(this.deps, denialTag, turnStartedAt);
               const managedReq: DelegationRequest = {
                 ...req,
                 signal: ctx.signal,
                 maxTokens,
+                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+                ...(idleStallSec !== undefined ? { idleTimeoutSec: idleStallSec } : {}),
+                ...(denialTag ? { denialTag } : {}),
                 onProgress: (p) => {
                   if (outputTarget && p.text) lastStreamedText = p.text;
+                  const turnSteps = p.modelSteps ?? 0;
+                  if (turnSteps > lastTurnSteps) lastTurnSteps = turnSteps;
+                  const totalSteps = priorSteps + lastTurnSteps;
+                  const hasPriorUsage =
+                    priorUsage.totalTokens > 0 || priorUsage.cacheReadTokens > 0;
+                  const combinedUsage = p.usage
+                    ? addUsage(priorUsage, p.usage)
+                    : hasPriorUsage
+                      ? priorUsage
+                      : undefined;
+                  if (combinedUsage !== undefined || totalSteps > 0) {
+                    ctx.onLiveUsage(combinedUsage, totalSteps);
+                  }
                   ctx.onPartialText(p.text);
-                  trackedProgress(p);
+                  trackedProgress({
+                    ...p,
+                    tokens: combinedUsage?.totalTokens ?? p.tokens,
+                    ...(combinedUsage ? { usage: combinedUsage } : {}),
+                    modelSteps: totalSteps,
+                  });
                 },
               };
               const folded = foldQueuedSteersForStart({
@@ -524,6 +664,7 @@ export class Delegator {
                 box: this.steers,
                 prompt,
                 allowLeadingDash: this.caps.has("--print"),
+                ...(briefPrecedence ? { transformReplacement: applyBriefPrecedence } : {}),
                 onSteering: (log) => ctx.onSteering(log),
               });
               let childSpawned = false;
@@ -531,6 +672,15 @@ export class Delegator {
                 childSpawned = true;
                 ctx.onChildSpawn(info);
               };
+              const writeOutputFile = (text: string, endedEarly?: string): OutputFileMeta =>
+                writeDelegationOutputFile(
+                  outputTarget,
+                  outputScope,
+                  this.cfg.redact,
+                  text,
+                  endedEarly,
+                );
+              const joinTurns = joinSteerTurns;
               let result: Delegation;
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
@@ -542,7 +692,7 @@ export class Delegator {
                   readOnlyEnforced: Boolean(readOnly?.enforced),
                   before: beforeSnap,
                   fingerprint: fingerprintTree,
-                  writeConfinement: writePlan.spec,
+                  writeConfinement: writeConfinementSpec,
                   onChildSpawn: onTurnSpawn,
                   onScrubbedOutput,
                 });
@@ -564,9 +714,29 @@ export class Delegator {
                 ) {
                   err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
                 }
+                const seatbeltDenials = !neverStarted ? await collectSeatbeltDenials() : undefined;
                 if (collectWriteSummary && !neverStarted) {
                   const writeSummary = await collectWriteSummary();
-                  if (writeSummary && err instanceof Error) Object.assign(err, { writeSummary });
+                  if (writeSummary) {
+                    if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
+                    if (err instanceof Error) Object.assign(err, { writeSummary });
+                  }
+                }
+                if (seatbeltDenials?.length && err instanceof Error) {
+                  Object.assign(err, { seatbeltDenials });
+                }
+                // Keep whatever the run produced: the streamed text, else the
+                // error's own (already clipped and scrubbed) partial output.
+                const errPartial = (err as { partialOutput?: unknown }).partialOutput;
+                const partial =
+                  pendingScrubbed ||
+                  lastStreamedText ||
+                  (typeof errPartial === "string" ? errPartial : "");
+                if (outputTarget && !neverStarted && partial && err instanceof Error) {
+                  const reason = ctx.signal.aborted
+                    ? "cancelled"
+                    : ((err as { finishedReason?: string }).finishedReason ?? "failed");
+                  Object.assign(err, writeOutputFile(partial, reason));
                 }
                 throw err;
               }
@@ -586,6 +756,7 @@ export class Delegator {
                 first: result,
                 signal: ctx.signal,
                 ...(maxTokens !== undefined ? { maxTokens } : {}),
+                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
                 maxOutputChars: this.cfg.maxOutputChars,
                 secondsLeft: () =>
                   req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
@@ -601,12 +772,18 @@ export class Delegator {
                 runTurn: (steerText, sessionId, budget) => {
                   pendingScrubbed = "";
                   lastStreamedText = "";
+                  priorUsage = budget.spent;
+                  priorSteps += lastTurnSteps;
+                  lastTurnSteps = 0;
                   return this.attemptWithInventoryRefresh(
                     {
                       ...steerBase,
                       conversationId: sessionId,
                       timeoutSec: budget.timeoutSec,
                       ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
+                      ...(budget.maxCacheReadTokens !== undefined
+                        ? { maxCacheReadTokens: budget.maxCacheReadTokens }
+                        : {}),
                     },
                     {
                       prompt: steerText,
@@ -620,7 +797,7 @@ export class Delegator {
                       readOnlyEnforced: Boolean(readOnly?.enforced),
                       before: beforeSnap,
                       fingerprint: fingerprintTree,
-                      writeConfinement: writePlan.spec,
+                      writeConfinement: writeConfinementSpec,
                       onChildSpawn: ctx.onChildSpawn,
                       onScrubbedOutput,
                     },
@@ -628,37 +805,26 @@ export class Delegator {
                 },
               });
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
-              const wrote = plan ? treeChanged(beforeSnap, await fingerprintTree()) : undefined;
-              const writeSummary = plan ? undefined : await collectWriteSummary?.();
-              let outputFileMeta: {
-                outputPath?: string;
-                outputBytes?: number;
-                outputError?: string;
-              } = {};
+              const [wrote, writeSummary, seatbeltDenials] = await Promise.all([
+                plan
+                  ? fingerprintTree().then((after) => treeChanged(beforeSnap, after))
+                  : undefined,
+                plan ? undefined : collectWriteSummary?.(),
+                collectSeatbeltDenials(),
+              ]);
+              if (writeSummary && seatbeltDenials?.length) {
+                writeSummary.seatbeltDenials = seatbeltDenials;
+              }
+              let outputFileMeta: OutputFileMeta = {};
               if (outputTarget && outputScope) {
                 const fullOutput =
                   acceptedTurns.length > 1
-                    ? acceptedTurns
-                        .map((t, i) =>
-                          i === 0
-                            ? t
-                            : `--- turn ${i + 1}, after the orchestrator's steering ---\n\n${t}`,
-                        )
-                        .join("\n\n")
+                    ? joinTurns(acceptedTurns)
                     : (acceptedTurns[0] ?? result.output);
-                try {
-                  const written = writeScrubbedOutputFile(outputTarget, {
-                    scope: outputScope,
-                    text: fullOutput,
-                    redact: this.cfg.redact,
-                  });
-                  outputFileMeta = { outputPath: written.path, outputBytes: written.bytes };
-                } catch (err) {
-                  const rawMsg = err instanceof Error ? err.message : String(err);
-                  outputFileMeta = {
-                    outputError: this.cfg.redact ? redact(rawMsg).text : rawMsg,
-                  };
-                }
+                outputFileMeta = writeOutputFile(
+                  fullOutput,
+                  result.timedOut ? (result.finishedReason ?? "timed out") : undefined,
+                );
               }
               return {
                 ...result,
@@ -671,6 +837,7 @@ export class Delegator {
                 ...(plan && readOnly ? { readOnly } : {}),
                 ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
                 ...(writeSummary ? { writeSummary } : {}),
+                ...(seatbeltDenials?.length ? { seatbeltDenials } : {}),
                 ...(briefPrecedence ? { briefPrecedence: true } : {}),
                 ...(plan && wrote !== undefined ? { wroteInReadOnlyMode: wrote } : {}),
               };
@@ -681,7 +848,10 @@ export class Delegator {
               signal: ctx.signal,
               id: ctx.runId,
               ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
-              ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
+              ...(refuseOnWriteConflict ? { refuseOnWriteConflict: true } : {}),
+              ...(remainingQueueWaitMs !== undefined
+                ? { queueWaitTimeoutMs: remainingQueueWaitMs }
+                : {}),
             },
           );
           this.steers.close(ctx.runId, "the run finished");
@@ -720,6 +890,7 @@ export class Delegator {
       handle,
       runs: this.runs,
       admission: this.admission,
+      preGateBlocker: (id) => this.preGates.blockerFor(id),
       signal: req.signal,
       opts,
       abortHandleOnSignal: true,
@@ -793,6 +964,9 @@ export class Delegator {
       liveRuns: this.liveRuns,
       runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
+      assertNotDraining: () => {
+        if (this.drainingSince !== undefined) throw drainingError(this.drainState());
+      },
       dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
       maxOutputChars: this.cfg.maxOutputChars,
       redact: this.cfg.redact,

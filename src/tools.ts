@@ -1,4 +1,5 @@
-import { MAX_STEER_CHARS } from "./steering.js";
+import { MAX_STEER_CHARS, MAX_STEER_REPLACE_CHARS } from "./steering.js";
+import { WRITE_PROFILES } from "./sandbox-profiles.js";
 import path from "node:path";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -38,17 +39,22 @@ const commonShape = {
   dirs: paths()
     .optional()
     .describe(
-      "Extra directories to add to agy's workspace, for cross-repo or worktree-vs-base analysis.",
+      "Extra directories to add to agy's workspace, for cross-repo or worktree-vs-base analysis. On write runs they are writable and write-locked like `cwd`.",
+    ),
+  reference_dirs: paths()
+    .optional()
+    .describe(
+      "Read-only context directories (shared briefs, a base checkout, another repo). Added to agy's workspace like `dirs`, but a write run never write-locks them and cannot write to them under `write_scope`, so lanes in separate worktrees that read the same material run in parallel.",
     ),
   scratch_dir: safePath()
     .optional()
     .describe(
-      "Explicit writable scratch folder allowed even on read-only runs (carved out of macOS sandbox and excluded from read-only violation alerts).",
+      "Explicit writable scratch or external report folder allowed on both read-only runs and confined write runs (carved out of macOS sandbox, valid for `output_path`, and excluded from read-only violation alerts).",
     ),
   writable_dirs: paths()
     .optional()
     .describe(
-      "Additional writable scratch folders carved out of read-only confinement (cannot equal or enclose a read-only workspace root).",
+      "Additional writable scratch or external report folders carved out of macOS read-only and `write_scope` confinement (cannot equal or enclose a read-only workspace root).",
     ),
   model: flagValue()
     .optional()
@@ -108,6 +114,14 @@ const commonShape = {
     .describe(
       "Per-call token budget ceiling. Stops agy cleanly mid-stream when reached, preserving partial output and session_id.",
     ),
+  max_cache_read_tokens: z
+    .number()
+    .int()
+    .min(1000)
+    .optional()
+    .describe(
+      "Per-call cached-read token ceiling (agy reports cache reads apart from max_tokens). Stops agy cleanly mid-stream when reached, preserving partial output and session_id. Overrides AGY_MAX_CACHE_READ_TOKENS_PER_RUN.",
+    ),
   max_queue_wait_sec: z
     .number()
     .int()
@@ -115,12 +129,35 @@ const commonShape = {
     .max(7 * 24 * 3600)
     .optional()
     .describe(
-      "Fail fast without spawning agy if this call waits longer than N seconds in the admission queue.",
+      "Fail fast without spawning agy if this call waits longer than N seconds in the admission queue, dependency gate, or host-load gate.",
+    ),
+  after: z
+    .array(flagValue())
+    .min(1)
+    .max(16)
+    .optional()
+    .describe(
+      "Dependency run_ids that must all reach `completed` before this run starts (does not hold concurrency slots or write locks while waiting; fails fast as `not_started` if any dependency fails, times out, or is cancelled).",
+    ),
+  idle_timeout_sec: z
+    .number()
+    .int()
+    .min(10)
+    .max(7 * 24 * 3600)
+    .optional()
+    .describe(
+      "Opt-in mid-run idle/stall watchdog in seconds: stops agy cleanly (preserving partial output and session_id) if stdout, stderr, and log output all go silent for N seconds. Overrides AGY_IDLE_STALL_SEC.",
     ),
   idempotency_key: flagValue()
     .optional()
     .describe(
-      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; use a new key to deliberately retry a started failure or timeout.",
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; pass `retry_failed: true` to deliberately start the next numbered attempt after a failed, timed_out, or interrupted run.",
+    ),
+  retry_failed: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true with `idempotency_key`, starts the next numbered attempt (`attempt: #2`, `#3`, ...) if the latest run for this key ended in failed, timed_out, or interrupted. Active (queued/running) and completed runs are still reused and never duplicated.",
     ),
   allow_duplicate: z
     .boolean()
@@ -174,18 +211,30 @@ const writeControlShape = {
     .enum(["unrestricted", "workspace", "paths"])
     .optional()
     .describe(
-      "Confine a write run to the workspace roots (`workspace`) or exact `write_paths` (`paths`) via macOS Seatbelt + post-run verification.",
+      "Confine a write run to the workspace roots (`workspace`, automatically carving out linked git worktree metadata) or exact `write_paths` (`paths`) via macOS Seatbelt + post-run verification. Use `scratch_dir`/`writable_dirs` for external report folders and `write_profiles` for build caches or Docker sockets.",
     ),
   write_paths: paths()
     .optional()
     .describe(
       'Limit a write run to these exact files or directories (e.g. ["docs/spec.md"]). Implies `write_scope: "paths"`.',
     ),
+  write_profiles: z
+    .array(z.enum(WRITE_PROFILES))
+    .optional()
+    .describe(
+      "Opt-in capability profiles carved out of macOS write confinement without adding write locks: `go`, `node`, `rust`, `python`, `caches` (all four), `docker` (Docker/Colima/OrbStack sockets), or `sockets` (Docker + Postgres/runtime Unix sockets). Merged with `AGY_WRITE_PROFILES`.",
+    ),
   backup: z
     .boolean()
     .optional()
     .describe(
       "Save pre-run backup copies of modified/deleted files (including gitignored files) before executing a write run.",
+    ),
+  on_write_conflict: z
+    .enum(["queue", "refuse"])
+    .optional()
+    .describe(
+      "What a write run does when another run holds the write lock on its worktree: `queue` (default) waits its turn; `refuse` fails at dispatch with the holder's run id, starting nothing.",
     ),
 };
 
@@ -198,7 +247,7 @@ const fileIoShape = {
   output_path: safePath()
     .optional()
     .describe(
-      'Path (relative to cwd or absolute) where scrubbed full run output is written atomically on completion or timeout (even if inline output is truncated; not written on early abort/max_tokens failures). On read-only runs, must sit inside an explicit `scratch_dir` or `writable_dirs`; under `write_scope: "paths"`, must sit inside `write_paths`/`writable_dirs`; never inside `.git`.',
+      'Path (relative to cwd or absolute) where scrubbed full run output is written atomically when the run ends (even if inline output is truncated). A run that failed, timed out, hit max_tokens or was cancelled writes whatever text it produced, headed by a partial-output line; a run that produced no text writes nothing. On read-only runs, must sit inside an explicit `scratch_dir` or `writable_dirs`; under `write_scope: "paths"`, must sit inside `write_paths`/`writable_dirs`; never inside `.git`.',
     ),
 };
 
@@ -412,23 +461,66 @@ export const CANCEL_RUN_SCHEMA = z
       .optional()
       .describe("Dequeue every waiting run without interrupting currently running runs."),
     all: z.boolean().optional().describe("Cancel every queued and currently running run."),
+    drain: z
+      .boolean()
+      .optional()
+      .describe(
+        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0.",
+      ),
   })
-  .refine((a) => Boolean(a.run_id) || a.all_queued === true || a.all === true, {
-    message: "cancel_run requires `run_id`, `all_queued: true`, or `all: true`.",
-  });
+  .refine(
+    (a) =>
+      Boolean(a.run_id) || a.all_queued === true || a.all === true || typeof a.drain === "boolean",
+    {
+      message: "cancel_run requires `run_id`, `all_queued: true`, `all: true`, or `drain`.",
+    },
+  );
 
-export const STEER_RUN_SCHEMA = z.object({
-  run_id: flagValue().describe("The run to steer: a queued or running run_id."),
-  message: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_STEER_CHARS)
-    .describe(
-      "What to tell the running agent: a correction, a narrower scope, a new constraint. " +
-        "Sent as the next turn of the same conversation when the current turn ends.",
-    ),
-});
+export const STEER_RUN_SCHEMA = z
+  .object({
+    run_id: flagValue().optional().describe("Single run_id to steer (queued or running)."),
+    run_ids: z
+      .array(flagValue())
+      .min(1)
+      .max(32)
+      .optional()
+      .describe(
+        "Multiple run_ids to steer in one broadcast, returning per-run delivery/queue receipts.",
+      ),
+    all_active: z
+      .boolean()
+      .optional()
+      .describe(
+        "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge.",
+      ),
+    mode: z
+      .enum(["append", "replace"])
+      .optional()
+      .describe(
+        'How to apply the message: "append" (default) folds into turn 1 while queued or runs as the next turn after the current turn; "replace" replaces a queued run\'s prompt in place before turn 1 starts (refused once turn 1 is running).',
+      ),
+    message: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_STEER_REPLACE_CHARS)
+      .describe(
+        'Steering text (max 4,000 chars for mode="append"; full replacement prompt up to 128,000 chars for mode="replace").',
+      ),
+  })
+  .refine(
+    (a) =>
+      Number(Boolean(a.run_id)) +
+        Number(Boolean(a.run_ids?.length)) +
+        Number(a.all_active === true) ===
+      1,
+    {
+      message: "steer_run requires exactly one of `run_id`, `run_ids`, or `all_active: true`.",
+    },
+  )
+  .refine((a) => a.mode === "replace" || a.message.length <= MAX_STEER_CHARS, {
+    message: `steer_run append message must be at most ${MAX_STEER_CHARS} characters (use mode="replace" for full queued prompt replacement).`,
+  });
 
 export const TOOLS: ToolDef[] = [
   defineTool({
@@ -786,9 +878,10 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "cancel_run",
     description:
-      "Deterministically cancel an in-flight run or dequeue a waiting run (confirming state " +
-      "transition, session_id, and whether any write side effects could have occurred). " +
-      "Pass `run_id`, `all_queued: true`, or `all: true`.",
+      "Deterministically cancel an in-flight run, dequeue a waiting run (confirming state " +
+      "transition, session_id, write summary, and whether any write side effects occurred), or " +
+      "toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active " +
+      "runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
     annotations: {
       title: "Cancel Run",
       readOnlyHint: false,
@@ -806,13 +899,14 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "steer_run",
     description:
-      "Send a message to a queued or running delegation (a correction, a narrower scope, a " +
-      "new constraint) without cancelling it. agy cannot take input in the middle of a turn, " +
-      "so the message is sent when the current turn ends, as the next turn of the same " +
-      "conversation inside the same run: same write mode, slot, write lock and token budget. " +
-      "Whoever awaits the run gets the steered answer. Steering a finished run is refused; " +
-      "use follow_up with its session_id. For delegate_many, steer a leg's run_id. Start the " +
-      "run with background: true or wait_sec to keep your turn free to steer it.",
+      "Send a message to one or more queued or running delegations (a correction, narrower scope, " +
+      "or changed rule) without cancelling them. Target a single `run_id`, a list of `run_ids`, " +
+      'or `all_active: true` (returns per-run receipts). With `mode: "append"` (default), queued ' +
+      "runs fold the message into turn 1 and running runs receive it at the next turn boundary " +
+      'inside the same run (same slot, write lock, and token budget). With `mode: "replace"`, ' +
+      "replaces a queued run's prompt in place before turn 1 starts (refused once running). " +
+      "Steering a finished run is refused; use follow_up with its session_id. For delegate_many, " +
+      "steer a leg's run_id.",
     annotations: {
       title: "Steer Run",
       readOnlyHint: false,

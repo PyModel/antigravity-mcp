@@ -30,6 +30,33 @@ export interface ChangedFile {
   gitignored?: boolean;
 }
 
+export interface GitCommitRef {
+  sha: string;
+  subject: string;
+}
+
+export interface GitTruthSummary {
+  root: string;
+  branch?: string;
+  beforeHead?: string;
+  afterHead?: string;
+  /** Commits created during the run (newest first, capped at 30). */
+  commits?: GitCommitRef[];
+  totalCommits?: number;
+  /** Bounded `git diff --stat` relative to pre-run `HEAD`. */
+  diffStat?: string;
+  /** Bounded `git status --porcelain=v1` lines. */
+  porcelain?: string[];
+  porcelainTruncated?: boolean;
+}
+
+export interface SeatbeltDenial {
+  process: string;
+  operation: string;
+  path: string;
+  count: number;
+}
+
 export interface WriteSummary {
   changedFiles: ChangedFile[];
   totalChanged: number;
@@ -38,6 +65,10 @@ export interface WriteSummary {
   scope?: string;
   scopeViolations?: string[];
   reason?: string;
+  /** Git truth captured before/after the write run when `cwd` is in a git repo (`AG-23`). */
+  git?: GitTruthSummary;
+  /** Seatbelt write denials captured from macOS Unified Logging during this confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
 }
 
 export interface FanoutLegRecord {
@@ -69,13 +100,30 @@ export interface RunRecord {
   priority: Priority;
   cwd: string;
   dirs?: string[];
+  /** Read-only context dirs (`reference_dirs`), not write-locked on write runs (`AG-24`). */
+  referenceDirs?: string[];
   model?: string;
   effort?: string;
   sessionId?: string;
   idempotencyKey?: string;
+  /** Logical-task attempt number when dispatched with `idempotency_key` (`AG-26`). */
+  attempt?: number;
+  /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
+  priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
+  /** Optional dependency run IDs that must complete before this run starts (`AG-25`). */
+  after?: string[];
   maxTokens?: number;
+  /** Cached-read ceiling (`max_cache_read_tokens` / `AGY_MAX_CACHE_READ_TOKENS_PER_RUN`). */
+  maxCacheReadTokens?: number;
+  /**
+   * Usage streamed so far while the run is active (`AG-19`), summed over its
+   * finished steer turns. Cleared when the final `usage` lands.
+   */
+  liveUsage?: AgyUsage;
+  /** Model steps streamed so far while active, across turns. */
+  liveSteps?: number;
   enqueuedAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -101,6 +149,8 @@ export interface RunRecord {
   redactions?: number;
   truncatedFrom?: number;
   deniedActions?: DeniedAction[];
+  /** Seatbelt write denials captured from macOS Unified Logging during a confined run (`AG-16`). */
+  seatbeltDenials?: SeatbeltDenial[];
   structuredOutput?: unknown;
   readOnly?: ReadOnlyState;
   wroteInReadOnlyMode?: boolean;
@@ -256,11 +306,17 @@ export function dropPendingSteers(
   return log.map((s) => (s.status === "pending" ? { ...s, status: "dropped", reason } : s));
 }
 
-/** Normalizes active records left behind by a dead MCP server process. */
+/**
+ * Normalizes active records left behind by a dead MCP server process. The
+ * owner's death time is unknown, so `finishedAt` is the moment this process
+ * noticed it; `FileRunStore` writes the healed record back once, so the stamp
+ * does not drift across reads (`AG-17`).
+ */
 function healStaleRecord(
   rec: RunRecord,
   currentBootId: string = PROCESS_BOOT_ID,
   readPidStart?: (pid: number) => ProcessStartLookup,
+  now: number = Date.now(),
 ): RunRecord {
   if (isTerminalState(rec.state)) return rec;
   const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
@@ -300,6 +356,7 @@ function healStaleRecord(
           ? `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished (PID was recycled by another process).`
           : `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`),
       finishedReason: rec.finishedReason ?? "server_exited",
+      finishedAt: rec.finishedAt ?? Math.max(now, rec.startedAt ?? rec.enqueuedAt),
     };
   }
   return rec;
@@ -343,6 +400,8 @@ export class FileRunStore implements RunStore {
   private readonly bootId: string;
   private readonly renameOpts: RenameAtomicOptions | undefined;
   private writesSincePrune = 0;
+  /** Set while writing a healed record back, so that write cannot start a nested prune. */
+  private persistingHeal = false;
   /**
    * Parsed records keyed by file name, validated against the file's identity on
    * every list. Writers replace a record by renaming a new temp file over it,
@@ -437,7 +496,7 @@ export class FileRunStore implements RunStore {
         writeOnce();
       }
       this.saveFailureReported = false;
-      if (++this.writesSincePrune >= 25) {
+      if (!this.persistingHeal && ++this.writesSincePrune >= 25) {
         this.writesSincePrune = 0;
         this.prune();
       }
@@ -462,13 +521,31 @@ export class FileRunStore implements RunStore {
     }
   }
 
+  /**
+   * Heals a record whose owning server is gone and writes the terminal
+   * `interrupted` state back, so the file on disk agrees with what readers see.
+   * Healing only fires once the owner is provably dead, so no live writer races
+   * this save. A failed save still returns the healed record.
+   */
+  private heal(rec: RunRecord): RunRecord {
+    const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
+    if (healed === rec) return rec;
+    this.persistingHeal = true;
+    try {
+      this.save(healed);
+    } finally {
+      this.persistingHeal = false;
+    }
+    return healed;
+  }
+
   get(runId: string): RunRecord | null {
     const file = this.fileFor(runId);
     if (!file) return null;
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as RunRecord;
       if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      return healStaleRecord(parsed, this.bootId, this.lookupPidStart);
+      return this.heal(parsed);
     } catch {
       return null;
     }
@@ -534,10 +611,10 @@ export class FileRunStore implements RunStore {
       if (rec) out.push(rec);
     }
     for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
-    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt);
+    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1));
     // Heal after the cut: healing never changes enqueuedAt, so the order is unaffected.
     return out.slice(0, Math.max(1, limit)).map((rec) => {
-      const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
+      const healed = this.heal(rec);
       return healed === rec ? { ...rec } : healed;
     });
   }
@@ -623,7 +700,7 @@ export class MemoryRunStore implements RunStore {
 
   list(limit = 50): RunRecord[] {
     return [...this.map.values()]
-      .sort((a, b) => b.enqueuedAt - a.enqueuedAt)
+      .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1))
       .slice(0, Math.max(1, limit))
       .map((r) => structuredClone(r));
   }

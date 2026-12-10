@@ -63,6 +63,7 @@ export interface UpdateRunPatch {
   stepIndex?: number;
   stepType?: string;
   tokens?: number;
+  usage?: AgyUsage;
   /** Full accumulated text or step excerpt — redacted before clipping. */
   rawText?: string;
   conversationId?: string;
@@ -143,6 +144,7 @@ export class LiveRunTracker {
       run.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
     }
     if (patch.tokens !== undefined && patch.tokens >= 0) run.tokens = patch.tokens;
+    if (patch.usage !== undefined) run.usage = { ...patch.usage };
     if (patch.conversationId !== undefined) run.conversationId = patch.conversationId;
     if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
     run.updatedAt = this.now();
@@ -157,6 +159,7 @@ export class LiveRunTracker {
       stepIndex?: number;
       stepType?: string;
       tokens?: number;
+      usage?: AgyUsage;
       rawText?: string;
       error?: string;
     },
@@ -183,6 +186,7 @@ export class LiveRunTracker {
       leg.stepType = scrubPreview(patch.stepType, this.redactEnabled, 80);
     }
     if (patch.tokens !== undefined && patch.tokens >= 0) leg.tokens = patch.tokens;
+    if (patch.usage !== undefined) leg.usage = { ...patch.usage };
     if (patch.error !== undefined) {
       leg.error = scrubPreview(patch.error, this.redactEnabled, 160);
     }
@@ -190,6 +194,18 @@ export class LiveRunTracker {
       (l) => l.state === "done" || l.state === "error" || l.state === "timed_out",
     ).length;
     run.tokens = run.fanout.legs.reduce((sum, l) => sum + l.tokens, 0);
+    if (run.fanout.legs.some((l) => l.usage)) {
+      const sum = { ...EMPTY_USAGE };
+      for (const l of run.fanout.legs) {
+        if (!l.usage) continue;
+        sum.inputTokens += l.usage.inputTokens;
+        sum.outputTokens += l.usage.outputTokens;
+        sum.thinkingTokens += l.usage.thinkingTokens;
+        sum.cacheReadTokens += l.usage.cacheReadTokens;
+        sum.totalTokens += l.usage.totalTokens;
+      }
+      run.usage = sum;
+    }
     run.stepIndex = Math.max(run.stepIndex, leg.stepIndex);
     run.stepType = `${leg.label}: ${leg.stepType}`;
     if (patch.rawText !== undefined) this.pendingPreview.set(runId, patch.rawText);
@@ -316,6 +332,7 @@ export const LIVE_RUN_SCHEMA = z.object({
   stepIndex: z.number(),
   stepType: z.string(),
   tokens: z.number(),
+  usage: USAGE_SCHEMA.optional(),
   preview: z.string(),
   conversationId: z.string().optional(),
   /** The `client_ref` of the call that started this run, when it sent one. */
@@ -332,6 +349,7 @@ export const LIVE_RUN_SCHEMA = z.object({
           stepIndex: z.number(),
           stepType: z.string(),
           tokens: z.number(),
+          usage: USAGE_SCHEMA.optional(),
           startedAt: z.number().optional(),
           finishedAt: z.number().optional(),
           durationMs: z.number().optional(),
@@ -454,6 +472,16 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
       holdSec: z.number(),
     })
     .optional(),
+  /** Present while drain mode is active for graceful upgrade/restart (`AG-21`). */
+  drain: z
+    .object({
+      draining: z.boolean(),
+      since: z.number().optional(),
+      inFlight: z.number(),
+      queued: z.number(),
+      safeToUpdate: z.boolean(),
+    })
+    .optional(),
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),
@@ -468,6 +496,16 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
           tokens: z.number(),
         }),
       )
+      .optional(),
+    /** Recent token and cache-read burn rate plus optional budget runway forecast (`AG-25`). */
+    burnRate: z
+      .object({
+        windowHours: z.number(),
+        runs: z.number(),
+        tokensPerHour: z.number(),
+        cacheReadPerHour: z.number(),
+        budgetRunwayHours: z.number().optional(),
+      })
       .optional(),
     byModel: z.array(
       USAGE_SCHEMA.extend({

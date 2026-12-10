@@ -5,8 +5,10 @@ import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/pr
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
+import { pathsOverlap } from "./concurrency.js";
 import { cacheDir } from "./cooldown-store.js";
 import { canonical } from "./egress.js";
+import { captureGitAfter, captureGitBefore } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
 import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
 
@@ -827,4 +829,70 @@ export async function finalizeBackup(
     () => false,
   );
   return saved ? backup.dir : undefined;
+}
+
+/** Captures pre-run manifest, git truth (`HEAD`/branch), and optional backup; returns post-run collector (`AG-23`). */
+export async function startWriteTracking(opts: {
+  runId: string;
+  roots: string[];
+  cwd: string;
+  writePaths?: string[];
+  writableDirs?: string[];
+  backup: boolean;
+  scopeLabel?: string;
+  allowedPaths?: string[];
+  /**
+   * The sandbox confines this run to `allowedPaths`, and the write lock lets a
+   * disjoint writer share its checkout: attribute and back up only that scope,
+   * or the other writer's files show up as this run's changes (PR #102 review).
+   */
+  scopeOnly?: boolean;
+  onSummary: (summary: WriteSummary) => void;
+}): Promise<() => Promise<WriteSummary | undefined>> {
+  const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
+  const excludeScratch = (opts.writableDirs ?? [])
+    .map((dir) => path.resolve(opts.cwd, dir))
+    .filter((resolvedDir) => {
+      const cDir = canonical(resolvedDir, opts.cwd);
+      return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
+    });
+  const scoped = opts.scopeOnly === true && (opts.allowedPaths?.length ?? 0) > 0;
+  const manifestOpts = scoped
+    ? {
+        includePaths: opts.writePaths?.length ? opts.writePaths : opts.allowedPaths,
+        includeOnly: true,
+        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
+      }
+    : {
+        includePaths: opts.writePaths,
+        ...(excludeScratch.length ? { excludeDirs: excludeScratch } : {}),
+      };
+  const [beforeManifest, beforeGit] = await Promise.all([
+    captureFileManifest(opts.roots, manifestOpts),
+    captureGitBefore(opts.cwd),
+  ]);
+  const backupHandle: BackupHandle | undefined = opts.backup
+    ? await createPreRunBackup(opts.runId, beforeManifest)
+    : undefined;
+  return async () => {
+    const [afterManifest, gitTruth] = await Promise.all([
+      captureFileManifest(opts.roots, {
+        ...manifestOpts,
+        previous: beforeManifest,
+      }),
+      captureGitAfter(beforeGit),
+    ]);
+    const summary = await diffFileManifests(beforeManifest, afterManifest, {
+      cwd: opts.cwd,
+      scopeLabel: opts.scopeLabel,
+      allowedWritePaths: opts.allowedPaths,
+    });
+    if (gitTruth) summary.git = gitTruth;
+    if (backupHandle) {
+      const keptDir = await finalizeBackup(backupHandle, summary);
+      if (keptDir) summary.backupDir = keptDir;
+    }
+    opts.onSummary(summary);
+    return summary;
+  };
 }

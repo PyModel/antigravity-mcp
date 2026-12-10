@@ -143,6 +143,7 @@ describe("the server over MCP", () => {
     const { tools } = await client.listTools();
     const schema = tools.find((t) => t.name === "adversarial_review")!.inputSchema;
     expect(Object.keys(schema.properties ?? {}).sort()).toEqual([
+      "after",
       "agent",
       "allow_duplicate",
       "background",
@@ -157,6 +158,8 @@ describe("the server over MCP", () => {
       "files",
       "focus",
       "idempotency_key",
+      "idle_timeout_sec",
+      "max_cache_read_tokens",
       "max_queue_wait_sec",
       "max_tokens",
       "model",
@@ -164,7 +167,9 @@ describe("the server over MCP", () => {
       "priority",
       "project",
       "prompt_file",
+      "reference_dirs",
       "remote_agent",
+      "retry_failed",
       "schema",
       "scratch_dir",
       "slash_commands",

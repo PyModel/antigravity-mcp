@@ -3,6 +3,7 @@ import { raceWithAbort, type DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
+import { InvalidRequestError } from "./failure.js";
 import { completedFromFanout, type LiveRunTracker } from "./live-runs.js";
 import type { ModelRegistry } from "./models.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
@@ -315,6 +316,7 @@ export function wrapTrackedProgress(
         stepIndex: p.stepIndex,
         stepType: p.stepType,
         tokens: p.tokens,
+        ...(p.usage ? { usage: p.usage } : {}),
         rawText: p.text,
       });
       req.onProgress?.({
@@ -331,6 +333,7 @@ export function wrapTrackedProgress(
       stepIndex: p.stepIndex,
       stepType: p.stepType,
       tokens: p.tokens,
+      ...(p.usage ? { usage: p.usage } : {}),
       rawText: p.text,
     });
     req.onProgress?.(p);
@@ -350,6 +353,7 @@ export async function executeFanout(params: {
   liveRuns: LiveRunTracker;
   runs?: RunManager;
   now: () => number;
+  assertNotDraining?: () => void;
   dispatchLeg?: (legReq: DelegationRequest) => Promise<DispatchOutcome>;
   runLeg?: (legReq: DelegationRequest) => Promise<Delegation>;
   maxOutputChars?: number;
@@ -391,11 +395,17 @@ export async function executeFanout(params: {
     }),
     conversationId: req.conversationId,
   });
+  if (req.retryFailed && !req.idempotencyKey) {
+    throw new InvalidRequestError("retry_failed requires idempotency_key.");
+  }
+  let attempt: number | undefined = req.idempotencyKey ? 1 : undefined;
+  let priorAttemptRunId: string | undefined;
   // Replay before resolving models: a saved answer stays retrievable even if a
   // model it used has since left the inventory (PR #102 review).
   if (runs) {
     const dup = runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
+      retryFailed: req.retryFailed,
       fingerprint: fanoutFingerprint,
       lane: "read",
       fanoutParent: true,
@@ -420,7 +430,12 @@ export async function executeFanout(params: {
         abortHandleOnSignal: false,
       });
     }
+    if (dup?.kind === "next-attempt") {
+      attempt = dup.attempt;
+      priorAttemptRunId = dup.priorRunId;
+    }
   }
+  params.assertNotDraining?.();
   const prepared = await prepareFanoutLegs(legs, req.effort, models);
 
   const runPreparedLegs = async (
@@ -604,9 +619,14 @@ export async function executeFanout(params: {
       ...(req.model ? { model: req.model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
       ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
+      ...(attempt !== undefined ? { attempt } : {}),
+      ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
       fingerprint: fanoutFingerprint,
       timeoutSec: req.timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
+      ...(req.maxCacheReadTokens !== undefined
+        ? { maxCacheReadTokens: req.maxCacheReadTokens }
+        : {}),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
       fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),

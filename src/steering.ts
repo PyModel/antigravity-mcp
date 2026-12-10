@@ -22,14 +22,17 @@ import { InvalidRequestError } from "./failure.js";
 import type { RunManager } from "./run-manager.js";
 import { isTerminalState, type RunRecord } from "./run-store.js";
 
-/** Longest steer accepted, in characters. */
+/** Longest append steer accepted, in characters. */
 export const MAX_STEER_CHARS = 4000;
+/** Longest in-place queued prompt replacement accepted, in characters (`AG-26`). */
+export const MAX_STEER_REPLACE_CHARS = 128_000;
 /** A steer turn needs at least this much of the run's timeout left to start. */
 export const MIN_STEER_TURN_SEC = 15;
 /** Characters of a steer's text kept, scrubbed, in the run record. */
 const RECORDED_STEER_CHARS = 500;
 
 export type SteerStatus = "pending" | "delivered" | "dropped";
+export type SteerMode = "append" | "replace";
 
 /** What a run record keeps about one steer. */
 export interface SteerRecord {
@@ -37,6 +40,8 @@ export interface SteerRecord {
   /** Scrubbed and clipped; the full text reaches agy only. */
   text: string;
   status: SteerStatus;
+  /** Set to `"replace"` when this entry replaced a queued run's prompt in place (`AG-26`). */
+  mode?: SteerMode;
   /** For a delivered steer: the turn after which it was sent (1 = the run's first turn). */
   afterTurn?: number;
   /** For a dropped steer: why it never reached agy. */
@@ -44,16 +49,20 @@ export interface SteerRecord {
 }
 
 export type SteerOutcome =
-  { accepted: true; position: number } | { accepted: false; reason: string };
+  | { accepted: true; position: number; mode?: SteerMode }
+  | { accepted: false; reason: string; mode?: SteerMode };
 
 interface Entry {
   text: string;
+  mode: SteerMode;
   record: SteerRecord;
 }
 
 interface Box {
   pending: Entry[];
   all: Entry[];
+  /** True once turn 1 has begun; in-place prompt replacement is refused after this. */
+  started: boolean;
   sealed: boolean;
 }
 
@@ -83,30 +92,60 @@ export class SteerBox {
 
   /** Opens a run's box. Called before anyone can learn the run id. */
   open(runId: string): void {
-    this.boxes.set(runId, { pending: [], all: [], sealed: false });
+    this.boxes.set(runId, { pending: [], all: [], started: false, sealed: false });
   }
 
   /** Accepts a steer for a run still able to take one, or says why not. */
-  submit(runId: string, text: string): SteerOutcome {
+  submit(runId: string, text: string, mode: SteerMode = "append"): SteerOutcome {
+    const modeTag = mode === "replace" ? ({ mode } as const) : {};
     const box = this.boxes.get(runId);
     if (!box || box.sealed) {
-      return { accepted: false, reason: "the run has finished its last turn" };
+      return { accepted: false, ...modeTag, reason: "the run has finished its last turn" };
+    }
+    if (mode === "replace") {
+      if (box.started) {
+        return {
+          accepted: false,
+          mode,
+          reason:
+            'turn 1 has already started; prompt can only be replaced while queued (use mode="append" to steer at the next turn boundary)',
+        };
+      }
+      if (box.pending.length > 0) {
+        this.drop(box.pending, "superseded by queued prompt replacement");
+        box.pending = [];
+      }
     }
     const shown = (this.redactText ? redact(text).text : text).slice(0, RECORDED_STEER_CHARS);
-    const entry: Entry = { text, record: { at: this.now(), text: shown, status: "pending" } };
+    const entry: Entry = {
+      text,
+      mode,
+      record: {
+        at: this.now(),
+        text: shown,
+        status: "pending",
+        ...modeTag,
+      },
+    };
     box.pending.push(entry);
     box.all.push(entry);
-    return { accepted: true, position: box.pending.length };
+    return { accepted: true, ...modeTag, position: box.pending.length };
   }
 
   /**
-   * Takes pending steers before turn 1 starts without sealing the box, only if
-   * `accept(texts)` returns true (e.g. combined prompt stays within argv limits).
+   * Marks turn 1 as started and takes pending steers before turn 1 spawns without
+   * sealing the box, only if `accept(entries)` returns true (e.g. combined prompt
+   * stays within argv limits).
    */
-  takeBeforeStart(runId: string, accept: (texts: string[]) => boolean): Entry[] {
+  takeBeforeStart(
+    runId: string,
+    accept: (entries: readonly { text: string; mode: SteerMode }[]) => boolean,
+  ): Entry[] {
     const box = this.boxes.get(runId);
-    if (!box || box.sealed || box.pending.length === 0) return [];
-    if (!accept(box.pending.map((e) => e.text))) return [];
+    if (!box || box.sealed) return [];
+    box.started = true;
+    if (box.pending.length === 0) return [];
+    if (!accept(box.pending)) return [];
     const batch = box.pending;
     box.pending = [];
     return batch;
@@ -208,21 +247,48 @@ export function foldSteersIntoPrompt(basePrompt: string, texts: string[]): strin
   );
 }
 
+/** Composes the turn-1 prompt from the original prompt plus any queued replace/append edits. */
+export function composeQueuedPrompt(
+  basePrompt: string,
+  entries: readonly { text: string; mode: SteerMode }[],
+  transformReplacement?: (raw: string) => string,
+): string {
+  let replaceIdx = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i]!.mode === "replace") {
+      replaceIdx = i;
+      break;
+    }
+  }
+  if (replaceIdx >= 0) {
+    const raw = entries[replaceIdx]!.text;
+    const base = transformReplacement ? transformReplacement(raw) : raw;
+    const trailing = entries.slice(replaceIdx + 1).map((e) => e.text);
+    return trailing.length ? foldSteersIntoPrompt(base, trailing) : base;
+  }
+  return foldSteersIntoPrompt(
+    basePrompt,
+    entries.map((e) => e.text),
+  );
+}
+
 /**
  * Drains queued steers right before turn 1 starts and folds them into the
- * prompt when the combined prompt still fits argv limits. Returns a `rollback`
- * hook to mark those folded steers dropped if turn 1 aborts or never starts.
+ * prompt (or replaces the prompt when `mode: "replace"` was used) when the
+ * resulting prompt fits argv limits. Returns a `rollback` hook to mark those
+ * folded steers dropped if turn 1 aborts or never starts.
  */
 export function foldQueuedSteersForStart(opts: {
   runId: string;
   box: SteerBox;
   prompt: string;
   allowLeadingDash: boolean;
+  transformReplacement?: (raw: string) => string;
   onSteering: (log: SteerRecord[]) => void;
 }): { prompt: string; rollback: (reason: string) => void } {
-  const batch = opts.box.takeBeforeStart(opts.runId, (texts) => {
+  const batch = opts.box.takeBeforeStart(opts.runId, (entries) => {
     try {
-      assertPromptIsSendable(foldSteersIntoPrompt(opts.prompt, texts), {
+      assertPromptIsSendable(composeQueuedPrompt(opts.prompt, entries, opts.transformReplacement), {
         allowLeadingDash: opts.allowLeadingDash,
       });
       return true;
@@ -231,10 +297,7 @@ export function foldQueuedSteersForStart(opts: {
     }
   });
   if (batch.length === 0) return { prompt: opts.prompt, rollback: () => {} };
-  const merged = foldSteersIntoPrompt(
-    opts.prompt,
-    batch.map((e) => e.text),
-  );
+  const merged = composeQueuedPrompt(opts.prompt, batch, opts.transformReplacement);
   opts.box.delivered(batch, 0);
   opts.onSteering(opts.box.log(opts.runId) ?? []);
   return {
@@ -258,7 +321,7 @@ export function steerPrompt(texts: string[]): string {
   );
 }
 
-function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
+export function addUsage(a: AgyUsage, b: AgyUsage): AgyUsage {
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
@@ -309,6 +372,8 @@ export interface SteerLoopOptions {
   first: Delegation;
   signal: AbortSignal;
   maxTokens?: number;
+  /** The run's cached-read ceiling, shared across its turns like `maxTokens`. */
+  maxCacheReadTokens?: number;
   /** The bridge's answer limit (AGY_MAX_OUTPUT_CHARS); the joined turns stay within it. */
   maxOutputChars?: number;
   /** Seconds of the run's timeout still unspent, read when a steer turn would start. */
@@ -321,7 +386,13 @@ export interface SteerLoopOptions {
   runTurn: (
     prompt: string,
     sessionId: string,
-    budget: { maxTokens?: number; timeoutSec: number },
+    budget: {
+      maxTokens?: number;
+      maxCacheReadTokens?: number;
+      timeoutSec: number;
+      /** What the run's earlier turns spent, so live usage can count from it. */
+      spent: AgyUsage;
+    },
   ) => Promise<Delegation>;
 }
 
@@ -335,6 +406,12 @@ function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
   }
   if (o.maxTokens !== undefined && acc.usage.totalTokens >= o.maxTokens) {
     return "the run's token budget is spent";
+  }
+  if (o.maxCacheReadTokens !== undefined && acc.usageKnown === false) {
+    return "the run's token use is unknown, so its cached-read budget cannot be shared with another turn";
+  }
+  if (o.maxCacheReadTokens !== undefined && acc.usage.cacheReadTokens >= o.maxCacheReadTokens) {
+    return "the run's cached-read budget is spent";
   }
   if (o.secondsLeft() < MIN_STEER_TURN_SEC) return "too little of the run's timeout is left";
   return undefined;
@@ -386,7 +463,11 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     try {
       next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
         ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
+        ...(o.maxCacheReadTokens !== undefined
+          ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
+          : {}),
         timeoutSec: Math.floor(o.secondsLeft()),
+        spent: acc.usage,
       });
     } catch (err) {
       if (o.signal.aborted) {
@@ -419,6 +500,24 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
   return log ? { ...acc, steering: log } : acc;
 }
 
+/** Per-run receipt in a multi-run `steer_run` broadcast (`AG-26`). */
+export interface SteerReceipt {
+  runId: string;
+  accepted: boolean;
+  mode: SteerMode;
+  state?: RunRecord["state"];
+  position?: number;
+  reason?: string;
+}
+
+export interface SteerBroadcastResult {
+  mode: SteerMode;
+  total: number;
+  accepted: number;
+  rejected: number;
+  results: SteerReceipt[];
+}
+
 /**
  * Hands `message` to the run's steer box, or says why it cannot reach the run:
  * a fan-out parent has no conversation, and another process's run is not ours.
@@ -428,13 +527,17 @@ export function steerRecord(
   runs: RunManager,
   runId: string,
   message: string,
+  opts: { mode?: SteerMode; allowLeadingDash?: boolean } = {},
 ): SteerOutcome & { record: RunRecord } {
+  const mode: SteerMode = opts.mode ?? "append";
+  const modeTag = mode === "replace" ? ({ mode } as const) : {};
   const record = runs.get(runId);
   if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
   if (record.fanoutParent || record.fanout) {
     const legs = (record.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []));
     return {
       accepted: false,
+      ...modeTag,
       reason:
         "a delegate_many parent has no conversation of its own; steer one of its legs" +
         (legs.length ? `: ${legs.join(", ")}` : " once they start"),
@@ -444,14 +547,78 @@ export function steerRecord(
   if (!isTerminalState(record.state) && !box.has(runId)) {
     return {
       accepted: false,
+      ...modeTag,
       reason:
         `this server process does not run it (it belongs to process ${record.pid}, or to ` +
         "one that has since stopped); steer it from the session that started it",
       record,
     };
   }
-  const outcome = box.submit(runId, message);
+  if (mode === "replace") {
+    try {
+      assertPromptIsSendable(message, { allowLeadingDash: opts.allowLeadingDash ?? true });
+    } catch (err) {
+      return {
+        accepted: false,
+        mode,
+        reason: err instanceof Error ? err.message : String(err),
+        record,
+      };
+    }
+  }
+  const outcome = box.submit(runId, message, mode);
   const log = box.log(runId);
   if (outcome.accepted && log) runs.noteSteering(runId, log);
   return { ...outcome, record: runs.get(runId) ?? record };
+}
+
+/** Broadcasts a steering message to multiple runs, collecting a per-run receipt for each (`AG-26`). */
+export function steerRecords(
+  box: SteerBox,
+  runs: RunManager,
+  runIds: readonly string[],
+  message: string,
+  opts: { mode?: SteerMode; allowLeadingDash?: boolean } = {},
+): SteerBroadcastResult {
+  const mode: SteerMode = opts.mode ?? "append";
+  const unique = [...new Set(runIds)];
+  const results: SteerReceipt[] = [];
+  let accepted = 0;
+  for (const id of unique) {
+    try {
+      const r = steerRecord(box, runs, id, message, opts);
+      if (r.accepted) {
+        accepted++;
+        results.push({
+          runId: id,
+          accepted: true,
+          mode,
+          state: r.record.state,
+          position: r.position,
+        });
+      } else {
+        results.push({
+          runId: id,
+          accepted: false,
+          mode,
+          state: r.record.state,
+          reason: r.reason,
+        });
+      }
+    } catch (err) {
+      results.push({
+        runId: id,
+        accepted: false,
+        mode,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return {
+    mode,
+    total: results.length,
+    accepted,
+    rejected: results.length - accepted,
+    results,
+  };
 }

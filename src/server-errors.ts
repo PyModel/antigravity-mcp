@@ -7,8 +7,13 @@ import { AgyFailure, InvalidRequestError, recoveryFor } from "./failure.js";
 import type { FaultLog } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import { QuotaError } from "./quota.js";
-import { failureText, renderDroppedSteeringLines, renderWriteSummaryLines } from "./render.js";
-import type { WriteSummary } from "./run-store.js";
+import {
+  failureText,
+  renderDroppedSteeringLines,
+  renderSeatbeltDenialLines,
+  renderWriteSummaryLines,
+} from "./render.js";
+import type { SeatbeltDenial, WriteSummary } from "./run-store.js";
 import { buildDelegationPluginMeta } from "./status-view.js";
 import { headerSafe, type SteerRecord } from "./steering.js";
 
@@ -50,6 +55,7 @@ export function formatToolFailureResponse(params: {
   const rawErr = err as Error & {
     runId?: string;
     writeSummary?: WriteSummary;
+    seatbeltDenials?: SeatbeltDenial[];
     steering?: SteerRecord[];
   };
   const rawMsg = rawErr && typeof rawErr.message === "string" ? rawErr.message : String(err);
@@ -62,6 +68,11 @@ export function formatToolFailureResponse(params: {
   const runTag = rawErr.runId ? ` | run: ${headerSafe(rawErr.runId, 120)}` : "";
   const writeLines = rawErr.writeSummary
     ? renderWriteSummaryLines(rawErr.writeSummary, 40, false, cfg.redact)
+        .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
+        .join("\n")
+    : "";
+  const denialLines = rawErr.seatbeltDenials?.length
+    ? renderSeatbeltDenialLines(rawErr.seatbeltDenials, cfg.redact)
         .map((l) => `[${SERVER_NAME} ${nonce}] ${l}`)
         .join("\n")
     : "";
@@ -93,7 +104,13 @@ export function formatToolFailureResponse(params: {
     ? delegator.recentRuns(15).find((r) => r.runId === rawErr.runId)
     : undefined;
   const errMeta = failedRec ? buildDelegationPluginMeta(failedRec, cfg.redact) : undefined;
-  if (agyCause && (agyCause.partialOutput || agyCause.conversationId || rawErr.writeSummary)) {
+  if (
+    agyCause &&
+    (agyCause.partialOutput ||
+      agyCause.conversationId ||
+      rawErr.writeSummary ||
+      rawErr.seatbeltDenials?.length)
+  ) {
     const partial = failureText(agyCause.partialOutput ?? "", cfg);
     const safeSession = agyCause.conversationId
       ? ` | session: ${headerSafe(agyCause.conversationId, 160)}`
@@ -104,6 +121,7 @@ export function formatToolFailureResponse(params: {
     return {
       ...failed(
         `${msg}${nextLine}\n[${SERVER_NAME} ${nonce}] incomplete response${runTag}${safeSession}${safeFinished}\n` +
+          `${denialLines ? `${denialLines}\n` : ""}` +
           `${writeLines ? `${writeLines}\n` : ""}` +
           `${steerLines ? `${steerLines}\n` : ""}` +
           `${partial.from !== undefined ? `[${SERVER_NAME} ${nonce}] partial output truncated from ${partial.from} chars\n` : ""}` +
@@ -125,13 +143,14 @@ export function formatToolFailureResponse(params: {
           : {}),
         ...(agyCause.usage ? { reported_usage: agyCause.usage } : {}),
         ...(rawErr.writeSummary ? { write_summary: rawErr.writeSummary } : {}),
+        ...(rawErr.seatbeltDenials?.length ? { seatbelt_denials: rawErr.seatbeltDenials } : {}),
         ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
         usage_known: agyCause.usageKnown !== false,
         ...recoveryFields,
       },
     };
   }
-  const extraLines = [writeLines, steerLines].filter(Boolean).join("\n");
+  const extraLines = [denialLines, writeLines, steerLines].filter(Boolean).join("\n");
   const bare = failed(`${msg}${nextLine}${extraLines ? `\n${extraLines}` : ""}`, !invalid);
   // A failure with nothing partial still tells a caller why, e.g. unauthenticated.
   if (agyCause) {
