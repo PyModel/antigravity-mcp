@@ -1,5 +1,5 @@
 import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-quota.js";
-import { renderBridgeSpend } from "./bridge-spend.js";
+import { renderBridgeSpend, renderBurnRate } from "./bridge-spend.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator } from "./delegation.js";
 import type { FaultEntry } from "./fault-log.js";
@@ -35,6 +35,32 @@ function upstreamLine(u: UpstreamState): string {
   return `${head}the next run probes before the rest start`;
 }
 
+function preflightLine(
+  status: ReturnType<Delegator["status"]>,
+  diagnostics?: { modelsError?: string; login?: LoginStatus },
+): string {
+  const blockers: string[] = [];
+  if (status.notInstalled) blockers.push("agy not installed");
+  if (diagnostics?.login?.status === "unauthenticated") blockers.push("not signed in");
+  if (status.drain?.draining) blockers.push("draining");
+  if (status.upstream) {
+    blockers.push(
+      status.upstream.shared
+        ? `upstream ${status.upstream.kind} (shared hold)`
+        : `upstream ${status.upstream.kind} (${status.upstream.failures} failure(s))`,
+    );
+  }
+  if (status.budget !== undefined && status.spent >= status.budget) {
+    blockers.push(`budget exhausted (${status.spent}/${status.budget})`);
+  }
+  if (status.cooldowns.length > 0) {
+    blockers.push(`${status.cooldowns.length} model(s) on cooldown`);
+  }
+  return blockers.length === 0
+    ? "preflight: ready"
+    : `preflight: attention (${blockers.join("; ")})`;
+}
+
 export function renderStatus(
   status: ReturnType<Delegator["status"]>,
   available: { id: string; name: string }[] | null,
@@ -51,6 +77,7 @@ export function renderStatus(
   const lines: string[] = [
     `server: ${SERVER_NAME} ${version} (${protocolLabel})`,
     ...extraLines,
+    preflightLine(status, diagnostics),
     `agy ${status.agyVersion}`,
     `tracked upstream agy CLI: ${UPSTREAM_AGY_VERSION} (${UPSTREAM_AGY_RELEASE_URL})`,
     status.preference
@@ -88,6 +115,9 @@ export function renderStatus(
         : "") +
       (status.concurrency.maxQueueWaitSec !== undefined
         ? `, max_queue_wait=${status.concurrency.maxQueueWaitSec}s (AGY_MAX_QUEUE_WAIT_SEC)`
+        : "") +
+      (status.concurrency.maxHostLoad !== undefined
+        ? `, max_host_load=${status.concurrency.maxHostLoad} (AGY_MAX_HOST_LOAD)`
         : ""),
     `delegation depth: ${status.depth}`,
     (status.budget !== undefined
@@ -100,6 +130,7 @@ export function renderStatus(
         ? ` | per-run cache-read limit: ${status.maxCacheReadTokensPerRun} (AGY_MAX_CACHE_READ_TOKENS_PER_RUN)`
         : ""),
     ...renderBridgeSpend(status.bridgeSpend),
+    ...renderBurnRate(status.burnRate),
     ...(status.drain?.draining
       ? [
           status.drain.safeToUpdate

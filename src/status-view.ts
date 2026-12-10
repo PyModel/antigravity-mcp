@@ -310,6 +310,7 @@ export function buildStatusStructured(input: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,
       byBridge: input.status.bridgeSpend.map((row) => ({ ...row })),
+      ...(input.status.burnRate ? { burnRate: { ...input.status.burnRate } } : {}),
       byModel: input.status.usage.map((row) => ({
         model: row.model,
         runs: row.runs,

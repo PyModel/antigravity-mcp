@@ -497,6 +497,16 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
         }),
       )
       .optional(),
+    /** Recent token and cache-read burn rate plus optional budget runway forecast (`AG-25`). */
+    burnRate: z
+      .object({
+        windowHours: z.number(),
+        runs: z.number(),
+        tokensPerHour: z.number(),
+        cacheReadPerHour: z.number(),
+        budgetRunwayHours: z.number().optional(),
+      })
+      .optional(),
     byModel: z.array(
       USAGE_SCHEMA.extend({
         model: z.string(),

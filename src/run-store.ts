@@ -112,6 +112,8 @@ export interface RunRecord {
   priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
+  /** Optional dependency run IDs that must complete before this run starts (`AG-25`). */
+  after?: string[];
   maxTokens?: number;
   /** Cached-read ceiling (`max_cache_read_tokens` / `AGY_MAX_CACHE_READ_TOKENS_PER_RUN`). */
   maxCacheReadTokens?: number;

@@ -129,7 +129,24 @@ const commonShape = {
     .max(7 * 24 * 3600)
     .optional()
     .describe(
-      "Fail fast without spawning agy if this call waits longer than N seconds in the admission queue.",
+      "Fail fast without spawning agy if this call waits longer than N seconds in the admission queue, dependency gate, or host-load gate.",
+    ),
+  after: z
+    .array(flagValue())
+    .min(1)
+    .max(16)
+    .optional()
+    .describe(
+      "Dependency run_ids that must all reach `completed` before this run starts (does not hold concurrency slots or write locks while waiting; fails fast as `not_started` if any dependency fails, times out, or is cancelled).",
+    ),
+  idle_timeout_sec: z
+    .number()
+    .int()
+    .min(10)
+    .max(7 * 24 * 3600)
+    .optional()
+    .describe(
+      "Opt-in mid-run idle/stall watchdog in seconds: stops agy cleanly (preserving partial output and session_id) if stdout, stderr, and log output all go silent for N seconds. Overrides AGY_IDLE_STALL_SEC.",
     ),
   idempotency_key: flagValue()
     .optional()

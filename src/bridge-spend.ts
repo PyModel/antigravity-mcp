@@ -55,3 +55,67 @@ export function renderBridgeSpend(rows: readonly BridgeSpendRow[]): string[] {
   );
   return [`spend by bridge, last 24h (shared run store): ${parts.join("; ")}`];
 }
+
+export interface BurnRateSummary {
+  windowHours: number;
+  runs: number;
+  tokensPerHour: number;
+  cacheReadPerHour: number;
+  budgetRunwayHours?: number;
+}
+
+/**
+ * Estimates recent token and cache-read burn rate from finished/active run records
+ * over the past hour (falling back to 24h if the last hour is quiet), plus estimated
+ * remaining hours against `budgetTokens` when configured (`AG-25` / E41 / OP13).
+ */
+export function computeBurnRate(
+  records: readonly RunRecord[],
+  now: number,
+  opts: { spent?: number; budgetTokens?: number } = {},
+): BurnRateSummary | undefined {
+  const summarize = (windowHours: number) => {
+    const cutoff = now - windowHours * 3_600_000;
+    let runs = 0;
+    let tokens = 0;
+    let cacheRead = 0;
+    for (const rec of records) {
+      const ts = rec.finishedAt ?? rec.enqueuedAt;
+      if (ts < cutoff) continue;
+      const u = rec.usage ?? rec.liveUsage;
+      if (!u || (u.totalTokens <= 0 && u.cacheReadTokens <= 0)) continue;
+      runs++;
+      tokens += u.totalTokens;
+      cacheRead += u.cacheReadTokens;
+    }
+    return { windowHours, runs, tokens, cacheRead };
+  };
+  const recent = summarize(1);
+  const chosen = recent.runs > 0 ? recent : summarize(24);
+  if (chosen.runs === 0) return undefined;
+  const tokensPerHour = Math.round(chosen.tokens / chosen.windowHours);
+  const cacheReadPerHour = Math.round(chosen.cacheRead / chosen.windowHours);
+  let budgetRunwayHours: number | undefined;
+  if (opts.budgetTokens !== undefined && tokensPerHour > 0) {
+    const remaining = Math.max(0, opts.budgetTokens - (opts.spent ?? 0));
+    budgetRunwayHours = Math.round((remaining / tokensPerHour) * 10) / 10;
+  }
+  return {
+    windowHours: chosen.windowHours,
+    runs: chosen.runs,
+    tokensPerHour,
+    cacheReadPerHour,
+    ...(budgetRunwayHours !== undefined ? { budgetRunwayHours } : {}),
+  };
+}
+
+/** Formats burn rate and optional budget runway as one status line. */
+export function renderBurnRate(burn: BurnRateSummary | undefined): string[] {
+  if (!burn) return [];
+  const cache = burn.cacheReadPerHour > 0 ? `, ${burn.cacheReadPerHour} cache read/hr` : "";
+  const runway =
+    burn.budgetRunwayHours !== undefined ? ` | budget runway: ~${burn.budgetRunwayHours}h` : "";
+  return [
+    `burn rate (last ${burn.windowHours}h, ${burn.runs} run(s)): ${burn.tokensPerHour} tok/hr${cache}${runway}`,
+  ];
+}

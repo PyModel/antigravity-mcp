@@ -58,7 +58,7 @@ import {
 } from "./sandbox-profiles.js";
 import { computeRunFingerprint, type RunManager } from "./run-manager.js";
 import { PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
-import { bridgeSpend } from "./bridge-spend.js";
+import { bridgeSpend, computeBurnRate } from "./bridge-spend.js";
 import type { UpstreamState } from "./upstream-breaker.js";
 import { modeFor, TOOLS, TOOLS_BY_NAME } from "./tools.js";
 import type { UsageLedger } from "./usage.js";
@@ -393,6 +393,7 @@ export interface PreparedDispatch {
   priority: Priority;
   maxTokens: number | undefined;
   maxCacheReadTokens: number | undefined;
+  idleStallSec: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
 }
@@ -483,6 +484,7 @@ export function prepareDispatchPlan(
   const priority: Priority = req.priority ?? (plan ? "high" : "normal");
   const maxTokens = req.maxTokens ?? cfg.maxTokensPerRun;
   const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
+  const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
   const fingerprint = computeRunFingerprint({
     tool: req.tool.name,
@@ -508,6 +510,7 @@ export function prepareDispatchPlan(
     priority,
     maxTokens,
     maxCacheReadTokens,
+    idleStallSec,
     queueWaitSec,
     fingerprint,
   };
@@ -541,6 +544,8 @@ export function buildDelegatorStatus(parts: {
   upstream?: UpstreamState | undefined;
   /** Drain-mode state when draining for upgrade/restart (`AG-21`). */
   drain?: DrainState;
+  /** Optional pre-admission blocker lookup (`after` dependencies / `AGY_MAX_HOST_LOAD`). */
+  preGateBlocker?: (runId: string) => QueueBlocker | undefined;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -552,7 +557,7 @@ export function buildDelegatorStatus(parts: {
   const active = runs.active();
   const queuedWithPos = active.queued
     .map((r) => {
-      const queueBlocker = admission.queueBlocker(r.runId);
+      const queueBlocker = parts.preGateBlocker?.(r.runId) ?? admission.queueBlocker(r.runId);
       return {
         ...r,
         queuePosition: admission.queuePosition(r.runId),
@@ -564,6 +569,16 @@ export function buildDelegatorStatus(parts: {
         (a.queuePosition ?? 9999) - (b.queuePosition ?? 9999) || a.enqueuedAt - b.enqueuedAt,
     );
   const storeHealth = runs.storeHealth();
+  const allStored =
+    parts.includeRecent === false ? [] : runs.list({ limit: Number.MAX_SAFE_INTEGER });
+  const now = Date.now();
+  const burnRate =
+    parts.includeRecent === false
+      ? undefined
+      : computeBurnRate(allStored, now, {
+          spent: ledger.spent,
+          ...(ledger.budget !== undefined ? { budgetTokens: ledger.budget } : {}),
+        });
   return {
     preference: prefs.load(),
     askModel: cfg.askModel,
@@ -573,6 +588,7 @@ export function buildDelegatorStatus(parts: {
     ...(storeHealth && storeHealth.failedWrites > 0 ? { runStore: storeHealth } : {}),
     spent: ledger.spent,
     ...(ledger.budget !== undefined ? { budget: ledger.budget } : {}),
+    ...(burnRate ? { burnRate } : {}),
     usage: ledger.rows(),
     cooldowns: cooldowns.active(),
     inFlight: admission.inFlight,
@@ -584,20 +600,17 @@ export function buildDelegatorStatus(parts: {
       maxWrite: admission.maxWriteConcurrency,
       ...(admission.maxQueueDepth !== undefined ? { maxQueueDepth: admission.maxQueueDepth } : {}),
       ...(cfg.maxQueueWaitSec !== undefined ? { maxQueueWaitSec: cfg.maxQueueWaitSec } : {}),
+      ...(cfg.maxHostLoad !== undefined ? { maxHostLoad: cfg.maxHostLoad } : {}),
     },
     activeRuns: { running: active.running, queued: queuedWithPos },
     recentRuns:
       parts.includeRecent === false
         ? []
-        : runs.list({ limit: 8 }).filter((r) => r.state !== "queued" && r.state !== "running"),
+        : allStored.filter((r) => r.state !== "queued" && r.state !== "running").slice(0, 8),
     bridgeSpend:
       parts.includeRecent === false
         ? []
-        : bridgeSpend(
-            runs.list({ limit: Number.MAX_SAFE_INTEGER }),
-            { pid: process.pid, bootId: PROCESS_BOOT_ID },
-            Date.now(),
-          ),
+        : bridgeSpend(allStored, { pid: process.pid, bootId: PROCESS_BOOT_ID }, now),
     warm: warm.stats(),
     upstream: parts.upstream,
     ...(parts.drain?.draining ? { drain: parts.drain } : {}),
@@ -655,12 +668,22 @@ export async function awaitDispatchHandle(params: {
   };
   runs: RunManager;
   admission: Admission;
+  preGateBlocker?: (runId: string) => QueueBlocker | undefined;
   signal?: AbortSignal;
   opts: { background?: boolean; waitSec?: number };
   deduplicated?: boolean;
   abortHandleOnSignal: boolean;
 }): Promise<DispatchOutcome> {
-  const { handle, runs, admission, signal, opts, deduplicated, abortHandleOnSignal } = params;
+  const {
+    handle,
+    runs,
+    admission,
+    preGateBlocker,
+    signal,
+    opts,
+    deduplicated,
+    abortHandleOnSignal,
+  } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
   const queueLoad = (): QueueLoad => ({
     waiting: admission.queued,
@@ -669,7 +692,9 @@ export async function awaitDispatchHandle(params: {
   });
   if (opts.background || opts.waitSec === 0) {
     const queueBlocker =
-      handle.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
+      handle.record.state === "queued"
+        ? (preGateBlocker?.(handle.runId) ?? admission.queueBlocker(handle.runId))
+        : undefined;
     return {
       kind: "detached",
       record: { ...handle.record },
@@ -683,7 +708,9 @@ export async function awaitDispatchHandle(params: {
     const waited = await runs.waitFor(handle.runId, opts.waitSec, signal);
     if (!waited.done) {
       const queueBlocker =
-        waited.record.state === "queued" ? admission.queueBlocker(handle.runId) : undefined;
+        waited.record.state === "queued"
+          ? (preGateBlocker?.(handle.runId) ?? admission.queueBlocker(handle.runId))
+          : undefined;
       return {
         kind: "detached",
         record: waited.record,
@@ -833,6 +860,7 @@ export function buildRunAgyRequest(params: {
     timeoutSec: req.timeoutSec,
     ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens } : {}),
     ...(req.maxCacheReadTokens !== undefined ? { maxCacheReadTokens: req.maxCacheReadTokens } : {}),
+    ...(req.idleTimeoutSec !== undefined ? { idleStallSec: req.idleTimeoutSec } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     env,
     onSessionId,

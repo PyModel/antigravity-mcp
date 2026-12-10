@@ -21,6 +21,8 @@ export interface LockBlocker {
 export type QueueBlocker =
   | { kind: "write_lock"; key: string; holderId?: string; queuedBehind?: boolean }
   | { kind: "conversation_lock"; key: string; holderId?: string; queuedBehind?: boolean }
+  | { kind: "dependency"; runIds: string[] }
+  | { kind: "host_load"; current: number; limit: number }
   | { kind: "slots"; lane: Lane };
 
 function safeBlockerField(text: string, max = 240): string {
@@ -41,6 +43,17 @@ export function formatQueueBlocker(b: QueueBlocker): string {
       ? `, ${b.queuedBehind ? "queued behind" : "held by"} ${safeBlockerField(b.holderId, 120)}`
       : "";
     return `blocked by ${label} on ${key}${owner}`;
+  }
+  if (b.kind === "dependency") {
+    const ids = b.runIds
+      .slice(0, 4)
+      .map((id) => safeBlockerField(id, 80))
+      .join(", ");
+    const more = b.runIds.length > 4 ? ` (+${b.runIds.length - 4})` : "";
+    return `waiting on dependency: ${ids}${more}`;
+  }
+  if (b.kind === "host_load") {
+    return `waiting on host load: ${b.current.toFixed(2)} >= ${b.limit} (AGY_MAX_HOST_LOAD)`;
   }
   return `waiting for ${b.lane} concurrency slot`;
 }

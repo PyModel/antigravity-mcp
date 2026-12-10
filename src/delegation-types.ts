@@ -95,6 +95,10 @@ export interface DelegationRequest {
   priority?: Priority;
   /** Maximum seconds to wait in queue before failing fast without spawning agy. */
   maxQueueWaitSec?: number;
+  /** Optional dependency run IDs that must complete before this run starts (`AG-25`). */
+  after?: string[];
+  /** Optional mid-run idle/stall watchdog in seconds (zero stdout/stderr/log activity; `AG-25`). */
+  idleTimeoutSec?: number;
   /** Optional idempotency key for deduplicating retries/re-dispatches. */
   idempotencyKey?: string;
   /** When true with `idempotencyKey`, starts attempt N+1 if the prior run failed/timed out/interrupted (`AG-26`). */
@@ -247,6 +251,10 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   faultLog?: FaultLog;
   /** Queries macOS Seatbelt violations for a confined run; injected in tests (`AG-16`). */
   querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
+  /** Reads host 1-minute load average for `AGY_MAX_HOST_LOAD`; injected in tests (`AG-25`). */
+  readLoadAvg?: () => number;
+  /** Poll interval for pre-admission gates (`after` / `AGY_MAX_HOST_LOAD`), for tests. */
+  gatePollMs?: number;
 }
 
 /**

@@ -83,6 +83,8 @@ export interface RunRequest {
    * so `maxTokens` never sees them; this kills the run the same way (`AG-19`).
    */
   maxCacheReadTokens?: number;
+  /** Optional mid-run idle/stall watchdog in seconds (zero stdout/stderr/log activity). */
+  idleStallSec?: number;
   /** Request stream-json even without progress callbacks so init/partial output survive timeout. */
   streamEvents?: boolean;
   /** Called immediately when stream-json emits an `init` conversation_id. */
@@ -150,6 +152,8 @@ export interface RunTiming {
   authStallMs?: number;
   /** Overrides cfg.quotaStallSec, for tests. */
   quotaStallMs?: number;
+  /** Overrides idleStallSec, for tests. */
+  idleStallMs?: number;
   /** First upstream-breaker hold after a network failure, for tests. */
   upstreamHoldMs?: number;
 }
@@ -325,6 +329,7 @@ function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-
     req.onUpstreamAlive ||
     req.maxTokens ||
     req.maxCacheReadTokens ||
+    req.idleStallSec ||
     req.streamEvents
     ? "stream-json"
     : "json";
@@ -375,6 +380,7 @@ export async function runAgy(
   const reapMs = killGraceMs + graceMs;
   let timedOut = false;
   let tokenBudgetExceeded = false;
+  let idleStalled = false;
   /** Which ceiling stopped the run, for the failure message. */
   let budgetHit: "tokens" | "cache_read" | undefined;
   let streamedUsage: AgyUsage | undefined;
@@ -400,6 +406,9 @@ export async function runAgy(
   let anyNonUserStep = false;
   let upstreamAlive = false;
   const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1000;
+  const idleStallMs =
+    deps.timing?.idleStallMs ??
+    (req.idleStallSec !== undefined ? req.idleStallSec * 1000 : undefined);
 
   const command = commandFor(
     req.confineTo,
@@ -540,6 +549,9 @@ export async function runAgy(
       };
 
       const spawnedAt = Date.now();
+      let lastActivityAt = spawnedAt;
+      let lastStdoutLen = 0;
+      let lastStderrLen = 0;
       const poller = setInterval(async () => {
         if (polling || settled) return;
         polling = true;
@@ -549,10 +561,19 @@ export async function runAgy(
             stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
             return;
           }
+          const curOutLen = proc.stdout().length + (proc.stdoutDropped?.() ?? 0);
+          const curErrLen = proc.stderr().length;
+          if (curOutLen !== lastStdoutLen || curErrLen !== lastStderrLen) {
+            lastStdoutLen = curOutLen;
+            lastStderrLen = curErrLen;
+            lastActivityAt = Date.now();
+          }
           drainProgress();
           const appended = await tail.read();
-          if (appended)
+          if (appended) {
+            lastActivityAt = Date.now();
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
+          }
           if (settled) return;
           // Headless agy prints an interactive OAuth URL on stderr and ignores
           // `--print-timeout`, hanging 60s on closed stdin. Abort immediately.
@@ -630,6 +651,17 @@ export async function runAgy(
             earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
               finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
             });
+            drainProgress(true);
+            if (!exited) killChild();
+            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            return;
+          }
+          if (
+            idleStallMs !== undefined &&
+            !idleStalled &&
+            Date.now() - lastActivityAt >= idleStallMs
+          ) {
+            idleStalled = true;
             drainProgress(true);
             if (!exited) killChild();
             finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
@@ -753,6 +785,30 @@ export async function runAgy(
           ? { conversationId: conversationId ?? req.conversationId }
           : {}),
         finishedReason: "token_budget_exceeded",
+        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
+      },
+    );
+  }
+  if (idleStalled) {
+    const label =
+      req.idleStallSec !== undefined
+        ? `${req.idleStallSec}s`
+        : `${Math.round((idleStallMs ?? 0) / 1000)}s`;
+    throw Object.assign(
+      new AgyFailure(
+        "agy_error",
+        `Run stalled with no stdout, stderr, or log activity for ${label} (idle_timeout_sec / AGY_IDLE_STALL_SEC). ` +
+          "agy was stopped; partial output and session id are preserved below.",
+        req.model,
+      ),
+      {
+        ...(spent ? { usage: spent } : {}),
+        usageKnown: Boolean(envelope?.usageKnown),
+        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
+        ...(conversationId || req.conversationId
+          ? { conversationId: conversationId ?? req.conversationId }
+          : {}),
+        finishedReason: "idle_stall",
         ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
       },
     );

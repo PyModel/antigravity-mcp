@@ -64,6 +64,8 @@ export interface Config {
   priorityAgingSec: number;
   /** Maximum seconds a run may wait in the admission queue before failing fast. */
   maxQueueWaitSec: number | undefined;
+  /** Optional 1-minute host load average ceiling before admitting new runs (`AGY_MAX_HOST_LOAD`). */
+  maxHostLoad: number | undefined;
   /** Hard stop once this many tokens have been spent since startup. */
   budgetTokens: number | undefined;
   /** Default per-run token ceiling (`AGY_MAX_TOKENS_PER_RUN`). */
@@ -84,6 +86,8 @@ export interface Config {
   authStallSec: number;
   /** Fail a run as quota when agy logged a 429 and streamed nothing for this long. */
   quotaStallSec: number;
+  /** Optional mid-run idle/stall watchdog in seconds with zero stdout/stderr/log activity (`AGY_IDLE_STALL_SEC`). */
+  idleStallSec: number | undefined;
   /** Longest a run waits for agy's upstream to recover after network failures. */
   upstreamWaitSec: number;
   /**
@@ -284,6 +288,23 @@ function writeConfinement(raw: string | undefined): "off" | "workspace" | "requi
   return oneOf("AGY_WRITE_CONFINEMENT", raw as string, ["off", "workspace", "require"] as const);
 }
 
+function optionalPositiveFloat(
+  key: string,
+  raw: string | undefined,
+  max = 1000,
+): number | undefined {
+  if (unset(raw)) return undefined;
+  const trimmed = (raw as string).trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new ConfigError(key, raw as string, `a positive number between 0 and ${max}`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0 || n > max) {
+    throw new ConfigError(key, raw as string, `a positive number between 0 and ${max}`);
+  }
+  return n;
+}
+
 function parseWriteProfiles(raw: string | undefined): WriteProfile[] {
   if (unset(raw)) return [];
   const out: WriteProfile[] = [];
@@ -400,6 +421,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_MAX_QUEUE_WAIT_SEC,
       MAX_DURATION_SEC,
     ),
+    maxHostLoad: optionalPositiveFloat("AGY_MAX_HOST_LOAD", env.AGY_MAX_HOST_LOAD),
     budgetTokens: optionalPositiveInt("AGY_BUDGET_TOKENS", env.AGY_BUDGET_TOKENS),
     maxTokensPerRun: optionalPositiveInt("AGY_MAX_TOKENS_PER_RUN", env.AGY_MAX_TOKENS_PER_RUN),
     maxCacheReadTokensPerRun: optionalPositiveInt(
@@ -414,6 +436,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     warmIdleSec: durationSec("AGY_WARM_IDLE_SEC", env.AGY_WARM_IDLE_SEC, 300),
     authStallSec: durationSec("AGY_AUTH_STALL_SEC", env.AGY_AUTH_STALL_SEC, 60),
     quotaStallSec: durationSec("AGY_QUOTA_STALL_SEC", env.AGY_QUOTA_STALL_SEC, 180),
+    idleStallSec: optionalPositiveInt(
+      "AGY_IDLE_STALL_SEC",
+      env.AGY_IDLE_STALL_SEC,
+      MAX_DURATION_SEC,
+    ),
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),

@@ -87,6 +87,7 @@ export interface ManagedRunMeta {
   priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
+  after?: string[];
   maxTokens?: number;
   maxCacheReadTokens?: number;
   writableDirs?: string[];
@@ -307,6 +308,7 @@ export class RunManager {
       ...(meta.priorAttemptRunId ? { priorAttemptRunId: meta.priorAttemptRunId } : {}),
       ...(meta.fingerprint ? { fingerprint: meta.fingerprint } : {}),
       timeoutSec: meta.timeoutSec,
+      ...(meta.after?.length ? { after: meta.after } : {}),
       ...(meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
       ...(meta.maxCacheReadTokens ? { maxCacheReadTokens: meta.maxCacheReadTokens } : {}),
       ...(meta.writableDirs?.length ? { writableDirs: meta.writableDirs } : {}),

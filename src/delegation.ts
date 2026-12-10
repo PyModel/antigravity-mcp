@@ -3,10 +3,14 @@ import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { BRIDGE_VERSION } from "./bridge-identity.js";
-import { makeDenialTag, querySeatbeltDenials } from "./sandbox-denials.js";
-import { redact } from "./egress.js";
-import { writeScrubbedOutputFile } from "./file-io.js";
+import { PreAdmissionGates } from "./admission-gates.js";
+import {
+  collectRunSeatbeltDenials,
+  joinSteerTurns,
+  writeDelegationOutputFile,
+  type OutputFileMeta,
+} from "./delegation-helpers.js";
+import { makeDenialTag } from "./sandbox-denials.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
 import { InvalidRequestError, type FailureKind } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
@@ -96,6 +100,7 @@ export class Delegator {
   private readonly inventory: QuotaInventory;
   private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
+  private readonly preGates: PreAdmissionGates;
   private drainingSince: number | undefined;
   private lastReprobeAt = 0;
   readonly liveRuns: LiveRunTracker;
@@ -135,6 +140,7 @@ export class Delegator {
       ...(deps.now ? { now: deps.now } : {}),
     });
     this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
+    this.preGates = new PreAdmissionGates(deps.readLoadAvg, deps.gatePollMs, deps.now);
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -153,6 +159,7 @@ export class Delegator {
       depth: this.depth,
       upstream: this.upstream.state(),
       drain: this.drainState(),
+      preGateBlocker: (id) => this.preGates.blockerFor(id),
     });
   }
 
@@ -176,7 +183,9 @@ export class Delegator {
 
   private decorateRunRecord(record: RunRecord) {
     const queueBlocker =
-      record.state === "queued" ? this.admission.queueBlocker(record.runId) : undefined;
+      record.state === "queued"
+        ? (this.preGates.blockerFor(record.runId) ?? this.admission.queueBlocker(record.runId))
+        : undefined;
     return {
       record,
       ...(record.state === "queued"
@@ -417,9 +426,11 @@ export class Delegator {
       priority,
       maxTokens,
       maxCacheReadTokens,
+      idleStallSec,
       queueWaitSec,
       fingerprint,
     } = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
+    const depsList = this.preGates.validateDependencies(req.after, this.runs);
 
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
@@ -474,6 +485,7 @@ export class Delegator {
         handle: dup.handle,
         runs: this.runs,
         admission: this.admission,
+        preGateBlocker: (id) => this.preGates.blockerFor(id),
         signal: req.signal,
         opts,
         deduplicated: true,
@@ -518,6 +530,7 @@ export class Delegator {
         ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
         fingerprint,
         timeoutSec: req.timeoutSec,
+        ...(depsList.length ? { after: depsList } : {}),
         maxTokens,
         ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
         writableDirs: req.writableDirs,
@@ -549,6 +562,26 @@ export class Delegator {
         this.steers.open(ctx.runId);
         try {
           if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
+          const gateDeadlineMs =
+            queueWaitSec !== undefined
+              ? (this.deps.now?.() ?? Date.now()) + queueWaitSec * 1000
+              : undefined;
+          if (depsList.length > 0) {
+            await this.preGates.waitForDependencies(ctx.runId, depsList, this.runs, {
+              signal: ctx.signal,
+              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
+            });
+          }
+          if (this.cfg.maxHostLoad !== undefined) {
+            await this.preGates.waitForHostLoad(ctx.runId, this.cfg.maxHostLoad, {
+              signal: ctx.signal,
+              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
+            });
+          }
+          const remainingQueueWaitMs =
+            gateDeadlineMs !== undefined
+              ? Math.max(0, gateDeadlineMs - (this.deps.now?.() ?? Date.now()))
+              : undefined;
           const finished = await this.admission.run(
             req.conversationId,
             async () => {
@@ -593,30 +626,14 @@ export class Delegator {
                 writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
               const writeConfinementSpec =
                 writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
-              const collectSeatbeltDenials = async () => {
-                if (!denialTag) return undefined;
-                const query =
-                  this.deps.querySeatbeltDenials ??
-                  (this.deps.spawn ? undefined : querySeatbeltDenials);
-                if (!query) return undefined;
-                const denials = await query(denialTag, turnStartedAt).catch(() => []);
-                if (!denials.length) return undefined;
-                const procs = [...new Set(denials.map((d) => d.process))].slice(0, 4).join(",");
-                const ops = [...new Set(denials.map((d) => d.operation))].slice(0, 4).join(",");
-                this.deps.faultLog?.record({
-                  category: "sandbox_denied",
-                  component: "confine",
-                  version: BRIDGE_VERSION,
-                  code: "seatbelt_denied",
-                  summary: `macOS Seatbelt denied ${denials.length} path(s) (proc=${procs}; op=${ops})`,
-                });
-                return denials;
-              };
+              const collectSeatbeltDenials = () =>
+                collectRunSeatbeltDenials(this.deps, denialTag, turnStartedAt);
               const managedReq: DelegationRequest = {
                 ...req,
                 signal: ctx.signal,
                 maxTokens,
                 ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+                ...(idleStallSec !== undefined ? { idleTimeoutSec: idleStallSec } : {}),
                 ...(denialTag ? { denialTag } : {}),
                 onProgress: (p) => {
                   if (outputTarget && p.text) lastStreamedText = p.text;
@@ -655,41 +672,15 @@ export class Delegator {
                 childSpawned = true;
                 ctx.onChildSpawn(info);
               };
-              type OutputFileMeta = {
-                outputPath?: string;
-                outputBytes?: number;
-                outputError?: string;
-              };
-              /**
-               * Writes the scrubbed answer to `output_path`. A run that ended early
-               * says so in the file's first line, so a partial report is never
-               * mistaken for a finished one (`AG-23`).
-               */
-              const writeOutputFile = (text: string, endedEarly?: string): OutputFileMeta => {
-                if (!outputTarget || !outputScope) return {};
-                const banner = endedEarly
-                  ? `[antigravity-mcp] partial output: the run ended early (${endedEarly}); the text below may be incomplete.\n\n`
-                  : "";
-                try {
-                  const written = writeScrubbedOutputFile(outputTarget, {
-                    scope: outputScope,
-                    text: `${banner}${text}`,
-                    redact: this.cfg.redact,
-                  });
-                  return { outputPath: written.path, outputBytes: written.bytes };
-                } catch (err) {
-                  const rawMsg = err instanceof Error ? err.message : String(err);
-                  return { outputError: this.cfg.redact ? redact(rawMsg).text : rawMsg };
-                }
-              };
-              const joinTurns = (turns: string[]): string =>
-                turns
-                  .map((t, i) =>
-                    i === 0
-                      ? t
-                      : `--- turn ${i + 1}, after the orchestrator's steering ---\n\n${t}`,
-                  )
-                  .join("\n\n");
+              const writeOutputFile = (text: string, endedEarly?: string): OutputFileMeta =>
+                writeDelegationOutputFile(
+                  outputTarget,
+                  outputScope,
+                  this.cfg.redact,
+                  text,
+                  endedEarly,
+                );
+              const joinTurns = joinSteerTurns;
               let result: Delegation;
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
@@ -858,7 +849,9 @@ export class Delegator {
               id: ctx.runId,
               ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
               ...(refuseOnWriteConflict ? { refuseOnWriteConflict: true } : {}),
-              ...(queueWaitSec !== undefined ? { queueWaitTimeoutMs: queueWaitSec * 1000 } : {}),
+              ...(remainingQueueWaitMs !== undefined
+                ? { queueWaitTimeoutMs: remainingQueueWaitMs }
+                : {}),
             },
           );
           this.steers.close(ctx.runId, "the run finished");
@@ -897,6 +890,7 @@ export class Delegator {
       handle,
       runs: this.runs,
       admission: this.admission,
+      preGateBlocker: (id) => this.preGates.blockerFor(id),
       signal: req.signal,
       opts,
       abortHandleOnSignal: true,

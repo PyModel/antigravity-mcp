@@ -471,6 +471,10 @@ export function createToolHandler(
         ...(routing.max_queue_wait_sec !== undefined
           ? { maxQueueWaitSec: routing.max_queue_wait_sec }
           : {}),
+        ...(routing.after?.length ? { after: routing.after } : {}),
+        ...(routing.idle_timeout_sec !== undefined
+          ? { idleTimeoutSec: routing.idle_timeout_sec }
+          : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
         ...(routing.retry_failed !== undefined ? { retryFailed: routing.retry_failed } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),

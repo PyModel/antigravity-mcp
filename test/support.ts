@@ -233,6 +233,7 @@ export const testConfig: Config = {
   maxQueueDepth: undefined,
   priorityAgingSec: 600,
   maxQueueWaitSec: undefined,
+  maxHostLoad: undefined,
   budgetTokens: undefined,
   maxTokensPerRun: undefined,
   maxCacheReadTokensPerRun: undefined,
@@ -244,6 +245,7 @@ export const testConfig: Config = {
   warmIdleSec: 300,
   authStallSec: 60,
   quotaStallSec: 180,
+  idleStallSec: undefined,
   upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
@@ -300,6 +302,10 @@ export interface DelegatorOptions {
   reprobeCapabilities?: () => Promise<Capabilities>;
   /** Seatbelt denial query override. */
   querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
+  /** Host 1-minute load average override for AGY_MAX_HOST_LOAD tests. */
+  readLoadAvg?: () => number;
+  /** Pre-admission gate poll interval override for tests. */
+  gatePollMs?: number;
 }
 
 /** A Delegator wired to fakes, plus the config it was built with. */
@@ -319,6 +325,8 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
       ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),
       ...(opts.querySeatbeltDenials ? { querySeatbeltDenials: opts.querySeatbeltDenials } : {}),
+      ...(opts.readLoadAvg ? { readLoadAvg: opts.readLoadAvg } : {}),
+      ...(opts.gatePollMs !== undefined ? { gatePollMs: opts.gatePollMs } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },
       cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
