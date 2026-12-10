@@ -226,6 +226,7 @@ export function writeConfinementPlanFor(
   const profileCarves = resolveWriteProfileCarveOuts(profiles);
   const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
   const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
+  const readonlyDirs = req.referenceDirs?.length ? [...req.referenceDirs] : undefined;
   if (scope === "paths") {
     const classified = classifyWriteTargets(req.writePaths!);
     return {
@@ -234,6 +235,7 @@ export function writeConfinementPlanFor(
         denyRoots: roots,
         allowedDirs: [...classified.dirs, ...extraWritable, ...extraDirs],
         allowedFiles: [...classified.files, ...extraFiles],
+        ...(readonlyDirs ? { readonlyDirs } : {}),
       },
       label: `enforced (${req.writePaths!.length} path(s)${profileTag})`,
       allowedPaths,
@@ -244,6 +246,7 @@ export function writeConfinementPlanFor(
       scope: "workspace",
       allowedDirs: [...roots, ...extraWritable, ...extraDirs],
       allowedFiles: extraFiles,
+      ...(readonlyDirs ? { readonlyDirs } : {}),
     },
     label: `enforced (workspace${profileTag})`,
     allowedPaths,
@@ -434,9 +437,10 @@ export function prepareDispatchPlan(
   }
   const writePlan = writeConfinementPlanFor(req, roots, cfg, confinement);
 
+  const promptRoots = [...new Set([...readRoots, ...(req.referenceDirs ?? [])])];
   const promptScope = freezeFileScope({
     cwd: req.cwd,
-    workspaceRoots: readRoots,
+    workspaceRoots: promptRoots,
     allowedRoots: cfg.allowedRoots,
   });
   const loadedPrompt = req.promptFile ? loadPromptFile(req.promptFile, promptScope) : undefined;
@@ -546,6 +550,8 @@ export function buildDelegatorStatus(parts: {
   drain?: DrainState;
   /** Optional pre-admission blocker lookup (`after` dependencies / `AGY_MAX_HOST_LOAD`). */
   preGateBlocker?: (runId: string) => QueueBlocker | undefined;
+  /** Count of runs currently parked in pre-admission gates (`S2`). */
+  preGateWaiting?: number;
   /** false skips the run-store read; the live status view reports in-memory runs instead. */
   includeRecent?: boolean;
 }) {
@@ -578,6 +584,7 @@ export function buildDelegatorStatus(parts: {
       : computeBurnRate(allStored, now, {
           spent: ledger.spent,
           ...(ledger.budget !== undefined ? { budgetTokens: ledger.budget } : {}),
+          self: { pid: process.pid, bootId: PROCESS_BOOT_ID },
         });
   return {
     preference: prefs.load(),
@@ -594,7 +601,7 @@ export function buildDelegatorStatus(parts: {
     inFlight: admission.inFlight,
     inFlightRead: admission.inFlightRead,
     inFlightWrite: admission.inFlightWrite,
-    queued: admission.queued,
+    queued: Math.max(admission.queued + (parts.preGateWaiting ?? 0), active.queued.length),
     concurrency: {
       max: admission.maxConcurrency,
       maxWrite: admission.maxWriteConcurrency,
@@ -669,6 +676,7 @@ export async function awaitDispatchHandle(params: {
   runs: RunManager;
   admission: Admission;
   preGateBlocker?: (runId: string) => QueueBlocker | undefined;
+  preGateWaiting?: number;
   signal?: AbortSignal;
   opts: { background?: boolean; waitSec?: number };
   deduplicated?: boolean;
@@ -679,6 +687,7 @@ export async function awaitDispatchHandle(params: {
     runs,
     admission,
     preGateBlocker,
+    preGateWaiting = 0,
     signal,
     opts,
     deduplicated,
@@ -686,7 +695,7 @@ export async function awaitDispatchHandle(params: {
   } = params;
   const dupTag = deduplicated ? { deduplicated: true as const } : {};
   const queueLoad = (): QueueLoad => ({
-    waiting: admission.queued,
+    waiting: admission.queued + preGateWaiting,
     limit: admission.maxConcurrency,
     writeLimit: admission.maxWriteConcurrency,
   });

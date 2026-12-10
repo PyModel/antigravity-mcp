@@ -20,6 +20,11 @@ export interface BridgeSpendRow {
  * by tokens, most first; a run is dated by when it finished, else when it was
  * queued.
  */
+/** Fanout parent records aggregate child leg usage, so skip them when summing per-run spend (`S10`). */
+function isFanoutParentRecord(rec: RunRecord): boolean {
+  return rec.fanoutParent === true || rec.fanout !== undefined;
+}
+
 export function bridgeSpend(
   records: readonly RunRecord[],
   self: { pid: number; bootId: string },
@@ -28,6 +33,7 @@ export function bridgeSpend(
 ): BridgeSpendRow[] {
   const rows = new Map<string, BridgeSpendRow>();
   for (const rec of records) {
+    if (isFanoutParentRecord(rec)) continue;
     if ((rec.finishedAt ?? rec.enqueuedAt) < now - windowMs) continue;
     const key = `${rec.pid}:${rec.bootId ?? ""}`;
     const row = rows.get(key) ?? {
@@ -72,14 +78,19 @@ export interface BurnRateSummary {
 export function computeBurnRate(
   records: readonly RunRecord[],
   now: number,
-  opts: { spent?: number; budgetTokens?: number } = {},
+  opts: { spent?: number; budgetTokens?: number; self?: { pid: number; bootId: string } } = {},
 ): BurnRateSummary | undefined {
+  const isSelf = (rec: RunRecord): boolean =>
+    !opts.self ||
+    (rec.pid === opts.self.pid && (rec.bootId === undefined || rec.bootId === opts.self.bootId));
   const summarize = (windowHours: number) => {
     const cutoff = now - windowHours * 3_600_000;
     let runs = 0;
     let tokens = 0;
     let cacheRead = 0;
+    let selfTokens = 0;
     for (const rec of records) {
+      if (isFanoutParentRecord(rec)) continue;
       const ts = rec.finishedAt ?? rec.enqueuedAt;
       if (ts < cutoff) continue;
       const u = rec.usage ?? rec.liveUsage;
@@ -87,18 +98,20 @@ export function computeBurnRate(
       runs++;
       tokens += u.totalTokens;
       cacheRead += u.cacheReadTokens;
+      if (isSelf(rec)) selfTokens += u.totalTokens;
     }
-    return { windowHours, runs, tokens, cacheRead };
+    return { windowHours, runs, tokens, cacheRead, selfTokens };
   };
   const recent = summarize(1);
   const chosen = recent.runs > 0 ? recent : summarize(24);
   if (chosen.runs === 0) return undefined;
   const tokensPerHour = Math.round(chosen.tokens / chosen.windowHours);
   const cacheReadPerHour = Math.round(chosen.cacheRead / chosen.windowHours);
+  const runwayRate = opts.self ? Math.round(chosen.selfTokens / chosen.windowHours) : tokensPerHour;
   let budgetRunwayHours: number | undefined;
-  if (opts.budgetTokens !== undefined && tokensPerHour > 0) {
+  if (opts.budgetTokens !== undefined && runwayRate > 0) {
     const remaining = Math.max(0, opts.budgetTokens - (opts.spent ?? 0));
-    budgetRunwayHours = Math.round((remaining / tokensPerHour) * 10) / 10;
+    budgetRunwayHours = Math.round((remaining / runwayRate) * 10) / 10;
   }
   return {
     windowHours: chosen.windowHours,

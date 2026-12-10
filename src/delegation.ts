@@ -6,6 +6,7 @@ import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { PreAdmissionGates } from "./admission-gates.js";
 import {
   collectRunSeatbeltDenials,
+  finalizeFailedDelegation,
   joinSteerTurns,
   writeDelegationOutputFile,
   type OutputFileMeta,
@@ -73,7 +74,6 @@ import {
 import {
   drainingError,
   ModelNotChosenError,
-  treeMovedWarning,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
@@ -160,6 +160,7 @@ export class Delegator {
       upstream: this.upstream.state(),
       drain: this.drainState(),
       preGateBlocker: (id) => this.preGates.blockerFor(id),
+      preGateWaiting: this.preGates.waitingCount,
     });
   }
 
@@ -256,8 +257,12 @@ export class Delegator {
 
   /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
   drainState(): DrainState {
-    const inFlight = this.admission.inFlight;
-    const queued = this.admission.queued;
+    const active = this.runs.active();
+    const inFlight = Math.max(this.admission.inFlight, active.running.length);
+    const queued = Math.max(
+      this.admission.queued + this.preGates.waitingCount,
+      active.queued.length,
+    );
     const draining = this.drainingSince !== undefined;
     return {
       draining,
@@ -486,6 +491,7 @@ export class Delegator {
         runs: this.runs,
         admission: this.admission,
         preGateBlocker: (id) => this.preGates.blockerFor(id),
+        preGateWaiting: this.preGates.waitingCount,
         signal: req.signal,
         opts,
         deduplicated: true,
@@ -498,9 +504,11 @@ export class Delegator {
       throw drainingError(this.drainState());
     }
 
-    // Refuse before a run exists, so even a background caller learns it at once.
+    // Refuse before a run exists when no pending `after` dependency is waiting first (`S5`).
     const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
-    if (refuseOnWriteConflict && writeLockKeys.keys?.length) {
+    const waitingOnDeps =
+      depsList.length > 0 && this.preGates.needsDependencyWait(depsList, this.runs);
+    if (refuseOnWriteConflict && !waitingOnDeps && writeLockKeys.keys?.length) {
       const blocker = this.admission.writeConflict(writeLockKeys.keys);
       if (blocker) throw new WriteConflictError(blocker);
     }
@@ -562,26 +570,26 @@ export class Delegator {
         this.steers.open(ctx.runId);
         try {
           if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
-          const gateDeadlineMs =
-            queueWaitSec !== undefined
-              ? (this.deps.now?.() ?? Date.now()) + queueWaitSec * 1000
-              : undefined;
-          if (depsList.length > 0) {
-            await this.preGates.waitForDependencies(ctx.runId, depsList, this.runs, {
+          const needsPreGate = this.preGates.needsGateWait(
+            depsList,
+            this.runs,
+            this.cfg.maxHostLoad,
+          );
+          let remainingQueueWaitMs = queueWaitSec === undefined ? undefined : queueWaitSec * 1000;
+          if (needsPreGate) {
+            remainingQueueWaitMs = await this.preGates.awaitGates({
+              runId: ctx.runId,
+              deps: depsList,
+              runs: this.runs,
+              maxHostLoad: this.cfg.maxHostLoad,
               signal: ctx.signal,
-              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
+              queueWaitSec,
+              admissionLoad: () => ({
+                inFlight: this.admission.inFlight,
+                queued: this.admission.queued,
+              }),
             });
           }
-          if (this.cfg.maxHostLoad !== undefined) {
-            await this.preGates.waitForHostLoad(ctx.runId, this.cfg.maxHostLoad, {
-              signal: ctx.signal,
-              ...(gateDeadlineMs !== undefined ? { deadlineMs: gateDeadlineMs } : {}),
-            });
-          }
-          const remainingQueueWaitMs =
-            gateDeadlineMs !== undefined
-              ? Math.max(0, gateDeadlineMs - (this.deps.now?.() ?? Date.now()))
-              : undefined;
           const finished = await this.admission.run(
             req.conversationId,
             async () => {
@@ -682,6 +690,7 @@ export class Delegator {
                 );
               const joinTurns = joinSteerTurns;
               let result: Delegation;
+              let turn1Completed = false;
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
                   prompt: folded.prompt,
@@ -696,114 +705,96 @@ export class Delegator {
                   onChildSpawn: onTurnSpawn,
                   onScrubbedOutput,
                 });
-              } catch (err) {
-                // A run that never started neither moved the tree nor wrote: other
-                // processes' edits during the wait are not this call's.
-                const neverStarted =
-                  (err as { finishedReason?: string }).finishedReason === "not_started";
-                if (neverStarted || !childSpawned || ctx.signal.aborted) {
-                  folded.rollback(
-                    ctx.signal.aborted ? "the run was cancelled" : "the run failed before starting",
+                turn1Completed = true;
+                if (outputTarget) {
+                  acceptedTurns.push(
+                    pendingScrubbed ||
+                      (result.timedOut && lastStreamedText ? lastStreamedText : result.output),
                   );
-                }
-                if (
-                  !neverStarted &&
-                  plan &&
-                  err instanceof Error &&
-                  treeChanged(beforeSnap, await fingerprintTree())
-                ) {
-                  err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
-                }
-                const seatbeltDenials = !neverStarted ? await collectSeatbeltDenials() : undefined;
-                if (collectWriteSummary && !neverStarted) {
-                  const writeSummary = await collectWriteSummary();
-                  if (writeSummary) {
-                    if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
-                    if (err instanceof Error) Object.assign(err, { writeSummary });
-                  }
-                }
-                if (seatbeltDenials?.length && err instanceof Error) {
-                  Object.assign(err, { seatbeltDenials });
-                }
-                // Keep whatever the run produced: the streamed text, else the
-                // error's own (already clipped and scrubbed) partial output.
-                const errPartial = (err as { partialOutput?: unknown }).partialOutput;
-                const partial =
-                  pendingScrubbed ||
-                  lastStreamedText ||
-                  (typeof errPartial === "string" ? errPartial : "");
-                if (outputTarget && !neverStarted && partial && err instanceof Error) {
-                  const reason = ctx.signal.aborted
-                    ? "cancelled"
-                    : ((err as { finishedReason?: string }).finishedReason ?? "failed");
-                  Object.assign(err, writeOutputFile(partial, reason));
-                }
-                throw err;
-              }
-              if (outputTarget) {
-                acceptedTurns.push(
-                  pendingScrubbed ||
-                    (result.timedOut && lastStreamedText ? lastStreamedText : result.output),
-                );
-              }
-              // Steers sent while the turn ran: further turns of the same conversation,
-              // still under this slot, lock and tracking. Like follow_up, a steer turn
-              // names no model: the conversation keeps its own.
-              const { model: _model, effort: _effort, ...steerBase } = managedReq;
-              result = await continueWithSteers({
-                runId: ctx.runId,
-                box: this.steers,
-                first: result,
-                signal: ctx.signal,
-                ...(maxTokens !== undefined ? { maxTokens } : {}),
-                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
-                maxOutputChars: this.cfg.maxOutputChars,
-                secondsLeft: () =>
-                  req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
-                onSteering: (log) => ctx.onSteering(log),
-                onTurnMerged: outputTarget
-                  ? (_turn, next) => {
-                      acceptedTurns.push(
-                        pendingScrubbed ||
-                          (next.timedOut && lastStreamedText ? lastStreamedText : next.output),
-                      );
-                    }
-                  : undefined,
-                runTurn: (steerText, sessionId, budget) => {
                   pendingScrubbed = "";
                   lastStreamedText = "";
-                  priorUsage = budget.spent;
-                  priorSteps += lastTurnSteps;
-                  lastTurnSteps = 0;
-                  return this.attemptWithInventoryRefresh(
-                    {
-                      ...steerBase,
-                      conversationId: sessionId,
-                      timeoutSec: budget.timeoutSec,
-                      ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
-                      ...(budget.maxCacheReadTokens !== undefined
-                        ? { maxCacheReadTokens: budget.maxCacheReadTokens }
-                        : {}),
-                    },
-                    {
-                      prompt: steerText,
-                      route: { candidates: [{}] },
-                      runId: ctx.runId,
-                      // Only the run's own conversation may name the run's session.
-                      onSessionId: (id) => {
-                        if (id === sessionId) onSessionId(id);
+                }
+                // Steers sent while the turn ran: further turns of the same conversation,
+                // still under this slot, lock and tracking. Like follow_up, a steer turn
+                // names no model: the conversation keeps its own.
+                const { model: _model, effort: _effort, ...steerBase } = managedReq;
+                result = await continueWithSteers({
+                  runId: ctx.runId,
+                  box: this.steers,
+                  first: result,
+                  signal: ctx.signal,
+                  ...(maxTokens !== undefined ? { maxTokens } : {}),
+                  ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+                  maxOutputChars: this.cfg.maxOutputChars,
+                  secondsLeft: () =>
+                    req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
+                  onSteering: (log) => ctx.onSteering(log),
+                  onTurnMerged: outputTarget
+                    ? (_turn, next) => {
+                        acceptedTurns.push(
+                          pendingScrubbed ||
+                            (next.timedOut && lastStreamedText ? lastStreamedText : next.output),
+                        );
+                        pendingScrubbed = "";
+                        lastStreamedText = "";
+                      }
+                    : undefined,
+                  runTurn: (steerText, sessionId, budget) => {
+                    pendingScrubbed = "";
+                    lastStreamedText = "";
+                    priorUsage = budget.spent;
+                    priorSteps += lastTurnSteps;
+                    lastTurnSteps = 0;
+                    return this.attemptWithInventoryRefresh(
+                      {
+                        ...steerBase,
+                        conversationId: sessionId,
+                        timeoutSec: budget.timeoutSec,
+                        ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
+                        ...(budget.maxCacheReadTokens !== undefined
+                          ? { maxCacheReadTokens: budget.maxCacheReadTokens }
+                          : {}),
                       },
-                      readOnlyPlan: plan,
-                      readOnlyEnforced: Boolean(readOnly?.enforced),
-                      before: beforeSnap,
-                      fingerprint: fingerprintTree,
-                      writeConfinement: writeConfinementSpec,
-                      onChildSpawn: ctx.onChildSpawn,
-                      onScrubbedOutput,
-                    },
-                  );
-                },
-              });
+                      {
+                        prompt: steerText,
+                        route: { candidates: [{}] },
+                        runId: ctx.runId,
+                        // Only the run's own conversation may name the run's session.
+                        onSessionId: (id) => {
+                          if (id === sessionId) onSessionId(id);
+                        },
+                        readOnlyPlan: plan,
+                        readOnlyEnforced: Boolean(readOnly?.enforced),
+                        before: beforeSnap,
+                        fingerprint: fingerprintTree,
+                        writeConfinement: writeConfinementSpec,
+                        onChildSpawn: ctx.onChildSpawn,
+                        onScrubbedOutput,
+                      },
+                    );
+                  },
+                });
+              } catch (err) {
+                await finalizeFailedDelegation({
+                  err,
+                  turn1Completed,
+                  childSpawned,
+                  aborted: ctx.signal.aborted,
+                  plan,
+                  readOnly,
+                  beforeSnap,
+                  fingerprint: fingerprintTree,
+                  rollbackSteers: folded.rollback,
+                  collectSeatbeltDenials,
+                  collectWriteSummary,
+                  outputTarget,
+                  writeOutputFile,
+                  acceptedTurns,
+                  pendingScrubbed,
+                  lastStreamedText,
+                });
+                throw err;
+              }
               const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
               const [wrote, writeSummary, seatbeltDenials] = await Promise.all([
                 plan
@@ -891,6 +882,7 @@ export class Delegator {
       runs: this.runs,
       admission: this.admission,
       preGateBlocker: (id) => this.preGates.blockerFor(id),
+      preGateWaiting: this.preGates.waitingCount,
       signal: req.signal,
       opts,
       abortHandleOnSignal: true,

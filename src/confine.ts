@@ -42,6 +42,8 @@ export interface WriteConfinementSpec {
   allowedDirs: string[];
   /** Individual files allowed for writes (`literal`). */
   allowedFiles: string[];
+  /** Read-only reference directories explicitly denied even when under tmpdir or workspace roots (`S6`). */
+  readonlyDirs?: string[];
   /** Per-run Seatbelt denial tag emitted via `(with message (param "DENIAL_TAG"))` (`AG-16`). */
   denialTag?: string;
 }
@@ -147,6 +149,9 @@ export function sandboxWriteProfile(shape: {
   carveOuts?: number;
   allowedDirs: number;
   allowedFiles: number;
+  readonlyDirs?: number;
+  readonlyAncestors?: number;
+  readonlyCarveOuts?: number;
   tagged?: boolean;
 }): string {
   const tagClause = shape.tagged ? ' (with message (param "DENIAL_TAG"))' : "";
@@ -176,6 +181,18 @@ export function sandboxWriteProfile(shape: {
     ...Array.from(
       { length: shape.allowedFiles },
       (_, i) => `(allow file-write* (literal (param "ALLOW_FILE_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.readonlyDirs ?? 0 },
+      (_, i) => `(deny file-write*${tagClause} (subpath (param "READONLY_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.readonlyAncestors ?? 0 },
+      (_, i) => `(deny file-write-unlink${tagClause} (literal (param "RO_ANCESTOR_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.readonlyCarveOuts ?? 0 },
+      (_, i) => `(allow file-write* (subpath (param "RO_CARVE_${i}")))`,
     ),
   ];
   return ["(version 1)", "(allow default)", ...rules].join("\n");
@@ -350,6 +367,9 @@ export function sandboxConfinement(
       const carved = denyRoots.length ? carveOuts(denyRoots, stateDirs) : [];
       const allowedDirs = confinedRoots(spec.allowedDirs);
       const allowedFiles = confinedRoots(spec.allowedFiles);
+      const readonlyDirs = spec.readonlyDirs?.length ? confinedRoots(spec.readonlyDirs) : [];
+      const readonlyAncestors = readonlyDirs.length ? rootAncestors(readonlyDirs) : [];
+      const readonlyCarves = readonlyDirs.length ? carveOuts(readonlyDirs, stateDirs) : [];
       if (!allowedDirs.length && !allowedFiles.length) {
         throw new Error("write confinement needs at least one allowed target");
       }
@@ -362,6 +382,9 @@ export function sandboxConfinement(
         ...carved.flatMap((p, i) => ["-D", `CARVE_${i}=${p}`]),
         ...allowedDirs.flatMap((p, i) => ["-D", `ALLOW_DIR_${i}=${p}`]),
         ...allowedFiles.flatMap((p, i) => ["-D", `ALLOW_FILE_${i}=${p}`]),
+        ...readonlyDirs.flatMap((p, i) => ["-D", `READONLY_${i}=${p}`]),
+        ...readonlyAncestors.flatMap((p, i) => ["-D", `RO_ANCESTOR_${i}=${p}`]),
+        ...readonlyCarves.flatMap((p, i) => ["-D", `RO_CARVE_${i}=${p}`]),
       ];
       const profile = sandboxWriteProfile({
         baseWritableDirs: baseWritable.length,
@@ -370,6 +393,13 @@ export function sandboxConfinement(
         carveOuts: carved.length,
         allowedDirs: allowedDirs.length,
         allowedFiles: allowedFiles.length,
+        ...(readonlyDirs.length
+          ? {
+              readonlyDirs: readonlyDirs.length,
+              readonlyAncestors: readonlyAncestors.length,
+              readonlyCarveOuts: readonlyCarves.length,
+            }
+          : {}),
         ...(tag ? { tagged: true } : {}),
       });
       return { file: SANDBOX_EXEC, args: [...defines, "-p", profile, file, ...args] };

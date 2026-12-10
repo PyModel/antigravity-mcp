@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -41,6 +41,46 @@ function safeStat(target: string) {
   }
 }
 
+function safeLstat(target: string) {
+  try {
+    return lstatSync(target);
+  } catch {
+    return undefined;
+  }
+}
+
+function isRegularNonSymlinkFile(target: string): boolean {
+  const lst = safeLstat(target);
+  return Boolean(lst && !lst.isSymbolicLink() && lst.isFile());
+}
+
+function isRealNonSymlinkDir(target: string): boolean {
+  const lst = safeLstat(target);
+  return Boolean(lst && !lst.isSymbolicLink() && lst.isDirectory());
+}
+
+/**
+ * Verifies every existing component along `commonDir/<relParts>` is symlink-free
+ * and matches the expected file/directory kind, failing closed on any symlink escape.
+ */
+function safeCommonSubpath(
+  commonDir: string,
+  relParts: readonly string[],
+  expectDir: boolean,
+): string | undefined {
+  let cur = commonDir;
+  for (let i = 0; i < relParts.length; i++) {
+    cur = path.join(cur, relParts[i]!);
+    const lst = safeLstat(cur);
+    if (!lst) return path.join(commonDir, ...relParts);
+    if (lst.isSymbolicLink()) return undefined;
+    const isLeaf = i === relParts.length - 1;
+    if (!isLeaf && !lst.isDirectory()) return undefined;
+    if (isLeaf && (expectDir ? !lst.isDirectory() : !lst.isFile())) return undefined;
+  }
+  return cur;
+}
+
 /** Rejects filesystem root and the bare home directory so an env var can never unconfine the host. */
 function safeCarveDir(raw: string | undefined, home: string): string | undefined {
   if (!raw?.trim()) return undefined;
@@ -60,7 +100,72 @@ function safeCarveDir(raw: string | undefined, home: string): string | undefined
  * under `write_scope: "workspace"` / `"paths"` without exposing `hooks/`, `config`,
  * sibling worktrees, or the main working tree.
  */
-export function resolveLinkedWorktreeCarveOuts(roots: readonly string[]): SandboxCarveOuts {
+function readTrimmedFile(filePath: string): string | undefined {
+  try {
+    return readFileSync(filePath, "utf8").slice(0, 4096).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Verifies a `.git` file points to a real linked-worktree admin dir with a matching back-pointer. */
+function resolveVerifiedWorktreeGitDir(dotGit: string, home: string): string | undefined {
+  const canonDotGit = safeRealpath(dotGit);
+  const content = readTrimmedFile(dotGit);
+  const match = content ? /^gitdir:\s*(.+)$/m.exec(content) : null;
+  if (!canonDotGit || !match?.[1]) return undefined;
+  const gitDir = safeRealpath(path.resolve(path.dirname(dotGit), match[1].trim()));
+  const safeGitDir = gitDir ? safeCarveDir(gitDir, home) : undefined;
+  if (!safeGitDir || !isRealNonSymlinkDir(safeGitDir)) return undefined;
+  if (!isRegularNonSymlinkFile(path.join(safeGitDir, "HEAD"))) return undefined;
+  const backPtrFile = path.join(safeGitDir, "gitdir");
+  if (!isRegularNonSymlinkFile(backPtrFile)) return undefined;
+  const backPtr = readTrimmedFile(backPtrFile);
+  if (!backPtr || safeRealpath(path.resolve(safeGitDir, backPtr)) !== canonDotGit) {
+    return undefined;
+  }
+  return safeGitDir;
+}
+
+/** Resolves verified `<commonDir>/{objects,refs,logs/refs,packed-refs*}` carve-outs for `gitDir`. */
+function collectCommonDirCarveOuts(
+  gitDir: string,
+  home: string,
+  dirs: Set<string>,
+  files: Set<string>,
+): void {
+  const commonFile = path.join(gitDir, "commondir");
+  if (!isRegularNonSymlinkFile(commonFile)) return;
+  const relCommon = readTrimmedFile(commonFile);
+  if (!relCommon) return;
+  const resolvedCommon = safeRealpath(path.resolve(gitDir, relCommon));
+  const commonDir = resolvedCommon ? safeCarveDir(resolvedCommon, home) : undefined;
+  // Real git worktree admin dirs always sit at `<commonDir>/worktrees/<name>`.
+  if (
+    !commonDir ||
+    commonDir === gitDir ||
+    path.dirname(gitDir) !== path.join(commonDir, "worktrees") ||
+    !isRealNonSymlinkDir(commonDir) ||
+    !isRegularNonSymlinkFile(path.join(commonDir, "HEAD")) ||
+    !isRealNonSymlinkDir(path.join(commonDir, "objects")) ||
+    !isRealNonSymlinkDir(path.join(commonDir, "refs"))
+  ) {
+    return;
+  }
+  for (const parts of [["objects"], ["refs"], ["logs", "refs"]] as const) {
+    const target = safeCommonSubpath(commonDir, parts, true);
+    if (target) dirs.add(target);
+  }
+  for (const name of ["packed-refs", "packed-refs.lock"] as const) {
+    const target = safeCommonSubpath(commonDir, [name], false);
+    if (target) files.add(target);
+  }
+}
+
+export function resolveLinkedWorktreeCarveOuts(
+  roots: readonly string[],
+  home: string = homedir(),
+): SandboxCarveOuts {
   const dirs = new Set<string>();
   const files = new Set<string>();
   const seenGitFiles = new Set<string>();
@@ -72,41 +177,14 @@ export function resolveLinkedWorktreeCarveOuts(roots: readonly string[]): Sandbo
 
     for (;;) {
       const dotGit = path.join(cur, ".git");
-      const st = safeStat(dotGit);
-      if (st) {
-        if (st.isFile() && !seenGitFiles.has(dotGit)) {
+      const lst = safeLstat(dotGit);
+      if (lst) {
+        if (!lst.isSymbolicLink() && lst.isFile() && !seenGitFiles.has(dotGit)) {
           seenGitFiles.add(dotGit);
-          let content = "";
-          try {
-            content = readFileSync(dotGit, "utf8").slice(0, 4096);
-          } catch {
-            content = "";
-          }
-          const match = /^gitdir:\s*(.+)$/m.exec(content);
-          if (match?.[1]) {
-            const rawGitDir = path.resolve(path.dirname(dotGit), match[1].trim());
-            const gitDir = safeRealpath(rawGitDir);
-            if (gitDir && safeStat(gitDir)?.isDirectory()) {
-              dirs.add(gitDir);
-              const commonFile = path.join(gitDir, "commondir");
-              if (safeStat(commonFile)?.isFile()) {
-                try {
-                  const relCommon = readFileSync(commonFile, "utf8").trim();
-                  if (relCommon) {
-                    const commonDir = safeRealpath(path.resolve(gitDir, relCommon));
-                    if (commonDir && commonDir !== gitDir && safeStat(commonDir)?.isDirectory()) {
-                      dirs.add(path.join(commonDir, "objects"));
-                      dirs.add(path.join(commonDir, "refs"));
-                      dirs.add(path.join(commonDir, "logs", "refs"));
-                      files.add(path.join(commonDir, "packed-refs"));
-                      files.add(path.join(commonDir, "packed-refs.lock"));
-                    }
-                  }
-                } catch {
-                  // Ignore unreadable commondir.
-                }
-              }
-            }
+          const gitDir = resolveVerifiedWorktreeGitDir(dotGit, home);
+          if (gitDir) {
+            dirs.add(gitDir);
+            collectCommonDirCarveOuts(gitDir, home, dirs, files);
           }
         }
         break;
