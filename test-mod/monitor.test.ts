@@ -1,6 +1,7 @@
 // AGY Monitor: names, the three views, truthful state, and the actions that
 // fit the moment. Every assertion is about what a person can read or do.
 import { expect, test } from "claude-code/testing";
+import { displayWidth } from "../hooks/parser.js";
 import { appendedCount } from "../hooks/poller.js";
 import { renderPlainStatusText } from "../hooks/ui/monitor.tsx";
 import {
@@ -57,7 +58,9 @@ test("/agy opens a focused monitor and starts no work", async ($, on) => {
     status: () => snapshot({ activeRuns: [liveRun({ runId: RUN_A })] }),
   });
   expect(opens[0]).toMatchObject({ id: "antigravity-mcp", focus: true, columns: 64 });
-  // Only the read-only status poll: the monitor never dispatches, cancels or steers.
+  // A poll really happened, and it is the only call the monitor makes: it
+  // never dispatches, cancels or steers.
+  expect(mcpCalls.length).toBeGreaterThan(0);
   expect(mcpCalls.every((c) => c.tool === "agy_status")).toBe(true);
 });
 
@@ -401,11 +404,16 @@ test("search stands every hotkey down, so typing is only typing", async ($, on) 
   expect(await pane.find({ key: "agy-search-input" })).toBeDefined();
 
   // Typing into the field leaves the view where it was.
+  // Filters and the stop confirmation are unarmed too while the field is open.
+  expect((await pane.find({ key: "agy-filter-active" }))?.props.hotkey).toBeUndefined();
+  expect((await pane.find({ key: "agy-stop" }))?.props.hotkey).toBeUndefined();
+
   await pane.input({ key: "agy-search-input", text: "s", kind: "change" });
   await clock.advance(50);
   await pane.redraw();
   expect(await pane.find({ key: "agy-search-input" })).toBeDefined();
-  expect(await pane.find({ key: "agy-view-activity" })).toBeDefined();
+  // Typing "s" did not press Search again, and the view did not move.
+  expect((await texts(pane)).some((t) => t === "NOW")).toBe(true);
   await pane.unmount();
 });
 
@@ -531,7 +539,21 @@ test("long Unicode names never overflow the body", async ($, on) => {
   await clock.advance(100);
   const pane = await $.ui.mount(paneProps(40, 20));
   for (const text of await texts(pane)) {
-    expect(text.length).toBeLessThanOrEqual(40);
+    expect(displayWidth(text)).toBeLessThanOrEqual(40);
+  }
+  // A row is the sum of its parts, measured in terminal cells.
+  for (const key of [`agy-run-${RUN_A}`, `agy-run-${RUN_B}`]) {
+    const row = (await pane.find({ key })) as { children?: unknown[] } | undefined;
+    let width = 0;
+    for (const child of row?.children ?? []) {
+      if (typeof child === "string") {
+        width += displayWidth(child);
+        continue;
+      }
+      const kids = (child as { children?: unknown[] }).children ?? [];
+      width += displayWidth(kids.filter((k) => typeof k === "string").join(""));
+    }
+    expect(width).toBeLessThanOrEqual(40);
   }
   await pane.unmount();
 });

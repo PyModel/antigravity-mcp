@@ -4,6 +4,7 @@
  * inspect", plus Details for everything that does not belong in the reading
  * flow (full prompt, ids, paths, versions, raw events).
  */
+import type { RenderNode } from "claude-code";
 import { displayWidth, formatClock, formatElapsed, sanitizeText } from "../parser.js";
 import { ACTIVE_STATES } from "../store.js";
 import type { MonitorView } from "../view-state.ts";
@@ -63,14 +64,14 @@ function stopRows(ctx: Ctx) {
           }),
           ui.Button({
             key: "agy-stop-confirm",
-            hotkey: "y",
+            hotkey: hotkey(ctx, "y"),
             plain: true,
             onPress: () => ctx.act.confirmStop(),
             children: [ui.Text({ color: "error", children: ["Stop"] })],
           }),
           ui.Button({
             key: "agy-stop-cancel",
-            hotkey: "n",
+            hotkey: hotkey(ctx, "n"),
             plain: true,
             onPress: () => ctx.act.cancelStop(),
             children: [ui.Text({ dimColor: true, children: ["Cancel"] })],
@@ -177,16 +178,17 @@ function fileRow(
   const name = baseName(file.path);
   const path = middlePath(file.path, Math.max(8, cols - displayWidth(name) - 12));
   const word = FILE_WORDS[file.code] ?? file.code;
-  return ui.Box({
-    flexDirection: "row",
-    columnGap: 1,
-    children: [
-      ui.Text({
-        ...(FILE_COLORS[file.code] ? { color: FILE_COLORS[file.code] } : { dimColor: true }),
-        children: [`${word} `],
-      }),
-      ui.Text({ wrap: "truncate-end", children: [name] }),
-      ui.Text({ dimColor: true, wrap: "truncate-end", children: [` ${path}`] }),
+  const children: RenderNode[] = [
+    ui.Text({
+      ...(FILE_COLORS[file.code] ? { color: FILE_COLORS[file.code] } : { dimColor: true }),
+      children: [`${word} `],
+    }),
+    ui.Text({ wrap: "truncate-end", children: [name] }),
+    ui.Text({ dimColor: true, wrap: "truncate-end", children: [` ${path}`] }),
+  ];
+  // The record's path is sanitized and bounded; only an intact one is worth copying.
+  if (file.path.length < 240 && !file.path.endsWith("...")) {
+    children.push(
       ui.Button({
         key: `agy-file-${index}`,
         plain: true,
@@ -194,24 +196,28 @@ function fileRow(
         onPress: () => ctx.act.copyPath(file.path),
         children: [ui.Text({ dimColor: true, children: ["copy"] })],
       }),
-    ],
-  });
+    );
+  }
+  return ui.Box({ flexDirection: "row", columnGap: 1, children });
 }
 
 /** Files: what this run changed, as the bridge tracked it. Names first, paths second. */
-export function filesBody(ctx: Ctx) {
+export function filesBody(ctx: Ctx): { head: RenderNode[]; rows: RenderNode[] } {
   const { ui, cols, selected, detail } = ctx;
-  if (!selected) return [dim(ui, "Select a run to see what it changed.", cols)];
+  const only = (rows: RenderNode[]) => ({ head: rows, rows: [] as RenderNode[] });
+  if (!selected) return only([dim(ui, "Select a run to see what it changed.", cols)]);
   if (!selected.runId) {
-    return [dim(ui, "No run id yet; the file list shows once the bridge names the run.", cols)];
+    return only([
+      dim(ui, "No run id yet; the file list shows once the bridge names the run.", cols),
+    ]);
   }
   if (!detail || detail.runId !== selected.runId) {
-    return [dim(ui, "Opening Files loads this run's record.", cols)];
+    return only([dim(ui, "Opening Files loads this run's record.", cols)]);
   }
   if (detail.status === "loading" && !detail.files)
-    return [dim(ui, "Loading the run record…", cols)];
+    return only([dim(ui, "Loading the run record…", cols)]);
   if (detail.status === "error") {
-    return [
+    return only([
       line(
         ui,
         `Could not load the run: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
@@ -220,7 +226,7 @@ export function filesBody(ctx: Ctx) {
           color: "error",
         },
       ),
-    ];
+    ]);
   }
   const out = [];
   if (detail.scopeViolation) {
@@ -241,7 +247,7 @@ export function filesBody(ctx: Ctx) {
         cols,
       ),
     );
-    return out;
+    return { head: out, rows: [] };
   }
   if (files.total === 0) {
     out.push(
@@ -251,7 +257,7 @@ export function filesBody(ctx: Ctx) {
         cols,
       ),
     );
-    return out;
+    return { head: out, rows: [] };
   }
   out.push(dim(ui, `${files.total} file(s) changed under this run's roots while it ran`, cols));
   // The caveats lead: they stay visible while the file rows scroll.
@@ -266,12 +272,10 @@ export function filesBody(ctx: Ctx) {
   }
   out.push(dim(ui, "Names only; changes are not attributed to the run.", cols));
   const shown = files.list.slice(0, 50);
-  shown.forEach((file, index) => {
-    out.push(fileRow(ctx, file, index));
-  });
+  const rows = shown.map((file, index) => fileRow(ctx, file, index));
   const hidden = files.list.length - shown.length;
-  if (hidden > 0) out.push(dim(ui, `+${hidden} more in this run's record`, cols));
-  return out;
+  if (hidden > 0) rows.push(dim(ui, `+${hidden} more in this run's record`, cols));
+  return { head: out, rows };
 }
 
 /** Details: everything that stays out of the reading flow. */
@@ -282,7 +286,7 @@ export function detailsBody(ctx: Ctx) {
   const prompt = selected.prompt ?? selected.label ?? "";
   out.push(sectionLabel(ui, "PROMPT", cols));
   if (prompt) {
-    for (const text of wrapLines(prompt, cols, 6)) out.push(line(ui, text, cols));
+    for (const text of wrapLines(prompt, cols, 40)) out.push(line(ui, text, cols));
     if (prompt.includes("[prompt cut")) {
       out.push(
         dim(ui, "The prompt was cut at 2000 characters; the full brief is not stored.", cols),
@@ -342,16 +346,26 @@ export function selectedRun(ctx: Ctx) {
   if (!ctx.selected) {
     return [dim(ui, "No run selected.", cols)];
   }
+  // Output owns the one scrolling Box. Files scrolls only its rows, so the
+  // count and caveats stay on screen; every other view scrolls as a whole.
+  if (ctx.view === "files") {
+    const { head, rows } = filesBody(ctx);
+    return [
+      ...runHeader(ctx),
+      viewTabs(ctx),
+      ...head,
+      ...(ctx.scrollable
+        ? [ui.Box({ flexDirection: "column", overflowY: "scroll", children: rows })]
+        : rows),
+    ];
+  }
   let body = activityBody(ctx);
   if (ctx.view === "output") body = outputBody(ctx);
-  else if (ctx.view === "files") body = filesBody(ctx);
   else if (ctx.view === "details") body = detailsBody(ctx);
-  // Output owns the one scrolling Box; every other view scrolls here.
-  const scrollable = ctx.view !== "output" && ctx.scrollable;
   return [
     ...runHeader(ctx),
     viewTabs(ctx),
-    ...(scrollable
+    ...(ctx.view !== "output" && ctx.scrollable
       ? [ui.Box({ flexDirection: "column", overflowY: "scroll", children: body })]
       : body),
   ];

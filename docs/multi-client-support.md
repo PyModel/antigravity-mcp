@@ -73,7 +73,7 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   On **Claude Code `2.1.287+`** (Desktop `2.1.286+`, VS Code `2.1.299+`), the plugin also
   loads its bundled **Claude Code Mod** (`hooks/hooks.json`, `hooks/register.js`,
   `types/index.d.ts`), providing live `Spinner` / `AbovePrompt` / `ToolUse` progress,
-  `ToolGroup` summaries, and the `/agy` (alias `/antigravity`) 4-tab monitor pane
+  and the `/agy` (alias `/antigravity`) AGY Monitor pane
   (`1 Live`, `2 History`, `3 Files`, `4 Models`) with `i` Inspect, `o` Output, `b` Back,
   `r` Refresh, `c` Close, `f` Problems filter, `n`/`p` pagination, and `Esc` to return
   focus to the composer while keeping the pane open. Individual surfaces can be toggled

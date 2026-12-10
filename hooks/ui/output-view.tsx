@@ -81,20 +81,32 @@ export function outputBody(ctx: Ctx) {
     return [dim(ui, "Loading output…", cols)];
   }
   if (detail.status === "error") {
+    const message = `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`;
+    const note = "This is a bridge or transport error, not the worker's output.";
+    const frozen = Array.isArray(ctx.reading?.frozenLines) ? ctx.reading.frozenLines : [];
+    if (frozen.length === 0) {
+      return [line(ui, message, cols, { color: "error" }), dim(ui, note, cols)];
+    }
+    // A paused reader keeps the lines they were on, and Resume stays available.
     return [
-      line(
-        ui,
-        `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
-        cols,
-        {
-          color: "error",
-        },
-      ),
-      dim(ui, "This is a bridge or transport error, not the worker's output.", cols),
+      readerRow(ctx),
+      line(ui, message, cols, { color: "error" }),
+      dim(ui, note, cols),
+      ui.Box({
+        flexDirection: "column",
+        ...(ctx.scrollable ? { overflowY: "scroll" as const } : {}),
+        children: frozen
+          .slice(-MAX_OUTPUT_ROWS)
+          .map((l) => ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] })),
+      }),
     ];
   }
   const lines = outputLines(ctx).slice(-MAX_OUTPUT_ROWS);
-  if (lines.length === 0) return [dim(ui, "The run has no output yet.", cols)];
+  if (lines.length === 0) {
+    const paused = ctx.reading?.follow === false;
+    const message = dim(ui, "The run has no output yet.", cols);
+    return paused ? [readerRow(ctx), message] : [message];
+  }
 
   const { rows, note } = searchRows(ctx, lines);
   const head: ReturnType<typeof dim>[] = [readerRow(ctx)];
@@ -116,14 +128,14 @@ export function outputBody(ctx: Ctx) {
   const output = detail.output;
   if (output?.partial)
     tail.push(dim(ui, "Partial output: the run stopped before it finished.", cols));
-  if ((output?.cutLines ?? 0) > 0 || (output?.cutChars ?? 0) > 0) {
-    tail.push(
-      dim(
-        ui,
-        `Showing the last ${lines.length} line(s); ${output?.cutLines ?? 0} earlier line(s) were cut by the server`,
-        cols,
-      ),
-    );
+  // Lines the server omitted and characters it clipped are different losses.
+  const cuts: string[] = [];
+  if ((output?.cutLines ?? 0) > 0) {
+    cuts.push(`${output?.cutLines} earlier line(s) omitted by the server`);
+  }
+  if ((output?.cutChars ?? 0) > 0) cuts.push(`${output?.cutChars} earlier character(s) clipped`);
+  if (cuts.length > 0) {
+    tail.push(dim(ui, `Showing the last ${lines.length} line(s); ${cuts.join("; ")}`, cols));
   }
   return [
     ...head,

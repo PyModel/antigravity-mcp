@@ -278,16 +278,3 @@ export async function renderToolUse($, e, next, opts) {
     children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
   });
 }
-
-/**
- * `ToolGroup` draws nothing of its own.
- *
- * The host's group header already counts the calls, each call's own row
- * carries its outcome, and the band above the prompt carries the aggregate:
- * a group summary line repeated all three. The hook stays registered so the
- * option that turns tool telemetry off keeps working.
- */
-export async function renderToolGroup($, e, next, opts) {
-  if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
-  return next(e);
-}

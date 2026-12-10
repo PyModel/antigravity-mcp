@@ -40,7 +40,7 @@ export function filtersRow(ctx: Ctx) {
     const label = compact ? f.label.slice(0, 3) : f.label;
     return ui.Button({
       key: `agy-filter-${f.id}`,
-      hotkey: f.hotkey,
+      hotkey: ctx.search.open ? undefined : f.hotkey,
       plain: true,
       onPress: () => ctx.act.setFilter(f.id),
       children: [

@@ -437,7 +437,9 @@ test("ToolGroup counts task calls, background ones, settled dispatched ones and 
     },
   });
   // The host's own group header counts the calls, each call's row carries its
-  // outcome and the band carries the aggregate: the group adds no line.
+  // outcome and the band carries the aggregate: the group adds no line, and
+  // what the host drew is untouched.
+  expect(await group.keepsBeneath()).toBe(true);
   expect(await joinedTexts(group)).not.toContain("task call");
   await group.unmount();
 

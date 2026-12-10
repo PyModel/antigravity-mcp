@@ -58,7 +58,7 @@ import { callOutcomeOf } from "./store.js";
 import { renderAbovePrompt } from "./ui/above-prompt.tsx";
 import { handleScroll, openMonitor, renderPane, renderPlainStatusText } from "./ui/monitor.tsx";
 import { renderSpinner } from "./ui/spinner.js";
-import { renderToolGroup, renderToolUse } from "./ui/tool-rows.js";
+import { renderToolUse } from "./ui/tool-rows.js";
 import {
   hydratePrefsFromStore,
   writeDetailOpen,
@@ -407,9 +407,6 @@ export function register(on, rawOptions) {
       },
     },
     ($, e, next) => renderToolUse($, e, next, opts),
-  ).catch((_$, e, next) => next(e));
-  on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
-    renderToolGroup($, e, next, opts),
   ).catch((_$, e, next) => next(e));
   on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
     renderAbovePrompt($, e, next, opts),

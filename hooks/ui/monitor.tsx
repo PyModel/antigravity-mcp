@@ -25,6 +25,7 @@ import {
   currentEpoch,
   fetchRunDetail,
   fetchStatusSnapshot,
+  isStoppedByUser,
   resetOutputFetch,
   resolvedRunId,
   STALE_AFTER_MS,
@@ -44,7 +45,7 @@ import {
   writeSeenAt,
 } from "../state.js";
 import { attentionRuns, buildTasks, freshnessOf, resolveSelection } from "../store.js";
-import { markOwnScroll, takeOwnScroll } from "../scroll-intent.ts";
+import { clearOwnScroll, markOwnScroll, takeOwnScroll } from "../scroll-intent.ts";
 import {
   readDetailOpen,
   readFilter,
@@ -100,10 +101,13 @@ async function restoreReading($: EngineInterface, runId: string) {
   const reading = (await readOutputReading($, runId))[runId];
   if (!reading || reading.follow || reading.offset <= 0) return;
   pendingRestore = { runId, offset: reading.offset };
+  const token = markOwnScroll();
   try {
-    markOwnScroll();
     await $.ui.scroll({ in: PANE_ID, to: "end" });
   } catch {
+    // The move never reached the engine: neither the marker nor the pending
+    // restore may outlive it.
+    clearOwnScroll(token);
     pendingRestore = null;
   }
 }
@@ -116,9 +120,14 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       await writeSelectedTask($, id);
       if (!ctx.roomy) await writeDetailOpen($, true);
       resetOutputFetch();
-      if (ctx.view === "output") swallow(fetchRunDetail($, id, "output"));
-      if (ctx.view === "files") swallow(fetchRunDetail($, id, "record"));
-      await restoreReading($, id);
+      // A row without a run id yet (an in-flight call) has nothing to load.
+      const target = ctx.tasks.byId.get(id)?.runId;
+      if (target) {
+        if (ctx.view === "output") swallow(fetchRunDetail($, target, "output"));
+        if (ctx.view === "files") swallow(fetchRunDetail($, target, "record"));
+      }
+      // A saved reading position belongs to Output alone.
+      if (ctx.view === "output" && target) await restoreReading($, target);
     },
     setFilter: async (filter: MonitorFilter) => {
       await writeFilter($, filter);
@@ -173,6 +182,10 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     },
     askStop: async () => {
       if (!runId) return;
+      // One request at a time: a second confirmation must not displace the
+      // first run's pending state before the bridge reports its outcome.
+      const pending = await readStopRequest($);
+      if (pending && pending.runId !== runId) return;
       await writeStopConfirm($, runId);
     },
     confirmStop: async () => {
@@ -181,10 +194,15 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       const requestedAt = await $.clock.now();
       await writeStopRequest($, { runId, requestedAt });
       const outcome = await requestStopRun($, runId);
+      const current = await readStopRequest($);
+      // A newer request or a settled outcome owns the record now.
+      if (!current || current.runId !== runId || current.requestedAt !== requestedAt) return;
       if (!outcome.ok) {
         await writeStopRequest($, { runId, requestedAt, error: outcome.error });
         return;
       }
+      // A person's Stop during the request ends the polling loop: do not restart it.
+      if (isStoppedByUser()) return;
       // The run's outcome is the bridge's to report: a status poll settles it.
       swallow(fetchStatusSnapshot($, { detail: "live", userAsked: true }));
       startPoller($);
@@ -559,6 +577,9 @@ export async function handleScroll($: EngineInterface, e: ScrollEvent, next: Nex
     pendingRestore = null;
     return offset === null ? {} : next(e);
   }
+  // An offset the engine could not resolve to a row moves nothing, and a
+  // reader's state stays as it was.
+  if (offset === null) return {};
   const [view, detail, snapshot] = await Promise.all([
     readView($),
     readRunDetail($),
@@ -572,13 +593,12 @@ export async function handleScroll($: EngineInterface, e: ScrollEvent, next: Nex
         reading?.frozenLines ?? (detail?.runId === selected ? (detail.output?.lines ?? []) : []);
       await writeOutputReading($, selected, {
         follow: false,
-        offset: offset ?? 0,
+        offset,
         frozenLines: shown,
       });
     }
   }
-  // An offset the engine could not resolve to a row moves nothing.
-  return offset === null ? {} : next(e);
+  return next(e);
 }
 
 /** Opens (or refocuses) the monitor and starts a refresh; never submits work. */

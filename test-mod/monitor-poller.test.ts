@@ -279,6 +279,17 @@ test("Files keeps its caveats on screen while the file rows scroll", async ($, o
   expect(tallTexts.some((x) => x.includes("file-00.ts"))).toBe(true);
 
   const root = (await tall.find({ type: "Box" })) as unknown as UiNode;
-  expect(JSON.stringify(root)).toContain('"overflowY":"scroll"');
+  const scrollers: UiNode[] = [];
+  const walk = (node: UiNode | string) => {
+    if (typeof node === "string") return;
+    if (node.props?.overflowY === "scroll") scrollers.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(root);
+  expect(scrollers).toHaveLength(1);
+  const scrolled = JSON.stringify(scrollers[0]);
+  expect(scrolled).toContain("file-00.ts");
+  expect(scrolled).not.toContain("not attributed to the run");
+  expect(scrolled).not.toContain("45 file(s) changed under this run");
   await tall.unmount();
 });

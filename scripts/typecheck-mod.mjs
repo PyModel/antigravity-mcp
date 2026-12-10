@@ -8,6 +8,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,8 +23,28 @@ if (!existsSync(DECLARATIONS)) {
   process.exit(0);
 }
 
-const result = spawnSync("npx", ["tsc", "-p", path.join(REPO_ROOT, "hooks/tsconfig.json")], {
-  cwd: REPO_ROOT,
-  stdio: "inherit",
-});
+// Resolve the installed compiler's JavaScript entry and run it with this
+// Node, so the check does not depend on an `npx` shim being on PATH. The
+// package does not export `bin/tsc`, so it is located through its manifest.
+const require = createRequire(import.meta.url);
+let tsc = null;
+try {
+  const manifest = require.resolve("typescript/package.json");
+  const candidate = path.join(path.dirname(manifest), "bin", "tsc");
+  if (existsSync(candidate)) tsc = candidate;
+} catch {
+  tsc = null;
+}
+if (!tsc) {
+  console.error("Skipping mod type-check: the installed `typescript` package has no bin/tsc.");
+  process.exit(1);
+}
+const result = spawnSync(
+  process.execPath,
+  [tsc, "-p", path.join(REPO_ROOT, "hooks/tsconfig.json")],
+  {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+  },
+);
 process.exit(result.status ?? 1);
