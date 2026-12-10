@@ -1,6 +1,8 @@
 // AGY Monitor: names, the three views, truthful state, and the actions that
 // fit the moment. Every assertion is about what a person can read or do.
 import { expect, test } from "claude-code/testing";
+import { appendedCount } from "../hooks/poller.js";
+import { renderPlainStatusText } from "../hooks/ui/monitor.tsx";
 import {
   NONCE,
   PLUGIN_DELEGATE,
@@ -405,6 +407,111 @@ test("search stands every hotkey down, so typing is only typing", async ($, on) 
   expect(await pane.find({ key: "agy-search-input" })).toBeDefined();
   expect(await pane.find({ key: "agy-view-activity" })).toBeDefined();
   await pane.unmount();
+});
+
+test("an unreadable overlap is not counted, so the reader is only told output arrived", async ($, on) => {
+  const { clock } = await openMonitor($, on, {
+    status: () => snapshot({ activeRuns: [liveRun({ runId: RUN_A })] }),
+    getRun: (args) => ({
+      text: recordText(String(args.run_id), { output: "alpha\nbeta\ngamma" }),
+    }),
+  });
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-view-output" });
+  await clock.advance(200);
+  await pane.press({ key: "agy-follow" });
+  await clock.advance(50);
+  await pane.redraw();
+  expect((await texts(pane)).join("\n")).toContain("Paused");
+
+  // The retained window slid past everything the reader had: no overlap, no count.
+  expect(appendedCount(["alpha"], ["delta", "epsilon"])).toBeNull();
+  expect(appendedCount(["alpha", "beta"], ["beta", "gamma"])).toBe(1);
+  expect(appendedCount([], ["only"])).toBe(1);
+  expect(appendedCount(["alpha"], [])).toBe(0);
+  await pane.unmount();
+});
+
+test("a narrow pane keeps the list when its sole row is not the run on screen", async ($, on) => {
+  const { clock } = await openMonitor($, on, {
+    status: () =>
+      snapshot({
+        activeRuns: [liveRun({ runId: RUN_A, title: "L1 · Verification evidence" })],
+        recentRuns: [recentRun({ runId: RUN_B, title: "L2 · Schema review" })],
+      }),
+  });
+  const pane = await $.ui.mount(paneProps(30, 20));
+  // Completed holds one row, but the run on screen is the active one.
+  await pane.press({ key: "agy-filter-completed" });
+  await clock.advance(100);
+  await pane.redraw();
+  expect(await pane.find({ key: `agy-run-${RUN_B}` })).toBeDefined();
+  expect(await pane.find({ key: "agy-back" })).toBeUndefined();
+  await pane.unmount();
+});
+
+test("every run stays reachable: the list pages instead of cutting rows off", async ($, on) => {
+  const runs = Array.from({ length: 12 }, (_, i) =>
+    recentRun({ runId: `run_m1abc_${String(i).padStart(8, "0")}`, title: `Lane ${i}` }),
+  );
+  const { clock } = await openMonitor($, on, {
+    status: () => snapshot({ activeRuns: [], recentRuns: runs }),
+  });
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-filter-completed" });
+  await clock.advance(100);
+  await pane.redraw();
+  // Newest first: the oldest run is not on the first page, and a pager says so.
+  expect(await pane.find({ key: "agy-list-older" })).toBeDefined();
+  expect(await pane.find({ key: "agy-run-run_m1abc_00000000" })).toBeUndefined();
+
+  await pane.press({ key: "agy-list-older" });
+  await clock.advance(50);
+  await pane.press({ key: "agy-list-older" });
+  await clock.advance(50);
+  await pane.redraw();
+  expect(await pane.find({ key: "agy-list-newer" })).toBeDefined();
+  expect(await pane.find({ key: "agy-run-run_m1abc_00000000" })).toBeDefined();
+  await pane.unmount();
+});
+
+test("a long prompt says so in Details instead of pretending to be complete", async ($, on) => {
+  const longPrompt = `Carry out the lane brief. ${"detail ".repeat(400)}`;
+  on("tool.call", () => ({
+    result: header(`model: gemini-4-neon-high | run: ${RUN_A} | state: running`, "dispatched"),
+  }));
+  const { clock } = await openMonitor($, on, {
+    status: () => snapshot({ activeRuns: [liveRun({ runId: RUN_A })] }),
+  });
+  await toolCall($, {
+    tool: PLUGIN_DELEGATE,
+    tool_use_id: "tu-long",
+    title: "L1 · Verification evidence",
+    prompt: longPrompt,
+  });
+  await clock.advance(400);
+  const pane = await $.ui.mount(paneProps(64, 24));
+  await pane.press({ key: "agy-view-details" });
+  await clock.advance(100);
+  await pane.redraw();
+  expect((await texts(pane)).join("\n")).toContain("The prompt was cut at 2000 characters");
+  await pane.unmount();
+});
+
+test("the plain-text status sanitizes a title the bridge reported", () => {
+  const text = renderPlainStatusText({
+    snapshot: snapshot({
+      activeRuns: [liveRun({ runId: RUN_A, title: "Review\n\u001b[31mred" })],
+      recentRuns: [],
+    }),
+    activeCalls: {},
+    completedCalls: {},
+    connection: { status: "connected", server: null },
+    fresh: { status: "ok", lastSuccessAt: 10_000, lastAttemptAt: 10_000, error: null },
+    now: 10_000,
+  });
+  expect(text).not.toContain("\u001b");
+  expect(text.split("\n").filter((l) => l.startsWith("- "))).toHaveLength(1);
 });
 
 test("long Unicode names never overflow the body", async ($, on) => {

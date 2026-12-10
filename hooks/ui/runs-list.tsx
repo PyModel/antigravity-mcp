@@ -130,9 +130,39 @@ function emptyLines(ctx: Ctx) {
   return lines;
 }
 
+/** `page 1/3` with the moves that exist; every run stays reachable. */
+function pagerRow(ctx: Ctx, page: number, pages: number) {
+  const { ui } = ctx;
+  const children = [ui.Text({ dimColor: true, children: [`page ${page + 1}/${pages}`] })];
+  if (page > 0) {
+    children.push(
+      ui.Button({
+        key: "agy-list-newer",
+        hotkey: ctx.search.open ? undefined : "[",
+        plain: true,
+        onPress: () => ctx.act.page(page - 1),
+        children: [ui.Text({ dimColor: true, children: ["Newer"] })],
+      }),
+    );
+  }
+  if (page + 1 < pages) {
+    children.push(
+      ui.Button({
+        key: "agy-list-older",
+        hotkey: ctx.search.open ? undefined : "]",
+        plain: true,
+        onPress: () => ctx.act.page(page + 1),
+        children: [ui.Text({ dimColor: true, children: ["Older"] })],
+      }),
+    );
+  }
+  return ui.Box({ flexDirection: "row", columnGap: 2, children });
+}
+
 /**
- * The list body: at most `maxRows` rows, then a line saying how many more
- * the filter holds. A search over the list narrows it first.
+ * The list body: one page of at most `maxRows` rows, with a pager when the
+ * filter holds more, so every matching run stays reachable. A search over the
+ * list narrows it first.
  */
 export function runsList(ctx: Ctx, maxRows: number) {
   const { ui, cols } = ctx;
@@ -142,11 +172,11 @@ export function runsList(ctx: Ctx, maxRows: number) {
     if (query) return [dim(ui, `No run matches "${ctx.search.query}".`, cols)];
     return emptyLines(ctx);
   }
-  const shown = rows.slice(0, Math.max(1, maxRows));
-  const out = shown.map((t) => runRow(ctx, t));
-  const hidden = rows.length - shown.length;
-  if (hidden > 0) {
-    out.push(dim(ui, `+${hidden} more in this filter`, cols));
-  }
+  // The pager takes a row of its own once there is more than one page.
+  const pageSize = Math.max(1, maxRows - 1);
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const page = Math.min(Math.max(0, ctx.listPage), pages - 1);
+  const out = rows.slice(page * pageSize, (page + 1) * pageSize).map((t) => runRow(ctx, t));
+  if (pages > 1) out.push(pagerRow(ctx, page, pages));
   return out;
 }

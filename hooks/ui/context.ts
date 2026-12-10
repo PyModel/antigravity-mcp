@@ -30,6 +30,8 @@ export type FreshLook = { word: string; color: string; age?: number };
 export type Actions = {
   select: (id: string) => Promise<void>;
   setFilter: (filter: MonitorFilter) => Promise<void>;
+  /** Show another page of the run list; 0 is the newest rows. */
+  page: (page: number) => Promise<void>;
   setView: (view: MonitorView) => Promise<void>;
   openDetail: () => Promise<void>;
   backToList: () => Promise<void>;
@@ -69,6 +71,8 @@ export type Ctx = {
   /** Recent sanitized hook/connection faults, oldest first. */
   hookFaults: Array<{ kind: string; message: string; count: number }>;
   filter: MonitorFilter;
+  /** Which page of the run list is shown, 0 = newest. */
+  listPage: number;
   view: MonitorView;
   detailOpen: boolean;
   search: MonitorSearch;

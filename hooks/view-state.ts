@@ -22,6 +22,7 @@ export type StopRequest = { runId: string; requestedAt: number; error?: string }
 const STORE_PREFS_KEY = "ui_prefs_v1";
 
 const filterAtom = atom({ plugin: "antigravity-mcp", key: "monitorFilter" }, "active");
+const listPageAtom = atom({ plugin: "antigravity-mcp", key: "monitorListPage" }, 0);
 const viewAtom = atom({ plugin: "antigravity-mcp", key: "monitorView" }, "activity");
 const detailAtom = atom({ plugin: "antigravity-mcp", key: "monitorDetail" }, false);
 const searchAtom = atom(
@@ -59,6 +60,20 @@ export async function readFilter($: StateDollar): Promise<MonitorFilter> {
 export async function writeFilter($: StateDollar, filter: MonitorFilter): Promise<void> {
   const safe = normalizeFilter(filter) ?? "active";
   await update($, filterAtom, () => safe);
+  // A new filter starts at its newest rows.
+  await update($, listPageAtom, () => 0);
+}
+
+/** Which page of the run list is shown; 0 is the newest rows. */
+export async function readListPage($: StateDollar): Promise<number> {
+  const value = await read($, listPageAtom);
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+export async function writeListPage($: StateDollar, page: number): Promise<void> {
+  await update($, listPageAtom, () =>
+    typeof page === "number" && Number.isInteger(page) && page > 0 ? page : 0,
+  );
 }
 
 export async function readView($: StateDollar): Promise<MonitorView> {

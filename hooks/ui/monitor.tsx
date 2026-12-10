@@ -48,6 +48,7 @@ import { markOwnScroll, takeOwnScroll } from "../scroll-intent.ts";
 import {
   readDetailOpen,
   readFilter,
+  readListPage,
   readHelpOpen,
   readOutputReading,
   readSearch,
@@ -58,6 +59,7 @@ import {
   savePrefsToStore,
   writeDetailOpen,
   writeFilter,
+  writeListPage,
   writeHelpOpen,
   writeOutputReading,
   writeSearch,
@@ -69,7 +71,7 @@ import {
   type MonitorView,
 } from "../view-state.ts";
 import type { Actions, Ctx } from "./context.ts";
-import { connectionWords } from "./look.js";
+import { connectionWords, runTitle } from "./look.js";
 import { selectedRun } from "./run-detail.tsx";
 import { filtersRow, runsList } from "./runs-list.tsx";
 import { blank, dim, line, rule, type Ui } from "./ui.ts";
@@ -121,6 +123,9 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     setFilter: async (filter: MonitorFilter) => {
       await writeFilter($, filter);
       await savePrefsToStore($, filter);
+    },
+    page: async (page: number) => {
+      await writeListPage($, page);
     },
     setView: async (view: MonitorView) => {
       await writeView($, view);
@@ -387,6 +392,7 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     detail,
     hookFaults,
     filter,
+    listPage,
     view,
     detailOpen,
     search,
@@ -409,6 +415,7 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     readRunDetail($),
     readHookFaults($),
     readFilter($),
+    readListPage($),
     readView($),
     readDetailOpen($),
     readSearch($),
@@ -450,6 +457,7 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     events,
     hookFaults: Array.isArray(hookFaults) ? hookFaults : [],
     filter,
+    listPage,
     view,
     detailOpen,
     search,
@@ -491,8 +499,10 @@ function drawPane(ctx: Ctx) {
       children: [headerRow(ctx), blank(ui), ...helpRows(ctx), blank(ui), footerRow(ctx)],
     });
   }
-  const single = ctx.list.length === 1;
-  const showDetail = ctx.roomy || ctx.detailOpen || (!ctx.roomy && single);
+  // A one-row list is not an extra navigation step only when that row is the
+  // run on screen; otherwise the row would hide the list while showing another run.
+  const sole = ctx.list.length === 1 && ctx.selected?.id === ctx.list[0]?.id;
+  const showDetail = ctx.roomy || ctx.detailOpen || (!ctx.roomy && sole);
   const children: RenderNode[] = [headerRow(ctx), filtersRow(ctx)];
   if (ctx.search.open) children.push(searchField(ctx));
   children.push(rule(ui, cols));
@@ -630,7 +640,7 @@ export function renderPlainStatusText({
   const lines = [`AGY Monitor | ${conn.word} | ${look.word}`];
   lines.push(`active: ${tasks.active.length} · attention: ${attentionRuns(tasks).length}`);
   for (const t of [...tasks.active, ...tasks.finished].slice(0, 10)) {
-    lines.push(`- ${t.runId ?? "(no run id)"} ${t.tool} ${t.state}: ${t.title ?? t.label ?? ""}`);
+    lines.push(`- ${t.runId ?? "(no run id)"} ${t.tool} ${t.state}: ${runTitle(t)}`);
   }
   const refused = Array.isArray(tasks.refused) ? tasks.refused : [];
   if (refused.length > 0) {

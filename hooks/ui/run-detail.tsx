@@ -283,6 +283,11 @@ export function detailsBody(ctx: Ctx) {
   out.push(sectionLabel(ui, "PROMPT", cols));
   if (prompt) {
     for (const text of wrapLines(prompt, cols, 6)) out.push(line(ui, text, cols));
+    if (prompt.includes("[prompt cut")) {
+      out.push(
+        dim(ui, "The prompt was cut at 2000 characters; the full brief is not stored.", cols),
+      );
+    }
   } else {
     out.push(dim(ui, "Not captured by this session.", cols));
   }

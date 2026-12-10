@@ -94,6 +94,8 @@ declare module "claude-code" {
       runDetail: AgyRunDetail | null;
       /** Which runs the list shows. */
       monitorFilter: "active" | "attention" | "completed";
+      /** Which page of the run list is shown, 0 = newest. */
+      monitorListPage: number;
       /** Which view of the selected run is open. */
       monitorView: "activity" | "output" | "files" | "details";
       /** Narrow panes: the selected run replaces the list until Back. */

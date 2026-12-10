@@ -102,7 +102,9 @@ export function resetOutputFetch() {
 export function appendedCount(prev, next) {
   if (!Array.isArray(next) || next.length === 0) return 0;
   if (!Array.isArray(prev) || prev.length === 0) return next.length;
-  for (let drop = 0; drop <= prev.length; drop += 1) {
+  // `drop === prev.length` leaves an empty tail, which would always "match"
+  // and claim a count while the whole old window had slid out.
+  for (let drop = 0; drop < prev.length; drop += 1) {
     const tail = prev.slice(drop);
     if (tail.length > next.length) continue;
     let same = true;

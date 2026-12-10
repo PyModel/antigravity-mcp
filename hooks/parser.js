@@ -472,7 +472,10 @@ export function taskPromptFromInput(input) {
     (Array.isArray(e.tasks) && e.tasks.length ? e.tasks.join(" | ") : null) ??
     pick(e.content) ??
     pick(e.prompt_file);
-  return first ? sanitizeText(first, 2000) : "";
+  if (!first) return "";
+  const clean = sanitizeText(first, 100_000);
+  if (displayWidth(clean) <= 2000) return clean;
+  return `${clipCols(clean, 1990)}… [prompt cut at 2000 characters]`;
 }
 
 function parseMetaSegments(body, parsed) {
