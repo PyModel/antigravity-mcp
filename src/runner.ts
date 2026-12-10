@@ -9,7 +9,6 @@ import type { Capabilities } from "./capabilities.js";
 import {
   parseEnvelope,
   parseStreamEvents,
-  EMPTY_USAGE,
   type AgyEnvelope,
   type AgyUsage,
   type DeniedAction,
@@ -17,14 +16,11 @@ import {
 import {
   AgyFailure,
   classifyMessage,
-  classifyRun,
-  classifyTimedOutCause,
   INTERACTIVE_AUTH_PROMPT_RE,
   InvalidRequestError,
   markNotStarted,
   MAX_RAW_OUTPUT_BYTES,
   OutputLimitError,
-  parseAgyError,
   SIGN_IN_ADVICE,
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
@@ -39,6 +35,7 @@ import {
   commandFor,
   makeLogPath,
 } from "./runner-args.js";
+import { settleRunResult } from "./runner-settle.js";
 
 /** How much authority a single run is granted. */
 export type RunMode = "plan" | "accept-edits";
@@ -757,7 +754,6 @@ export async function runAgy(
   const envelope = outputFormat ? parseEnvelope(finished.stdout) : null;
   const answer = answerOf(envelope, finished.stdout, outputFormat, streamedText);
   const spent = spentUsage(envelope, streamedUsage);
-  const details = parseAgyError(finished.stderr);
   const conversationId = envelope?.conversationId ?? streamedConversationId;
   if (conversationId) {
     try {
@@ -766,174 +762,28 @@ export async function runAgy(
       // Advisory callback.
     }
   }
-  if (tokenBudgetExceeded) {
-    const what =
-      budgetHit === "cache_read"
-        ? `Per-call cached-read budget exceeded (${spent?.cacheReadTokens ?? 0} >= ${req.maxCacheReadTokens} cache read tokens). `
-        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens). `;
-    throw Object.assign(
-      new AgyFailure(
-        "agy_error",
-        what + `agy was stopped early; partial output and session id are preserved below.`,
-        req.model,
-      ),
-      {
-        ...(spent ? { usage: spent } : {}),
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-        ...(conversationId || req.conversationId
-          ? { conversationId: conversationId ?? req.conversationId }
-          : {}),
-        finishedReason: "token_budget_exceeded",
-        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
-      },
-    );
-  }
-  if (idleStalled) {
-    const label =
-      req.idleStallSec !== undefined
-        ? `${req.idleStallSec}s`
-        : `${Math.round((idleStallMs ?? 0) / 1000)}s`;
-    throw Object.assign(
-      new AgyFailure(
-        "agy_error",
-        `Run stalled with no stdout, stderr, or log activity for ${label} (idle_timeout_sec / AGY_IDLE_STALL_SEC). ` +
-          "agy was stopped; partial output and session id are preserved below.",
-        req.model,
-      ),
-      {
-        ...(spent ? { usage: spent } : {}),
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-        ...(conversationId || req.conversationId
-          ? { conversationId: conversationId ?? req.conversationId }
-          : {}),
-        finishedReason: "idle_stall",
-        ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
-      },
-    );
-  }
-  if (earlyAuthFailure) throw earlyAuthFailure;
-  const envelopeZeroTurn =
-    envelope !== null &&
-    envelope.numTurnsKnown === true &&
-    envelope.numTurns === 0 &&
-    !anyNonUserStep &&
-    !answer &&
-    (!spent || spent.totalTokens === 0);
-  const earlyQuotaZeroTurn =
-    envelope === null &&
-    outputFormat === "stream-json" &&
-    !upstreamAlive &&
-    !anyNonUserStep &&
-    modelSteps === 0 &&
-    !answer &&
-    (!spent || spent.totalTokens === 0);
-  if (earlyQuotaFailure) {
-    const zeroTurn = envelopeZeroTurn || earlyQuotaZeroTurn;
-    throw Object.assign(earlyQuotaFailure, {
-      ...(spent ? { usage: spent } : {}),
-      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
-      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-      ...(conversationId || req.conversationId
-        ? { conversationId: conversationId ?? req.conversationId }
-        : {}),
-      ...(envelope
-        ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
-        : zeroTurn
-          ? { numTurns: 0 }
-          : {}),
-    });
-  }
-  if (outputFailure) {
-    throw Object.assign(outputFailure, {
-      ...(spent ? { usage: spent } : {}),
-      ...(details ? { details } : {}),
-      usageKnown: envelope?.usageKnown ?? false,
-      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-      ...(conversationId || req.conversationId
-        ? { conversationId: conversationId ?? req.conversationId }
-        : {}),
-      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
-    });
-  }
-  const finishedReason =
-    envelope?.finishedReason ??
-    (/^\[agy\] print timeout after\b/im.test(finished.stderr) || timedOut
-      ? "print_timeout"
-      : undefined);
-  if (finishedReason === "print_timeout") timedOut = true;
-
-  const throwClassified = (failure: { kind: AgyFailure["kind"]; message: string }): never => {
-    const quota =
-      failure.kind === "quota"
-        ? detectQuota(`${trailingLog}\n${finished.stderr}\n${envelope?.error ?? ""}`)
-        : null;
-    const quotaErr = quota ? new QuotaError(req.model, quota) : null;
-    if (quotaErr && failure.message && !quotaErr.message.includes(failure.message)) {
-      // Redact before slicing: a cut through a key leaves a fragment no rule matches (EGR-9).
-      const message = cfg.redact ? redact(failure.message).text : failure.message;
-      const detail = message.length > 500 ? `${message.slice(0, 500)}…` : message;
-      quotaErr.message = `${quotaErr.message} (${detail})`;
-    }
-    const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
-    throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
-      ...(spent ? { usage: spent } : {}),
-      ...(details ? { details } : {}),
-      usageKnown: Boolean(envelope?.usageKnown) || envelopeZeroTurn,
-      ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-      ...(resumable ? { conversationId: resumable } : {}),
-      ...(finishedReason ? { finishedReason } : {}),
-      ...(envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {}),
-      ...(envelope?.structuredOutput !== undefined
-        ? { structuredOutput: envelope.structuredOutput }
-        : {}),
-    });
-  };
-
-  if (timedOut) {
-    // Only scan the historical run log for a timeout cause when no model step
-    // ever arrived; an active run that hit its deadline must not be hijacked by
-    // an older recovered network/429 blip in trailingLog.
-    const timeoutCause = classifyTimedOutCause({
-      envelope,
-      stderr: finished.stderr,
-      ...(upstreamAlive ? {} : { trailingLog }),
-    });
-    if (timeoutCause) throwClassified(timeoutCause);
-  } else {
-    const failure = classifyRun({
-      envelope,
-      exitCode: finished.code,
-      stderr: finished.stderr,
-      ...(!outputFormat ? { stdout: answer } : {}),
-    });
-    if (failure) throwClassified(failure);
-    if (outputFormat && !envelope) {
-      throw Object.assign(
-        new AgyFailure("agy_error", "agy exited without a complete result envelope.", req.model),
-        {
-          ...(spent ? { usage: spent } : {}),
-          ...(answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {}),
-          ...(conversationId ? { conversationId } : {}),
-          finishedReason: "missing_result",
-          usageKnown: false,
-        },
-      );
-    }
-  }
-
-  return {
-    output: answer,
-    ...(conversationId ? { conversationId } : {}),
-    deniedActions: envelope?.deniedActions ?? [],
-    usage: spent ?? EMPTY_USAGE,
-    usageKnown: envelope?.usageKnown ?? false,
-    ...(envelope && envelope.structuredOutput !== undefined
-      ? { structuredOutput: envelope.structuredOutput }
-      : {}),
-    numTurns: envelope?.numTurns ?? 0,
+  return settleRunResult({
+    req,
+    cfg,
+    outputFormat,
+    finished,
+    envelope,
+    answer,
+    spent,
+    conversationId,
+    trailingLog,
     timedOut,
-    ...(finishedReason ? { finishedReason } : {}),
-  };
+    tokenBudgetExceeded,
+    budgetHit,
+    idleStalled,
+    idleStallMs,
+    earlyAuthFailure,
+    authLineSeen,
+    earlyQuotaFailure,
+    quotaStallActive: quotaStall !== undefined,
+    outputFailure,
+    upstreamAlive,
+    anyNonUserStep,
+    modelSteps,
+  });
 }

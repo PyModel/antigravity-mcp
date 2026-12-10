@@ -15,7 +15,7 @@
  * decided it had nothing more to deliver.
  */
 import { redact } from "./egress.js";
-import { assertPromptIsSendable, truncate } from "./runner-args.js";
+import { applyBriefPrecedence, assertPromptIsSendable, truncate } from "./runner-args.js";
 import type { AgyUsage } from "./envelope.js";
 import type { Delegation } from "./delegation-types.js";
 import { InvalidRequestError } from "./failure.js";
@@ -133,22 +133,31 @@ export class SteerBox {
   }
 
   /**
-   * Marks turn 1 as started and takes pending steers before turn 1 spawns without
-   * sealing the box, only if `accept(entries)` returns true (e.g. combined prompt
-   * stays within argv limits).
+   * Marks turn 1 as started and takes the longest sendable prefix of pending
+   * steers before turn 1 spawns without sealing the box (`S8`). Any unsendable
+   * `mode: "replace"` entry is dropped instead of leaking into turn-2 `steerPrompt`.
    */
   takeBeforeStart(
     runId: string,
-    accept: (entries: readonly { text: string; mode: SteerMode }[]) => boolean,
-  ): Entry[] {
+    selectCount: (entries: readonly { text: string; mode: SteerMode }[]) => number,
+  ): { taken: Entry[]; droppedUnfitReplace: boolean } {
     const box = this.boxes.get(runId);
-    if (!box || box.sealed) return [];
+    if (!box || box.sealed) return { taken: [], droppedUnfitReplace: false };
     box.started = true;
-    if (box.pending.length === 0) return [];
-    if (!accept(box.pending)) return [];
-    const batch = box.pending;
-    box.pending = [];
-    return batch;
+    if (box.pending.length === 0) return { taken: [], droppedUnfitReplace: false };
+    const count = Math.max(0, Math.min(box.pending.length, selectCount(box.pending)));
+    if (count === 0) {
+      const unfitReplaces = box.pending.filter((e) => e.mode === "replace");
+      if (unfitReplaces.length > 0) {
+        this.drop(unfitReplaces, "queued prompt replacement exceeded sendable prompt limits");
+        box.pending = box.pending.filter((e) => e.mode !== "replace");
+        return { taken: [], droppedUnfitReplace: true };
+      }
+      return { taken: [], droppedUnfitReplace: false };
+    }
+    const taken = box.pending.slice(0, count);
+    box.pending = box.pending.slice(count);
+    return { taken, droppedUnfitReplace: false };
   }
 
   /**
@@ -286,7 +295,7 @@ export function foldQueuedSteersForStart(opts: {
   transformReplacement?: (raw: string) => string;
   onSteering: (log: SteerRecord[]) => void;
 }): { prompt: string; rollback: (reason: string) => void } {
-  const batch = opts.box.takeBeforeStart(opts.runId, (entries) => {
+  const canSend = (entries: readonly { text: string; mode: SteerMode }[]): boolean => {
     try {
       assertPromptIsSendable(composeQueuedPrompt(opts.prompt, entries, opts.transformReplacement), {
         allowLeadingDash: opts.allowLeadingDash,
@@ -295,7 +304,14 @@ export function foldQueuedSteersForStart(opts: {
     } catch {
       return false;
     }
+  };
+  const { taken: batch, droppedUnfitReplace } = opts.box.takeBeforeStart(opts.runId, (entries) => {
+    for (let count = entries.length; count >= 1; count--) {
+      if (canSend(entries.slice(0, count))) return count;
+    }
+    return 0;
   });
+  if (droppedUnfitReplace) opts.onSteering(opts.box.log(opts.runId) ?? []);
   if (batch.length === 0) return { prompt: opts.prompt, rollback: () => {} };
   const merged = composeQueuedPrompt(opts.prompt, batch, opts.transformReplacement);
   opts.box.delivered(batch, 0);
@@ -555,8 +571,9 @@ export function steerRecord(
     };
   }
   if (mode === "replace") {
+    const effective = record.briefPrecedence ? applyBriefPrecedence(message) : message;
     try {
-      assertPromptIsSendable(message, { allowLeadingDash: opts.allowLeadingDash ?? true });
+      assertPromptIsSendable(effective, { allowLeadingDash: opts.allowLeadingDash ?? true });
     } catch (err) {
       return {
         accepted: false,

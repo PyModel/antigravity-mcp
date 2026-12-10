@@ -4,6 +4,8 @@ import type { GitCommitRef, GitTruthSummary } from "./run-store.js";
 const GIT_TIMEOUT_MS = 4_000;
 const GIT_MAX_BUFFER = 512 * 1024;
 const HEX_SHA_RE = /^[0-9a-f]{40}$/i;
+/** Git's canonical SHA-1 empty tree object, used to diff an unborn branch's first commit(s) (`S11`). */
+const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MAX_COMMITS = 30;
 const MAX_PORCELAIN_LINES = 40;
 const MAX_DIFF_STAT_LINES = 24;
@@ -126,7 +128,7 @@ export async function captureGitAfter(
   if (beforeHead) {
     diffRaw = await runGit(root, ["diff", "--stat", beforeHead, "--"]);
   } else if (afterHead) {
-    diffRaw = await runGit(root, ["diff", "--stat", "--root", afterHead, "--"]);
+    diffRaw = await runGit(root, ["diff", "--stat", EMPTY_TREE_SHA, "--"]);
   } else {
     diffRaw =
       (await runGit(root, ["diff", "--stat", "--cached", "--"])) ||

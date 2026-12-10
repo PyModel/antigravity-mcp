@@ -746,12 +746,13 @@ export class Admission {
       : opts.writeLockKey
         ? [opts.writeLockKey]
         : undefined;
-    const hasTimeout = opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs > 0;
+    const hasTimeout = opts.queueWaitTimeoutMs !== undefined && opts.queueWaitTimeoutMs >= 0;
     const enqueuedAt = Date.now();
     const deadline = hasTimeout ? enqueuedAt + opts.queueWaitTimeoutMs! : undefined;
-    const configuredWaitSec = hasTimeout
-      ? Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000))
-      : 0;
+    let configuredWaitSec = 0;
+    if (hasTimeout && opts.queueWaitTimeoutMs! > 0) {
+      configuredWaitSec = Math.max(1, Math.round(opts.queueWaitTimeoutMs! / 1000));
+    }
     let admittedToQueue = false;
     let started = false;
     const leaveQueue = () => {

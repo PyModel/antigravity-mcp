@@ -1,9 +1,15 @@
 import { BRIDGE_VERSION } from "./bridge-identity.js";
-import type { DelegationDeps } from "./delegation-types.js";
+import {
+  NotRepeatedError,
+  treeMovedWarning,
+  type DelegationDeps,
+  type ReadOnlyState,
+} from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { writeScrubbedOutputFile, type FrozenFileScope } from "./file-io.js";
-import type { SeatbeltDenial } from "./run-store.js";
+import type { SeatbeltDenial, WriteSummary } from "./run-store.js";
 import { querySeatbeltDenials } from "./sandbox-denials.js";
+import { treeChanged, type TreeSnapshot } from "./worktree.js";
 
 export interface OutputFileMeta {
   outputPath?: string;
@@ -47,6 +53,93 @@ export function joinSteerTurns(turns: readonly string[]): string {
       i === 0 ? t : `--- turn ${i + 1}, after the orchestrator's steering ---\n\n${t}`,
     )
     .join("\n\n");
+}
+
+/**
+ * Extracts combined partial text (across already-accepted turns plus the failed
+ * turn, unwrapping `NotRepeatedError.cause`) and the failure reason for `output_path` (`S4`).
+ */
+export function extractFailureOutput(params: {
+  err: unknown;
+  acceptedTurns: readonly string[];
+  pendingScrubbed: string;
+  lastStreamedText: string;
+  aborted: boolean;
+}): { text: string; reason: string; neverStarted: boolean } {
+  const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted } = params;
+  const cause = err instanceof NotRepeatedError ? err.cause : err;
+  const causeObj = cause as { partialOutput?: unknown; finishedReason?: string } | undefined;
+  const errObj = err as { partialOutput?: unknown; finishedReason?: string } | undefined;
+  const finishedReason = causeObj?.finishedReason ?? errObj?.finishedReason;
+  const neverStarted = acceptedTurns.length === 0 && finishedReason === "not_started";
+  const currentPartial =
+    pendingScrubbed ||
+    lastStreamedText ||
+    (typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") ||
+    (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "");
+  const pieces = [...acceptedTurns, ...(currentPartial ? [currentPartial] : [])];
+  const text = pieces.length > 1 ? joinSteerTurns(pieces) : (pieces[0] ?? "");
+  const reason = aborted ? "cancelled" : (finishedReason ?? "failed");
+  return { text, reason, neverStarted };
+}
+
+/**
+ * Runs post-failure cleanup for single-turn and steered-turn delegations (`S4`):
+ * rolls back undelivered folded steers, appends read-only tree warnings, collects
+ * Seatbelt denials and write/git summaries, and writes any partial output to `output_path`.
+ */
+export async function finalizeFailedDelegation(params: {
+  err: unknown;
+  turn1Completed: boolean;
+  childSpawned: boolean;
+  aborted: boolean;
+  plan: boolean;
+  readOnly: ReadOnlyState | undefined;
+  beforeSnap: TreeSnapshot;
+  fingerprint: () => Promise<TreeSnapshot>;
+  rollbackSteers: (reason: string) => void;
+  collectSeatbeltDenials: () => Promise<SeatbeltDenial[] | undefined>;
+  collectWriteSummary: (() => Promise<WriteSummary | undefined>) | undefined;
+  outputTarget: string | undefined;
+  writeOutputFile: (text: string, endedEarly?: string) => OutputFileMeta;
+  acceptedTurns: readonly string[];
+  pendingScrubbed: string;
+  lastStreamedText: string;
+}): Promise<void> {
+  const { err, turn1Completed, childSpawned, aborted, plan, readOnly } = params;
+  const failed = extractFailureOutput({
+    err,
+    acceptedTurns: params.acceptedTurns,
+    pendingScrubbed: params.pendingScrubbed,
+    lastStreamedText: params.lastStreamedText,
+    aborted,
+  });
+  const neverStarted = !turn1Completed && failed.neverStarted;
+  if (!turn1Completed && (neverStarted || !childSpawned || aborted)) {
+    params.rollbackSteers(aborted ? "the run was cancelled" : "the run failed before starting");
+  }
+  if (
+    !neverStarted &&
+    plan &&
+    err instanceof Error &&
+    treeChanged(params.beforeSnap, await params.fingerprint())
+  ) {
+    err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
+  }
+  const seatbeltDenials = neverStarted ? undefined : await params.collectSeatbeltDenials();
+  if (params.collectWriteSummary && !neverStarted) {
+    const writeSummary = await params.collectWriteSummary();
+    if (writeSummary) {
+      if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
+      if (err instanceof Error) Object.assign(err, { writeSummary });
+    }
+  }
+  if (seatbeltDenials?.length && err instanceof Error) {
+    Object.assign(err, { seatbeltDenials });
+  }
+  if (params.outputTarget && !neverStarted && failed.text && err instanceof Error) {
+    Object.assign(err, params.writeOutputFile(failed.text, failed.reason));
+  }
 }
 
 /** Queries macOS Seatbelt denials for a confined run and records a privacy-safe fault entry (`AG-16`). */
