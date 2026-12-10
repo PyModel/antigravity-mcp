@@ -83,6 +83,7 @@ try {
     "hooks/parser.js",
     "hooks/poller.js",
     "hooks/ui/spinner.js",
+    "hooks/ui/shimmer.js",
     "hooks/ui/tool-rows.js",
     "hooks/ui/above-prompt.tsx",
     "hooks/ui/look.js",

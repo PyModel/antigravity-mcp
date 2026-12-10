@@ -9,7 +9,7 @@
  * Nothing to say, a survey, or a collapsed band: the band is left to others.
  */
 import type { EngineInterface, RenderInput, RenderSurface } from "claude-code";
-import { displayWidth, truncateCols } from "../parser.js";
+import { clipCols, displayWidth, truncateCols } from "../parser.js";
 import { STALE_AFTER_MS } from "../poller.js";
 import {
   readActiveCalls,
@@ -90,7 +90,7 @@ export async function renderAbovePrompt(
   const parts: string[] = [];
   if (active > 0) parts.push(`${active} active`);
   if (attention.length > 0) {
-    parts.push(`${attention.length} needs attention`);
+    parts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} attention`);
   }
   const summary = parts.length ? `AGY · ${parts.join(" · ")}` : "AGY";
   const children = problem
@@ -102,10 +102,11 @@ export async function renderAbovePrompt(
         }),
       ]
     : [
-        ui.Text({ bold: true, children: ["AGY"] }),
+        ui.Text({ weight: "semibold", children: ["AGY"] }),
         ui.Text({
+          tabular: true,
           wrap: "truncate-end",
-          children: [truncateCols(summary.slice(3), budget - 3)],
+          children: [clipCols(summary.slice(3), Math.max(0, budget - 3))],
         }),
       ];
   return ui.Box({

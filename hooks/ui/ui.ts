@@ -6,15 +6,7 @@
  * what the JSX in this mod's views is checked against, so a prop the engine
  * does not know is a type error rather than a runtime surprise.
  */
-import type {
-  BoxProps,
-  ButtonProps,
-  ElementConstructor,
-  InputProps,
-  RenderNode,
-  SelectProps,
-  TextProps,
-} from "claude-code";
+import type { BoxProps, ButtonProps, ElementConstructor, InputProps, TextProps } from "claude-code";
 import { clipCols, displayWidth, sanitizeText, splitCellChunk, truncateCols } from "../parser.js";
 
 export type Ui = {
@@ -22,8 +14,12 @@ export type Ui = {
   Text: ElementConstructor<TextProps>;
   Button: ElementConstructor<ButtonProps>;
   Input: ElementConstructor<InputProps>;
-  Select: ElementConstructor<SelectProps>;
 };
+
+/** Single-key hotkeys stand down while a search field is open, so typing is only typing. */
+export function hotkeyFor(searchOpen: boolean, key?: string): string | undefined {
+  return searchOpen ? undefined : key;
+}
 
 /** A plain row of text, cut to the pane's columns. */
 export function line(ui: Ui, text: string, cols: number, props: Partial<TextProps> = {}) {
@@ -31,8 +27,8 @@ export function line(ui: Ui, text: string, cols: number, props: Partial<TextProp
 }
 
 /** Secondary text: metadata, timestamps, hints. */
-export function dim(ui: Ui, text: string, cols: number) {
-  return line(ui, text, cols, { dimColor: true });
+export function dim(ui: Ui, text: string, cols: number, props: Partial<TextProps> = {}) {
+  return line(ui, text, cols, { dimColor: true, ...props });
 }
 
 /** One empty row, for the gap between sections. */
@@ -51,7 +47,7 @@ export function rule(ui: Ui, cols: number) {
 
 /** A labelled section head: `NOW`, `RECENT`, `FILES`. */
 export function sectionLabel(ui: Ui, text: string, cols: number) {
-  return line(ui, text, cols, { dimColor: true });
+  return line(ui, text, cols, { dimColor: true, size: "caption" });
 }
 
 /** Pads `text` to `width` cells, cutting what does not fit. */
@@ -68,7 +64,7 @@ export function padStartTo(text: string, width: number): string {
   return pad > 0 ? " ".repeat(pad) + clipped : clipped;
 }
 
-/** Shortens a path in the middle so the filename survives: `…/src/parser.ts`. */
+/** Shortens a path in the middle so the tail survives: `…/src/parser.ts`. */
 export function middlePath(path: string, cols: number): string {
   const clean = truncateCols(path, 400);
   if (displayWidth(clean) <= cols) return clean;
@@ -88,14 +84,11 @@ export function baseName(path: string): string {
   return parts[parts.length - 1] || clean;
 }
 
-/** A Box of rows. */
-export function column(ui: Ui, children: RenderNode[], props: Partial<BoxProps> = {}) {
-  return ui.Box({ flexDirection: "column", ...props, children });
-}
-
-/** A Box of one row's children. */
-export function row(ui: Ui, children: RenderNode[], props: Partial<BoxProps> = {}) {
-  return ui.Box({ flexDirection: "row", ...props, children });
+/** The parent directory of `path`, or empty string for top-level files. */
+export function parentDir(path: string): string {
+  const clean = truncateCols(path, 400);
+  const slash = clean.lastIndexOf("/");
+  return slash > 0 ? clean.slice(0, slash) : "";
 }
 
 /**

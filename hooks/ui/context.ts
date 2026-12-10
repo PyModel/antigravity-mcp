@@ -5,10 +5,13 @@
  * hooks read, they never write and never call out. Presses run the `act`
  * handlers, which write view state or start I/O outside the drawing.
  */
+import type { RenderSurface } from "claude-code";
 import type { AgyOutputReading, AgyRunDetail, AgyRunEvent } from "../../types/index";
 import type { Task, Tasks } from "../store.js";
 import type { MonitorFilter, MonitorSearch, MonitorView, StopRequest } from "../view-state.ts";
 import type { Ui } from "./ui.ts";
+
+export type SearchTarget = "runs" | "activity" | "output" | "files" | "details";
 
 export type Connection = {
   status: "unknown" | "connected" | "unavailable";
@@ -33,22 +36,25 @@ export type Actions = {
   /** Show another page of the run list; 0 is the newest rows. */
   page: (page: number) => Promise<void>;
   setView: (view: MonitorView) => Promise<void>;
-  openDetail: () => Promise<void>;
   backToList: () => Promise<void>;
   openSearch: () => Promise<void>;
-  closeSearch: () => Promise<void>;
+  /** Dismisses the search input while keeping its active query. */
+  commitSearch: (query?: string) => Promise<void>;
+  /** Closes search and clears any active filter query. */
+  clearSearch: () => Promise<void>;
   setQuery: (query: string) => Promise<void>;
   toggleFollow: () => Promise<void>;
   askStop: () => Promise<void>;
   confirmStop: () => Promise<void>;
   cancelStop: () => Promise<void>;
-  copyPath: (path: string) => Promise<void>;
+  copyPath: (path: string, surface?: RenderSurface) => Promise<void>;
   toggleHelp: () => Promise<void>;
-  refresh: () => Promise<void>;
 };
 
 export type Ctx = {
   ui: Ui;
+  /** Horizontal outer padding in cells (kept identical to the `cols` deduction). */
+  pad: number;
   /** Columns the body may use, inside the pane's own padding. */
   cols: number;
   /** Rows the body may use. */
@@ -76,15 +82,26 @@ export type Ctx = {
   view: MonitorView;
   detailOpen: boolean;
   search: MonitorSearch;
+  /** Which surface the active search query filters. */
+  searchTarget: SearchTarget;
   reading: AgyOutputReading | null;
   stopConfirm: string | null;
   stopRequest: StopRequest | null;
   helpOpen: boolean;
   /** True when the pane is wide and tall enough to stack the list above the run. */
   roomy: boolean;
-  /** True when this host scrolls an inner Box; older hosts draw the body whole. */
+  /** True when this host scrolls an inner Box; older or non-terminal hosts draw the body whole. */
   scrollable: boolean;
   /** Rows the open view's body may take on a host that does not scroll it. */
   bodyRows: number;
   act: Actions;
 };
+
+/** Returns the trimmed search query when active for `target`, else empty string. */
+export function activeQueryFor(
+  ctx: Pick<Ctx, "search" | "searchTarget">,
+  target: SearchTarget,
+): string {
+  if (ctx.searchTarget !== target) return "";
+  return ctx.search.query.trim();
+}

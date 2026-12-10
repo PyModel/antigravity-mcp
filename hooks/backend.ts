@@ -9,7 +9,7 @@
  * No drawing and no view state: this module answers "what did the server
  * say", and the renderer decides what to show.
  */
-import type { EngineInterface } from "claude-code";
+import type { EngineInterface, McpToolResult } from "claude-code";
 import { extractTextFromResult, sanitizeText } from "./parser.js";
 import { resolveServer } from "./poller.js";
 import { recordHookFault } from "./state.js";
@@ -22,9 +22,13 @@ const TIMED_OUT = Symbol("timed-out");
 export type StopOutcome = { ok: true } | { ok: false; error: string };
 
 /** Races `promise` against a `$.clock.after` deadline, as the poll loop does. */
-async function withDeadline($: EngineInterface, promise: Promise<unknown>, ms: number) {
-  let resolveDeadline: (value: unknown) => void = () => {};
-  const deadline = new Promise((resolve) => {
+async function withDeadline<T>(
+  $: EngineInterface,
+  promise: Promise<T>,
+  ms: number,
+): Promise<T | typeof TIMED_OUT> {
+  let resolveDeadline: (value: typeof TIMED_OUT) => void = () => {};
+  const deadline = new Promise<typeof TIMED_OUT>((resolve) => {
     resolveDeadline = resolve;
   });
   const handle = $.clock.after(ms, () => resolveDeadline(TIMED_OUT));
@@ -33,18 +37,6 @@ async function withDeadline($: EngineInterface, promise: Promise<unknown>, ms: n
   } finally {
     handle.cancel();
   }
-}
-
-/** The optional behaviours the connected bridge reports, or an empty list. */
-export function serverFeatures(snapshot: Record<string, unknown> | null): string[] {
-  const server = snapshot?.server as { features?: unknown } | undefined;
-  return Array.isArray(server?.features)
-    ? server.features.filter((f): f is string => typeof f === "string")
-    : [];
-}
-
-export function supportsFeature(snapshot: Record<string, unknown> | null, name: string): boolean {
-  return serverFeatures(snapshot).includes(name);
 }
 
 /**
@@ -56,7 +48,7 @@ export async function requestStopRun($: EngineInterface, runId: string): Promise
   if (typeof runId !== "string" || !runId) return { ok: false, error: "no run selected" };
   const server = await resolveServer($);
   if (!server) return { ok: false, error: "Antigravity MCP server is not connected" };
-  let res: unknown;
+  let res: McpToolResult | typeof TIMED_OUT;
   try {
     res = await withDeadline(
       $,
@@ -73,8 +65,7 @@ export async function requestStopRun($: EngineInterface, runId: string): Promise
     await recordHookFault($, { kind: "stop_timeout", message });
     return { ok: false, error: message };
   }
-  const result = res as { isError?: boolean } | null;
-  if (result?.isError) {
+  if (res?.isError) {
     const text = extractTextFromResult(res) || "the bridge refused the stop request";
     return { ok: false, error: sanitizeText(text.split(/\r?\n/)[0] ?? text, 140) };
   }

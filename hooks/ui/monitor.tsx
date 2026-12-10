@@ -19,7 +19,14 @@ import type {
   UiScrollInput,
 } from "claude-code";
 import { requestStopRun } from "../backend.ts";
-import { displayWidth, PANE_ID, sanitizeText, truncateCols } from "../parser.js";
+import {
+  clipCols,
+  displayWidth,
+  PANE_ID,
+  PLUGIN_NAME,
+  sanitizeText,
+  truncateCols,
+} from "../parser.js";
 import {
   clearStopPause,
   currentEpoch,
@@ -51,7 +58,6 @@ import {
   freshnessOf,
   resolveSelection,
 } from "../store.js";
-import { clearOwnScroll, markOwnScroll, takeOwnScroll } from "../scroll-intent.ts";
 import {
   readDetailOpen,
   readFilter,
@@ -77,11 +83,11 @@ import {
   type MonitorFilter,
   type MonitorView,
 } from "../view-state.ts";
-import type { Actions, Ctx } from "./context.ts";
+import type { Actions, Ctx, SearchTarget } from "./context.ts";
 import { connectionWords, runTitle } from "./look.js";
-import { selectedRun } from "./run-detail.tsx";
+import { selectedRun, selectedRunFixedRows } from "./run-detail.tsx";
 import { filtersRow, runsList } from "./runs-list.tsx";
-import { blank, dim, line, rule, type Ui } from "./ui.ts";
+import { baseName, blank, dim, hotkeyFor, line, rule, type Ui } from "./ui.ts";
 
 export const PANE_TITLE = "AGY Monitor";
 /** Columns the monitor asks for when docked; the surface may grant fewer. */
@@ -91,10 +97,11 @@ export const PANE_ROWS = 8;
 
 /** The `ui.render` input for this plugin's pane, on whichever surface draws it. */
 type PaneEvent = RenderInput<"Pane", RenderSurface>;
+type PaneNext = (e: PaneEvent) => unknown;
 
 /** What `ui.scroll` carries that this mod reads; the engine pins the rest. */
 type ScrollEvent = UiScrollInput;
-type Next = (e: unknown) => unknown;
+type ScrollNext = (e: ScrollEvent) => unknown;
 
 function swallow(p: Promise<unknown> | undefined) {
   if (p && typeof p.catch === "function") p.catch(() => {});
@@ -108,19 +115,40 @@ export function clearPendingRestore(): void {
   pendingRestore = null;
 }
 
-async function restoreReading($: EngineInterface, runId: string) {
+export async function restoreReading($: EngineInterface, runId: string) {
   const reading = (await readOutputReading($, runId))[runId];
-  if (!reading || reading.follow || reading.offset <= 0) return;
-  pendingRestore = { runId, offset: reading.offset };
-  const token = markOwnScroll();
+  if (!reading || reading.follow) return;
+  if (reading.offset === 0) {
+    if (pendingRestore?.runId === runId) pendingRestore = null;
+    try {
+      await $.ui.scroll({ in: PANE_ID, to: "start" });
+    } catch {
+      // A surface without a scrollable pane moves nothing.
+    }
+    return;
+  }
+  const token = { runId, offset: reading.offset };
+  pendingRestore = token;
   try {
     await $.ui.scroll({ in: PANE_ID, to: "end" });
   } catch {
-    // The move never reached the engine: neither the marker nor the pending
-    // restore may outlive it.
-    clearOwnScroll(token);
-    pendingRestore = null;
+    // A surface without a scrollable pane moves nothing.
+  } finally {
+    if (pendingRestore === token) pendingRestore = null;
   }
+}
+
+/** Loads Output for `target`, then restores its saved reading offset once populated. */
+function loadAndRestoreOutput($: EngineInterface, target: string) {
+  swallow(
+    fetchRunDetail($, target, "output").then(async (loaded) => {
+      if (!loaded) return;
+      const [curView, snapshot] = await Promise.all([readView($), readSnapshot($)]);
+      if (curView !== "output") return;
+      if ((await resolvedRunId($, snapshot)) !== target) return;
+      await restoreReading($, target);
+    }),
+  );
 }
 
 function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
@@ -134,11 +162,11 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       // A row without a run id yet (an in-flight call) has nothing to load.
       const target = ctx.tasks.byId.get(id)?.runId;
       if (target) {
-        if (ctx.view === "output") swallow(fetchRunDetail($, target, "output"));
-        if (ctx.view === "files") swallow(fetchRunDetail($, target, "record"));
+        if (ctx.view === "output") loadAndRestoreOutput($, target);
+        if (ctx.view === "files" || ctx.view === "details") {
+          swallow(fetchRunDetail($, target, "record"));
+        }
       }
-      // A saved reading position belongs to Output alone.
-      if (ctx.view === "output" && target) await restoreReading($, target);
     },
     setFilter: async (filter: MonitorFilter) => {
       await writeFilter($, filter);
@@ -149,21 +177,26 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     },
     setView: async (view: MonitorView) => {
       await writeView($, view);
+      if (selected) await writeDetailOpen($, true);
+      if (ctx.search.open || ctx.search.query) {
+        await writeSearch($, { open: false, query: "" });
+      }
       if (!runId) return;
       resetOutputFetch();
-      if (view === "output") swallow(fetchRunDetail($, runId, "output"));
+      if (view === "output") loadAndRestoreOutput($, runId);
       if (view === "files" || view === "details") swallow(fetchRunDetail($, runId, "record"));
-    },
-    openDetail: async () => {
-      await writeDetailOpen($, true);
     },
     backToList: async () => {
       await writeDetailOpen($, false);
     },
     openSearch: async () => {
+      if (selected && ctx.searchTarget !== "runs") await writeDetailOpen($, true);
       await writeSearch($, { open: true });
     },
-    closeSearch: async () => {
+    commitSearch: async (query?: string) => {
+      await writeSearch($, query !== undefined ? { open: false, query } : { open: false });
+    },
+    clearSearch: async () => {
       await writeSearch($, { open: false, query: "" });
     },
     setQuery: async (query) => {
@@ -193,16 +226,25 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     },
     askStop: async () => {
       if (!runId) return;
-      // One request at a time: a second confirmation must not displace the
-      // first run's pending state before the bridge reports its outcome.
       const pending = await readStopRequest($);
-      if (pending && pending.runId !== runId) {
-        // One request at a time, unless the bridge already reported the other
-        // run's outcome: a settled request must not block this one.
-        const other = ctx.tasks.byId.get(pending.runId);
-        if (other && ACTIVE_STATES.has(other.state)) return;
-        await writeStopRequest($, null);
+      if (pending) {
+        if (pending.runId === runId) {
+          if (!pending.error) {
+            $.ui.toast("Stop already requested for this run");
+            return;
+          }
+          await writeStopRequest($, null);
+        } else {
+          // One in-flight stop at a time; a failed or settled request clears cleanly.
+          const other = ctx.tasks.byId.get(pending.runId);
+          if (!pending.error && other && ACTIVE_STATES.has(other.state)) {
+            $.ui.toast("Waiting for another run's stop request to finish");
+            return;
+          }
+          await writeStopRequest($, null);
+        }
       }
+      if (selected) await writeDetailOpen($, true);
       await writeStopConfirm($, runId);
     },
     confirmStop: async () => {
@@ -227,23 +269,17 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     cancelStop: async () => {
       await writeStopConfirm($, null);
     },
-    copyPath: async (path) => {
+    copyPath: async (path, surface) => {
       try {
-        await $.ui.copy({ text: path });
+        const res = await $.ui.copy({ text: path, ...(surface ? { surface } : {}) });
+        if (res?.isCopied) $.ui.toast(`Copied ${baseName(path)}`);
+        else $.ui.toast("Could not copy path on this surface");
       } catch {
-        // A surface without a clipboard takes the press and copies nothing.
+        $.ui.toast("Could not copy path on this surface");
       }
     },
     toggleHelp: async () => {
       await writeHelpOpen($, !ctx.helpOpen);
-    },
-    refresh: async () => {
-      clearStopPause();
-      resetOutputFetch();
-      if (ctx.view === "output" && runId) swallow(fetchRunDetail($, runId, "output"));
-      if (ctx.view === "files" && runId) swallow(fetchRunDetail($, runId, "record"));
-      swallow(fetchStatusSnapshot($, { detail: "live", userAsked: true }));
-      startPoller($);
     },
   };
 }
@@ -253,30 +289,51 @@ function headerRow(ctx: Ctx) {
   const { ui, cols } = ctx;
   const conn = connectionWords(ctx.connection);
   const dot = ctx.connection.status === "connected" ? "●" : "○";
-  const sync =
-    ctx.freshLook.age === undefined
-      ? ctx.freshLook.word
-      : `last sync ${Math.max(0, Math.round(ctx.freshLook.age / 1000))}s ago`;
+  const sec =
+    ctx.freshLook.age === undefined ? null : Math.max(0, Math.round(ctx.freshLook.age / 1000));
+  const sync = sec === null ? ctx.freshLook.word : `last sync ${sec}s ago`;
   // A healthy sync stays quiet; anything else says so in words.
   const healthy = ctx.freshLook.word === "live" || ctx.freshLook.word === "refreshing";
-  const freshness = healthy ? sync : `${ctx.freshLook.word} · ${sync}`;
-  const left = ctx.project ? `AGY · ${ctx.project}` : "AGY";
-  const right = `${dot} ${conn.word} · ${freshness}`;
-  const gap = Math.max(1, cols - displayWidth(left) - displayWidth(right));
+  let freshness = healthy ? sync : `${ctx.freshLook.word} · ${sync}`;
+  let connText = `${dot} ${conn.word}`;
+  let freshSeg = ` · ${freshness}`;
+  if (displayWidth(connText) + displayWidth(freshSeg) > cols - 5) {
+    freshness = sec === null ? ctx.freshLook.word : healthy ? `${sec}s` : ctx.freshLook.word;
+    freshSeg = ` · ${freshness}`;
+  }
+  if (displayWidth(connText) + displayWidth(freshSeg) > cols - 5) {
+    freshSeg = "";
+    connText = clipCols(connText, Math.max(4, cols - 5));
+  }
+  const rightW = displayWidth(connText) + displayWidth(freshSeg);
+  const leftRaw = ctx.project ? `AGY · ${ctx.project}` : "AGY";
+  const left = truncateCols(leftRaw, Math.max(3, cols - rightW - 1));
   return ui.Box({
     flexDirection: "row",
+    justifyContent: "space-between",
+    columnGap: 1,
     children: [
       ui.Text({
-        bold: true,
+        weight: "semibold",
+        size: "heading",
         wrap: "truncate-end",
-        children: [truncateCols(left, Math.max(4, cols - 12))],
+        children: [left],
       }),
-      ui.Text({ children: [" ".repeat(gap)] }),
-      ui.Text({ color: conn.color, children: [`${dot} ${conn.word}`] }),
-      ui.Text({
-        ...(healthy ? { dimColor: true } : { color: ctx.freshLook.color }),
-        wrap: "truncate-end",
-        children: [` · ${freshness}`],
+      ui.Box({
+        flexDirection: "row",
+        children: [
+          ui.Text({ color: conn.color, children: [connText] }),
+          ...(freshSeg
+            ? [
+                ui.Text({
+                  ...(healthy ? { dimColor: true } : { color: ctx.freshLook.color }),
+                  tabular: true,
+                  wrap: "truncate-end",
+                  children: [freshSeg],
+                }),
+              ]
+            : []),
+        ],
       }),
     ],
   });
@@ -285,41 +342,83 @@ function headerRow(ctx: Ctx) {
 /** The keys that fit the moment; the rest are in Help. */
 function footerRow(ctx: Ctx) {
   const { ui, cols, selected } = ctx;
-  const buttons: RenderNode[] = [];
+  const compact = cols < 38;
+  const gap = compact ? 1 : 2;
+  const items: Array<{ node: RenderNode; width: number }> = [];
   const add = (key: string, label: string, press: () => Promise<void>, hotkey?: string) => {
-    buttons.push(
-      ui.Button({
+    const hk = hotkeyFor(ctx.search.open, hotkey);
+    const width = (hk ? displayWidth(hk) + 2 : 0) + displayWidth(label);
+    items.push({
+      width,
+      node: ui.Button({
         key,
-        hotkey: ctx.search.open ? undefined : hotkey,
+        hotkey: hk,
         plain: true,
+        dimColor: true,
         onPress: () => void press(),
-        children: [ui.Text({ dimColor: true, children: [label] })],
+        children: [ui.Text({ children: [label] })],
       }),
-    );
+    });
   };
-  if (!ctx.roomy && ctx.detailOpen) add("agy-back", "Back to runs", ctx.act.backToList, "b");
+  if (!ctx.roomy && ctx.detailOpen) {
+    add("agy-back", compact ? "Back" : "Back to runs", ctx.act.backToList, "b");
+  }
+  if (!ctx.search.open && (selected || ctx.list.length > 0)) {
+    add("agy-search", cols < 28 ? "Find" : "Search", ctx.act.openSearch, "s");
+  }
   if (selected && !ctx.search.open) {
-    add("agy-search", "Search", ctx.act.openSearch, "s");
     const stoppable =
       selected.runId &&
       (selected.state === "running" ||
         selected.state === "queued" ||
         selected.state === "starting");
-    if (stoppable && !ctx.stopConfirm) add("agy-stop", "Stop", ctx.act.askStop, "x");
+    const stoppingThis =
+      Boolean(selected.runId) &&
+      ctx.stopRequest !== null &&
+      ctx.stopRequest.runId === selected.runId &&
+      !ctx.stopRequest.error;
+    if (stoppable && !ctx.stopConfirm && !stoppingThis) {
+      add("agy-stop", "Stop", ctx.act.askStop, "x");
+    }
   }
-  add("agy-help", ctx.helpOpen ? "Close help" : "Help", ctx.act.toggleHelp, "h");
+  add(
+    "agy-help",
+    ctx.helpOpen ? (compact ? "Close" : "Close help") : "Help",
+    ctx.act.toggleHelp,
+    "h",
+  );
+
+  // Wrap onto a second row only when narrow columns would clip buttons off-screen.
+  const buttonRows: RenderNode[] = [];
+  let rowNodes: RenderNode[] = [];
+  let rowW = 0;
+  for (const item of items) {
+    const nextW = rowNodes.length === 0 ? item.width : rowW + gap + item.width;
+    if (rowNodes.length > 0 && nextW > cols) {
+      buttonRows.push(ui.Box({ flexDirection: "row", columnGap: gap, children: rowNodes }));
+      rowNodes = [item.node];
+      rowW = item.width;
+    } else {
+      rowNodes.push(item.node);
+      rowW = nextW;
+    }
+  }
+  if (rowNodes.length > 0) {
+    buttonRows.push(ui.Box({ flexDirection: "row", columnGap: gap, children: rowNodes }));
+  }
+
   return ui.Box({
     flexDirection: "column",
     children: [
-      ui.Box({ flexDirection: "row", columnGap: 2, children: buttons }),
-      dim(ui, "Ctrl+X then Tab: focus · Esc: back to Claude", cols),
+      ...buttonRows,
+      dim(ui, "Ctrl+X then Tab: focus · Esc: back to Claude", cols, { size: "caption" }),
     ],
   });
 }
 
 function helpRows(ctx: Ctx) {
   const { ui, cols } = ctx;
-  const out = [line(ui, "Keys", cols, { bold: true })];
+  const out: RenderNode[] = [line(ui, "Keys", cols, { weight: "semibold", size: "heading" })];
   const rows: Array<[string, string]> = [
     ["1 2 3", "Activity, Output, Files"],
     ["d", "Details: prompt, ids, paths, versions, raw events"],
@@ -327,19 +426,26 @@ function helpRows(ctx: Ctx) {
     ["v", "Follow or resume following the newest output"],
     ["x", "Ask the bridge to stop the selected run"],
     ["a t c", "Active, Attention, Completed"],
+    ["[ ]", "Newer or older page of runs"],
     ["b", "Back to runs (narrow panes)"],
     ["y n", "Confirm or cancel a stop"],
     ["h", "Show or close this help"],
   ];
-  for (const [keys, what] of rows) out.push(dim(ui, `${keys.padEnd(6)}${what}`, cols));
-  out.push(line(ui, "Host", cols, { bold: true }));
+  out.push(
+    ui.Box({
+      flexDirection: "column",
+      mono: true,
+      children: rows.map(([keys, what]) => dim(ui, `${keys.padEnd(6)}${what}`, cols)),
+    }),
+  );
+  out.push(blank(ui), line(ui, "Host", cols, { weight: "semibold", size: "heading" }));
   for (const text of [
     "Ctrl+X then Tab: focus · Tab: next control · Enter: activate",
     "Ctrl+X then an arrow: resize · Ctrl+X then X: close · Esc: back to Claude",
   ]) {
     out.push(dim(ui, text, cols));
   }
-  out.push(line(ui, "Limits", cols, { bold: true }));
+  out.push(blank(ui), line(ui, "Limits", cols, { weight: "semibold", size: "heading" }));
   for (const text of [
     "Verification and review records are not reported by this bridge.",
     "Stop is the only run action here; pause, resume, retry and steering are not exposed.",
@@ -356,10 +462,12 @@ function widget(ctx: Ctx) {
   const active = ctx.tasks.active.length;
   const attention = attentionRuns(ctx.tasks).length;
   const text =
-    active || attention ? `AGY · ${active} active · ${attention} need attention` : "AGY idle";
+    active || attention
+      ? `AGY · ${active} active · ${attention} ${attention === 1 ? "needs" : "need"} attention`
+      : "AGY idle";
   return ui.Box({
     flexDirection: "column",
-    children: [line(ui, text, cols, { bold: true })],
+    children: [line(ui, text, cols, { weight: "semibold", tabular: true })],
   });
 }
 
@@ -473,8 +581,47 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
   const pad = bodyCols >= 44 ? 1 : 0;
   const cols = Math.max(12, bodyCols - pad * 2);
   const isScreenReader = Boolean((info as { isScreenReader?: boolean } | null)?.isScreenReader);
+  const terminalScroll = e.surface === "terminal" && scrollable;
+  const hasSearchBar = search.open || search.query.trim().length > 0;
+  const baseFixed = 1 + 1 + (hasSearchBar ? 1 : 0) + 1 + 2; // header + filters + search + rule + footer
+  const provisionalTarget: SearchTarget = !selected
+    ? "runs"
+    : view === "output"
+      ? "output"
+      : view === "files"
+        ? "files"
+        : view === "details"
+          ? "details"
+          : "runs";
+  const detailFixed = selectedRunFixedRows({
+    selected,
+    cols,
+    view,
+    stopConfirm,
+    stopRequest,
+    detail,
+    search,
+    searchTarget: provisionalTarget,
+  });
+  const availForListInRoomy = rows - baseFixed - 1 - detailFixed - 2; // reserve rule + >=2 scroll rows
+  const roomy = cols >= 40 && rows >= 14 && (!terminalScroll || availForListInRoomy >= 1);
+  const sole = list.length === 1 && selected?.id === list[0]?.id;
+  const showDetail = roomy || detailOpen || (!roomy && sole);
+  const searchTarget: SearchTarget =
+    !showDetail || !selected
+      ? "runs"
+      : view === "output"
+        ? "output"
+        : view === "files"
+          ? "files"
+          : view === "details"
+            ? "details"
+            : roomy
+              ? "runs"
+              : "activity";
   const base: Omit<Ctx, "act"> = {
     ui,
+    pad,
     cols,
     rows,
     now,
@@ -496,16 +643,25 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     view,
     detailOpen,
     search,
+    searchTarget,
     reading: selected?.runId ? (readingMap[selected.runId] ?? null) : null,
     stopConfirm,
     stopRequest,
     helpOpen,
-    roomy: cols >= 40 && rows >= 14,
-    scrollable,
+    roomy,
+    scrollable: terminalScroll,
     bodyRows: Math.max(1, rows - 10),
   };
   return { ...base, act: actionsFor($, base) };
 }
+
+const SEARCH_PLACEHOLDERS: Record<SearchTarget, string> = {
+  runs: "search these runs",
+  activity: "search this run's activity",
+  output: "search this run's output",
+  files: "search changed files",
+  details: "search run details",
+};
 
 /** The search field, drawn once above whatever it filters. */
 function searchField(ctx: Ctx) {
@@ -514,14 +670,38 @@ function searchField(ctx: Ctx) {
     key: "agy-search-input",
     autoFocus: true,
     value: ctx.search.query,
-    placeholder: ctx.view === "output" ? "search this run's output" : "search these runs",
-    submitLabel: "close",
+    placeholder: SEARCH_PLACEHOLDERS[ctx.searchTarget],
+    submitLabel: "done",
     onInput: (value: string) => {
       void ctx.act.setQuery(value);
     },
-    onSubmit: () => {
-      void ctx.act.closeSearch();
+    onSubmit: (value: string) => {
+      void ctx.act.commitSearch(value);
     },
+  });
+}
+
+/** Quiet indicator when a submitted search query remains active. */
+function activeFilterRow(ctx: Ctx) {
+  const { ui, cols } = ctx;
+  const query = ctx.search.query.trim();
+  return ui.Box({
+    flexDirection: "row",
+    columnGap: 2,
+    children: [
+      ui.Text({
+        dimColor: true,
+        wrap: "truncate-end",
+        children: [clipCols(`Filter (${ctx.searchTarget}): "${query}"`, Math.max(8, cols - 10))],
+      }),
+      ui.Button({
+        key: "agy-search-clear",
+        plain: true,
+        dimColor: true,
+        onPress: () => ctx.act.clearSearch(),
+        children: [ui.Text({ children: ["Clear"] })],
+      }),
+    ],
   });
 }
 
@@ -530,21 +710,29 @@ function drawPane(ctx: Ctx) {
   if (ctx.helpOpen) {
     return ui.Box({
       flexDirection: "column",
-      paddingX: cols >= 44 ? 1 : 0,
+      paddingX: ctx.pad,
       children: [headerRow(ctx), blank(ui), ...helpRows(ctx), blank(ui), footerRow(ctx)],
     });
   }
+  const hasSearchBar = ctx.search.open || ctx.search.query.trim().length > 0;
   // A one-row list is not an extra navigation step only when that row is the
   // run on screen; otherwise the row would hide the list while showing another run.
   const sole = ctx.list.length === 1 && ctx.selected?.id === ctx.list[0]?.id;
+  // Keep every inner `overflowY: "scroll"` Box supplied with rows under fixed chrome.
+  const baseFixed = 1 + 1 + (hasSearchBar ? 1 : 0) + 1 + 2; // header + filters + search + rule + footer
+  const availForListInRoomy = rows - baseFixed - 1 - selectedRunFixedRows(ctx) - 2;
   const showDetail = ctx.roomy || ctx.detailOpen || (!ctx.roomy && sole);
   const children: RenderNode[] = [headerRow(ctx), filtersRow(ctx)];
   if (ctx.search.open) children.push(searchField(ctx));
+  else if (ctx.search.query.trim()) children.push(activeFilterRow(ctx));
   children.push(rule(ui, cols));
   if (!showDetail) {
-    children.push(...runsList(ctx, Math.max(1, rows - 6)));
+    children.push(...runsList(ctx, Math.max(1, rows - baseFixed)));
   } else if (ctx.roomy) {
-    const listRows = Math.max(2, Math.min(6, Math.floor((rows - 12) / 2)));
+    const idealList = Math.max(2, Math.min(6, Math.floor((rows - 12) / 2)));
+    const listRows = ctx.scrollable
+      ? Math.max(1, Math.min(idealList, availForListInRoomy))
+      : idealList;
     children.push(...runsList(ctx, listRows), rule(ui, cols), ...selectedRun(ctx));
   } else {
     children.push(...selectedRun(ctx));
@@ -552,12 +740,12 @@ function drawPane(ctx: Ctx) {
   children.push(footerRow(ctx));
   return ui.Box({
     flexDirection: "column",
-    paddingX: cols >= 44 ? 1 : 0,
+    paddingX: ctx.pad,
     children,
   });
 }
 
-export async function renderPane($: EngineInterface, e: PaneEvent, next: Next) {
+export async function renderPane($: EngineInterface, e: PaneEvent, next: PaneNext) {
   if (e.requestId !== PANE_ID) return next(e);
   try {
     const ctx = await buildContext($, e);
@@ -578,22 +766,27 @@ export async function renderPane($: EngineInterface, e: PaneEvent, next: Next) {
 }
 
 /**
- * The pane's window moved. A move this mod asked for follows or restores a
- * reading position; any other move means someone is reading, so following
- * pauses and their position is kept.
+ * The pane's window moved. A move this mod asked for (`origin.kind === "plugin"`)
+ * follows or restores a reading position; a person's move means someone is
+ * reading, so following pauses and their position is kept.
  */
-export async function handleScroll($: EngineInterface, e: ScrollEvent, next: Next) {
+export async function handleScroll($: EngineInterface, e: ScrollEvent, next: ScrollNext) {
   const offset =
     typeof e.offset === "number" && Number.isInteger(e.offset) && e.offset >= 0 ? e.offset : null;
-  if (takeOwnScroll()) {
-    if (pendingRestore && offset !== null) {
+  if (e.origin?.kind === "plugin") {
+    if (e.origin.name === PLUGIN_NAME && pendingRestore && offset !== null) {
       const restore = pendingRestore;
       pendingRestore = null;
-      return next({ ...e, offset: restore.offset });
+      const [view, snapshot] = await Promise.all([readView($), readSnapshot($)]);
+      if (view === "output" && (await resolvedRunId($, snapshot)) === restore.runId) {
+        return next({ ...e, offset: restore.offset });
+      }
     }
-    pendingRestore = null;
+    if (e.origin.name === PLUGIN_NAME) pendingRestore = null;
     return offset === null ? {} : next(e);
   }
+  // A person's manual scroll supersedes any pending plugin restore.
+  pendingRestore = null;
   // An offset the engine could not resolve to a row moves nothing, and a
   // reader's state stays as it was.
   if (offset === null) return {};

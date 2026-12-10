@@ -8,18 +8,20 @@
  */
 import { needsAttention, type Task } from "../store.js";
 import type { MonitorFilter } from "../view-state.ts";
-import type { Ctx } from "./context.ts";
+import { activeQueryFor, type Ctx } from "./context.ts";
 import { elapsedText, monitorState, runTitle } from "./look.js";
-import { dim, padStartTo, padTo } from "./ui.ts";
+import { clipCols, displayWidth } from "../parser.js";
+import { dim, hotkeyFor, padStartTo, padTo } from "./ui.ts";
 
 const TIME_COLUMNS = 7;
 const MARKER = "▌";
 
-const FILTERS: ReadonlyArray<{ id: MonitorFilter; label: string; hotkey: string }> = [
-  { id: "active", label: "Active", hotkey: "a" },
-  { id: "attention", label: "Attention", hotkey: "t" },
-  { id: "completed", label: "Completed", hotkey: "c" },
-];
+const FILTERS: ReadonlyArray<{ id: MonitorFilter; label: string; tight: string; hotkey: string }> =
+  [
+    { id: "active", label: "Active", tight: "A", hotkey: "a" },
+    { id: "attention", label: "Attention", tight: "!", hotkey: "t" },
+    { id: "completed", label: "Completed", tight: "C", hotkey: "c" },
+  ];
 
 /** How many runs each filter holds, for the filter row. */
 export function filterCounts(ctx: Ctx): Record<MonitorFilter, number> {
@@ -34,21 +36,28 @@ export function filterCounts(ctx: Ctx): Record<MonitorFilter, number> {
 export function filtersRow(ctx: Ctx) {
   const { ui, cols } = ctx;
   const counts = filterCounts(ctx);
-  const compact = cols < 40;
+  const hkCols = ctx.search.open ? 0 : 3;
+  const widthOf = (labelFor: (f: (typeof FILTERS)[number]) => string, gap: number) =>
+    FILTERS.reduce((sum, f) => sum + hkCols + displayWidth(`${labelFor(f)} ${counts[f.id]}`), 0) +
+    gap * (FILTERS.length - 1);
+  const compact = widthOf((f) => f.label, 2) > cols;
+  const tight = compact && widthOf((f) => f.label.slice(0, 3), 1) > cols;
   const children = FILTERS.map((f) => {
     const on = ctx.filter === f.id;
-    const label = compact ? f.label.slice(0, 3) : f.label;
+    const base = tight ? f.tight : compact ? f.label.slice(0, 3) : f.label;
+    const text = `${base} ${counts[f.id]}`;
     return ui.Button({
       key: `agy-filter-${f.id}`,
-      hotkey: ctx.search.open ? undefined : f.hotkey,
+      hotkey: hotkeyFor(ctx.search.open, f.hotkey),
       plain: true,
       onPress: () => ctx.act.setFilter(f.id),
       children: [
         ui.Text({
-          bold: on,
+          ...(on ? { weight: "semibold" as const } : {}),
           underline: on,
           dimColor: !on,
-          children: [`${label} ${counts[f.id]}`],
+          tabular: true,
+          children: [clipCols(text, Math.max(3, Math.floor(cols / 3)))],
         }),
       ],
     });
@@ -73,23 +82,31 @@ export function runRow(ctx: Ctx, task: Task) {
       ...(selected ? { color: "suggestion" } : { dimColor: true }),
       children: [selected ? `${MARKER} ` : "  "],
     }),
-    ui.Text({ bold: selected, wrap: "truncate-end", children: [padTo(name, nameW)] }),
+    ui.Text({
+      ...(selected ? { weight: "semibold" as const } : {}),
+      wrap: "truncate-end",
+      children: [padTo(name, nameW)],
+    }),
   ];
   if (showState) {
     children.push(
       ui.Text({
         ...(look.color ? { color: look.color } : {}),
-        bold: selected,
+        ...(selected ? { weight: "semibold" as const } : {}),
         children: [` ${padStartTo(look.word, stateW)}`],
       }),
     );
   }
   if (timeW) {
-    children.push(ui.Text({ dimColor: true, children: [` ${padStartTo(time, timeW)}`] }));
+    children.push(
+      ui.Text({ dimColor: true, tabular: true, children: [` ${padStartTo(time, timeW)}`] }),
+    );
   }
+  const focusSelected = selected && !ctx.search.open && !ctx.stopConfirm && !ctx.helpOpen;
   return ui.Button({
     key: `agy-run-${task.id}`,
     plain: true,
+    ...(focusSelected ? { autoFocus: true as const } : {}),
     onPress: () => ctx.act.select(task.id),
     children,
   });
@@ -132,16 +149,20 @@ function emptyLines(ctx: Ctx) {
 
 /** `page 1/3` with the moves that exist; every run stays reachable. */
 function pagerRow(ctx: Ctx, page: number, pages: number) {
-  const { ui } = ctx;
-  const children = [ui.Text({ dimColor: true, children: [`page ${page + 1}/${pages}`] })];
+  const { ui, cols } = ctx;
+  const label = `page ${page + 1}/${pages}`;
+  const children = [
+    ui.Text({ dimColor: true, tabular: true, children: [clipCols(label, Math.max(6, cols - 16))] }),
+  ];
   if (page > 0) {
     children.push(
       ui.Button({
         key: "agy-list-newer",
-        hotkey: ctx.search.open ? undefined : "[",
+        hotkey: hotkeyFor(ctx.search.open, "["),
         plain: true,
+        dimColor: true,
         onPress: () => ctx.act.page(page - 1),
-        children: [ui.Text({ dimColor: true, children: ["Newer"] })],
+        children: [ui.Text({ children: ["Newer"] })],
       }),
     );
   }
@@ -149,34 +170,37 @@ function pagerRow(ctx: Ctx, page: number, pages: number) {
     children.push(
       ui.Button({
         key: "agy-list-older",
-        hotkey: ctx.search.open ? undefined : "]",
+        hotkey: hotkeyFor(ctx.search.open, "]"),
         plain: true,
+        dimColor: true,
         onPress: () => ctx.act.page(page + 1),
-        children: [ui.Text({ dimColor: true, children: ["Older"] })],
+        children: [ui.Text({ children: ["Older"] })],
       }),
     );
   }
-  return ui.Box({ flexDirection: "row", columnGap: 2, children });
+  const gap = displayWidth(label) + 20 > cols ? 1 : 2;
+  return ui.Box({ flexDirection: "row", columnGap: gap, children });
 }
 
 /**
- * The list body: one page of at most `maxRows` rows, with a pager when the
- * filter holds more, so every matching run stays reachable. A search over the
- * list narrows it first.
+ * The list body: one page of at most `maxRows` rows, with a pager only when
+ * the filter holds more than `maxRows`, so every matching run stays reachable
+ * without wasting a row on a pager when all rows already fit.
  */
 export function runsList(ctx: Ctx, maxRows: number) {
   const { ui, cols } = ctx;
-  const query = ctx.search.open ? ctx.search.query.trim().toLowerCase() : "";
+  const query = activeQueryFor(ctx, "runs").toLowerCase();
   const rows = query ? ctx.list.filter((t) => runTitle(t).toLowerCase().includes(query)) : ctx.list;
   if (rows.length === 0) {
-    if (query) return [dim(ui, `No run matches "${ctx.search.query}".`, cols)];
+    if (query) return [dim(ui, `No run matches "${ctx.search.query.trim()}".`, cols)];
     return emptyLines(ctx);
   }
-  // The pager takes a row of its own once there is more than one page.
-  const pageSize = Math.max(1, maxRows - 1);
+  const safeMax = Math.max(1, maxRows);
+  // Reserve a row for the pager only when more runs exist than fit in `safeMax`.
+  const pageSize = rows.length <= safeMax ? safeMax : Math.max(1, safeMax - 1);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const page = Math.min(Math.max(0, ctx.listPage), pages - 1);
   const out = rows.slice(page * pageSize, (page + 1) * pageSize).map((t) => runRow(ctx, t));
   if (pages > 1) out.push(pagerRow(ctx, page, pages));
-  return out;
+  return [ui.Box({ flexDirection: "column", mono: true, children: out })];
 }

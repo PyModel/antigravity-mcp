@@ -1,5 +1,5 @@
 /**
- * `ToolUse` and `ToolGroup` hooks: one quiet line under each AGY task call.
+ * `ToolUse` hook: one quiet line under each AGY task call.
  *
  * - Expanded rows (`ctrl+o`, `--verbose`) pass through untouched.
  * - A running call shows the run's state, step and elapsed time.
@@ -18,7 +18,13 @@ import {
   sanitizeText,
 } from "../parser.js";
 import { scheduleAnimFrame } from "../poller.js";
-import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
+import {
+  readActiveCalls,
+  readCompletedCalls,
+  readFreshness,
+  readPaneOpen,
+  readSnapshot,
+} from "../state.js";
 import { buildTasks, elapsedOf, lookOf } from "../store.js";
 import { progressParts, shortRunId } from "./look.js";
 import { shimmerLineNodes } from "./shimmer.js";
@@ -26,11 +32,12 @@ import { shimmerLineNodes } from "./shimmer.js";
 const SEP = " | ";
 
 async function loadTasks($) {
-  const [activeCalls, completedCalls, snapshot, fresh, now, info] = await Promise.all([
+  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, now, info] = await Promise.all([
     readActiveCalls($),
     readCompletedCalls($),
     readSnapshot($),
     readFreshness($),
+    readPaneOpen($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
@@ -38,6 +45,7 @@ async function loadTasks($) {
   return {
     activeCalls,
     completedCalls,
+    paneOpen,
     now,
     isScreenReader,
     sep: isScreenReader ? ", " : SEP,
@@ -185,8 +193,11 @@ export async function renderToolUse($, e, next, opts) {
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, activeCalls, completedCalls, now, sep, isScreenReader } = await loadTasks($);
-  const allowAnim = !isScreenReader;
+  const { tasks, activeCalls, completedCalls, paneOpen, now, sep, isScreenReader } =
+    await loadTasks($);
+  // Pause 10 FPS shimmer while the monitor pane is open (avoids 10 Hz redraws
+  // across the pane), on graphical light/dark surfaces, and in screen-reader mode.
+  const allowAnim = !isScreenReader && !paneOpen && e.surface === "terminal";
   let parts = null;
   let animated = false;
   if (e.props.isRunning) {

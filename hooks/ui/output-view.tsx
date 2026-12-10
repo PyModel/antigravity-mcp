@@ -11,8 +11,8 @@
  * `$.ui.scroll` while a reader is paused, so a refresh cannot move them.
  */
 import { clipCols, sanitizeText } from "../parser.js";
-import type { Ctx } from "./context.ts";
-import { dim, line } from "./ui.ts";
+import { activeQueryFor, type Ctx } from "./context.ts";
+import { dim, hotkeyFor, line } from "./ui.ts";
 
 /** How many output rows the pane ever draws; the server's tail is bounded too. */
 const MAX_OUTPUT_ROWS = 200;
@@ -26,7 +26,7 @@ export function outputLines(ctx: Ctx): string[] {
 }
 
 function searchRows(ctx: Ctx, lines: string[]): { rows: string[]; note: string | null } {
-  const query = ctx.search.open ? ctx.search.query.trim() : "";
+  const query = activeQueryFor(ctx, "output");
   if (!query) return { rows: lines, note: null };
   const needle = query.toLowerCase();
   const rows = lines.filter((l) => l.toLowerCase().includes(needle));
@@ -53,12 +53,13 @@ function readerRow(ctx: Ctx) {
     children: [
       ui.Text({
         ...(following ? { dimColor: true } : { color: "warning" }),
+        tabular: true,
         wrap: "truncate-end",
         children: [clipCols(text, Math.max(4, cols - 18))],
       }),
       ui.Button({
         key: "agy-follow",
-        hotkey: ctx.search.open ? undefined : "v",
+        hotkey: hotkeyFor(ctx.search.open, "v"),
         plain: true,
         onPress: () => ctx.act.toggleFollow(),
         children: [ui.Text({ children: [following ? "Pause" : "Resume follow"] })],
@@ -85,20 +86,36 @@ export function outputBody(ctx: Ctx) {
     const note = "This is a bridge or transport error, not the worker's output.";
     const frozen = Array.isArray(ctx.reading?.frozenLines) ? ctx.reading.frozenLines : [];
     if (frozen.length === 0) {
-      return [line(ui, message, cols, { color: "error" }), dim(ui, note, cols)];
+      const paused = ctx.reading?.follow === false;
+      const errRows = [line(ui, message, cols, { color: "error" }), dim(ui, note, cols)];
+      return paused ? [readerRow(ctx), ...errRows] : errRows;
     }
-    // A paused reader keeps the lines they were on, and Resume stays available.
+    // A paused reader keeps their lines (filtered and bounded just like normal output),
+    // with the bridge error shown separately above them and Resume available.
+    const lines = frozen.slice(-MAX_OUTPUT_ROWS);
+    const { rows, note: searchNote } = searchRows(ctx, lines);
+    const shown = ctx.scrollable ? rows : rows.slice(-ctx.bodyRows);
+    const body = shown.map((l) =>
+      ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] }),
+    );
+    const tail: ReturnType<typeof dim>[] = [];
+    if (rows.length === 0) tail.push(dim(ui, "No line matches the search.", cols));
+    if (!ctx.scrollable && rows.length > shown.length) {
+      tail.push(
+        dim(ui, `${rows.length - shown.length} earlier line(s) not shown in this pane`, cols),
+      );
+    }
     return [
       readerRow(ctx),
       line(ui, message, cols, { color: "error" }),
       dim(ui, note, cols),
+      ...(searchNote ? [dim(ui, searchNote, cols, { tabular: true })] : []),
       ui.Box({
         flexDirection: "column",
         ...(ctx.scrollable ? { overflowY: "scroll" as const } : {}),
-        children: frozen
-          .slice(-MAX_OUTPUT_ROWS)
-          .map((l) => ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] })),
+        children: body,
       }),
+      ...tail,
     ];
   }
   const lines = outputLines(ctx).slice(-MAX_OUTPUT_ROWS);
@@ -110,7 +127,7 @@ export function outputBody(ctx: Ctx) {
 
   const { rows, note } = searchRows(ctx, lines);
   const head: ReturnType<typeof dim>[] = [readerRow(ctx)];
-  if (note) head.push(dim(ui, note, cols));
+  if (note) head.push(dim(ui, note, cols, { tabular: true }));
 
   // A host without nested scrolling draws the body whole: keep the newest
   // lines that fit instead of a part that cannot be reached.

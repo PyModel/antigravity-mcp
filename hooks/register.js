@@ -2,18 +2,19 @@
  * Antigravity MCP Claude Code mod entry point (`hooks/hooks.json` -> `"modules"`).
  *
  * Regions, one job each:
- * - transcript: one quiet line under each AGY task call (`ToolUse`, `ToolGroup`);
- * - AGY monitor pane (`/agy`): tasks, selected-task detail, history, files, models;
+ * - transcript: one quiet line under each AGY task call (`ToolUse`);
+ * - AGY Monitor pane (`/agy`): runs (Active/Attention/Completed), selected run
+ *   (Activity/Output/Files), and Details (prompt, ids, paths, bridge/model, events);
  * - band above the prompt: aggregate while tasks run, `Open monitor` while closed;
- * - spinner suffix and status line: the aggregate, nothing more.
+ * - spinner suffix (off by default): the aggregate, nothing more.
  *
  * Invariants:
  * - No Node.js APIs, no timers outside `$.clock`, no `$.fs`/`$.process`/`$.http`/`$.env`,
  *   no `classic.*` hooks (clean under `cc-plugin-sec-default@builtin`).
  * - `tool.call` is matched to the 13 Antigravity MCP tools only and never
- *   changes a tool's input.
- * - `$.mcp.call` reaches read-only `agy_status` and `get_run`, plus `set_model`
- *   on a person's press. The mod never starts, cancels or retries agy work.
+ *   changes a tool's input (aside from attaching `client_ref` when absent).
+ * - `$.mcp.call` reaches read-only `agy_status` and `get_run`, plus `cancel_run`
+ *   on an explicit Stop confirmation. The mod never starts, retries or steers work.
  * - Every hook falls back to the engine's own behaviour when it fails.
  */
 import {
@@ -30,9 +31,9 @@ import {
 } from "./parser.js";
 import {
   bumpEpoch,
+  clearOutputState,
   clearStopPause,
   fetchStatusSnapshot,
-  resetOutputFetch,
   isStoppedByUser,
   pauseForStop,
   resolveServer,
@@ -78,7 +79,7 @@ function normalizeOptions(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   return {
     showLiveBar: o.show_live_bar !== false,
-    showSpinnerBadge: o.show_spinner_badge !== false,
+    showSpinnerBadge: o.show_spinner_badge === true,
     showResultFooter: o.show_result_footer !== false,
   };
 }
@@ -173,7 +174,7 @@ export function register(on, rawOptions) {
       }
     }
     clearPendingRestore();
-    resetOutputFetch();
+    clearOutputState();
     await writeSessionCwd($, typeof e.cwd === "string" ? e.cwd : null);
     await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
     try {
@@ -202,7 +203,7 @@ export function register(on, rawOptions) {
       // A new transcript starts from the list: nothing half-open carries over,
       // including a reading position or output stamp from the old one.
       clearPendingRestore();
-      resetOutputFetch();
+      clearOutputState();
       await Promise.all([
         writeDetailOpen($, false),
         writeSearch($, { open: false, query: "" }),

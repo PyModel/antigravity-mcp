@@ -11,7 +11,7 @@ declare module "claude-code" {
           label?: string;
           /** Short name the caller gave the run at dispatch (`title`). */
           title?: string;
-          /** The complete prompt the caller sent, for Details. */
+          /** Captured prompt the caller sent (bounded at 2000 display cells), for Details. */
           prompt?: string;
           cwd?: string;
           agentId?: string;

@@ -21,12 +21,17 @@ export type { On };
 /** Where a pane is seated; the engine's own words. */
 export type Placement = "dock" | "inline" | "widget" | "full";
 
-export function paneProps(cols = 60, bodyRows = 20, placement: Placement = "dock") {
+export function paneProps(
+  cols = 60,
+  bodyRows = 20,
+  placement: Placement = "dock",
+  surface: "terminal" | "desktop" | "vscode" = "terminal",
+) {
   return {
     plugin: "antigravity-mcp",
     component: "Pane",
     requestId: "antigravity-mcp",
-    surface: "terminal",
+    surface,
     viewport: { columns: 160, rows: 40 },
     props: {
       title: "AGY Monitor",
@@ -224,6 +229,8 @@ export interface StubOpts {
   screenReader?: boolean;
   saved?: Map<string, unknown>;
   placed?: () => boolean;
+  /** Result `$.ui.copy` settles to when a test checks copy feedback. */
+  copyResult?: { isCopied: true } | { isCopied: false; reason: string };
   /** What `$.ui.panes()` answers (a reload finding the monitor up). */
   panes?: () => Array<{
     id: string;
@@ -242,6 +249,7 @@ export function stubSession(on: On, opts: StubOpts = {}) {
   const opens: Array<Record<string, unknown>> = [];
   const closes: string[] = [];
   const copies: string[] = [];
+  const copyEvents: Array<{ text: string; surface?: string }> = [];
   const mcpCalls: Array<{ server: string; tool: string; args?: Record<string, unknown> }> = [];
 
   on("session.start", () => ({ cwd: "/work" }));
@@ -285,7 +293,14 @@ export function stubSession(on: On, opts: StubOpts = {}) {
   });
   on("ui.panes", () => ({ value: opts.panes ? opts.panes() : [] }));
   on("ui.copy", (_$, e, next) => {
-    if (typeof e.text === "string") copies.push(e.text);
+    if (typeof e.text === "string") {
+      copies.push(e.text);
+      copyEvents.push({
+        text: e.text,
+        ...(typeof e.surface === "string" ? { surface: e.surface } : {}),
+      });
+    }
+    if (opts.copyResult) return { value: opts.copyResult };
     return next(e);
   });
   on("mcp.connect", () => ({
@@ -355,5 +370,5 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     };
   });
 
-  return { clock, saved, statusLines, toasts, opens, closes, copies, mcpCalls };
+  return { clock, saved, statusLines, toasts, opens, closes, copies, copyEvents, mcpCalls };
 }
