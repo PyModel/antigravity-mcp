@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.0](https://github.com/PyModel/antigravity-mcp/compare/v2.7.1...v2.8.0) (2026-12-10)
+
+
+### Features
+
+* **bridge:** resolve field-audit ledger findings (AG-15 through AG-26) ([#129](https://github.com/PyModel/antigravity-mcp/issues/129)) ([e64b565](https://github.com/PyModel/antigravity-mcp/commit/e64b565998eeb9f9e82512318d3c967acafe17c1)) by @crimson-paw9
+
+### Contributors
+
+Thanks to @crimson-paw9 for contributing to this release!
+Special thanks to @elkaix for reviewing and merging PRs in this release.
+
 ## [2.7.1](https://github.com/PyModel/antigravity-mcp/compare/v2.7.0...v2.7.1) (2026-12-09)
 
 
