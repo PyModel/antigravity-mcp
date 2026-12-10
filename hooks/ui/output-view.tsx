@@ -10,7 +10,7 @@
  * The scroll position itself is the engine's: this view never calls
  * `$.ui.scroll` while a reader is paused, so a refresh cannot move them.
  */
-import { clipCols, sanitizeText } from "../parser.js";
+import { clipCols, displayWidth, sanitizeText } from "../parser.js";
 import { activeQueryFor, type Ctx } from "./context.ts";
 import { dim, hotkeyFor, line } from "./ui.ts";
 
@@ -47,22 +47,27 @@ function readerRow(ctx: Ctx) {
     : reading && (reading.pendingNew > 0 || !reading.pendingExact)
       ? `Paused · ${pending}`
       : "Paused";
+  const compact = cols < 34;
+  const gap = compact ? 1 : 2;
+  const btnLabel = following ? "Pause" : compact ? "Resume" : "Resume follow";
+  const hk = hotkeyFor(ctx.search.open, "v");
+  const btnW = (hk ? 3 : 0) + displayWidth(btnLabel);
   return ui.Box({
     flexDirection: "row",
-    columnGap: 2,
+    columnGap: gap,
     children: [
       ui.Text({
         ...(following ? { dimColor: true } : { color: "warning" }),
         tabular: true,
         wrap: "truncate-end",
-        children: [clipCols(text, Math.max(4, cols - 18))],
+        children: [clipCols(text, Math.max(4, cols - gap - btnW))],
       }),
       ui.Button({
         key: "agy-follow",
-        hotkey: hotkeyFor(ctx.search.open, "v"),
+        hotkey: hk,
         plain: true,
         onPress: () => ctx.act.toggleFollow(),
-        children: [ui.Text({ children: [following ? "Pause" : "Resume follow"] })],
+        children: [ui.Text({ children: [btnLabel] })],
       }),
     ],
   });

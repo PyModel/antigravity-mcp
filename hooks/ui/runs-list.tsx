@@ -150,11 +150,36 @@ function emptyLines(ctx: Ctx) {
 /** `page 1/3` with the moves that exist; every run stays reachable. */
 function pagerRow(ctx: Ctx, page: number, pages: number) {
   const { ui, cols } = ctx;
-  const label = `page ${page + 1}/${pages}`;
+  const hasNewer = page > 0;
+  const hasOlder = page + 1 < pages;
+  const hkCols = ctx.search.open ? 0 : 3;
+  const fullLabel = `page ${page + 1}/${pages}`;
+  const btnCount = (hasNewer ? 1 : 0) + (hasOlder ? 1 : 0);
+  const fullButtonsW = (hasNewer ? hkCols + 5 : 0) + (hasOlder ? hkCols + 5 : 0);
+  const compact = displayWidth(fullLabel) + fullButtonsW + btnCount * 2 > cols;
+  const tight =
+    compact &&
+    displayWidth(`${page + 1}/${pages}`) +
+      (hasNewer ? hkCols + 5 : 0) +
+      (hasOlder ? hkCols + 5 : 0) +
+      btnCount >
+      cols;
+  const gap = compact ? 1 : 2;
+  const newerLabel = tight ? "New" : "Newer";
+  const olderLabel = tight ? "Old" : "Older";
+  const buttonsW =
+    (hasNewer ? hkCols + displayWidth(newerLabel) : 0) +
+    (hasOlder ? hkCols + displayWidth(olderLabel) : 0) +
+    btnCount * gap;
+  const label = compact ? `${page + 1}/${pages}` : fullLabel;
   const children = [
-    ui.Text({ dimColor: true, tabular: true, children: [clipCols(label, Math.max(6, cols - 16))] }),
+    ui.Text({
+      dimColor: true,
+      tabular: true,
+      children: [clipCols(label, Math.max(3, cols - buttonsW))],
+    }),
   ];
-  if (page > 0) {
+  if (hasNewer) {
     children.push(
       ui.Button({
         key: "agy-list-newer",
@@ -162,11 +187,11 @@ function pagerRow(ctx: Ctx, page: number, pages: number) {
         plain: true,
         dimColor: true,
         onPress: () => ctx.act.page(page - 1),
-        children: [ui.Text({ children: ["Newer"] })],
+        children: [ui.Text({ children: [newerLabel] })],
       }),
     );
   }
-  if (page + 1 < pages) {
+  if (hasOlder) {
     children.push(
       ui.Button({
         key: "agy-list-older",
@@ -174,11 +199,10 @@ function pagerRow(ctx: Ctx, page: number, pages: number) {
         plain: true,
         dimColor: true,
         onPress: () => ctx.act.page(page + 1),
-        children: [ui.Text({ children: ["Older"] })],
+        children: [ui.Text({ children: [olderLabel] })],
       }),
     );
   }
-  const gap = displayWidth(label) + 20 > cols ? 1 : 2;
   return ui.Box({ flexDirection: "row", columnGap: gap, children });
 }
 

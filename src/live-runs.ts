@@ -71,6 +71,21 @@ export interface UpdateRunPatch {
   conversationId?: string;
 }
 
+/**
+ * Neutralizes ANSI/control sequences before redaction so escapes cannot
+ * disguise a secret past word boundaries, then bounds to 80 characters.
+ */
+export function sanitizeRunTitle(
+  raw: string | undefined,
+  redactEnabled: boolean,
+): string | undefined {
+  if (!raw) return undefined;
+  const normalized = sanitizeUiText(raw);
+  const scrubbed = redactEnabled ? redact(normalized).text : normalized;
+  const clean = scrubbed.slice(0, 80).trim();
+  return clean || undefined;
+}
+
 export class LiveRunTracker {
   private readonly active = new Map<string, LiveRunSnapshot>();
   private readonly recent: CompletedRunRecord[] = [];
@@ -90,11 +105,7 @@ export class LiveRunTracker {
 
   /** Neutralizes ANSI/control sequences before redaction so escapes cannot disguise a secret. */
   private sanitizeTitle(raw: string | undefined): string | undefined {
-    if (!raw) return undefined;
-    const normalized = sanitizeUiText(raw);
-    const scrubbed = this.redactEnabled ? redact(normalized).text : normalized;
-    const clean = scrubbed.slice(0, 80).trim();
-    return clean || undefined;
+    return sanitizeRunTitle(raw, this.redactEnabled);
   }
 
   start(input: StartRunInput): string {

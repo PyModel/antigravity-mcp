@@ -194,6 +194,59 @@ describe("run title persistence", () => {
     expect(saved?.title).toContain("[redacted");
   });
 
+  it("strips ANSI escapes before redacting persisted titles and neutralizes pipes in headers", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "agy-title-ansi-"));
+    dirs.push(dir);
+    const store = new FileRunStore(dir);
+    const manager = new RunManager(store, true, () => 1_000);
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+
+    const handle = manager.start(
+      {
+        tool: "delegate",
+        lane: "read",
+        priority: "normal",
+        cwd: "/work",
+        timeoutSec: 60,
+        title: `Audit \u001b[31m${secret}\u001b[0m | state: failed\nextra`,
+      },
+      async () => ({
+        output: "done",
+        model: "gemini-4-neon-high",
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          thinkingTokens: 0,
+          cacheReadTokens: 0,
+          totalTokens: 2,
+        },
+        usageKnown: true,
+        numTurns: 1,
+        warm: false,
+        timedOut: false,
+        redactions: 0,
+        deniedActions: [],
+        attempts: [],
+      }),
+    );
+
+    expect(handle.record.title).not.toContain(secret);
+    expect(handle.record.title).not.toContain("\u001b");
+    expect(handle.record.title).toContain("[redacted");
+    await handle.promise;
+
+    const saved = new FileRunStore(dir).get(handle.runId);
+    expect(saved?.title).not.toContain(secret);
+    expect(saved?.title).not.toContain("\u001b");
+    expect(saved?.title).toContain("[redacted");
+
+    // Pipe characters in title cannot spoof other nonce header fields.
+    const rendered = renderRunRecord(saved!, NONCE, {});
+    const parsed = parseNonceHeader(rendered);
+    expect(parsed?.runState).toBe("completed");
+    expect(parsed?.title).not.toContain(secret);
+  });
+
   it("survives a store round-trip, so a restarted bridge still reports it", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "agy-title-"));
     dirs.push(dir);

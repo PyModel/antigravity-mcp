@@ -161,6 +161,9 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       resetOutputFetch();
       // A row without a run id yet (an in-flight call) has nothing to load.
       const target = ctx.tasks.byId.get(id)?.runId;
+      if (ctx.stopConfirm && ctx.stopConfirm !== target) {
+        await writeStopConfirm($, null);
+      }
       if (target) {
         if (ctx.view === "output") loadAndRestoreOutput($, target);
         if (ctx.view === "files" || ctx.view === "details") {
@@ -169,6 +172,7 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
       }
     },
     setFilter: async (filter: MonitorFilter) => {
+      if (ctx.stopConfirm) await writeStopConfirm($, null);
       await writeFilter($, filter);
       await savePrefsToStore($, filter);
     },
@@ -201,6 +205,9 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
     },
     setQuery: async (query) => {
       await writeSearch($, { query });
+      if (ctx.searchTarget === "runs" && ctx.listPage > 0) {
+        await writeListPage($, 0);
+      }
     },
     toggleFollow: async () => {
       if (!runId) return;
@@ -685,14 +692,16 @@ function searchField(ctx: Ctx) {
 function activeFilterRow(ctx: Ctx) {
   const { ui, cols } = ctx;
   const query = ctx.search.query.trim();
+  const gap = cols < 24 ? 1 : 2;
+  const budget = Math.max(4, cols - gap - 5);
   return ui.Box({
     flexDirection: "row",
-    columnGap: 2,
+    columnGap: gap,
     children: [
       ui.Text({
         dimColor: true,
         wrap: "truncate-end",
-        children: [clipCols(`Filter (${ctx.searchTarget}): "${query}"`, Math.max(8, cols - 10))],
+        children: [clipCols(`Filter (${ctx.searchTarget}): "${query}"`, budget)],
       }),
       ui.Button({
         key: "agy-search-clear",

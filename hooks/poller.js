@@ -86,6 +86,8 @@ let releaseDetailFlight = null;
 let detailToken = 0;
 /** In-flight `mode: "output"` load `{ runId, epoch }` so background polls reuse it instead of invalidating it. */
 let activeOutputLoad = null;
+/** Latest `{ runId, updatedAt, epoch }` seen while `activeOutputLoad` was pending, for an immediate follow-up. */
+let queuedOutputRefresh = null;
 /** The run whose output was last fetched, and the activity stamp it was fetched at. */
 let lastOutputFetch = { runId: null, updatedAt: -1 };
 /** Per-run last fetched output tails (LRU), so paused counts never double-count across view switches. */
@@ -110,6 +112,7 @@ export function resetOutputFetch() {
 /** Forgets both the output fetch stamp and cached tails on a session switch. */
 export function clearOutputState() {
   lastOutputFetch = { runId: null, updatedAt: -1 };
+  queuedOutputRefresh = null;
   lastFetchedTails.clear();
 }
 
@@ -197,19 +200,41 @@ async function maybeRefreshOutput($, snapshot) {
     const updatedAt = run ? (typeof run.updatedAt === "number" ? run.updatedAt : -1) : -2;
     if (lastOutputFetch.runId === selected && lastOutputFetch.updatedAt === updatedAt) return;
     // Reuse an in-flight output load for this run so periodic status polls never
-    // invalidate and starve a slower get_run call.
+    // invalidate and starve a slower get_run call. Remember if updatedAt moved
+    // (for example, the run finished) so we follow up as soon as the load lands.
     if (
       activeOutputLoad &&
       activeOutputLoad.epoch === epoch &&
       activeOutputLoad.runId === selected
     ) {
+      queuedOutputRefresh = { runId: selected, updatedAt, epoch };
       return;
     }
+    const myEpoch = epoch;
     const loaded = await fetchRunDetail($, selected, "output");
     // Only a load that landed may stamp: a transient failure stays retryable.
-    if (loaded) lastOutputFetch = { runId: selected, updatedAt };
+    if (loaded && myEpoch === epoch) lastOutputFetch = { runId: selected, updatedAt };
   } catch {
     // A failed output refresh leaves the last record on screen.
+  }
+}
+
+/** Triggers one immediate follow-up output fetch when a run moved/finished mid-load. */
+async function drainQueuedOutputRefresh($, myEpoch, runId) {
+  const queued = queuedOutputRefresh;
+  if (!queued || queued.epoch !== myEpoch || queued.runId !== runId) return;
+  queuedOutputRefresh = null;
+  if (myEpoch !== epoch) return;
+  if (lastOutputFetch.runId === runId && lastOutputFetch.updatedAt === queued.updatedAt) return;
+  try {
+    const [view, paneOpen] = await Promise.all([readView($), readPaneOpen($)]);
+    if (!paneOpen || view !== "output" || myEpoch !== epoch) return;
+    const loaded = await fetchRunDetail($, runId, "output");
+    if (loaded && myEpoch === epoch) {
+      lastOutputFetch = { runId, updatedAt: queued.updatedAt };
+    }
+  } catch {
+    // A failed follow-up leaves the landed output on screen.
   }
 }
 
@@ -824,7 +849,12 @@ export async function fetchRunDetail($, runId, mode) {
       await detailInFlight;
       if (myToken !== detailToken || myEpoch !== epoch) return false;
     }
-    return await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
+    const ok = await executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedAt);
+    if (outputLoadToken && activeOutputLoad === outputLoadToken) activeOutputLoad = null;
+    if (ok && mode === "output" && myToken === detailToken && myEpoch === epoch) {
+      void drainQueuedOutputRefresh($, myEpoch, runId);
+    }
+    return ok;
   } finally {
     if (outputLoadToken && activeOutputLoad === outputLoadToken) activeOutputLoad = null;
   }
