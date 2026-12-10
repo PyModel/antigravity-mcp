@@ -10,6 +10,7 @@ import {
   header,
   liveRun,
   recentRun,
+  runCommand,
   snapshot,
   stubSession,
 } from "./stub.ts";
@@ -178,7 +179,7 @@ test("matches only the Antigravity tools, never changes input, and pauses on a S
 });
 
 test("the band: aggregate with Open monitor while closed, nothing redundant while open, yields to surveys", async ($, on) => {
-  const { clock, opens, closes } = stubSession(on, {
+  const { clock, opens } = stubSession(on, {
     screenReader: false,
     status: () =>
       snapshot({
@@ -189,7 +190,7 @@ test("the band: aggregate with Open monitor while closed, nothing redundant whil
       }),
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(300);
 
   // Open and healthy: the pane has the detail, so the band says nothing.
@@ -254,7 +255,7 @@ test("the band keeps a failure that finished while the monitor was closed, until
   await band.unmount();
 
   // Once the monitor has been open, the band has nothing left to say.
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   const after = await $.ui.mount({ ...bandProps(), surface: "terminal" });
   expect(await after.keepsBeneath()).toBe(true);
   await after.unmount();
@@ -498,7 +499,7 @@ test("an open idle monitor shows transport/refresh problems in the band and yiel
     statusDelayMs: () => (hang ? 60_000 : 0),
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(400);
 
   // Open and idle and healthy: band yields.
@@ -582,7 +583,7 @@ test("live fan-out says legs settled while finished fan-out says legs answered",
   expect(await joinedTexts(liveFooter)).toContain("2/3 legs settled");
   await liveFooter.unmount();
 
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   const livePane = await $.ui.mount(paneProps(64, 24));
   expect(await joinedTexts(livePane)).toContain("2/3 legs settled");
   await livePane.unmount();

@@ -1,6 +1,7 @@
 // Shared engine stubs for the mod tests: each `on(...)` here stands in for
 // the engine beneath the plugin.
-import { mock, type Engine, type test } from "claude-code/testing";
+import type { McpConnectResult, McpToolResult, On, SessionInfo } from "claude-code";
+import { mock, type Engine } from "claude-code/testing";
 
 export const PLUGIN_DELEGATE = "mcp__plugin_antigravity-mcp_antigravity__delegate";
 export const STANDALONE_ANALYZE = "mcp__antigravity__analyze_files";
@@ -9,7 +10,7 @@ export const NONCE = "aabbccddeeff";
 export const RUN_A = "run_m1abc_9f2c1a3b";
 export const RUN_B = "run_m1abd_0a0b0c0d";
 
-export type On = Parameters<Parameters<typeof test>[1]>[1];
+export type { On };
 
 /** Where a pane is seated; the engine's own words. */
 export type Placement = "dock" | "inline" | "widget" | "full";
@@ -133,6 +134,7 @@ export function snapshot(over: Record<string, unknown> = {}) {
       agyVersion: "1.5.26",
       upstreamAgyVersion: "1.5.26",
       missingFlags: [],
+      features: [],
     },
     preference: { model: "gemini-4-neon-high", effort: "high" },
     askModel: false,
@@ -238,7 +240,10 @@ export function stubSession(on: On, opts: StubOpts = {}) {
   on("session.stop", () => ({ isTurnRunning: true }));
   on("session.load", () => ({ skip: "the test kit cannot bind another session" }));
   on("session.end", () => ({ sessionId: "sess-1" }));
-  on("session.info", () => ({ value: { isScreenReader: opts.screenReader ?? false } }));
+  on("session.info", () => ({
+    // The stub answers only what the mod reads; the engine's own record is wider.
+    value: { isScreenReader: opts.screenReader ?? false, transcriptPath: "" } as SessionInfo,
+  }));
   on("session.version", () => {
     if (opts.hostVersion === null) throw new Error("session.version is not supported");
     return { value: { version: opts.hostVersion ?? "2.1.340" } };
@@ -258,6 +263,8 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     return { value: undefined };
   });
   on("ui.open", (_$, e) => {
+    // SAFETY: the open argument is the engine's own pane request; the stub only
+    // records it, so it is read as plain data.
     opens.push(e as unknown as Record<string, unknown>);
     const placed = opts.placed ? opts.placed() : true;
     return { value: placed ? { isPlaced: true } : { isPlaced: false, reason: "no-surface" } };
@@ -267,12 +274,15 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     return { value: undefined };
   });
   on("ui.panes", () => ({ value: opts.panes ? opts.panes() : [] }));
-  on("ui.copy", (_$, e) => {
+  on("ui.copy", (_$, e, next) => {
     if (typeof e.text === "string") copies.push(e.text);
-    return { value: undefined };
+    return next(e);
   });
   on("mcp.connect", () => ({
-    value: opts.connectResult ?? { isConnected: true, server: PLUGIN_SERVER },
+    value: (opts.connectResult ?? {
+      isConnected: true,
+      server: PLUGIN_SERVER,
+    }) as McpConnectResult,
   }));
   on("mcp.call", async (_$, e) => {
     mcpCalls.push({ server: e.server, tool: e.tool, args: e.args });
@@ -285,36 +295,54 @@ export function stubSession(on: On, opts: StubOpts = {}) {
       // Live polls omit full-only fields (models, routes, agents, skillsLine)
       // just like the real server's detail="live" handler.
       const raw = opts.status ? opts.status(args) : snapshot();
+      // SAFETY: the status builder returns a plain snapshot object; the live
+      // variant omits four optional keys the union type does not name.
+      const rawRecord = raw as Record<string, unknown>;
       const structured =
-        args.detail === "live" && raw.detail !== "full"
+        args.detail === "live" && rawRecord.detail !== "full"
           ? (({ models: _m, routes: _r, agents: _a, skillsLine: _s, ...live }) => ({
               ...live,
               detail: "live",
-            }))(raw)
+            }))(rawRecord)
           : { ...raw, detail: args.detail === "live" ? "live" : "full" };
       return {
         value: {
           content: [{ type: "text" as const, text: JSON.stringify(structured) }],
           isError: false,
-        },
+        } as McpToolResult,
       };
     }
     if (e.tool === "get_run" && opts.getRun) {
       const delay = opts.getRunDelayMs ? opts.getRunDelayMs(args) : 0;
       if (delay > 0) await clock.sleep(delay);
       const r = opts.getRun(args);
-      return { value: { content: [{ type: "text", text: r.text }], isError: r.isError ?? false } };
-    }
-    if (e.tool === "set_model") {
-      return { value: { content: [{ type: "text", text: "model set" }], isError: false } };
-    }
-    if (e.tool === "cancel_run") {
-      const answer = opts.cancelRun ? opts.cancelRun(args) : { text: "cancel requested" };
       return {
-        value: { content: [{ type: "text", text: answer.text }], isError: answer.isError ?? false },
+        value: {
+          content: [{ type: "text", text: r.text }],
+          isError: r.isError ?? false,
+        } as McpToolResult,
       };
     }
-    return { value: { content: [{ type: "text", text: "ok" }], isError: false } };
+    if (e.tool === "set_model") {
+      return {
+        value: {
+          content: [{ type: "text", text: "model set" }],
+          isError: false,
+        } as McpToolResult,
+      };
+    }
+    if (e.tool === "cancel_run") {
+      const cancel = opts.cancelRun ? opts.cancelRun(args) : { text: "cancel requested" };
+      return {
+        value: {
+          content: [{ type: "text", text: cancel.text }],
+          isError: cancel.isError ?? false,
+        } as McpToolResult,
+      };
+    }
+    return {
+      value: { content: [{ type: "text", text: "ok" }], isError: false } as McpToolResult,
+    };
   });
 
   return { clock, saved, statusLines, toasts, opens, closes, copies, mcpCalls };

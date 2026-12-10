@@ -151,7 +151,7 @@ test("a slow live poll that started before a background dispatch does not mark t
     result: `[antigravity-mcp ${NONCE}] run: ${RUN_A} | state: running | tool: delegate | lane: read | priority: normal | cwd: /work | running: 0s (queued 0s)`,
   }));
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   // Advance 500ms so the slow first live poll (started at 10_000) is in flight, then dispatch RUN_A at 10_500.
   await clock.advance(500);
   await $.tool.call({
@@ -192,7 +192,7 @@ test("get_run serializes raw calls and runs a queued Output load after a pending
     },
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy", "");
   await clock.advance(400);
   const pane = await $.ui.mount(paneProps(64, 24));
   // Trigger Inspect (record, 500ms), then immediately Output (include_output: true) while record is in flight.
@@ -228,14 +228,14 @@ test("headless /agy refresh awaits forced full status while plain /agy stays liv
   await $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "tu-ref-h2", prompt: "b" });
 
   mcpCalls.length = 0;
-  const plainRes = (await $.command.run({ command: "agy", args: "" })) as { text?: string };
+  const plainRes = (await runCommand($, "agy", "")) as { text?: string };
   expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.detail === "live")).toBe(true);
   expect(mcpCalls.some((c) => c.tool === "agy_status" && c.args?.detail === "full")).toBe(false);
   expect(plainRes.text).toContain("not started: 2 calls");
   expect(plainRes.text).toContain("Saved model");
 
   mcpCalls.length = 0;
-  const refreshRes = (await $.command.run({ command: "agy", args: "refresh" })) as {
+  const refreshRes = (await runCommand($, "agy", "refresh")) as {
     text?: string;
   };
   expect(

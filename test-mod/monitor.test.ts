@@ -1,6 +1,6 @@
 // AGY Monitor: names, the three views, truthful state, and the actions that
 // fit the moment. Every assertion is about what a person can read or do.
-import { expect, test } from "claude-code/testing";
+import { expect, test, type Engine } from "claude-code/testing";
 import { displayWidth } from "../hooks/parser.js";
 import { appendedCount } from "../hooks/poller.js";
 import { renderPlainStatusText } from "../hooks/ui/monitor.tsx";
@@ -17,6 +17,7 @@ import {
   snapshot,
   stubSession,
   toolCall,
+  type On,
 } from "./stub.ts";
 
 function texts(view: { findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>> }) {
@@ -45,7 +46,7 @@ function recordText(
   return lines.join("\n");
 }
 
-async function openMonitor($, on, opts: Parameters<typeof stubSession>[1] = {}) {
+async function openMonitor($: Engine, on: On, opts: Parameters<typeof stubSession>[1] = {}) {
   const stub = stubSession(on, opts);
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work/pos-rail" });
   await runCommand($, "agy");
