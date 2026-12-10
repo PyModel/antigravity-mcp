@@ -1,0 +1,9 @@
+{
+  "//": "Type-checks the Claude Code mod's hooks against the declarations the installed Claude Code writes into .claude-plugin/types when it loads this plugin. That folder is generated and gitignored, so this config only resolves after a session has loaded the plugin from this folder; npm run typecheck:mod skips when it is absent. The mod's tests are type-checked by `claude plugin validate`.",
+  "extends": "../.claude-plugin/types/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "allowJs": true
+  },
+  "include": ["../.claude-plugin/types", ".", "../types"]
+}

@@ -52,6 +52,8 @@ export interface StartRunInput {
   conversationId?: string;
   /** The caller's reference for the call that started this run. */
   clientRef?: string | undefined;
+  /** The caller's short name for this run, shown by monitors. */
+  title?: string | undefined;
   fanoutLegs?: { label: string; model?: string }[];
 }
 
@@ -106,6 +108,7 @@ export class LiveRunTracker {
       preview: "",
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       ...(input.clientRef ? { clientRef: input.clientRef } : {}),
+      ...(input.title ? { title: input.title } : {}),
       ...(input.fanoutLegs
         ? {
             fanout: {
@@ -236,6 +239,7 @@ export class LiveRunTracker {
       ...(existing?.clientRef && record.clientRef === undefined
         ? { clientRef: existing.clientRef }
         : {}),
+      ...(existing?.title && record.title === undefined ? { title: existing.title } : {}),
       ...record,
       ...(neverStarted && record.status !== "ok" && !record.finishedReason
         ? { finishedReason: "not_started" }
@@ -337,6 +341,8 @@ export const LIVE_RUN_SCHEMA = z.object({
   conversationId: z.string().optional(),
   /** The `client_ref` of the call that started this run, when it sent one. */
   clientRef: z.string().optional(),
+  /** The caller's short name for this run, when it sent one. */
+  title: z.string().optional(),
   fanout: z
     .object({
       total: z.number(),
@@ -389,6 +395,8 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   note: z.string().optional(),
   /** The `client_ref` of the call that started this run, when it sent one. */
   clientRef: z.string().optional(),
+  /** The caller's short name for this run, when it sent one. */
+  title: z.string().optional(),
   /** Structured failure cause when the run failed (e.g. `unauthenticated`, `quota`, `network`). */
   failureKind: z.string().optional(),
   finishedReason: z.string().optional(),

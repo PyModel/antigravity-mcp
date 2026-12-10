@@ -478,6 +478,7 @@ export function createToolHandler(
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
         ...(routing.retry_failed !== undefined ? { retryFailed: routing.retry_failed } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
+        ...(routing.title ? { title: routing.title } : {}),
         ...(tool.kind !== "fanout" && routing.prompt_file
           ? { promptFile: routing.prompt_file }
           : {}),

@@ -289,7 +289,7 @@ export function buildStatusStructured(input: {
       agyVersion: input.status.agyVersion,
       upstreamAgyVersion: UPSTREAM_AGY_VERSION,
       missingFlags: input.status.missingFlags,
-      features: ["client_ref"],
+      features: ["client_ref", "run_title"],
     },
     preference: input.status.preference
       ? {

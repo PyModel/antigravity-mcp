@@ -557,6 +557,7 @@ export class Delegator {
             mode,
             ...(readOnly ? { readOnly } : {}),
             ...(req.conversationId ? { conversationId: req.conversationId } : {}),
+            ...(req.title ? { title: req.title } : {}),
             clientRef: req.clientRef,
           });
         }

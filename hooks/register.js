@@ -25,6 +25,8 @@ import {
   parseNonceHeader,
   sanitizeText,
   taskLabelFromInput,
+  taskPromptFromInput,
+  taskTitleFromInput,
 } from "./parser.js";
 import {
   bumpEpoch,
@@ -38,8 +40,6 @@ import {
 } from "./poller.js";
 import {
   hydrateFaultsFromStore,
-  hydratePrefsFromStore,
-  normalizeTab,
   readActiveCalls,
   readCompletedCalls,
   readConnection,
@@ -50,18 +50,22 @@ import {
   recordCallFinish,
   recordCallStart,
   recordHookFault,
-  writeOutputRunId,
   writePaneOpen,
-  writePaneView,
-  writeRunDetail,
   writeSeenAt,
-  writePaneTab,
+  writeSessionCwd,
 } from "./state.js";
 import { callOutcomeOf } from "./store.js";
-import { renderAbovePrompt } from "./ui/above-prompt.js";
-import { openMonitor, renderPane, renderPlainStatusText } from "./ui/pane.js";
+import { renderAbovePrompt } from "./ui/above-prompt.tsx";
+import { handleScroll, openMonitor, renderPane, renderPlainStatusText } from "./ui/monitor.tsx";
 import { renderSpinner } from "./ui/spinner.js";
 import { renderToolGroup, renderToolUse } from "./ui/tool-rows.js";
+import {
+  hydratePrefsFromStore,
+  writeDetailOpen,
+  writeSearch,
+  writeStopConfirm,
+  writeStopRequest,
+} from "./view-state.ts";
 
 function normalizeOptions(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
@@ -93,24 +97,26 @@ function logHookError($, kind, err) {
   swallow(recordHookFault($, { kind, message: err?.message ?? `${kind} failed` }));
 }
 
-const COMMAND_HINT = "[live|history|files|models|refresh]";
+const COMMAND_HINT = "[full|refresh]";
 
 async function runMonitorCommand($, e) {
   clearStopPause();
   await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
   const arg = typeof e.args === "string" ? e.args.trim().toLowerCase() : "";
-  const tab = normalizeTab(arg);
-  if (tab) await writePaneTab($, tab);
-  const wantFull = arg === "refresh" || tab === "models";
+  // `full` asks for the whole window; `refresh` forces a full-detail probe.
+  // The surface decides whether it seats the pane full.
+  const wantFull = arg === "full";
   const forceRefresh = arg === "refresh";
+  const detail = wantFull || forceRefresh ? "full" : "live";
   const placed = await openMonitor($, {
     full: wantFull,
     forceRefresh,
+    detail,
   });
   if (placed && placed.isPlaced) return {};
   // No surface draws panes (`claude -p`): await the requested refresh, then answer in plain text.
   await fetchStatusSnapshot($, {
-    detail: wantFull ? "full" : "live",
+    detail,
     userAsked: true,
     ...(forceRefresh ? { forceRefresh: true } : {}),
   });
@@ -147,9 +153,9 @@ export function register(on, rawOptions) {
     for (const cmd of [
       {
         name: "agy",
-        description: "Open the AGY monitor: Antigravity tasks, history, files and models",
+        description: "Open the AGY Monitor: runs, activity, output and files",
       },
-      { name: "antigravity", description: "Same as /agy: open the AGY monitor" },
+      { name: "antigravity", description: "Same as /agy: open the AGY Monitor" },
     ]) {
       try {
         // `immediate`: `/agy` opens the monitor mid-turn instead of waiting.
@@ -159,6 +165,7 @@ export function register(on, rawOptions) {
         // Command registration can be unavailable in a restricted host.
       }
     }
+    await writeSessionCwd($, typeof e.cwd === "string" ? e.cwd : null);
     await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
     try {
       // A reload can find the monitor still open: take the engine's word for it.
@@ -183,9 +190,13 @@ export function register(on, rawOptions) {
     const settled = await next(e);
     if (settled && !settled.skip) {
       bumpEpoch();
-      await writePaneView($, "list");
-      await writeOutputRunId($, null);
-      await writeRunDetail($, null);
+      // A new transcript starts from the list: nothing half-open carries over.
+      await Promise.all([
+        writeDetailOpen($, false),
+        writeSearch($, { open: false, query: "" }),
+        writeStopConfirm($, null),
+        writeStopRequest($, null),
+      ]);
       await Promise.all([hydratePrefsFromStore($), hydrateFaultsFromStore($)]);
       // bumpEpoch cancelled the pending poll: an open monitor needs its loop back,
       // as session.start gives it, unless the user stopped polling (PR #102 review).
@@ -202,12 +213,12 @@ export function register(on, rawOptions) {
   on("session.stop", async ($, e, next) => {
     pauseForStop($);
     return next(e);
-  }).catch(($, e, next) => next(e));
+  }).catch((_$, e, next) => next(e));
 
   on("session.end", async ($, e, next) => {
     stopPoller($);
     return next(e);
-  }).catch(($, e, next) => next(e));
+  }).catch((_$, e, next) => next(e));
 
   // Closing the monitor only hides it: every run goes on.
   on("ui.close", async ($, e, next) => {
@@ -217,7 +228,7 @@ export function register(on, rawOptions) {
       await writeSeenAt($, await $.clock.now());
     }
     return out;
-  }).catch(($, e, next) => next(e));
+  }).catch((_$, e, next) => next(e));
 
   on("command.run", { command: "agy" }, async ($, e) => runMonitorCommand($, e)).catch(
     commandFailed,
@@ -257,6 +268,8 @@ export function register(on, rawOptions) {
 
       const startedAt = await $.clock.now();
       const label = taskLabelFromInput(parsedTool.tool, e);
+      const title = taskTitleFromInput(e);
+      const prompt = taskPromptFromInput(e);
       const inputCwd = typeof e.cwd === "string" && e.cwd ? sanitizeText(e.cwd, 400) : undefined;
       // The call's own id rides along as client_ref, so the bridge reports it on
       // this call's run and the monitor ties the two exactly. A bridge too old to
@@ -269,6 +282,8 @@ export function register(on, rawOptions) {
         tool: parsedTool.tool,
         server: parsedTool.server,
         label,
+        ...(title ? { title } : {}),
+        ...(prompt ? { prompt } : {}),
         ...(inputCwd ? { cwd: inputCwd } : {}),
         ...(typeof e.agentId === "string" ? { agentId: e.agentId } : {}),
         ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
@@ -289,11 +304,13 @@ export function register(on, rawOptions) {
         throw err;
       } finally {
         const finishedAt = await $.clock.now();
-        const rawText = outcome
-          ? typeof outcome.text === "string" && outcome.text.length > 0
-            ? outcome.text
-            : extractTextFromResult(outcome.result ?? outcome)
-          : "";
+        let rawText = "";
+        if (outcome) {
+          rawText =
+            typeof outcome.text === "string" && outcome.text.length > 0
+              ? outcome.text
+              : extractTextFromResult(outcome.result ?? outcome);
+        }
         const header = parseNonceHeader(rawText);
         const pluginMeta = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"];
         const metaRunId =
@@ -312,12 +329,11 @@ export function register(on, rawOptions) {
         const requestedEffort =
           typeof e.effort === "string" && e.effort ? sanitizeText(e.effort, 16) : undefined;
         const resolvedEffort = trustedMetaEffort ?? requestedEffort;
-        const effectiveHeader =
-          header && !header.runId && trustedMetaRunId
-            ? { ...header, runId: trustedMetaRunId }
-            : !header && trustedMetaRunId
-              ? { runId: trustedMetaRunId }
-              : header;
+        let effectiveHeader = header;
+        if (trustedMetaRunId) {
+          if (header && !header.runId) effectiveHeader = { ...header, runId: trustedMetaRunId };
+          else if (!header) effectiveHeader = { runId: trustedMetaRunId };
+        }
         const denied = Boolean(outcome?.deny);
         const isError = threw || denied || Boolean(outcome?.isError);
         const call = callOutcomeOf({ header: effectiveHeader, isError, threw, denied });
@@ -333,6 +349,8 @@ export function register(on, rawOptions) {
           toolUseId: e.tool_use_id,
           tool: parsedTool.tool,
           label,
+          ...(title ? { title } : {}),
+          ...(prompt ? { prompt } : {}),
           ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
           ...(call.runId ? { runId: call.runId } : {}),
           ...(call.runState ? { runState: call.runState } : {}),
@@ -350,16 +368,16 @@ export function register(on, rawOptions) {
           ...(resolvedEffort ? { effort: resolvedEffort } : {}),
           warm: Boolean(header?.warm),
           ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
-          ...(header?.tokens !== undefined ? { tokens: header.tokens } : {}),
+          ...(header?.tokens === undefined ? {} : { tokens: header.tokens }),
           usageIncomplete: Boolean(header?.usageIncomplete),
           ...(header?.readOnly ? { readOnly: header.readOnly } : {}),
-          ...(header?.wroteInReadOnlyMode !== undefined
-            ? { wroteInReadOnlyMode: header.wroteInReadOnlyMode }
-            : {}),
+          ...(header?.wroteInReadOnlyMode === undefined
+            ? {}
+            : { wroteInReadOnlyMode: header.wroteInReadOnlyMode }),
           deniedActions: header?.deniedActions ?? 0,
           deniedNames: header?.deniedNames ?? [],
           redactions: header?.redactions ?? 0,
-          ...(header?.truncatedFrom !== undefined ? { truncatedFrom: header.truncatedFrom } : {}),
+          ...(header?.truncatedFrom === undefined ? {} : { truncatedFrom: header.truncatedFrom }),
           timedOut: Boolean(header?.timedOut),
           ...(header?.failover ? { failover: header.failover } : {}),
           ...(header?.note ? { note: header.note } : {}),
@@ -378,7 +396,7 @@ export function register(on, rawOptions) {
   });
 
   on("ui.render", { component: "Spinner" }, ($, e, next) => renderSpinner($, e, next, opts)).catch(
-    ($, e, next) => next(e),
+    (_$, e, next) => next(e),
   );
   on(
     "ui.render",
@@ -389,14 +407,24 @@ export function register(on, rawOptions) {
       },
     },
     ($, e, next) => renderToolUse($, e, next, opts),
-  ).catch(($, e, next) => next(e));
+  ).catch((_$, e, next) => next(e));
   on("ui.render", { component: "ToolGroup" }, ($, e, next) =>
     renderToolGroup($, e, next, opts),
-  ).catch(($, e, next) => next(e));
+  ).catch((_$, e, next) => next(e));
   on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
     renderAbovePrompt($, e, next, opts),
-  ).catch(($, e, next) => next(e));
+  ).catch((_$, e, next) => next(e));
   on("ui.render", { component: "Pane" }, ($, e, next) => renderPane($, e, next)).catch(
-    ($, e, next) => next(e),
+    (_$, e, next) => next(e),
+  );
+  // The pane's window moved: a person's move pauses following, a plugin move
+  // restores a reading position this mod asked for. A hook that fails must
+  // still let a readable offset through, or the person could not scroll.
+  on("ui.scroll", { requestId: PANE_ID }, ($, e, next) => handleScroll($, e, next)).catch(
+    (_$, e, next) => {
+      const offset = e?.offset;
+      const whole = typeof offset === "number" && Number.isInteger(offset) && offset >= 0;
+      return whole ? next(e) : {};
+    },
   );
 }

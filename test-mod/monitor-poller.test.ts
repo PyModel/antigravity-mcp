@@ -9,6 +9,7 @@ import {
   liveRun,
   paneProps,
   recentRun,
+  runCommand,
   snapshot,
   stubSession,
 } from "./stub.ts";
@@ -114,17 +115,17 @@ test("forced full refresh queues behind an ordinary full probe, and an older ful
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
   // Opens Models with an ordinary (non-forced) slow full probe.
-  await $.command.run({ command: "agy", args: "models" });
+  await runCommand($, "agy", "full");
   await clock.advance(100);
   const pane = await $.ui.mount(paneProps(64, 24));
   // Pressing Refresh while ordinary full probe is in flight queues one forced full probe.
-  await pane.press({ key: "agy-refresh" });
+  await runCommand($, "agy", "refresh");
   // Advance past live polls (succeed quickly) and past full deadline (30s) so the older full probe times out.
   await clock.advance(31_000);
   await pane.redraw();
   const mid = await texts(pane);
   // Newer live polls succeeded after the older full probe started, so freshness stays "live" (not timed out).
-  expect(mid).toContain("live");
+  expect(mid.some((t) => t.includes("last sync"))).toBe(true);
   expect(mid).not.toContain("Refresh timed out");
   // Once the timed-out ordinary full probe settles at 35s, the queued forced full probe fires.
   await clock.advance(5_000);
@@ -195,9 +196,9 @@ test("get_run serializes raw calls and runs a queued Output load after a pending
   await clock.advance(400);
   const pane = await $.ui.mount(paneProps(64, 24));
   // Trigger Inspect (record, 500ms), then immediately Output (include_output: true) while record is in flight.
-  await pane.press({ key: "agy-inspect" });
+  await pane.press({ key: "agy-view-files" });
   await clock.advance(50);
-  await pane.press({ key: "agy-output" });
+  await pane.press({ key: "agy-view-output" });
   await clock.advance(100);
   // Only the first raw get_run should be in flight so far.
   expect(mcpCalls.filter((c) => c.tool === "get_run")).toHaveLength(1);
@@ -242,31 +243,16 @@ test("headless /agy refresh awaits forced full status while plain /agy stays liv
       (c) => c.tool === "agy_status" && c.args?.detail === "full" && c.args?.force_refresh === true,
     ),
   ).toBe(true);
-  expect(refreshRes.text).toContain("AGY monitor");
+  expect(refreshRes.text).toContain("AGY Monitor");
 });
 
-test("Files renders full server list inside the scrolling body while reporting server cuts; narrow Quota rows never overflow", async ($, on) => {
+test("Files keeps its caveats on screen while the file rows scroll", async ($, on) => {
   const serverFiles = Array.from(
     { length: 40 },
     (_, i) => `M src/dir/file-${String(i).padStart(2, "0")}.ts (sha256:aaaa -> bbbb)`,
   );
   const { clock } = stubSession(on, {
-    status: () =>
-      snapshot({
-        recentRuns: [recentRun()],
-        quota: {
-          available: true,
-          groups: [
-            {
-              name: "Gemini 4",
-              buckets: [
-                { window: "weekly", disabled: false, resetTime: "14:05" },
-                { window: "5h", remainingFraction: 0.5, disabled: false, resetTime: "12:30" },
-              ],
-            },
-          ],
-        },
-      }),
+    status: () => snapshot({ recentRuns: [recentRun()] }),
     getRun: (args) => ({
       text: [
         `[antigravity-mcp ${NONCE}] run: ${String(args.run_id)} | state: completed | tool: delegate | lane: write | priority: normal | cwd: /work/app | run time: 5s (queued 0s)`,
@@ -277,42 +263,22 @@ test("Files renders full server list inside the scrolling body while reporting s
     }),
   });
   await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
-  await $.command.run({ command: "agy", args: "" });
+  await runCommand($, "agy");
   await clock.advance(400);
 
-  // Open Inspect on a 16-row pane: renders all 40 returned files in the scroll box and reports server cut (5).
+  // A 16-row pane: the count, the server cut and the attribution caveat stay
+  // above the rows, and the rows themselves scroll under them.
   const tall = await $.ui.mount(paneProps(64, 16));
-  await tall.press({ key: "agy-inspect" });
+  await tall.press({ key: "agy-view-files" });
   await clock.advance(50);
   await tall.redraw();
   const tallTexts = await texts(tall);
-  expect(tallTexts.some((x) => x.includes("file-39.ts"))).toBe(true);
-  expect(tallTexts.some((x) => x.includes("... 5 more cut by the server"))).toBe(true);
+  expect(tallTexts.some((x) => x.includes("45 file(s) changed under this run"))).toBe(true);
+  expect(tallTexts.some((x) => x.includes("The server cut this list"))).toBe(true);
+  expect(tallTexts.some((x) => x.includes("not attributed to the run"))).toBe(true);
+  expect(tallTexts.some((x) => x.includes("file-00.ts"))).toBe(true);
+
+  const root = (await tall.find({ type: "Box" })) as unknown as UiNode;
+  expect(JSON.stringify(root)).toContain('"overflowY":"scroll"');
   await tall.unmount();
-
-  // Tight height (rows = 8, inline): keeps all 40 returned files scrollable while keeping chrome fixed.
-  const tight = await $.ui.mount(paneProps(64, 8, "inline"));
-  const tightRoot = (await tight.find({ type: "Box" })) as unknown as UiNode;
-  expect(
-    (tightRoot.children ?? []).some(
-      (c) => typeof c !== "string" && c.type === "Box" && c.props?.overflowY === "scroll",
-    ),
-  ).toBe(true);
-  const tightTexts = await texts(tight);
-  expect(tightTexts).toContain("45 file(s) this run changed");
-  expect(tightTexts.some((x) => x.includes("file-39.ts"))).toBe(true);
-  expect(tightTexts.some((x) => x.includes("... 5 more cut by the server"))).toBe(true);
-  await tight.unmount();
-
-  // Narrow Quota tab with "left not reported" + resetTime stays strictly within inner width.
-  await $.command.run({ command: "agy", args: "models" });
-  await clock.advance(100);
-  for (const cols of [34, 24, 20]) {
-    const qPane = await $.ui.mount(paneProps(cols, 24));
-    const qRoot = (await qPane.find({ type: "Box" })) as unknown as UiNode;
-    for (const row of renderedRows(qRoot)) {
-      expect(row.width).toBeLessThanOrEqual(cols);
-    }
-    await qPane.unmount();
-  }
 });

@@ -9,7 +9,6 @@
  * Telemetry comes from the mod's state and nonce-verified header lines only.
  */
 import {
-  AGY_TOOL_RE,
   TASK_TOOLS,
   extractTextFromResult,
   formatElapsed,
@@ -280,67 +279,15 @@ export async function renderToolUse($, e, next, opts) {
   });
 }
 
+/**
+ * `ToolGroup` draws nothing of its own.
+ *
+ * The host's group header already counts the calls, each call's own row
+ * carries its outcome, and the band above the prompt carries the aggregate:
+ * a group summary line repeated all three. The hook stays registered so the
+ * option that turns tool telemetry off keeps working.
+ */
 export async function renderToolGroup($, e, next, opts) {
   if (!opts.showResultFooter || e.props.isExpanded === true) return next(e);
-  const agyCalls = Array.isArray(e.props.calls)
-    ? e.props.calls.filter((c) => {
-        const m = AGY_TOOL_RE.exec(c.tool);
-        return m && TASK_TOOLS.has(m[1]);
-      })
-    : [];
-  if (agyCalls.length === 0) return next(e);
-
-  const theirs = await next(e);
-  const { tasks, completedCalls: completed, now, sep, isScreenReader } = await loadTasks($);
-  let running = 0;
-  let errored = 0;
-  let inBackground = 0;
-  let dispatchedSettled = 0;
-  let totalTokens = 0;
-  for (const c of agyCalls) {
-    if (c.isRunning) running++;
-    if (c.isErrored) errored++;
-    const rec = c.tool_use_id ? completed[c.tool_use_id] : null;
-    if (rec?.outcome === "dispatched") {
-      const task = rec.runId ? tasks.byId.get(rec.runId) : null;
-      if (task && (task.state === "running" || task.state === "queued")) inBackground++;
-      else dispatchedSettled++;
-    }
-    if (rec?.tokens) {
-      totalTokens += rec.tokens;
-    } else if (c.output) {
-      const hdr = parseNonceHeader(extractTextFromResult(c.output));
-      if (hdr?.tokens) totalTokens += hdr.tokens;
-    }
-  }
-  const animated = (running > 0 || inBackground > 0) && !isScreenReader;
-  const parts = [
-    {
-      text: `agy: ${agyCalls.length} task call${agyCalls.length === 1 ? "" : "s"}`,
-      ...(animated ? { shimmer: true } : { dimColor: true }),
-    },
-  ];
-  if (running > 0) {
-    parts.push({
-      text: `${running} running`,
-      ...(animated ? { shimmer: true } : { color: "warning" }),
-    });
-  }
-  if (inBackground > 0) {
-    parts.push({
-      text: `${inBackground} in background`,
-      ...(animated ? { shimmer: true } : { color: "planMode" }),
-    });
-  }
-  if (dispatchedSettled > 0)
-    parts.push({ text: `${dispatchedSettled} dispatched`, dimColor: true });
-  if (errored > 0) parts.push({ text: `${errored} failed`, color: "error" });
-  if (totalTokens > 0) parts.push({ text: `${formatTokens(totalTokens)} tok`, color: "success" });
-
-  if (animated) scheduleAnimFrame($);
-  const { Box, Text } = $.ui.resolve(e);
-  return Box({
-    flexDirection: "column",
-    children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
-  });
+  return next(e);
 }

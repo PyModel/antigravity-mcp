@@ -1,0 +1,126 @@
+/**
+ * The compact line above the prompt.
+ *
+ * Monitor closed: one quiet line with the counts that matter and a way in —
+ * `AGY · 3 active · 1 needs attention · Open monitor`. Attention states show
+ * here; routine tool events stay in the monitor.
+ * Monitor open: only what needs action (transport down, a refresh that
+ * failed); the pane carries everything else.
+ * Nothing to say, a survey, or a collapsed band: the band is left to others.
+ */
+import type { EngineInterface, RenderInput, RenderSurface } from "claude-code";
+import { displayWidth, truncateCols } from "../parser.js";
+import { STALE_AFTER_MS } from "../poller.js";
+import {
+  readActiveCalls,
+  readCompletedCalls,
+  readConnection,
+  readFreshness,
+  readPaneOpen,
+  readSeenAt,
+  readSnapshot,
+} from "../state.js";
+import { attentionOf, buildTasks, freshnessOf } from "../store.js";
+import { connectionWords } from "./look.js";
+import { openMonitor } from "./monitor.tsx";
+import type { Ui } from "./ui.ts";
+
+type BandEvent = RenderInput<"AbovePrompt", RenderSurface>;
+
+/** The one problem worth a line: transport first, then a refresh that failed. */
+function actionableProblem(
+  connection: { status?: string } | null,
+  fresh: { word: string },
+): string | null {
+  if (connection?.status === "unavailable") {
+    const c = connectionWords(connection);
+    return `${c.word}, ${c.hint}`;
+  }
+  if (fresh.word === "Refresh timed out" || fresh.word === "Refresh failed") return fresh.word;
+  return null;
+}
+
+export async function renderAbovePrompt(
+  $: EngineInterface,
+  e: BandEvent,
+  next: (e: BandEvent) => unknown,
+  opts: { showLiveBar?: boolean },
+) {
+  if (opts.showLiveBar === false) return next(e);
+  if (e.props.hasSurvey || e.props.isCollapsed) return next(e);
+
+  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, connection, seenAt] =
+    await Promise.all([
+      readActiveCalls($),
+      readCompletedCalls($),
+      readSnapshot($),
+      readFreshness($),
+      readPaneOpen($),
+      readConnection($),
+      readSeenAt($),
+    ]);
+  const tasks = buildTasks({
+    snapshot,
+    snapshotAt: fresh.observedAt ?? fresh.lastSuccessAt ?? undefined,
+    activeCalls,
+    completedCalls,
+  });
+  const active = tasks.active.length;
+  const attention = paneOpen ? [] : attentionOf(tasks, seenAt);
+  const now = await $.clock.now();
+  const look = freshnessOf(fresh, now, STALE_AFTER_MS);
+  const problem = actionableProblem(connection, look);
+  const ui: Ui = $.ui.resolve(e);
+  const cols = typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 80;
+
+  if (paneOpen) {
+    if (!problem) return next(e);
+    return ui.Text({
+      color: "error",
+      wrap: "truncate-end",
+      children: [truncateCols(`AGY ${problem}`, cols)],
+    });
+  }
+  if (active === 0 && attention.length === 0 && !problem) return next(e);
+
+  const compact = cols < 34;
+  const label = compact ? "Monitor" : "Open monitor";
+  const buttonCols = displayWidth(label) + 2;
+  const budget = Math.max(6, cols - buttonCols - 2);
+  const parts: string[] = [];
+  if (active > 0) parts.push(`${active} active`);
+  if (attention.length > 0) {
+    parts.push(`${attention.length} needs attention`);
+  }
+  const summary = parts.length ? `AGY · ${parts.join(" · ")}` : "AGY";
+  const children = problem
+    ? [
+        ui.Text({
+          color: "error",
+          wrap: "truncate-end",
+          children: [truncateCols(`AGY ${problem}`, budget)],
+        }),
+      ]
+    : [
+        ui.Text({ bold: true, children: ["AGY"] }),
+        ui.Text({
+          wrap: "truncate-end",
+          children: [truncateCols(summary.slice(3), budget - 3)],
+        }),
+      ];
+  return ui.Box({
+    flexDirection: "row",
+    columnGap: compact ? 1 : 2,
+    children: [
+      ui.Box({ flexDirection: "row", children }),
+      ui.Button({
+        key: "agy-open-monitor",
+        label,
+        plain: true,
+        onPress: async () => {
+          await openMonitor($);
+        },
+      }),
+    ],
+  });
+}

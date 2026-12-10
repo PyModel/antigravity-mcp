@@ -28,8 +28,8 @@
     "show_spinner_badge": {
       "type": "boolean",
       "title": "Show spinner telemetry",
-      "description": "Append active Antigravity model, step, and token progress to Claude Code's spinner.",
-      "default": true
+      "description": "Append active Antigravity model, step, and token progress to Claude Code's spinner. Off by default: the line above the prompt already carries the aggregate.",
+      "default": false
     },
     "show_result_footer": {
       "type": "boolean",

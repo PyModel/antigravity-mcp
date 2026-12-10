@@ -1,0 +1,86 @@
+/**
+ * What every AGY Monitor view draws from, and what it may do.
+ *
+ * One context is built per drawing by `monitor.tsx` from state alone: render
+ * hooks read, they never write and never call out. Presses run the `act`
+ * handlers, which write view state or start I/O outside the drawing.
+ */
+import type { AgyOutputReading, AgyRunDetail, AgyRunEvent } from "../../types/index";
+import type { Task, Tasks } from "../store.js";
+import type { MonitorFilter, MonitorSearch, MonitorView, StopRequest } from "../view-state.ts";
+import type { Ui } from "./ui.ts";
+
+export type Connection = {
+  status: "unknown" | "connected" | "unavailable";
+  server: string | null;
+  reason?: string;
+  message?: string;
+};
+
+export type Freshness = {
+  status: "idle" | "refreshing" | "ok" | "timed_out" | "error";
+  lastSuccessAt: number | null;
+  observedAt?: number | null;
+  lastAttemptAt: number | null;
+  error: string | null;
+};
+
+export type FreshLook = { word: string; color: string; age?: number };
+
+export type Actions = {
+  select: (id: string) => Promise<void>;
+  setFilter: (filter: MonitorFilter) => Promise<void>;
+  setView: (view: MonitorView) => Promise<void>;
+  openDetail: () => Promise<void>;
+  backToList: () => Promise<void>;
+  openSearch: () => Promise<void>;
+  closeSearch: () => Promise<void>;
+  setQuery: (query: string) => Promise<void>;
+  toggleFollow: () => Promise<void>;
+  askStop: () => Promise<void>;
+  confirmStop: () => Promise<void>;
+  cancelStop: () => Promise<void>;
+  copyPath: (path: string) => Promise<void>;
+  toggleHelp: () => Promise<void>;
+  refresh: () => Promise<void>;
+};
+
+export type Ctx = {
+  ui: Ui;
+  /** Columns the body may use, inside the pane's own padding. */
+  cols: number;
+  /** Rows the body may use. */
+  rows: number;
+  now: number;
+  isScreenReader: boolean;
+  sep: string;
+  snapshot: Record<string, unknown> | null;
+  connection: Connection;
+  fresh: Freshness;
+  freshLook: FreshLook;
+  /** The session's project, for the header. */
+  project: string;
+  tasks: Tasks;
+  /** The rows the current filter shows, newest first. */
+  list: Task[];
+  selected: Task | null;
+  detail: AgyRunDetail | null;
+  events: Record<string, AgyRunEvent[]>;
+  /** Recent sanitized hook/connection faults, oldest first. */
+  hookFaults: Array<{ kind: string; message: string; count: number }>;
+  filter: MonitorFilter;
+  view: MonitorView;
+  detailOpen: boolean;
+  search: MonitorSearch;
+  reading: AgyOutputReading | null;
+  stopConfirm: string | null;
+  stopRequest: StopRequest | null;
+  helpOpen: boolean;
+  /** True when the pane is wide and tall enough to stack the list above the run. */
+  roomy: boolean;
+  /** True when this host scrolls an inner Box; older hosts draw the body whole. */
+  scrollable: boolean;
+  /** Rows the open view's body may take on a host that does not scroll it. */
+  bodyRows: number;
+  act: Actions;
+};

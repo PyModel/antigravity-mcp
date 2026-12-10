@@ -18,11 +18,21 @@ import {
   extractStructuredContent,
   extractTextFromResult,
   neutralizeOutput,
+  PANE_ID,
   parseNonceHeader,
   sanitizeText,
 } from "./parser.js";
-import { buildTasks, foldEvents, summarize } from "./store.js";
+import { buildTasks, foldEvents, resolveSelection, summarize } from "./store.js";
+import { markOwnScroll } from "./scroll-intent.ts";
 import { ANIM_REDRAW_MS } from "./ui/shimmer.js";
+import {
+  readOutputReading,
+  readSelectedTask,
+  readStopRequest,
+  readView,
+  writeOutputReading,
+  writeStopRequest,
+} from "./view-state.ts";
 import {
   patchFreshness,
   readActiveCalls,
@@ -75,6 +85,102 @@ const releaseOutstanding = { live: null, full: null };
 let detailInFlight = null;
 let releaseDetailFlight = null;
 let detailToken = 0;
+/** The run whose output was last fetched, and the activity stamp it was fetched at. */
+let lastOutputFetch = { runId: null, updatedAt: -1 };
+
+/** Forgets the output fetch stamp, so the next poll or press loads output again. */
+export function resetOutputFetch() {
+  lastOutputFetch = { runId: null, updatedAt: -1 };
+}
+
+/**
+ * How many lines `next` holds beyond `prev`, when both are tails of one
+ * stream: the count is exact while the older tail still sits inside the newer
+ * one, and null once lines were dropped from the front and nothing says how
+ * many. Never guessed.
+ */
+export function appendedCount(prev, next) {
+  if (!Array.isArray(next) || next.length === 0) return 0;
+  if (!Array.isArray(prev) || prev.length === 0) return next.length;
+  for (let drop = 0; drop <= prev.length; drop += 1) {
+    const tail = prev.slice(drop);
+    if (tail.length > next.length) continue;
+    let same = true;
+    for (let i = 0; i < tail.length; i += 1) {
+      if (tail[i] !== next[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return next.length - tail.length;
+  }
+  return null;
+}
+
+/** Keeps a following reader at the newest line; a no-op when the pane is not on Output. */
+async function followOutputToEnd($) {
+  try {
+    if ((await readView($)) !== "output") return;
+    markOwnScroll();
+    await $.ui.scroll({ in: PANE_ID, to: "end" });
+  } catch {
+    // A surface without a pane, or one that is not on screen, moves nothing.
+  }
+}
+
+/**
+ * A stop request ends when the bridge says the run is no longer active: the
+ * monitor never decides on its own that a run stopped.
+ */
+async function settleStopRequest($, snapshot) {
+  try {
+    const request = await readStopRequest($);
+    if (!request) return;
+    const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+    if (runs.some((r) => r && r.runId === request.runId)) return;
+    await writeStopRequest($, null);
+  } catch {
+    // A failed settle leaves the request visible until the next poll.
+  }
+}
+
+/**
+ * The run the monitor is showing: the stored selection, else the one the
+ * renderer falls back to. A background refresh must follow the same run the
+ * pane draws, not only an explicitly selected one.
+ */
+export async function resolvedRunId($, snapshot) {
+  const stored = await readSelectedTask($);
+  const [activeCalls, completedCalls] = await Promise.all([
+    readActiveCalls($),
+    readCompletedCalls($),
+  ]);
+  const tasks = buildTasks({ snapshot, activeCalls, completedCalls });
+  return resolveSelection(tasks, stored)?.runId ?? null;
+}
+
+/**
+ * Loads output again while the Output view is open and the selected run has
+ * moved on. Coalesced by the run's own `updatedAt`, so a quiet run costs
+ * nothing and a busy one is fetched at most once per poll.
+ */
+async function maybeRefreshOutput($, snapshot) {
+  try {
+    const [view, paneOpen] = await Promise.all([readView($), readPaneOpen($)]);
+    if (!paneOpen || view !== "output") return;
+    const selected = await resolvedRunId($, snapshot);
+    if (!selected) return;
+    const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
+    const run = runs.find((r) => r && r.runId === selected);
+    if (!run) return;
+    const updatedAt = typeof run.updatedAt === "number" ? run.updatedAt : -1;
+    if (lastOutputFetch.runId === selected && lastOutputFetch.updatedAt === updatedAt) return;
+    lastOutputFetch = { runId: selected, updatedAt };
+    await fetchRunDetail($, selected, "output");
+  } catch {
+    // A failed output refresh leaves the last record on screen.
+  }
+}
 
 function holdUntilSettled($, kind, raw) {
   releaseOutstanding[kind]?.();
@@ -411,6 +517,8 @@ async function runStatusRequest($, detail, opts) {
   if (isNewest) {
     await updateEvents($, (ev) => foldEvents(ev, structured));
     await stampUnknownCalls($, structured, startedAt);
+    await settleStopRequest($, structured);
+    await maybeRefreshOutput($, structured);
   }
   const finishedAt = await $.clock.now();
   if (myEpoch !== epoch) return null;
@@ -587,13 +695,24 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       }
       return;
     }
-    const [fetchedAt, latest] = await Promise.all([$.clock.now(), readRunDetail($)]);
+    const [fetchedAt, latest, readingMap] = await Promise.all([
+      $.clock.now(),
+      readRunDetail($),
+      mode === "output" ? readOutputReading($, runId) : Promise.resolve({}),
+    ]);
     if (myToken !== detailToken || myEpoch !== epoch) return;
+    const reading = readingMap[runId] ?? null;
+    // A paused reader keeps the lines they are on: the record is not replaced,
+    // and what arrived is only counted.
+    const paused = mode === "output" && reading !== null && reading.follow === false;
     // The output already shown for this run, from the latest read or the last one.
     const prevOutput = prev?.runId === runId ? (prev.output ?? null) : null;
     let keptOutput = prevOutput;
-    if (mode === "output") keptOutput = output;
-    else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
+    if (mode === "output") {
+      if (!paused) keptOutput = output;
+      else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
+      else keptOutput = prevOutput;
+    } else if (latest?.runId === runId) keptOutput = latest.output ?? prevOutput;
     await writeRunDetail($, {
       runId,
       mode,
@@ -607,6 +726,24 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       ...(header.scopeViolation ? { scopeViolation: true } : {}),
       output: keptOutput,
     });
+    if (mode !== "output" || !reading) return;
+    if (paused) {
+      const shown = Array.isArray(keptOutput?.lines) ? keptOutput.lines : [];
+      const added = appendedCount(shown, Array.isArray(output?.lines) ? output.lines : []);
+      await writeOutputReading($, runId, {
+        frozenLines: reading.frozenLines ?? shown,
+        pendingNew: reading.pendingNew + (added ?? 0),
+        pendingExact: reading.pendingExact && added !== null,
+      });
+      return;
+    }
+    await writeOutputReading($, runId, {
+      follow: true,
+      pendingNew: 0,
+      pendingExact: true,
+      frozenLines: null,
+    });
+    await followOutputToEnd($);
   } finally {
     if (!rawAttached) releaseFlight();
   }
@@ -626,8 +763,8 @@ export async function fetchRunDetail($, runId, mode) {
     fetchedAt: startedAt,
     ...(prev && prev.runId === runId
       ? {
-          ...(prev.files !== undefined ? { files: prev.files } : {}),
-          ...(prev.output !== undefined ? { output: prev.output } : {}),
+          ...(prev.files === undefined ? {} : { files: prev.files }),
+          ...(prev.output === undefined ? {} : { output: prev.output }),
         }
       : {}),
   });

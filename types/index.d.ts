@@ -9,6 +9,10 @@ declare module "claude-code" {
           tool: string;
           server: string;
           label?: string;
+          /** Short name the caller gave the run at dispatch (`title`). */
+          title?: string;
+          /** The complete prompt the caller sent, for Details. */
+          prompt?: string;
           cwd?: string;
           agentId?: string;
           requestedModel?: string;
@@ -25,6 +29,8 @@ declare module "claude-code" {
           toolUseId: string;
           tool: string;
           label?: string;
+          title?: string;
+          prompt?: string;
           cwd?: string;
           runId?: string;
           runState?: string;
@@ -79,19 +85,28 @@ declare module "claude-code" {
       };
       /** Last 3 progress samples per run id, stamped with the run's updatedAt. */
       events: Record<string, AgyRunEvent[]>;
-      paneTab: "live" | "history" | "files" | "models";
-      paneView: "list" | "output";
-      /** Run id bound to the open Output view so selection changes cannot drift it. */
-      outputRunId: string | null;
+      /** The session's working directory, for the monitor's project line. */
+      sessionCwd: string | null;
       paneOpen: boolean;
-      /** Selected task id (a run id, or `call:<tool_use_id>`). */
+      /** Selected run, by id (a run id, or `call:<tool_use_id>`). */
       selectedTask: string | null;
       /** The one `get_run` record the monitor last loaded. */
       runDetail: AgyRunDetail | null;
-      /** History tab filter. */
-      historyFilter: "all" | "failed";
-      /** History tab page, 0 = newest. */
-      historyPage: number;
+      /** Which runs the list shows. */
+      monitorFilter: "active" | "attention" | "completed";
+      /** Which view of the selected run is open. */
+      monitorView: "activity" | "output" | "files" | "details";
+      /** Narrow panes: the selected run replaces the list until Back. */
+      monitorDetail: boolean;
+      /** Search over the current view's rows. */
+      monitorSearch: { open: boolean; query: string };
+      /** Output reading state per run id: follow, position, and what arrived since. */
+      outputReading: Record<string, AgyOutputReading>;
+      /** Run id whose stop is being confirmed. */
+      stopConfirm: string | null;
+      /** A stop request sent to the bridge, until it confirms the outcome. */
+      stopRequest: { runId: string; requestedAt: number; error?: string } | null;
+      helpOpen: boolean;
       /** Clock time the monitor was last open; later problems show in the band. */
       seenAt: number;
       /** Bounded ring of recent hook/connection faults persisted across sessions via $.store. */
@@ -127,4 +142,19 @@ export type AgyRunDetail = {
   files?: { total: number; truncated: boolean; reason?: string; list: AgyChangedFile[] } | null;
   scopeViolation?: boolean;
   output?: { lines: string[]; cutLines: number; cutChars: number; partial: boolean } | null;
+};
+
+/**
+ * How one run's output is being read: whether it follows the newest lines,
+ * the first row the window showed when the person last moved it, and the
+ * lines that arrived while it was paused (kept aside so reading never jumps).
+ */
+export type AgyOutputReading = {
+  follow: boolean;
+  offset: number;
+  pendingNew: number;
+  /** False once a fetch could not say how many lines arrived; the count is then not shown. */
+  pendingExact: boolean;
+  /** The lines shown while paused; null while following. */
+  frozenLines: string[] | null;
 };

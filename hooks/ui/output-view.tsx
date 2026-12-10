@@ -1,0 +1,137 @@
+/**
+ * The Output view: a dependable reader for one run's output.
+ *
+ * - Follows the newest lines while the person is at the end.
+ * - Pauses the moment they scroll, keeping the lines they are reading and
+ *   counting what arrived since (never guessing a count it cannot derive).
+ * - Separates worker output from a transport or bridge error.
+ * - Searches the retained lines and says how many lines that is.
+ *
+ * The scroll position itself is the engine's: this view never calls
+ * `$.ui.scroll` while a reader is paused, so a refresh cannot move them.
+ */
+import { clipCols, sanitizeText } from "../parser.js";
+import type { Ctx } from "./context.ts";
+import { dim, line } from "./ui.ts";
+
+/** How many output rows the pane ever draws; the server's tail is bounded too. */
+const MAX_OUTPUT_ROWS = 200;
+
+/** The lines this run's reader is on: frozen while paused, live while following. */
+export function outputLines(ctx: Ctx): string[] {
+  const frozen = ctx.reading?.frozenLines;
+  if (Array.isArray(frozen)) return frozen;
+  const live = ctx.detail?.output?.lines;
+  return Array.isArray(live) ? live : [];
+}
+
+function searchRows(ctx: Ctx, lines: string[]): { rows: string[]; note: string | null } {
+  const query = ctx.search.open ? ctx.search.query.trim() : "";
+  if (!query) return { rows: lines, note: null };
+  const needle = query.toLowerCase();
+  const rows = lines.filter((l) => l.toLowerCase().includes(needle));
+  return {
+    rows,
+    note: `${rows.length} of the last ${lines.length} line(s) match "${query}"`,
+  };
+}
+
+function readerRow(ctx: Ctx) {
+  const { ui, cols, reading } = ctx;
+  const following = !reading || reading.follow;
+  const pending = reading?.pendingExact
+    ? `${reading.pendingNew} new line${reading.pendingNew === 1 ? "" : "s"}`
+    : "new output available";
+  const text = following
+    ? "Following the newest lines"
+    : reading && (reading.pendingNew > 0 || !reading.pendingExact)
+      ? `Paused · ${pending}`
+      : "Paused";
+  return ui.Box({
+    flexDirection: "row",
+    columnGap: 2,
+    children: [
+      ui.Text({
+        ...(following ? { dimColor: true } : { color: "warning" }),
+        wrap: "truncate-end",
+        children: [clipCols(text, Math.max(4, cols - 18))],
+      }),
+      ui.Button({
+        key: "agy-follow",
+        hotkey: ctx.search.open ? undefined : "v",
+        plain: true,
+        onPress: () => ctx.act.toggleFollow(),
+        children: [ui.Text({ children: [following ? "Pause" : "Resume follow"] })],
+      }),
+    ],
+  });
+}
+
+/** The Output view's rows, one of which is the part that scrolls. */
+export function outputBody(ctx: Ctx) {
+  const { ui, cols, selected, detail } = ctx;
+  if (!selected) return [dim(ui, "Select a run to read its output.", cols)];
+  if (!selected.runId)
+    return [dim(ui, "This run has no id yet; output shows once it has one.", cols)];
+  if (
+    !detail ||
+    detail.runId !== selected.runId ||
+    (detail.status === "loading" && !detail.output)
+  ) {
+    return [dim(ui, "Loading output…", cols)];
+  }
+  if (detail.status === "error") {
+    return [
+      line(
+        ui,
+        `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
+        cols,
+        {
+          color: "error",
+        },
+      ),
+      dim(ui, "This is a bridge or transport error, not the worker's output.", cols),
+    ];
+  }
+  const lines = outputLines(ctx).slice(-MAX_OUTPUT_ROWS);
+  if (lines.length === 0) return [dim(ui, "The run has no output yet.", cols)];
+
+  const { rows, note } = searchRows(ctx, lines);
+  const head: ReturnType<typeof dim>[] = [readerRow(ctx)];
+  if (note) head.push(dim(ui, note, cols));
+
+  // A host without nested scrolling draws the body whole: keep the newest
+  // lines that fit instead of a part that cannot be reached.
+  const shown = ctx.scrollable ? rows : rows.slice(-ctx.bodyRows);
+  const body = shown.map((l) =>
+    ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] }),
+  );
+  const tail: ReturnType<typeof dim>[] = [];
+  if (rows.length === 0) tail.push(dim(ui, "No line matches the search.", cols));
+  if (!ctx.scrollable && rows.length > shown.length) {
+    tail.push(
+      dim(ui, `${rows.length - shown.length} earlier line(s) not shown in this pane`, cols),
+    );
+  }
+  const output = detail.output;
+  if (output?.partial)
+    tail.push(dim(ui, "Partial output: the run stopped before it finished.", cols));
+  if ((output?.cutLines ?? 0) > 0 || (output?.cutChars ?? 0) > 0) {
+    tail.push(
+      dim(
+        ui,
+        `Showing the last ${lines.length} line(s); ${output?.cutLines ?? 0} earlier line(s) were cut by the server`,
+        cols,
+      ),
+    );
+  }
+  return [
+    ...head,
+    ui.Box({
+      flexDirection: "column",
+      ...(ctx.scrollable ? { overflowY: "scroll" as const } : {}),
+      children: body,
+    }),
+    ...tail,
+  ];
+}

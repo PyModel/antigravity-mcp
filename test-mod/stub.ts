@@ -1,6 +1,6 @@
 // Shared engine stubs for the mod tests: each `on(...)` here stands in for
 // the engine beneath the plugin.
-import { mock, type test } from "claude-code/testing";
+import { mock, type Engine, type test } from "claude-code/testing";
 
 export const PLUGIN_DELEGATE = "mcp__plugin_antigravity-mcp_antigravity__delegate";
 export const STANDALONE_ANALYZE = "mcp__antigravity__analyze_files";
@@ -11,7 +11,10 @@ export const RUN_B = "run_m1abd_0a0b0c0d";
 
 export type On = Parameters<Parameters<typeof test>[1]>[1];
 
-export function paneProps(cols = 60, bodyRows = 20, placement = "dock") {
+/** Where a pane is seated; the engine's own words. */
+export type Placement = "dock" | "inline" | "widget" | "full";
+
+export function paneProps(cols = 60, bodyRows = 20, placement: Placement = "dock") {
   return {
     plugin: "antigravity-mcp",
     component: "Pane",
@@ -19,7 +22,7 @@ export function paneProps(cols = 60, bodyRows = 20, placement = "dock") {
     surface: "terminal",
     viewport: { columns: 160, rows: 40 },
     props: {
-      title: "AGY monitor",
+      title: "AGY Monitor",
       isFocused: true,
       bodyColumns: cols,
       placement,
@@ -27,6 +30,27 @@ export function paneProps(cols = 60, bodyRows = 20, placement = "dock") {
       view: {},
     },
   } as const;
+}
+
+/** `$.command.run` as a person typing `/agy`: the engine stamps the rest. */
+export function runCommand($: Engine, command: string, args = "") {
+  return $.command.run({
+    command,
+    args,
+    origin: { kind: "composer" },
+    presentation: { isFullscreen: true, columns: 160 },
+  });
+}
+
+/**
+ * `$.tool.call` for a tool the declarations may not name: the union is built
+ * from the tools connected when they were written, and a test names an MCP
+ * tool this session may lack.
+ */
+export function toolCall($: Engine, input: Record<string, unknown>) {
+  // SAFETY: the call's shape is the engine's own tool envelope; only the tool
+  // name may fall outside the connected inventory this session declares.
+  return $.tool.call(input as Parameters<typeof $.tool.call>[0]);
 }
 
 export function bandProps(over: Record<string, unknown> = {}) {
@@ -180,6 +204,8 @@ export interface StubOpts {
   getRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
   /** Milliseconds the stubbed get_run waits before answering. */
   getRunDelayMs?: (args: Record<string, unknown>) => number;
+  /** What the stubbed cancel_run answers; the default accepts the request. */
+  cancelRun?: (args: Record<string, unknown>) => { text: string; isError?: boolean };
   /**
    * The Claude Code version `$.session.version()` answers, or `null` for a host
    * too old to answer it (the call throws).
@@ -205,6 +231,7 @@ export function stubSession(on: On, opts: StubOpts = {}) {
   const toasts: string[] = [];
   const opens: Array<Record<string, unknown>> = [];
   const closes: string[] = [];
+  const copies: string[] = [];
   const mcpCalls: Array<{ server: string; tool: string; args?: Record<string, unknown> }> = [];
 
   on("session.start", () => ({ cwd: "/work" }));
@@ -240,6 +267,10 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     return { value: undefined };
   });
   on("ui.panes", () => ({ value: opts.panes ? opts.panes() : [] }));
+  on("ui.copy", (_$, e) => {
+    if (typeof e.text === "string") copies.push(e.text);
+    return { value: undefined };
+  });
   on("mcp.connect", () => ({
     value: opts.connectResult ?? { isConnected: true, server: PLUGIN_SERVER },
   }));
@@ -277,8 +308,14 @@ export function stubSession(on: On, opts: StubOpts = {}) {
     if (e.tool === "set_model") {
       return { value: { content: [{ type: "text", text: "model set" }], isError: false } };
     }
+    if (e.tool === "cancel_run") {
+      const answer = opts.cancelRun ? opts.cancelRun(args) : { text: "cancel requested" };
+      return {
+        value: { content: [{ type: "text", text: answer.text }], isError: answer.isError ?? false },
+      };
+    }
     return { value: { content: [{ type: "text", text: "ok" }], isError: false } };
   });
 
-  return { clock, saved, statusLines, toasts, opens, closes, mcpCalls };
+  return { clock, saved, statusLines, toasts, opens, closes, copies, mcpCalls };
 }

@@ -22,6 +22,10 @@ export interface Task {
   cwd?: string;
   tool: string;
   label: string | null;
+  /** Short name the caller gave the run at dispatch, when it sent one. */
+  title: string | null;
+  /** The complete prompt the caller sent, kept for Details. */
+  prompt: string | null;
   model?: string;
   effort?: string;
   state: TaskState;
@@ -69,6 +73,8 @@ export declare const TERMINAL_STATES: Set<string>;
 export declare const ACTIVE_STATES: Set<string>;
 export declare const PROBLEM_STATES: Set<string>;
 export declare function attentionOf(tasks: Tasks, since: number | null | undefined): Task[];
+export declare function attentionRuns(tasks: Tasks): Task[];
+export declare function needsAttention(task: Task | null | undefined): boolean;
 export declare const STATE_LOOK: Record<
   string,
   { word: string; short: string; mark: string; color: string }

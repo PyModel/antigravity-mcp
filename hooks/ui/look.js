@@ -1,16 +1,14 @@
 /**
- * Shared drawing vocabulary for the monitor: column layouts by width, task
- * labels and the status words every surface pairs with a theme color.
+ * Shared drawing vocabulary for the monitor: the words and colors every
+ * surface pairs, and the few text helpers the views need.
  *
- * Theme keys only (`success`, `error`, `warning`, `subtle`), never raw
- * colors, so light, dark and custom themes stay readable. Every color sits
- * next to a word, and selection is marked with `>` plus bold, so nothing
- * depends on color alone.
+ * Theme keys only (`success`, `error`, `warning`, `subtle`, `suggestion`,
+ * `ide`), never raw colors, so light, dark and custom themes stay readable.
+ * Every color sits next to a word, so nothing depends on color alone.
  */
 import {
-  clipStart,
+  clipCols,
   displayWidth,
-  fitCols,
   formatElapsed,
   formatTokens,
   sanitizeText,
@@ -18,89 +16,10 @@ import {
 } from "../parser.js";
 import { ACTIVE_STATES, PROBLEM_STATES, elapsedOf, lookOf } from "../store.js";
 
-/** Width tiers for task rows, measured on the body columns the surface reports. */
-export function tierOf(cols) {
-  if (cols >= 56) return "table";
-  if (cols >= 40) return "medium";
-  return "compact";
-}
-
 export function shortRunId(id) {
   if (typeof id !== "string") return "--";
   const m = /_([0-9a-f]{8})$/.exec(id);
   return m ? m[1].slice(0, 6) : sanitizeText(id, 6);
-}
-
-export function taskTitle(task) {
-  if (!task) return "";
-  if (task.label) return task.label;
-  return task.model ? `${task.tool} ${task.model}` : task.tool;
-}
-
-const ID_W = 6;
-const STATE_W = 11; // "interrupted" stays whole
-const TIME_W = 7;
-
-/** Column header for the `table` tier, or null for narrower tiers. */
-export function headerLine(cols) {
-  if (tierOf(cols) !== "table") return null;
-  const taskW = Math.max(8, cols - 2 - ID_W - STATE_W - TIME_W - 3);
-  return `  ${fitCols("ID", ID_W)} ${fitCols("TASK", taskW)} ${fitCols("STATE", STATE_W)} ${"ELAPSED".padStart(TIME_W)}`;
-}
-
-/**
- * One task row as text segments: `[marker, id, title, state, tail]`, so the
- * caller colors selection (`marker + id`), state, and active elapsed time
- * independently. Exactly `cols` wide or less.
- */
-export function rowSegments(task, cols, now, selected) {
-  const look = lookOf(task.state);
-  const marker = selected ? "> " : "  ";
-  const elapsed = elapsedOf(task, now);
-  const time =
-    task.state === "not_started" ? "" : elapsed === undefined ? "--" : formatElapsed(elapsed);
-  const tier = tierOf(cols);
-  if (tier === "table") {
-    const taskW = Math.max(8, cols - 2 - ID_W - STATE_W - TIME_W - 3);
-    const id = fitCols(shortRunId(task.runId), ID_W);
-    const title = ` ${fitCols(taskTitle(task), taskW)} `;
-    return {
-      marker,
-      id,
-      title,
-      body: `${id}${title}`,
-      state: fitCols(look.word, STATE_W),
-      tail: ` ${time.padStart(TIME_W)}`,
-      color: look.color,
-    };
-  }
-  if (tier === "medium") {
-    const taskW = Math.max(6, cols - 2 - STATE_W - 1);
-    const word = truncateCols(look.word, STATE_W);
-    const pad = Math.max(0, STATE_W - displayWidth(word));
-    const title = `${fitCols(taskTitle(task), taskW)} `;
-    return {
-      marker,
-      id: "",
-      title,
-      body: title,
-      state: word,
-      tail: pad > 0 ? " ".repeat(pad) : "",
-      color: look.color,
-    };
-  }
-  const stateW = 4;
-  const taskW = Math.max(4, cols - 2 - stateW - 1);
-  const title = `${fitCols(taskTitle(task), taskW)} `;
-  return {
-    marker,
-    id: "",
-    title,
-    body: title,
-    state: fitCols(look.short, stateW),
-    tail: "",
-    color: look.color,
-  };
 }
 
 /**
@@ -141,44 +60,6 @@ export function progressParts(task, now) {
   return parts;
 }
 
-const OUTCOME_WORDS = {
-  running: "call in progress",
-  answered: "call answered in the turn",
-  dispatched: "call returned a run id; the run goes on in the background",
-  error: "call failed",
-  denied: "call was denied",
-};
-
-/** Secondary metadata lines for the selected task: model first so 64-col panes never clip it. */
-export function metaLines(task, sep = " | ") {
-  const model = task.model
-    ? `${sanitizeText(task.model, 40)}${task.effort ? ` (${sanitizeText(task.effort, 10)})` : ""}`
-    : "model not reported";
-  const id =
-    task.state === "not_started"
-      ? "never dispatched"
-      : task.runId
-        ? `run ${shortRunId(task.runId)}`
-        : "no run id yet";
-  const lines = [[model, id, task.tool, task.write ? "may write" : "read-only"].join(sep)];
-  const tail = [];
-  if (task.callOutcome && OUTCOME_WORDS[task.callOutcome]) {
-    tail.push(OUTCOME_WORDS[task.callOutcome]);
-  }
-  if (task.state === "unknown") {
-    tail.push("the server no longer reports this run; Inspect loads its record");
-  }
-  if (task.deniedActions > 0) tail.push(`${task.deniedActions} tool action(s) auto-denied`);
-  if (tail.length) lines.push(tail.join(sep));
-  return lines;
-}
-
-/** The task's workspace, path end kept; `null` when nothing reported it. */
-export function workspaceLine(task, cols) {
-  if (!task?.cwd) return null;
-  return `workspace ${clipStart(task.cwd, Math.max(8, cols - 10))}`;
-}
-
 const REFUSAL_WORDS = {
   auth: { word: "authentication required", hint: "sign in from /mcp" },
   disabled: { word: "disabled", hint: "enable antigravity in /mcp" },
@@ -198,7 +79,7 @@ export function connectionWords(connection) {
   return { word: "connecting", color: "subtle" };
 }
 
-/** Compact identity: bridge and agy versions; models live in the Models tab. */
+/** Compact identity: bridge and agy versions, kept for Details. */
 export function identityLine(snapshot, sep = " | ") {
   if (!snapshot) return `antigravity-mcp${sep}versions not loaded yet`;
   const srv = snapshot.server ?? {};
@@ -206,4 +87,95 @@ export function identityLine(snapshot, sep = " | ") {
     `${srv.name ?? "antigravity-mcp"} ${srv.version ?? "?"}${sep}agy ${srv.agyVersion ?? "not reported"}`,
     400,
   );
+}
+
+/* ------------------------------------------------------------------ *
+ * AGY Monitor vocabulary
+ * ------------------------------------------------------------------ */
+
+/** State word and theme color for the run list and the selected run. */
+const MONITOR_STATE = {
+  starting: { word: "starting", color: "subtle" },
+  queued: { word: "queued", color: "subtle" },
+  running: { word: "running", color: undefined },
+  completed: { word: "completed", color: "success" },
+  failed: { word: "failed", color: "error" },
+  timed_out: { word: "timed out", color: "error" },
+  cancelled: { word: "cancelled", color: "subtle" },
+  interrupted: { word: "interrupted", color: "warning" },
+  not_started: { word: "not started", color: "subtle" },
+  unknown: { word: "unknown", color: "warning" },
+};
+
+/** An unknown backend state keeps its own word; it is never shown as success. */
+export function monitorState(state) {
+  return MONITOR_STATE[state] ?? { word: String(state || "unknown"), color: "warning" };
+}
+
+/**
+ * Cuts a prompt line to a short name at a word boundary, so a title never
+ * ends mid-word and never reads as a truncated brief.
+ */
+export function shortLabel(label, maxCols = 44) {
+  const clean = sanitizeText(label ?? "", 200);
+  if (!clean) return "";
+  if (displayWidth(clean) <= maxCols) return clean;
+  const words = clean.split(" ");
+  let out = "";
+  for (const word of words) {
+    const next = out ? `${out} ${word}` : word;
+    if (displayWidth(next) > maxCols - 1) break;
+    out = next;
+  }
+  return out ? `${out}…` : `${clipCols(clean, maxCols - 1)}…`;
+}
+
+/**
+ * The name a run is supervised by: the title its caller gave it at dispatch,
+ * else a short name cut from the prompt, else the tool it ran on. The
+ * complete prompt stays in Details.
+ */
+export function runTitle(task) {
+  if (!task) return "";
+  if (task.title) return sanitizeText(task.title, 80);
+  const short = shortLabel(task.label);
+  if (short) return short;
+  return task.model ? `${task.tool} · ${sanitizeText(task.model, 40)}` : String(task.tool ?? "run");
+}
+
+/** Elapsed text for a row: run time while active, recorded duration when finished. */
+export function elapsedText(task, now) {
+  const elapsed = elapsedOf(task, now);
+  return elapsed === undefined ? "--" : formatElapsed(elapsed);
+}
+
+/**
+ * What the run is doing now, grounded in the latest thing the bridge actually
+ * reported. A step with no text stays a step: nothing is inferred from an
+ * opaque tool event.
+ */
+export function activityLine(task) {
+  const preview = sanitizeText(task?.preview ?? "", 160);
+  if (preview) return { text: preview, grounded: true };
+  if (task?.stepIndex > 0) {
+    const type = task.stepType ? ` ${sanitizeText(task.stepType, 24)}` : "";
+    return { text: `Step ${task.stepIndex}${type} · details unavailable`, grounded: false };
+  }
+  return { text: "No activity text reported", grounded: false };
+}
+
+/** `Running · step 9 · 26s`, the one line that says what state a run is in. */
+export function stateLine(task, now) {
+  const look = monitorState(task?.state);
+  const parts = [look.word];
+  if (task?.state === "running" && task.stepIndex > 0) {
+    parts.push(`step ${task.stepIndex}`);
+  }
+  if (task?.fanout) {
+    const verb = task.fanout.kind === "answered" ? "answered" : "settled";
+    parts.push(`${task.fanout.done}/${task.fanout.total} legs ${verb}`);
+  }
+  const elapsed = elapsedText(task, now);
+  if (elapsed !== "--") parts.push(elapsed);
+  return parts.join(" · ");
 }

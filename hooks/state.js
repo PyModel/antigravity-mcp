@@ -1,6 +1,11 @@
 /**
- * Reactive `$.state` atoms and bounded `$.store` persistence for the
- * Antigravity MCP Claude Code mod.
+ * Run and transport state for the Antigravity MCP Claude Code mod.
+ *
+ * What the server said (`snapshot`), what this session asked for and how each
+ * call ended (`activeCalls`, `completedCalls`), the transport (`connection`),
+ * its freshness (`freshness`), the per-run event log (`events`) and the one
+ * loaded run record (`runDetail`). The person's view state lives apart, in
+ * `hooks/view-state.ts`.
  *
  * Every `atom({ plugin, key }, ...)` is a top-level constant with literal
  * strings so `claude plugin validate` checks each state access against
@@ -13,7 +18,6 @@ import { stampMissingDispatchedCalls } from "./store.js";
 
 const MAX_COMPLETED_CALLS = 40;
 const MAX_STORED_FAULTS = 10;
-const STORE_PREFS_KEY = "ui_prefs_v1";
 const STORE_FAULTS_KEY = "recent_faults_v1";
 
 const activeCallsAtom = atom({ plugin: "antigravity-mcp", key: "activeCalls" }, {});
@@ -28,23 +32,11 @@ const freshnessAtom = atom(
   { status: "idle", lastSuccessAt: null, observedAt: null, lastAttemptAt: null, error: null },
 );
 const eventsAtom = atom({ plugin: "antigravity-mcp", key: "events" }, {});
-const paneTabAtom = atom({ plugin: "antigravity-mcp", key: "paneTab" }, "live");
-const paneViewAtom = atom({ plugin: "antigravity-mcp", key: "paneView" }, "list");
-const outputRunIdAtom = atom({ plugin: "antigravity-mcp", key: "outputRunId" }, null);
+const sessionCwdAtom = atom({ plugin: "antigravity-mcp", key: "sessionCwd" }, null);
 const paneOpenAtom = atom({ plugin: "antigravity-mcp", key: "paneOpen" }, false);
-const selectedTaskAtom = atom({ plugin: "antigravity-mcp", key: "selectedTask" }, null);
 const runDetailAtom = atom({ plugin: "antigravity-mcp", key: "runDetail" }, null);
-const historyFilterAtom = atom({ plugin: "antigravity-mcp", key: "historyFilter" }, "all");
-const historyPageAtom = atom({ plugin: "antigravity-mcp", key: "historyPage" }, 0);
 const seenAtAtom = atom({ plugin: "antigravity-mcp", key: "seenAt" }, 0);
 const hookFaultsAtom = atom({ plugin: "antigravity-mcp", key: "hookFaults" }, []);
-
-/** Maps stored and typed tab names, including the pre-2.2 `quota`, to a current tab. */
-export function normalizeTab(tab) {
-  if (tab === "quota" || tab === "models") return "models";
-  if (tab === "history" || tab === "files" || tab === "live") return tab;
-  return null;
-}
 
 export async function readActiveCalls($) {
   return (await read($, activeCallsAtom)) ?? {};
@@ -128,34 +120,16 @@ export async function updateEvents($, fn) {
   await update($, eventsAtom, (prev) => fn(prev ?? {}));
 }
 
-export async function readPaneTab($) {
-  return normalizeTab(await read($, paneTabAtom)) ?? "live";
+/** The session's working directory, kept for the monitor's project line. */
+export async function readSessionCwd($) {
+  const value = await read($, sessionCwdAtom);
+  return typeof value === "string" && value ? value : null;
 }
 
-export async function writePaneTab($, tab) {
-  const safe = normalizeTab(tab) ?? "live";
-  await update($, paneTabAtom, () => safe);
-  await update($, paneViewAtom, () => "list");
-  await update($, outputRunIdAtom, () => null);
-  await savePrefsToStore($, { paneTab: safe });
-}
-
-export async function readPaneView($) {
-  return (await read($, paneViewAtom)) === "output" ? "output" : "list";
-}
-
-export async function writePaneView($, view) {
-  await update($, paneViewAtom, () => (view === "output" ? "output" : "list"));
-  if (view !== "output") await update($, outputRunIdAtom, () => null);
-}
-
-export async function readOutputRunId($) {
-  const v = await read($, outputRunIdAtom);
-  return typeof v === "string" ? v : null;
-}
-
-export async function writeOutputRunId($, runId) {
-  await update($, outputRunIdAtom, () => (typeof runId === "string" && runId ? runId : null));
+export async function writeSessionCwd($, cwd) {
+  await update($, sessionCwdAtom, () =>
+    typeof cwd === "string" && cwd ? sanitizeText(cwd, 400) : null,
+  );
 }
 
 export async function readPaneOpen($) {
@@ -166,39 +140,12 @@ export async function writePaneOpen($, open) {
   await update($, paneOpenAtom, () => Boolean(open));
 }
 
-export async function readSelectedTask($) {
-  const v = await read($, selectedTaskAtom);
-  return typeof v === "string" ? v : null;
-}
-
-export async function writeSelectedTask($, id) {
-  await update($, selectedTaskAtom, () => (typeof id === "string" ? id : null));
-}
-
 export async function readRunDetail($) {
   return (await read($, runDetailAtom)) ?? null;
 }
 
 export async function writeRunDetail($, detail) {
   await update($, runDetailAtom, () => detail);
-}
-
-export async function readHistoryFilter($) {
-  return (await read($, historyFilterAtom)) === "failed" ? "failed" : "all";
-}
-
-export async function writeHistoryFilter($, filter) {
-  await update($, historyFilterAtom, () => (filter === "failed" ? "failed" : "all"));
-  await update($, historyPageAtom, () => 0);
-}
-
-export async function readHistoryPage($) {
-  const v = await read($, historyPageAtom);
-  return Number.isInteger(v) && v > 0 ? v : 0;
-}
-
-export async function writeHistoryPage($, page) {
-  await update($, historyPageAtom, () => (Number.isInteger(page) && page > 0 ? page : 0));
 }
 
 /** When the person last had the monitor open: problems after it reach the band. */
@@ -243,9 +190,12 @@ export async function hydrateFaultsFromStore($) {
 /**
  * Records a bounded, sanitized hook or connection fault in `$.state` and `$.store`
  * so faults from an unattended session remain visible after the session closes.
+ *
+ * @param {{ kind: string, message: string, at?: number }} fault
  */
-export async function recordHookFault($, { kind, message, at }) {
+export async function recordHookFault($, fault) {
   try {
+    const { kind, message, at } = fault ?? {};
     const now = typeof at === "number" && Number.isFinite(at) ? at : await $.clock.now();
     const entry = normalizeFaultEntry({ kind, message, at: now, lastAt: now, count: 1 });
     if (!entry) return;
@@ -272,31 +222,5 @@ export async function recordHookFault($, { kind, message, at }) {
     }
   } catch {
     // Best-effort fault persistence; never disrupt hook execution.
-  }
-}
-
-/**
- * Restores the saved tab from `$.store`. Holds only the tab name: never
- * prompts, files, run ids or model output.
- */
-export async function hydratePrefsFromStore($) {
-  try {
-    const saved = await $.store.get(STORE_PREFS_KEY);
-    if (!saved || typeof saved !== "object") return;
-    const tab = normalizeTab(saved.paneTab);
-    if (tab) await update($, paneTabAtom, () => tab);
-  } catch {
-    // Store may be unavailable in restricted/test environments; keep defaults.
-  }
-}
-
-async function savePrefsToStore($, patch) {
-  try {
-    const prev = (await $.store.get(STORE_PREFS_KEY)) ?? {};
-    await $.store.set(STORE_PREFS_KEY, {
-      paneTab: normalizeTab(patch.paneTab ?? prev.paneTab) ?? "live",
-    });
-  } catch {
-    // Best-effort preference persistence.
   }
 }
