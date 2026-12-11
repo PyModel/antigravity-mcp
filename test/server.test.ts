@@ -21,6 +21,7 @@ import type { Config } from "../src/config.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { FileUpdateCache, UpdateMonitor } from "../src/update.js";
 import {
+  envelopeJson,
   fakeAgy,
   fullCaps,
   makeDelegator,
@@ -619,6 +620,48 @@ describe("createToolHandler", () => {
     const countAtEnd = notes.length;
     await new Promise((r) => setTimeout(r, 60));
     expect(notes.length).toBe(countAtEnd);
+  });
+
+  it("sends no progress for a background call's token after the call has answered", async () => {
+    // The detached run keeps streaming steps after the response. A notification
+    // for the answered request's token is an unknown token to the client, which
+    // Claude Code treats as a broken connection and drops the stdio server.
+    let release: () => void = () => {};
+    const hold = new Promise<void>((r) => (release = r));
+    const steps = Array.from({ length: 4 }, (_, i) =>
+      JSON.stringify({
+        event: "step_update",
+        step_update: { step_index: i + 1, step_type: "tool", text_delta: `step ${i + 1}` },
+      }),
+    );
+    const agy = fakeAgy({
+      hold,
+      stdout: [
+        ...steps,
+        JSON.stringify({ event: "result", result: JSON.parse(envelopeJson({ response: "ok" })) }),
+        "",
+      ].join("\n"),
+    });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    const handler = createToolHandler(toolNamed("delegate"), cfg, delegator, { heartbeatMs: 20 });
+    const notes: number[] = [];
+    const res = await handler(
+      { prompt: "background work", background: true },
+      {
+        _meta: { progressToken: "tok-bg" },
+        sendNotification: async (n) => {
+          notes.push(n.params.progress);
+        },
+      },
+    );
+    const answeredWith = notes.length;
+    const runId = /run: (run_[A-Za-z0-9_]+)/.exec(textOf(res))?.[1];
+    expect(runId).toBeDefined();
+    release();
+    const getRun = createToolHandler(toolNamed("get_run"), cfg, delegator);
+    await getRun({ run_id: runId!, wait_sec: 5 });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(notes.length).toBe(answeredWith);
   });
 });
 

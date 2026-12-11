@@ -62,7 +62,7 @@ try {
   // warn on contributor-only root `CLAUDE.md`.
   const copyItems = [
     [".claude-plugin/plugin.json", ".claude-plugin/plugin.json"],
-    [".mcp.json", ".mcp.json"],
+    [".claude-plugin/mcp.json", ".claude-plugin/mcp.json"],
     ["hooks", "hooks"],
     ["types", "types"],
     ["skills", "skills"],

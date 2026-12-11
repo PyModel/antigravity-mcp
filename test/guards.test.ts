@@ -213,7 +213,7 @@ describe("repository cleanup guards", () => {
       JSON.stringify({ plugins: [{ name: "wrong-name", version: "2.0.0", source: "./missing" }] }),
     );
     writeFileSync(
-      path.join(root, ".mcp.json"),
+      path.join(root, ".claude-plugin", "mcp.json"),
       JSON.stringify({
         mcpServers: { antigravity: { command: "node", args: ["scripts/launch-mcp.mjs"] } },
       }),
@@ -237,12 +237,34 @@ describe("repository cleanup guards", () => {
       path.join(root, ".agents", "plugins", "marketplace.json"),
       JSON.stringify({ plugins: [{ name: "antigravity-mcp", source: { path: "./" } }] }),
     );
+    // A root .mcp.json is also the repo's project MCP config, where the plugin
+    // root variable is never expanded and the server fails to start.
+    writeFileSync(
+      path.join(root, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          antigravity: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/scripts/launch-mcp.mjs"] },
+        },
+      }),
+    );
     const errs = checkPluginManifests(root);
     expect(errs.some((e) => e.includes(".claude-plugin/plugin.json: version"))).toBe(true);
     expect(errs.some((e) => e.includes(".claude-plugin/marketplace.json: plugins[0].name"))).toBe(
       true,
     );
-    expect(errs.some((e) => e.includes(".mcp.json: launcher script missing"))).toBe(true);
+    expect(errs.some((e) => e.includes(".claude-plugin/mcp.json: launcher script missing"))).toBe(
+      true,
+    );
+    expect(
+      errs.some((e) =>
+        e.includes('.claude-plugin/plugin.json: mcpServers must be "./.claude-plugin/mcp.json"'),
+      ),
+    ).toBe(true);
+    expect(
+      errs.some((e) =>
+        e.includes(".mcp.json: ${CLAUDE_PLUGIN_ROOT} is unset for project MCP servers"),
+      ),
+    ).toBe(true);
     expect(errs.some((e) => e.includes(".codex-plugin/plugin.json: skills"))).toBe(true);
   });
 
@@ -315,7 +337,7 @@ describe("repository cleanup guards", () => {
       }),
     );
     writeFileSync(
-      path.join(root, ".mcp.json"),
+      path.join(root, ".claude-plugin", "mcp.json"),
       JSON.stringify({
         mcpServers: { antigravity: { command: "node", args: ["scripts/launch-mcp.mjs"] } },
       }),

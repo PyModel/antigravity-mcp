@@ -17,6 +17,7 @@
     "gemini",
     "delegation"
   ],
+  "mcpServers": "./.claude-plugin/mcp.json",
   "types": "./types/index.d.ts",
   "userConfig": {
     "show_live_bar": {

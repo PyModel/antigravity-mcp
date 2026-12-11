@@ -297,6 +297,115 @@ describe("live telemetry, fast agy_status, and progress hardening", () => {
     expect(sent[0]?.message).not.toContain("sk-");
   });
 
+  it("sends no progress for a request token after stop (a detached run outlives its call)", () => {
+    // A background/wait_sec call answers immediately while its run keeps reporting.
+    // The client drops the token with the response; a later notification for it is
+    // rejected as "unknown token" and Claude Code tears down the stdio connection.
+    const sent: number[] = [];
+    const reporter = progressReporter(
+      {
+        _meta: { progressToken: "tok-detached" },
+        sendNotification: async (n) => {
+          sent.push(n.params.progress);
+        },
+      },
+      true,
+      0,
+    )!;
+    const step = (stepIndex: number) =>
+      reporter.onProgress({ text: "working", stepIndex, stepType: "tool", tokens: 10 });
+    step(1);
+    expect(sent).toHaveLength(1);
+    reporter.stop();
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(5_000);
+      step(2);
+      vi.advanceTimersByTime(5_000);
+      step(3);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops for good when the request is aborted (cancel or client gone)", () => {
+    const sent: number[] = [];
+    const controller = new AbortController();
+    const reporter = progressReporter(
+      {
+        _meta: { progressToken: "tok-abort" },
+        signal: controller.signal,
+        sendNotification: async (n) => {
+          sent.push(n.params.progress);
+        },
+      },
+      true,
+      0,
+    )!;
+    reporter.onProgress({ text: "a", stepIndex: 1, stepType: "tool", tokens: 1 });
+    controller.abort();
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(2_000);
+      reporter.onProgress({ text: "b", stepIndex: 2, stepType: "tool", tokens: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops after the first rejected send instead of writing into a closed transport", async () => {
+    let attempts = 0;
+    const reporter = progressReporter(
+      {
+        _meta: { progressToken: "tok-closed" },
+        sendNotification: async () => {
+          attempts += 1;
+          throw new Error("Not connected");
+        },
+      },
+      true,
+      0,
+    )!;
+    vi.useFakeTimers();
+    try {
+      reporter.onProgress({ text: "a", stepIndex: 1, stepType: "tool", tokens: 1 });
+      await vi.advanceTimersByTimeAsync(1_500);
+      reporter.onProgress({ text: "b", stepIndex: 2, stepType: "tool", tokens: 2 });
+      await vi.advanceTimersByTimeAsync(1_500);
+      reporter.onProgress({ text: "c", stepIndex: 3, stepType: "tool", tokens: 3 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(attempts).toBe(1);
+  });
+
+  it("stops its heartbeat on stop", () => {
+    vi.useFakeTimers();
+    try {
+      const sent: number[] = [];
+      const reporter = progressReporter(
+        {
+          _meta: { progressToken: "tok-hb" },
+          sendNotification: async (n) => {
+            sent.push(n.params.progress);
+          },
+        },
+        true,
+        1_000,
+      )!;
+      vi.advanceTimersByTime(2_500);
+      const beforeStop = sent.length;
+      expect(beforeStop).toBeGreaterThan(0);
+      reporter.stop();
+      vi.advanceTimersByTime(10_000);
+      expect(sent).toHaveLength(beforeStop);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("parses only nonce-verified headers and rejects spoofed lines inside untrusted model output", () => {
     expect(parseAgyToolName("mcp__plugin_antigravity-mcp_antigravity__delegate")).toEqual({
       tool: "delegate",
