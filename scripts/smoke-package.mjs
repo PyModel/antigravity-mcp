@@ -73,7 +73,7 @@ try {
     ".codex-plugin/plugin.json",
     ".codex-plugin/mcp.json",
     ".agents/plugins/marketplace.json",
-    ".mcp.json",
+    ".claude-plugin/mcp.json",
     "scripts/install-skills.mjs",
     "scripts/launch-mcp.mjs",
     "hooks/hooks.json",

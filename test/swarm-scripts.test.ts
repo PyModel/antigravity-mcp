@@ -651,7 +651,7 @@ describe("E12: check-guards.mjs sandbox, workflow, and loadPerTool checks", () =
       }),
     );
     writeFileSync(
-      path.join(root, ".mcp.json"),
+      path.join(root, ".claude-plugin", "mcp.json"),
       JSON.stringify({
         mcpServers: { antigravity: { command: "node", args: ["scripts/launch-mcp.mjs"] } },
       }),

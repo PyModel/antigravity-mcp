@@ -570,7 +570,9 @@ export function checkPluginManifests(root) {
 
   const claudePlugin = readJson(".claude-plugin/plugin.json");
   const claudeMarket = readJson(".claude-plugin/marketplace.json");
-  const claudeMcp = readJson(".mcp.json");
+  const CLAUDE_MCP = ".claude-plugin/mcp.json";
+  const PLUGIN_ROOT_VAR = "${CLAUDE_PLUGIN_ROOT}";
+  const claudeMcp = readJson(CLAUDE_MCP);
   const codexPlugin = readJson(".codex-plugin/plugin.json");
   const codexMcp = readJson(".codex-plugin/mcp.json");
   const codexMarket = readJson(".agents/plugins/marketplace.json");
@@ -704,21 +706,33 @@ export function checkPluginManifests(root) {
         );
     }
   }
+  if (claudePlugin && claudePlugin.mcpServers !== `./${CLAUDE_MCP}`) {
+    errors.push(`.claude-plugin/plugin.json: mcpServers must be "./${CLAUDE_MCP}"`);
+  }
+  // `${CLAUDE_PLUGIN_ROOT}` is expanded only in a plugin's own MCP file. A root
+  // `.mcp.json` is also this repository's project MCP config, where the variable
+  // stays literal and the server cannot start (MODULE_NOT_FOUND).
+  const rootMcpPath = path.join(root, ".mcp.json");
+  if (existsSync(rootMcpPath) && readFileSync(rootMcpPath, "utf8").includes(PLUGIN_ROOT_VAR)) {
+    errors.push(
+      `.mcp.json: ${PLUGIN_ROOT_VAR} is unset for project MCP servers; keep the plugin server in ${CLAUDE_MCP}`,
+    );
+  }
   if (claudeMcp) {
     const srv = claudeMcp.mcpServers?.antigravity;
     if (!srv || srv.command !== "node" || !Array.isArray(srv.args)) {
-      errors.push(".mcp.json: mcpServers.antigravity must launch via node");
+      errors.push(`${CLAUDE_MCP}: mcpServers.antigravity must launch via node`);
     } else {
       const scriptArg = srv.args.find((a) => typeof a === "string" && a.includes("launch-mcp.mjs"));
       if (!scriptArg) {
-        errors.push(".mcp.json: mcpServers.antigravity must reference scripts/launch-mcp.mjs");
+        errors.push(`${CLAUDE_MCP}: mcpServers.antigravity must reference scripts/launch-mcp.mjs`);
       } else {
         const resolved = path.resolve(
           root,
-          scriptArg.replace("${CLAUDE_PLUGIN_ROOT}/", "").replace("${CLAUDE_PLUGIN_ROOT}", "."),
+          scriptArg.replace(`${PLUGIN_ROOT_VAR}/`, "").replace(PLUGIN_ROOT_VAR, "."),
         );
         if (!existsSync(resolved)) {
-          errors.push(`.mcp.json: launcher script missing at ${path.relative(root, resolved)}`);
+          errors.push(`${CLAUDE_MCP}: launcher script missing at ${path.relative(root, resolved)}`);
         }
       }
     }

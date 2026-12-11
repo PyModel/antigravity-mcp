@@ -101,7 +101,23 @@ export function progressReporter(
   let latestTokens = 0;
   let latestCacheRead = 0;
 
+  // The token belongs to one request. Once its response is sent (including a
+  // background or wait_sec detach while the run goes on), the request is
+  // cancelled, or the transport has gone, the client no longer knows the token:
+  // a later notification for it is a protocol error that Claude Code answers by
+  // dropping the stdio connection. Every one of those ends the reporter for good.
+  let stopped = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const signal = signalOf(ctx);
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (heartbeat) clearInterval(heartbeat);
+    signal?.removeEventListener("abort", stop);
+  };
+
   const emit = (message: string, total?: number) => {
+    if (stopped) return;
     lastSentAt = Date.now();
     // Redact the complete outgoing message (including provider stepType/model/leg labels)
     // *before* slicing to 200 chars so no secret straddling a slice boundary leaks.
@@ -110,7 +126,10 @@ export function progressReporter(
       safe.length > MAX_PROGRESS_MESSAGE_CHARS
         ? `${safe.slice(0, MAX_PROGRESS_MESSAGE_CHARS - 1)}…`
         : safe;
-    // A client that has gone away rejects this; that must not take the server down.
+    // A rejected send means the transport is closed or closing; the stdio
+    // transport has no transient per-message failure worth retrying. Stop rather
+    // than keep writing into a dead pipe every second, and never throw: losing
+    // progress must not take the server or the run down.
     send({
       progressToken: token,
       // Provider step indices restart on another leg and warm updates use
@@ -118,12 +137,12 @@ export function progressReporter(
       progress: ++sequence,
       ...(total !== undefined ? { total } : {}),
       message: clipped,
-    }).catch(() => {});
+    }).catch(stop);
   };
 
   // Keep progress-resetting hosts (e.g. Pi's 60s default tool timeout) alive while
   // agy is thinking, running a command, or waiting in the admission queue.
-  const heartbeat =
+  heartbeat =
     heartbeatMs > 0
       ? setInterval(() => {
           // Allow 10% timer jitter so a 1ms-early interval callback does not skip a full period.
@@ -145,9 +164,12 @@ export function progressReporter(
         }, heartbeatMs)
       : undefined;
   heartbeat?.unref?.();
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
 
   return {
     onProgress: (p) => {
+      if (stopped) return;
       if (p.model) latestModel = p.model;
       if (p.stepType) latestStepType = p.stepType;
       if (p.tokens > 0) latestTokens = p.tokens;
@@ -178,8 +200,6 @@ export function progressReporter(
       const tail = cleaned.length > bodyBudget ? `…${cleaned.slice(-(bodyBudget - 1))}` : cleaned;
       emit(`${prefix} ${tail}`);
     },
-    stop: () => {
-      if (heartbeat) clearInterval(heartbeat);
-    },
+    stop,
   };
 }
