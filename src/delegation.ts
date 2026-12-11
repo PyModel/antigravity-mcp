@@ -5,7 +5,7 @@ import { resolveWriteLockKeys } from "./write-lock.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { PreAdmissionGates } from "./admission-gates.js";
 import {
-  collectRunSeatbeltDenials,
+  seatbeltDenialCollector,
   finalizeFailedDelegation,
   joinSteerTurns,
   writeDelegationOutputFile,
@@ -636,8 +636,13 @@ export class Delegator {
                 writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
               const writeConfinementSpec =
                 writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
-              const collectSeatbeltDenials = () =>
-                collectRunSeatbeltDenials(this.deps, denialTag, turnStartedAt);
+              const seatbelt = seatbeltDenialCollector(
+                this.deps,
+                denialTag,
+                turnStartedAt,
+                req.timeoutSec * 1000 + 60_000,
+              );
+              const collectSeatbeltDenials = seatbelt.collect;
               const managedReq: DelegationRequest = {
                 ...req,
                 signal: ctx.signal,
@@ -679,6 +684,7 @@ export class Delegator {
               });
               let childSpawned = false;
               const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
+                seatbelt.start();
                 childSpawned = true;
                 ctx.onChildSpawn(info);
               };
@@ -788,6 +794,7 @@ export class Delegator {
                   fingerprint: fingerprintTree,
                   rollbackSteers: folded.rollback,
                   collectSeatbeltDenials,
+                  releaseSeatbeltStream: seatbelt.release,
                   collectWriteSummary,
                   outputTarget,
                   writeOutputFile,
