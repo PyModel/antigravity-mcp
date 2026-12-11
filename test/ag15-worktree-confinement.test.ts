@@ -15,15 +15,19 @@ import {
   resolveWriteProfileCarveOuts,
 } from "../src/sandbox-profiles.js";
 import { resolveWriteLockKeys } from "../src/write-lock.js";
-import { testConfig, toolNamed } from "./support.js";
+import { NULL_DEVICE, testConfig, toolNamed } from "./support.js";
 
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+// The host's git config must not leak in: a global `commit.gpgsign = true` makes
+// `git commit` write a signing buffer to $TMPDIR, which the confined E2E denies.
 const gitEnv = {
   ...process.env,
+  GIT_CONFIG_GLOBAL: NULL_DEVICE,
+  GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "Test",
   GIT_AUTHOR_EMAIL: "test@example.com",
   GIT_COMMITTER_NAME: "Test",

@@ -17,7 +17,7 @@ import { TOOLS, type ToolDef } from "../src/tools.js";
 
 export { LOG_429 } from "./fixtures.js";
 
-const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
+export const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 /**
  * Runs `git` in a disposable test fixture with host config, hooks, signing, and
