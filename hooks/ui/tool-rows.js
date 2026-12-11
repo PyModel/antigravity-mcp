@@ -195,9 +195,10 @@ export async function renderToolUse($, e, next, opts) {
   const theirs = await next(e);
   const { tasks, activeCalls, completedCalls, paneOpen, now, sep, isScreenReader } =
     await loadTasks($);
-  // Pause 10 FPS shimmer while the monitor pane is open (avoids 10 Hz redraws
-  // across the pane), on graphical light/dark surfaces, and in screen-reader mode.
-  const allowAnim = !isScreenReader && !paneOpen && e.surface === "terminal";
+  // Pause 10 FPS shimmer when motion is off, while the monitor pane is open (the
+  // pane is the focal point then), on graphical surfaces, and in screen-reader mode.
+  const allowAnim =
+    opts.motion !== false && !isScreenReader && !paneOpen && e.surface === "terminal";
   let parts = null;
   let animated = false;
   if (e.props.isRunning) {

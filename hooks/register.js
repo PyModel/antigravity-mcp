@@ -6,7 +6,9 @@
  * - AGY Monitor pane (`/agy`): runs (Active/Attention/Completed), selected run
  *   (Activity/Output/Files), and Details (prompt, ids, paths, bridge/model, events);
  * - band above the prompt: aggregate while tasks run, `Open monitor` while closed;
- * - spinner suffix (off by default): the aggregate, nothing more.
+ * - spinner suffix (off by default): the aggregate, nothing more;
+ * - motion (on by default): a spinner and shimmer on running work only, never
+ *   for screen readers or off the terminal, and no timer when nothing runs.
  *
  * Invariants:
  * - No Node.js APIs, no timers outside `$.clock`, no `$.fs`/`$.process`/`$.http`/`$.env`,
@@ -81,6 +83,7 @@ function normalizeOptions(raw) {
     showLiveBar: o.show_live_bar !== false,
     showSpinnerBadge: o.show_spinner_badge === true,
     showResultFooter: o.show_result_footer !== false,
+    motion: o.motion !== false,
   };
 }
 
@@ -424,7 +427,7 @@ export function register(on, rawOptions) {
   on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
     renderAbovePrompt($, e, next, opts),
   ).catch((_$, e, next) => next(e));
-  on("ui.render", { component: "Pane" }, ($, e, next) => renderPane($, e, next)).catch(
+  on("ui.render", { component: "Pane" }, ($, e, next) => renderPane($, e, next, opts)).catch(
     (_$, e, next) => next(e),
   );
   // The pane's window moved: a person's move pauses following, a plugin move

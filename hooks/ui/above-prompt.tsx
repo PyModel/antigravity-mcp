@@ -3,14 +3,16 @@
  *
  * Monitor closed: one quiet line with the counts that matter and a way in —
  * `AGY · 3 active · 1 needs attention · Open monitor`. Attention states show
- * here; routine tool events stay in the monitor.
+ * here; routine tool events stay in the monitor. While a run is active and
+ * motion is allowed (the `motion` option, a terminal, no screen reader), a
+ * spinner leads and a shimmer crosses "AGY"; the counts stay still.
  * Monitor open: only what needs action (transport down, a refresh that
  * failed); the pane carries everything else.
  * Nothing to say, a survey, or a collapsed band: the band is left to others.
  */
 import type { EngineInterface, RenderInput, RenderSurface } from "claude-code";
 import { clipCols, displayWidth, truncateCols } from "../parser.js";
-import { STALE_AFTER_MS } from "../poller.js";
+import { scheduleAnimFrame, STALE_AFTER_MS } from "../poller.js";
 import {
   readActiveCalls,
   readCompletedCalls,
@@ -23,6 +25,7 @@ import {
 import { attentionOf, buildTasks, freshnessOf } from "../store.js";
 import { connectionWords } from "./look.js";
 import { openMonitor } from "./monitor.tsx";
+import { shimmerNodes, spinnerNode, SPINNER_WIDTH } from "./shimmer.js";
 import type { Ui } from "./ui.ts";
 
 type BandEvent = RenderInput<"AbovePrompt", RenderSurface>;
@@ -44,12 +47,12 @@ export async function renderAbovePrompt(
   $: EngineInterface,
   e: BandEvent,
   next: (e: BandEvent) => unknown,
-  opts: { showLiveBar?: boolean },
+  opts: { showLiveBar?: boolean; motion?: boolean },
 ) {
   if (opts.showLiveBar === false) return next(e);
   if (e.props.hasSurvey || e.props.isCollapsed) return next(e);
 
-  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, connection, seenAt] =
+  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, connection, seenAt, info] =
     await Promise.all([
       readActiveCalls($),
       readCompletedCalls($),
@@ -58,6 +61,7 @@ export async function renderAbovePrompt(
       readPaneOpen($),
       readConnection($),
       readSeenAt($),
+      $.session.info().catch(() => ({ isScreenReader: false })),
     ]);
   const tasks = buildTasks({
     snapshot,
@@ -86,7 +90,10 @@ export async function renderAbovePrompt(
   const compact = cols < 34;
   const label = compact ? "Monitor" : "Open monitor";
   const buttonCols = displayWidth(label) + 2;
-  const budget = Math.max(6, cols - buttonCols - 2);
+  const isScreenReader = Boolean((info as { isScreenReader?: boolean } | null)?.isScreenReader);
+  const animate =
+    !problem && active > 0 && opts.motion !== false && e.surface === "terminal" && !isScreenReader;
+  const budget = Math.max(6, cols - buttonCols - 2 - (animate ? SPINNER_WIDTH : 0));
   const parts: string[] = [];
   if (active > 0) parts.push(`${active} active`);
   if (attention.length > 0) {
@@ -102,13 +109,17 @@ export async function renderAbovePrompt(
         }),
       ]
     : [
-        ui.Text({ weight: "semibold", children: ["AGY"] }),
+        ...(animate
+          ? [spinnerNode(ui.Text, now), ...shimmerNodes(ui.Text, "AGY", now, { bold: true })]
+          : [ui.Text({ weight: "semibold", children: ["AGY"] })]),
         ui.Text({
           tabular: true,
           wrap: "truncate-end",
           children: [clipCols(summary.slice(3), Math.max(0, budget - 3))],
         }),
       ];
+  // One coalesced 100 ms frame, only while a run is active and motion is allowed.
+  if (animate) scheduleAnimFrame($);
   return ui.Box({
     flexDirection: "row",
     columnGap: compact ? 1 : 2,

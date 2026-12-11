@@ -5,6 +5,7 @@
  * flow (full prompt, ids, paths, versions, raw events).
  */
 import type { RenderNode } from "claude-code";
+import type { AgyRunEvent } from "../../types/index";
 import { clipCols, displayWidth, formatClock, formatElapsed, sanitizeText } from "../parser.js";
 import { ACTIVE_STATES } from "../store.js";
 import type { MonitorView } from "../view-state.ts";
@@ -18,6 +19,7 @@ import {
   stateLine,
 } from "./look.js";
 import { outputBody } from "./output-view.tsx";
+import { shimmerNodes, spinnerNode, SPINNER_WIDTH } from "./shimmer.js";
 import {
   baseName,
   blank,
@@ -105,13 +107,36 @@ function stopRows(ctx: Ctx) {
   return [line(ui, "Stopping… waiting for the bridge to confirm", cols, { color: "warning" })];
 }
 
-/** Name, state and elapsed: the three facts a supervisor reads first. */
+/** Columns the title wraps in: a spinning title gives up the spinner's cells. */
+function titleCols(ctx: Pick<Ctx, "cols" | "animate">) {
+  return ctx.animate ? Math.max(4, ctx.cols - SPINNER_WIDTH) : ctx.cols;
+}
+
+/**
+ * Name, state and elapsed: the three facts a supervisor reads first. While the
+ * selected run runs (and motion is allowed), its first title line carries the
+ * spinner and the shimmer, the pane's one moving thing.
+ */
 export function runHeader(ctx: Ctx) {
   const { ui, cols, selected, now } = ctx;
   if (!selected) return [];
-  const out = wrapLines(runTitle(selected), cols, 2).map((text) =>
-    ui.Text({ weight: "semibold", size: "heading", wrap: "truncate-end", children: [text] }),
-  );
+  const lines = wrapLines(runTitle(selected), titleCols(ctx), 2);
+  const out = lines.map((text, i) => {
+    const heading = {
+      weight: "semibold" as const,
+      size: "heading" as const,
+      wrap: "truncate-end" as const,
+    };
+    if (!ctx.animate) return ui.Text({ ...heading, children: [text] });
+    if (i > 0) {
+      // A hanging indent keeps the second line under the first line's text.
+      return ui.Text({ ...heading, children: [`${" ".repeat(SPINNER_WIDTH)}${text}`] });
+    }
+    return ui.Text({
+      ...heading,
+      children: [spinnerNode(ui.Text, now), ...shimmerNodes(ui.Text, text, now)],
+    });
+  });
   const look = monitorState(selected.state);
   const parts = [stateLine(selected, now)];
   if (ACTIVE_STATES.has(selected.state) && typeof selected.updatedAt === "number" && cols >= 44) {
@@ -162,6 +187,55 @@ export function viewTabs(ctx: Ctx) {
   });
 }
 
+/** `step 13 · tool`, or `update` for an event with no step. */
+function stepWords(ev: AgyRunEvent) {
+  if (!(ev.step > 0)) return "update";
+  const type = ev.stepType ? sanitizeText(ev.stepType, 24) : "";
+  return type ? `step ${ev.step} · ${type}` : `step ${ev.step}`;
+}
+
+/** `steps 8, 11, 13 · tool` for a run of events that reported no text. */
+function foldedStepWords(group: AgyRunEvent[]) {
+  if (group.length === 1) return stepWords(group[0] as AgyRunEvent);
+  const steps = [...new Set(group.filter((ev) => ev.step > 0).map((ev) => ev.step))].sort(
+    (a, b) => a - b,
+  );
+  if (steps.length === 0) return `${group.length} updates`;
+  const types = new Set(group.map((ev) => (ev.stepType ? sanitizeText(ev.stepType, 24) : "")));
+  const type = types.size === 1 ? [...types][0] : "";
+  let list: string;
+  if (steps.length === 1) list = `step ${steps[0]}`;
+  else if (steps.length <= 5) list = `steps ${steps.join(", ")}`;
+  else list = `steps ${steps[0]}–${steps[steps.length - 1]} (${steps.length})`;
+  return type ? `${list} · ${type}` : list;
+}
+
+/**
+ * RECENT rows, newest first. Consecutive events that reported no text fold
+ * into one row stamped with the newest time, so opaque tool steps read as one
+ * line instead of a column of "nothing to say". Events with text keep a row each.
+ */
+export function recentRows(events: AgyRunEvent[]): string[] {
+  const rows: string[] = [];
+  let group: AgyRunEvent[] = [];
+  const flush = () => {
+    if (group.length === 0) return;
+    rows.push(`${formatClock((group[0] as AgyRunEvent).at)}  ${foldedStepWords(group)}`);
+    group = [];
+  };
+  for (const ev of [...events].reverse()) {
+    const text = sanitizeText(ev.text ?? "", 120);
+    if (!text) {
+      group.push(ev);
+      continue;
+    }
+    flush();
+    rows.push(`${formatClock(ev.at)}  ${stepWords(ev)}  ${text}`);
+  }
+  flush();
+  return rows;
+}
+
 /** Activity: what is happening now, and the last events the bridge reported. */
 export function activityBody(ctx: Ctx) {
   const { ui, cols, selected } = ctx;
@@ -179,15 +253,7 @@ export function activityBody(ctx: Ctx) {
         : "Finished with no final activity line reported.";
   const summaryGrounded = active ? now.grounded : Boolean(selected.error || now.grounded);
   const rawEvents = selected.runId ? (ctx.events[selected.runId] ?? []) : [];
-  const formattedEvents = [...rawEvents]
-    .reverse()
-    .slice(0, 4)
-    .map((ev) => {
-      const step =
-        ev.step > 0 ? `step ${ev.step}${ev.stepType ? ` ${ev.stepType}` : ""}` : "update";
-      const text = sanitizeText(ev.text ?? "", 120) || "no text reported";
-      return `${formatClock(ev.at)}  ${step}  ${text}`;
-    });
+  const formattedEvents = recentRows(rawEvents).slice(0, 4);
 
   if (needle) {
     const matchedSummary = summaryText.toLowerCase().includes(needle);
@@ -511,11 +577,12 @@ export function selectedRunFixedRows(
     | "detail"
     | "search"
     | "searchTarget"
+    | "animate"
   >,
 ): number {
   const { selected, detail } = ctx;
   if (!selected) return 5;
-  const titleRows = wrapLines(runTitle(selected), ctx.cols, 2).length;
+  const titleRows = wrapLines(runTitle(selected), titleCols(ctx), 2).length;
   const hasStopRow = Boolean(
     selected.runId &&
     (ctx.stopConfirm === selected.runId ||

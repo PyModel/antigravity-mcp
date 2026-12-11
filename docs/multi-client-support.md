@@ -78,8 +78,13 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   selected-run views (`1` Activity, `2` Output with `v` follow/pause, `3` Files,
   `d` Details - showing the default model read-only; ask Claude to change it), `s` Search,
   `x` Stop (`y`/`n`), `b` Back, `h` Help, and `Esc` to return
-  focus to the composer while keeping the pane open. Individual surfaces can be toggled
-  under `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`). Older
+  focus to the composer while keeping the pane open. `/agy` only opens the monitor; it never
+  dispatches a task (ask Claude "use agy ..." in a normal message to delegate). Individual
+  surfaces can be toggled under `/config` (`show_live_bar`, `show_spinner_badge`,
+  `show_result_footer`, `motion`). `motion` (on by default) animates running work only, with a
+  braille spinner and a soft shimmer on the selected running run, the line above the prompt
+  and running tool rows; it pauses for screen readers and on Desktop/VS Code, and no timer runs
+  while nothing is running. Older
   Claude Code builds, `claude -p` / `--bare`, and `allowManagedModsOnly` policies ignore
   or fall back cleanly without affecting the MCP server or skills.
 

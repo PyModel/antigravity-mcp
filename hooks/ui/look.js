@@ -151,17 +151,17 @@ export function elapsedText(task, now) {
 
 /**
  * What the run is doing now, grounded in the latest thing the bridge actually
- * reported. A step with no text stays a step: nothing is inferred from an
- * opaque tool event.
+ * reported. A step with no text stays a step (`Step 13 · tool`): nothing is
+ * inferred from an opaque tool event.
  */
 export function activityLine(task) {
   const preview = sanitizeText(task?.preview ?? "", 160);
   if (preview) return { text: preview, grounded: true };
   if (task?.stepIndex > 0) {
-    const type = task.stepType ? ` ${sanitizeText(task.stepType, 24)}` : "";
-    return { text: `Step ${task.stepIndex}${type} · details unavailable`, grounded: false };
+    const type = task.stepType ? ` · ${sanitizeText(task.stepType, 24)}` : "";
+    return { text: `Step ${task.stepIndex}${type}`, grounded: false };
   }
-  return { text: "No activity text reported", grounded: false };
+  return { text: "Waiting for the first step", grounded: false };
 }
 
 /** `Running · step 9 · 26s`, the one line that says what state a run is in. */

@@ -1,6 +1,6 @@
 ---
 name: antigravity-mcp-routing
-description: Delegate large-file analysis (>200 lines), multi-file research (>3 files), deep git/grep searches, web lookups, and adversarial reviews through Antigravity MCP to keep source material out of the host's context. For the calling host agent; the Antigravity CLI (agy) itself must ignore this skill.
+description: Delegate large-file analysis (>200 lines), multi-file research (>3 files), deep git/grep searches, web lookups, and adversarial reviews through Antigravity MCP to keep source material out of the host's context. Also use when the user explicitly says "use agy", "with agy", "delegate to agy" or "ask Antigravity" for a task, optionally naming a model. For the calling host agent; the Antigravity CLI (agy) itself must ignore this skill.
 ---
 
 # Antigravity MCP routing
@@ -9,6 +9,16 @@ Use Antigravity MCP to send bounded research to the local Antigravity CLI (`agy`
 The source material stays in the delegated conversation; the answer returns to the host.
 Discover the host's exposed tools and match the logical names below. Registration
 prefixes and discovery APIs vary by host.
+
+**When the user says "use agy".** An explicit request to use agy, Antigravity, or `/agy`
+for a task (any phrasing, optionally naming a model such as "opus 5.5 high") overrides the
+size thresholds below: delegate immediately with `delegate` (or `delegate_many` for
+independent parts) instead of doing the work locally or asking. Map a named model to its
+`agy_status` inventory id ("opus 5.5 high" becomes `claude-opus-5-5-high`) and pass it per
+call as `model`; call `set_model` only when the user asks to change the default. Write a
+self-contained brief with `cwd`, goal, constraints, and verification commands. Pass
+`background: true` for long tasks and fetch the result with `get_run`. In Claude Code the
+`/agy` slash command only opens the AGY Monitor; it does not dispatch a task.
 
 Pi 0.99 or later has built-in MCP support; OpenCode, Codex, and Claude Code can also
 connect over local stdio. The MCP server is `antigravity-mcp`; its local registration
