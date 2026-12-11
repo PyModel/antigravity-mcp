@@ -13,6 +13,7 @@ import type { CooldownRegistry, CooldownStore } from "./quota.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import type { RunnerDeps } from "./runner.js";
 import type { RunStore, SeatbeltDenial, WriteSummary } from "./run-store.js";
+import type { SeatbeltLogStream } from "./sandbox-denials.js";
 import type { ToolDef } from "./tools.js";
 import type { WarmDeps } from "./warm.js";
 import type { TreeSnapshot } from "./worktree.js";
@@ -253,6 +254,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   faultLog?: FaultLog;
   /** Queries macOS Seatbelt violations for a confined run; injected in tests (`AG-16`). */
   querySeatbeltDenials?: (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
+  /** Starts a live macOS Seatbelt `log stream` for a confined run; injected in tests (`AG-27`). */
+  startSeatbeltLogStream?: (tag: string, maxLifetimeMs: number) => SeatbeltLogStream | undefined;
   /** Reads host 1-minute load average for `AGY_MAX_HOST_LOAD`; injected in tests (`AG-25`). */
   readLoadAvg?: () => number;
   /** Poll interval for pre-admission gates (`after` / `AGY_MAX_HOST_LOAD`), for tests. */

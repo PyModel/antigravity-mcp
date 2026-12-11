@@ -8,7 +8,13 @@ import {
 import { redact } from "./egress.js";
 import { writeScrubbedOutputFile, type FrozenFileScope } from "./file-io.js";
 import type { SeatbeltDenial, WriteSummary } from "./run-store.js";
-import { querySeatbeltDenials } from "./sandbox-denials.js";
+import {
+  mergeSeatbeltDenials,
+  pollSeatbeltDenials,
+  querySeatbeltDenials,
+  startSeatbeltLogStream,
+  type SeatbeltLogStream,
+} from "./sandbox-denials.js";
 import { treeChanged, type TreeSnapshot } from "./worktree.js";
 
 export interface OutputFileMeta {
@@ -98,7 +104,9 @@ export async function finalizeFailedDelegation(params: {
   beforeSnap: TreeSnapshot;
   fingerprint: () => Promise<TreeSnapshot>;
   rollbackSteers: (reason: string) => void;
-  collectSeatbeltDenials: () => Promise<SeatbeltDenial[] | undefined>;
+  collectSeatbeltDenials: (settleMs?: number) => Promise<SeatbeltDenial[] | undefined>;
+  /** Stops the run's live Seatbelt log stream when nothing will be collected. */
+  releaseSeatbeltStream?: () => void;
   collectWriteSummary: (() => Promise<WriteSummary | undefined>) | undefined;
   outputTarget: string | undefined;
   writeOutputFile: (text: string, endedEarly?: string) => OutputFileMeta;
@@ -126,7 +134,10 @@ export async function finalizeFailedDelegation(params: {
   ) {
     err.message = `${err.message}\n\n${treeMovedWarning(readOnly)}`;
   }
-  const seatbeltDenials = neverStarted ? undefined : await params.collectSeatbeltDenials();
+  if (neverStarted) params.releaseSeatbeltStream?.();
+  const seatbeltDenials = neverStarted
+    ? undefined
+    : await params.collectSeatbeltDenials(aborted ? 0 : FAILED_RUN_DENIAL_SETTLE_MS);
   if (params.collectWriteSummary && !neverStarted) {
     const writeSummary = await params.collectWriteSummary();
     if (writeSummary) {
@@ -142,16 +153,38 @@ export async function finalizeFailedDelegation(params: {
   }
 }
 
-/** Queries macOS Seatbelt denials for a confined run and records a privacy-safe fault entry (`AG-16`). */
+/**
+ * Retry budget for the Seatbelt log query after a failed, non-cancelled run. A clean
+ * run queries once; a failed run may be failing because of a denial that Unified
+ * Logging has not ingested yet, so it re-queries until a denial shows or this passes.
+ */
+export const FAILED_RUN_DENIAL_SETTLE_MS = 2_000;
+
+/**
+ * Queries macOS Seatbelt denials for a confined run and records a privacy-safe fault entry (`AG-16`).
+ * Reads the run's live `log stream` first and falls back to `log show`; `settleMs > 0`
+ * re-queries until a denial appears or the budget passes, `0` queries once. Stops `stream`.
+ */
 export async function collectRunSeatbeltDenials(
   deps: Pick<DelegationDeps, "querySeatbeltDenials" | "spawn" | "faultLog">,
   denialTag: string | undefined,
   startedAtMs: number,
+  settleMs = 0,
+  stream?: SeatbeltLogStream,
 ): Promise<SeatbeltDenial[] | undefined> {
-  if (!denialTag) return undefined;
-  const query = deps.querySeatbeltDenials ?? (deps.spawn ? undefined : querySeatbeltDenials);
-  if (!query) return undefined;
-  const denials = await query(denialTag, startedAtMs).catch(() => []);
+  if (!denialTag) {
+    void stream?.stop();
+    return undefined;
+  }
+  const logShow = deps.querySeatbeltDenials ?? (deps.spawn ? undefined : querySeatbeltDenials);
+  if (!logShow && !stream) return undefined;
+  const query = async (tag: string, startedAt: number) => {
+    const live = stream?.denials() ?? [];
+    if (live.length) return live;
+    return logShow ? logShow(tag, startedAt) : [];
+  };
+  const polled = await pollSeatbeltDenials(query, denialTag, startedAtMs, { timeoutMs: settleMs });
+  const denials = mergeSeatbeltDenials(polled, (await stream?.stop()) ?? []);
   if (!denials.length) return undefined;
   const procs = [...new Set(denials.map((d) => d.process))].slice(0, 4).join(",");
   const ops = [...new Set(denials.map((d) => d.operation))].slice(0, 4).join(",");
@@ -163,4 +196,41 @@ export async function collectRunSeatbeltDenials(
     summary: `macOS Seatbelt denied ${denials.length} path(s) (proc=${procs}; op=${ops})`,
   });
   return denials;
+}
+
+/** One run's Seatbelt denial collection: a live stream from the first spawn, then `log show`. */
+export interface SeatbeltCollector {
+  /** Starts the live stream at the first child spawn; later calls do nothing. */
+  start(): void;
+  /** Collects denials and stops the stream; `settleMs > 0` re-queries a lagging log. */
+  collect(settleMs?: number): Promise<SeatbeltDenial[] | undefined>;
+  /** Stops the stream without collecting, for a run that never started. */
+  release(): void;
+}
+
+export function seatbeltDenialCollector(
+  deps: Pick<
+    DelegationDeps,
+    "querySeatbeltDenials" | "startSeatbeltLogStream" | "spawn" | "faultLog"
+  >,
+  denialTag: string | undefined,
+  startedAtMs: number,
+  maxLifetimeMs: number,
+): SeatbeltCollector {
+  const startStream =
+    deps.startSeatbeltLogStream ?? (deps.spawn ? undefined : startSeatbeltLogStream);
+  let stream: SeatbeltLogStream | undefined;
+  let started = false;
+  return {
+    start() {
+      if (started || !denialTag || !startStream) return;
+      started = true;
+      stream = startStream(denialTag, maxLifetimeMs);
+    },
+    collect: (settleMs = 0) =>
+      collectRunSeatbeltDenials(deps, denialTag, startedAtMs, settleMs, stream),
+    release() {
+      void stream?.stop();
+    },
+  };
 }
