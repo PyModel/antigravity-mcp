@@ -179,7 +179,7 @@ export function runHeader(ctx: Ctx) {
 }
 
 /** `1 Activity  2 Output  3 Files  d Details` */
-export function viewTabs(ctx: Ctx) {
+export function viewTabs(ctx: Ctx, compactScope = false) {
   const { ui, cols } = ctx;
   const hkCols = ctx.search.open ? 0 : 3;
   const widthOf = (len: number, gap: number) =>
@@ -187,16 +187,17 @@ export function viewTabs(ctx: Ctx) {
     gap * (VIEWS.length - 1);
   const compact = widthOf(99, 2) > cols;
   const tight = compact && widthOf(3, 1) > cols;
-  if (tight && widthOf(2, 1) > cols) {
+  if (compactScope || (tight && widthOf(2, 1) > cols)) {
     const index = VIEWS.findIndex((v) => v.id === ctx.view);
     const next = VIEWS[(index + 1) % VIEWS.length]!;
     return cycleControl(
       ui,
       cols,
-      VIEWS[index]!.label,
+      compactScope ? "! SCOPE" : VIEWS[index]!.label,
       "agy-view-more",
       hotkeyFor(ctx.search.open, "m"),
       () => ctx.act.setView(next.id),
+      compactScope,
     );
   }
   return ui.Box({
@@ -530,6 +531,10 @@ export function selectedRun(ctx: Ctx) {
       ? Math.min(room, rows.length > (ctx.scrollable ? 50 : 1) ? 2 : 1)
       : 0;
     const shown = head.slice(0, room - reserve);
+    // Both content rows may be needed for files and navigation. Move the warning into the tabs.
+    if (!shown.length && ctx.detail?.scopeViolation && ctx.detail.runId === selected.runId) {
+      fixed[fixed.length - 1] = viewTabs(ctx, true);
+    }
     return [...fixed, ...shown, ...pageBody(bodyCtx, rows, room - shown.length, "files")];
   }
   if (ctx.view === "output") return [...fixed, ...outputBody(bodyCtx)];

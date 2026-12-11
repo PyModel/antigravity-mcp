@@ -104,18 +104,24 @@ export function runRow(ctx: Ctx, task: Task) {
   const selected = ctx.selected?.id === task.id;
   const look = monitorState(task.state);
   const fan = task.fanout;
-  const status =
+  const progress =
     fan && fan.total && needsAttention(task)
-      ? `${fan.done}/${fan.total} ${fan.kind ?? "answered"}`
-      : task.warning
-        ? "warning"
-        : look.word;
+      ? `${look.word} · ${fan.done}/${fan.total} ${fan.kind ?? "answered"}`
+      : null;
   const name = runTitle(task);
   const time = elapsedText(task, now);
   const showTime = cols >= 44;
   const showState = cols >= 22 || needsAttention(task);
-  const stateW = showState ? Math.min(Math.max(11, displayWidth(status)), cols - 8) : 0;
   const timeW = showTime && showState ? TIME_COLUMNS : 0;
+  const available = cols - 8 - (timeW ? timeW + 1 : 0);
+  const status = progress
+    ? displayWidth(progress) <= available
+      ? progress
+      : look.word
+    : task.warning
+      ? "warning"
+      : look.word;
+  const stateW = showState ? Math.min(Math.max(11, displayWidth(status)), available) : 0;
   const nameW = Math.max(4, cols - 2 - stateW - timeW - (stateW ? 1 : 0) - (timeW ? 1 : 0));
   const children = [
     gutterNode(ctx, task, selected),

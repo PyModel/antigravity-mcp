@@ -25,6 +25,7 @@ export interface ParsedHeader {
   steering?: string;
   deadline?: number;
   lastStep?: number;
+  numTurns?: number;
   warning?: string;
   nonce: string;
   warm: boolean;
@@ -82,7 +83,10 @@ export declare function extractStructuredContent(raw: unknown): Record<string, u
 export declare function describeUnrecognizedStatus(raw: unknown): string;
 export declare function taskLabelFromInput(tool: string, input: Record<string, unknown>): string;
 export declare function taskTitleFromInput(input: Record<string, unknown>): string | null;
-export declare function taskPromptFromInput(input: Record<string, unknown>): string;
+export declare function taskPromptFromInput(input: Record<string, unknown>): {
+  prompt: string;
+  promptTruncated: boolean;
+};
 export declare function parseNonceHeader(rawText: string): ParsedHeader | null;
 export declare function extractFencedOutput(
   rawText: string,

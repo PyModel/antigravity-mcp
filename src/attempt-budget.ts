@@ -1,5 +1,6 @@
 import { NotRepeatedError, type Delegation, type DelegationRequest } from "./delegation-types.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { markNotStarted } from "./failure.js";
 import { effortFromModel } from "./live-runs.js";
 import { addUsage } from "./steering.js";
 
@@ -8,6 +9,34 @@ interface FailureTelemetry {
   usageKnown?: boolean;
   numTurns?: number;
   finishedReason?: string;
+}
+
+/** Preparation and initial upstream admission precede execution. All later waits and turns share one clock. */
+export class ExecutionDeadline {
+  private at?: number;
+
+  constructor(
+    private readonly timeoutSec: number,
+    private readonly now: () => number,
+    private readonly onStart: (at: number) => void,
+  ) {}
+
+  remainingMs(): number {
+    const limit = this.timeoutSec * 1000;
+    return this.at === undefined ? limit : Math.min(limit, Math.max(0, this.at - this.now()));
+  }
+
+  admissionLimitMs(): number | undefined {
+    return this.at === undefined ? undefined : this.remainingMs();
+  }
+
+  begin(): number {
+    if (this.at !== undefined) return this.remainingMs();
+    const runtime = this.timeoutSec * 1000;
+    this.at = this.now() + runtime;
+    this.onStart(this.at);
+    return runtime;
+  }
 }
 
 /** The ledger charges individual attempts. These counters belong to the caller's single turn. */
@@ -19,14 +48,11 @@ export class AttemptBudget {
   private lastFailure?: Error;
   private model?: string;
   private effort?: string;
-  private readonly deadline: number;
 
   constructor(
     private readonly req: DelegationRequest,
-    private readonly now: () => number,
-  ) {
-    this.deadline = now() + req.timeoutSec * 1000;
-  }
+    private readonly deadline: ExecutionDeadline,
+  ) {}
 
   recordFailure(err: unknown, model?: string, effort?: string): void {
     if (!(err instanceof Error)) return;
@@ -43,7 +69,7 @@ export class AttemptBudget {
   canRetry(delayMs = 0): boolean {
     const { maxTokens, maxCacheReadTokens } = this.req;
     return (
-      this.deadline - this.now() > delayMs &&
+      this.deadline.remainingMs() > delayMs &&
       (maxTokens === undefined || (this.known && this.usage.totalTokens < maxTokens)) &&
       (maxCacheReadTokens === undefined ||
         (this.known && this.usage.cacheReadTokens < maxCacheReadTokens))
@@ -52,13 +78,17 @@ export class AttemptBudget {
 
   nextRequest(): DelegationRequest {
     const { req, turns, usage, lastFailure } = this;
-    if (!lastFailure) return req;
+    const remainingMs = this.deadline.begin();
+    if (remainingMs <= 0)
+      throw (
+        lastFailure ?? markNotStarted(new Error("Execution deadline reached before the next turn."))
+      );
+    const timeoutSec = remainingMs / 1000;
+    if (!lastFailure) return timeoutSec === req.timeoutSec ? req : { ...req, timeoutSec };
     if (!this.canRetry()) throw lastFailure;
-    const remainingMs = this.deadline - this.now();
-    if (remainingMs <= 0) throw lastFailure;
     return {
       ...req,
-      timeoutSec: Math.min(req.timeoutSec, remainingMs / 1000),
+      timeoutSec,
       ...(req.maxTokens !== undefined ? { maxTokens: req.maxTokens - usage.totalTokens } : {}),
       ...(req.maxCacheReadTokens !== undefined
         ? { maxCacheReadTokens: req.maxCacheReadTokens - usage.cacheReadTokens }

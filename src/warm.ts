@@ -312,6 +312,7 @@ export interface WarmStats {
 export interface TurnOptions {
   /** How long the turn may take; the session is dropped when it elapses. */
   timeoutMs: number;
+  remainingMs?: () => number;
   signal?: AbortSignal;
   onProgress?: (text: string, meta?: WarmProgressMeta) => void;
   /** Roots the resident process must be denied writes beneath, fixed for its whole life. */
@@ -528,7 +529,11 @@ export class WarmSessions {
           ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         };
         session.pending = pending;
-        const turnDeadline = Date.now() + opts.timeoutMs;
+        const remainingMs = opts.remainingMs?.() ?? opts.timeoutMs;
+        if (remainingMs <= 0) {
+          return reject(new WarmUnavailable("Execution deadline reached before the warm turn."));
+        }
+        const turnDeadline = Date.now() + remainingMs;
         const pollMs = this.deps.timing?.pollMs ?? 1000;
         const quotaStallMs = this.deps.timing?.quotaStallMs ?? this.cfg.quotaStallSec * 1000;
         let quotaStall: { at: number; steps: number } | undefined;
@@ -595,23 +600,26 @@ export class WarmSessions {
           }
         }, pollMs);
         poller.unref?.();
-        deadline = setTimeout(() => {
-          reject(
-            Object.assign(
-              new WarmTimeout(
-                pending.text,
-                pending.usage,
-                session.proc.stderr?.() ?? "",
-                turnLog,
-                pending.steps,
+        deadline = setTimeout(
+          () => {
+            reject(
+              Object.assign(
+                new WarmTimeout(
+                  pending.text,
+                  pending.usage,
+                  session.proc.stderr?.() ?? "",
+                  turnLog,
+                  pending.steps,
+                ),
+                {
+                  conversationId: session.key,
+                },
               ),
-              {
-                conversationId: session.key,
-              },
-            ),
-          );
-          this.drop(session, "turn timed out");
-        }, opts.timeoutMs);
+            );
+            this.drop(session, "turn timed out");
+          },
+          Math.max(0, turnDeadline - Date.now()),
+        );
         deadline.unref?.();
         opts.signal?.addEventListener("abort", onAbort, { once: true });
         try {
@@ -632,10 +640,6 @@ export class WarmSessions {
           this.drop(session, "write failed");
         }
       });
-      // A fork can never serve another turn for the requested conversation.
-      if (envelope.conversationId && envelope.conversationId !== session.key) {
-        this.drop(session, "agy returned a different conversation");
-      }
       const turnStderr = session.proc.stderr?.() ?? "";
       if (session.logTail) {
         try {
@@ -645,6 +649,11 @@ export class WarmSessions {
             this.drop(session, "run log limit exceeded");
           }
         }
+      }
+      // The busy flag prevents reuse while the final read drains behind a pending poll.
+      // Only now can drop safely remove the fork's log.
+      if (session.alive && envelope.conversationId && envelope.conversationId !== session.key) {
+        this.drop(session, "agy returned a different conversation");
       }
       if (envelope.usageKnown) {
         const usage = usageDelta(envelope.usage, session.usageSoFar);

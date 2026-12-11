@@ -13,6 +13,7 @@ declare module "claude-code" {
           title?: string;
           /** Captured prompt the caller sent (bounded at 2000 display cells), for Details. */
           prompt?: string;
+          promptTruncated?: boolean;
           cwd?: string;
           agentId?: string;
           requestedModel?: string;
@@ -31,6 +32,7 @@ declare module "claude-code" {
           label?: string;
           title?: string;
           prompt?: string;
+          promptTruncated?: boolean;
           cwd?: string;
           runId?: string;
           runState?: string;
@@ -163,9 +165,9 @@ export type AgyRunDetail = {
   lastStep?: number;
   warning?: string;
   model?: string;
+  actualModel?: string;
   sessionId?: string;
   note?: string;
-  truncatedFrom?: number;
   runState?: string;
   cwd?: string;
   error?: string;
@@ -179,6 +181,7 @@ export type AgyRunDetail = {
     cutLines: number;
     cutChars: number;
     clippedRows?: number;
+    truncatedFrom?: number;
     partial: boolean;
   } | null;
 };

@@ -1,4 +1,5 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { LogTail } from "../src/logtail.js";
 import type { Config } from "../src/config.js";
 import { InvalidRequestError } from "../src/failure.js";
 import {
@@ -134,6 +135,30 @@ describe("WarmSessions", () => {
     expect(s.written).toEqual([turnMessage("question one"), turnMessage("question two")]);
     expect(warm.stats()).toEqual({ resident: 1, keys: ["conv-1"] });
     warm.shutdown();
+  });
+
+  it("keeps a fork busy and its log available until the final read finishes", async () => {
+    const s = fakeSession();
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
+    let finish!: (chunk: string) => void;
+    const last = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.spyOn(LogTail.prototype, "read").mockReturnValueOnce(last);
+    try {
+      const turn = warm.turn("conv-1", "/repo", "q", TURN);
+      s.emit(s.result("fork", "conv-new"));
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      expect(s.kills).toEqual([]);
+      await expect(warm.turn("conv-1", "/repo", "again", TURN)).rejects.toThrow(/already running/);
+      finish("final log line\n");
+      expect(await turn).toMatchObject({ quotaLog: "final log line\n" });
+      expect(s.kills.length).toBeGreaterThan(0);
+      expect(warm.stats().resident).toBe(0);
+    } finally {
+      finish("");
+      read.mockRestore();
+    }
   });
 
   it("resumes the conversation it was given, in stream-json both ways", async () => {

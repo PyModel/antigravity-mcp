@@ -525,7 +525,9 @@ describe("Delegator warm sessions", () => {
     let emit: (chunk: string) => void = () => {};
     let exit: () => void = () => {};
     const envs: (Record<string, string> | undefined)[] = [];
+    let spawns = 0;
     const spawnSession = (_f: string, _a: string[], opts: { env?: Record<string, string> }) => {
+      spawns++;
       if (behaviour === "unstartable") throw new Error("spawn EAGAIN");
       return {
         write: (line: string) => {
@@ -566,7 +568,14 @@ describe("Delegator warm sessions", () => {
         kill: () => {},
       };
     };
-    return { spawnSession, written, envs };
+    return {
+      spawnSession,
+      written,
+      envs,
+      get spawns() {
+        return spawns;
+      },
+    };
   }
 
   const followUp = () => ({
@@ -590,6 +599,7 @@ describe("Delegator warm sessions", () => {
     expect(d.continuation).toEqual({ requested: "conv-1", resumed: false });
     await delegator.run(followUp());
     expect(resident.envs).toHaveLength(2);
+    expect(resident.spawns).toBe(2);
     delegator.shutdown();
   });
 

@@ -107,6 +107,16 @@ export function collectDescendants(table, rootPid) {
 // process table without environments. An incomplete table loses detached jobs.
 const PS_MAX_BYTES = 64 * 1024 * 1024;
 
+function readProcessSnapshot(res, source, deps) {
+  if (!res?.error && res?.status === 0 && typeof res.stdout === "string") return res.stdout;
+  // ps -E includes the whole environment. Only expose the error code.
+  const code = res?.error?.code ?? `exit ${res?.status ?? "unknown"}`;
+  (deps.onStderr ?? process.stderr.write.bind(process.stderr))(
+    `run-ci-tests: ps ${source} snapshot failed (${code})\n`,
+  );
+  return undefined;
+}
+
 /** Finds POSIX PIDs carrying `CI_WATCHDOG_TOKEN=<runToken>` in their OS environment (catches reparented detached helpers). */
 export function findTaggedPids(runToken, deps = {}) {
   if (!runToken) return [];
@@ -149,12 +159,12 @@ export function findTaggedPids(runToken, deps = {}) {
         maxBuffer: PS_MAX_BYTES,
         stdio: ["ignore", "pipe", "ignore"],
       }));
-  const res = runPsEnv();
-  if (!res || res.status !== 0 || typeof res.stdout !== "string") return [];
+  const stdout = readProcessSnapshot(runPsEnv(), "environment", deps);
+  if (stdout === undefined) return [];
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const tokenRe = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`);
   const matched = [];
-  for (const raw of res.stdout.split(/\r?\n/)) {
+  for (const raw of stdout.split(/\r?\n/)) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(raw);
     if (!m) continue;
     const pid = Number(m[1]);
@@ -179,11 +189,11 @@ export function snapshotProcessTree(rootPid, deps = {}) {
         maxBuffer: PS_MAX_BYTES,
         stdio: ["ignore", "pipe", "ignore"],
       }));
-  const res = runPs();
-  if (!res || res.status !== 0 || typeof res.stdout !== "string") {
+  const stdout = readProcessSnapshot(runPs(), "process", deps);
+  if (stdout === undefined) {
     return { descendants: [], selfPgid: null };
   }
-  const table = parseProcessTable(res.stdout);
+  const table = parseProcessTable(stdout);
   const selfPid = deps.selfPid ?? process.pid;
   const selfPgid = table.find((entry) => entry.pid === selfPid)?.pgid ?? null;
   const byPid = new Map(collectDescendants(table, rootPid).map((e) => [e.pid, e]));
@@ -292,6 +302,7 @@ export function runWithWatchdog({
       const snap = child.pid
         ? snapshotProcessTree(child.pid, {
             runToken,
+            onStderr: emitErr,
             priorDescendants: [...trackedByPid.values()],
           })
         : { descendants: [], selfPgid: null };

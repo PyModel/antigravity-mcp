@@ -707,7 +707,8 @@ function drawPane(ctx: Ctx) {
       const listRows = Math.min(
         6,
         Math.max(2, Math.floor((rows - 12) / 2)),
-        remaining - minimum - 1,
+        // A run search must retain both a result and its pager across a resize.
+        Math.max(search && ctx.searchTarget === "runs" ? 2 : 0, remaining - minimum - 1),
       );
       if (listRows >= 2) {
         const list = runsList(ctx, listRows);

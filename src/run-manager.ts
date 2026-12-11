@@ -279,6 +279,7 @@ export class RunManager {
       runId: string;
       signal: AbortSignal;
       markRunning: (model?: string, effort?: string) => void;
+      onDeadline: (deadline: number) => void;
       onSessionId: (sessionId: string) => void;
       onPartialText: (text: string) => void;
       onLiveUsage: (usage: AgyUsage | undefined, steps: number) => void;
@@ -410,6 +411,11 @@ export class RunManager {
       runId,
       signal: controller.signal,
       markRunning,
+      onDeadline: (deadline) => {
+        if (isTerminalState(record.state) || record.deadline !== undefined) return;
+        record.deadline = deadline;
+        this.persist(record);
+      },
       onSessionId,
       onPartialText,
       onLiveUsage,

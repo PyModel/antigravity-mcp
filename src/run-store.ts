@@ -114,6 +114,8 @@ export interface RunRecord {
   priorAttemptRunId?: string;
   fingerprint?: string;
   timeoutSec: number;
+  /** Epoch milliseconds for the shared execution cutoff. Absent during preparation and on older records. */
+  deadline?: number;
   /** Optional dependency run IDs that must complete before this run starts (`AG-25`). */
   after?: string[];
   maxTokens?: number;
@@ -284,6 +286,21 @@ export function isTerminalState(state: RunState): boolean {
   return state !== "queued" && state !== "running";
 }
 
+function hasStartEvidence(rec: RunRecord): boolean {
+  return (
+    rec.startedAt !== undefined ||
+    !!rec.childPid ||
+    !!rec.writeSummary ||
+    !!rec.partialOutput ||
+    !!rec.output ||
+    (rec.numTurns ?? 0) > 0 ||
+    (rec.lastStep ?? 0) > 0 ||
+    (rec.liveSteps ?? 0) > 0 ||
+    (rec.usage?.totalTokens ?? 0) > 0 ||
+    (rec.liveUsage?.totalTokens ?? 0) > 0
+  );
+}
+
 /** Only observed conversations can change the model restored by follow_up. */
 export function modelOfSession(rec: RunRecord, id: string): string | undefined {
   if (
@@ -291,7 +308,7 @@ export function modelOfSession(rec: RunRecord, id: string): string | undefined {
     rec.failureKind === "session_not_found" ||
     rec.state === "queued" ||
     rec.finishedReason === "not_started" ||
-    (rec.state === "cancelled" && rec.startedAt === undefined)
+    (rec.state === "cancelled" && !hasStartEvidence(rec))
   )
     return;
   return rec.model;
@@ -299,10 +316,7 @@ export function modelOfSession(rec: RunRecord, id: string): string | undefined {
 
 /** A cancelled write may already have modified the workspace. Keep its key. */
 export function isReusableForIdempotency(rec: RunRecord): boolean {
-  if (rec.state === "cancelled")
-    return (
-      rec.lane === "write" && (rec.startedAt !== undefined || !!rec.writeSummary || !!rec.childPid)
-    );
+  if (rec.state === "cancelled") return rec.lane === "write" && hasStartEvidence(rec);
   if (rec.state === "failed" && rec.finishedReason === "not_started") return false;
   return true;
 }

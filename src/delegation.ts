@@ -1,3 +1,4 @@
+import { ExecutionDeadline } from "./attempt-budget.js";
 import type { Capabilities } from "./capabilities.js";
 import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
@@ -683,6 +684,11 @@ export class Delegator {
                 ...(briefPrecedence ? { transformReplacement: applyBriefPrecedence } : {}),
                 onSteering: (log) => ctx.onSteering(log),
               });
+              const deadline = new ExecutionDeadline(
+                req.timeoutSec,
+                this.deps.now ?? Date.now,
+                ctx.onDeadline,
+              );
               const networkRetry = { used: false };
               let childSpawned = false;
               const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
@@ -704,6 +710,7 @@ export class Delegator {
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
                   prompt: folded.prompt,
+                  deadline,
                   networkRetry,
                   onModelChange: ctx.markRunning,
                   route,
@@ -740,8 +747,7 @@ export class Delegator {
                   ...(maxTokens !== undefined ? { maxTokens } : {}),
                   ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
                   maxOutputChars: this.cfg.maxOutputChars,
-                  secondsLeft: () =>
-                    req.timeoutSec - ((this.deps.now?.() ?? Date.now()) - turnStartedAt) / 1000,
+                  secondsLeft: () => deadline.remainingMs() / 1000,
                   onSteering: (log) => ctx.onSteering(log),
                   onTurnMerged: outputTarget
                     ? (_turn, next) => {
@@ -771,6 +777,7 @@ export class Delegator {
                       },
                       {
                         prompt: steerText,
+                        deadline,
                         networkRetry,
                         route: { candidates: [{}] },
                         runId: ctx.runId,

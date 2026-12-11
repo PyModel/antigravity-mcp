@@ -193,8 +193,8 @@ export function renderSteerResult(
       );
     }
     const deadline =
-      rec.startedAt !== undefined
-        ? ` Hard deadline: ${new Date(rec.startedAt + rec.timeoutSec * 1000).toISOString()}.`
+      rec.deadline !== undefined
+        ? ` Execution deadline: ${new Date(rec.deadline).toISOString()}.`
         : "";
     return (
       `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +

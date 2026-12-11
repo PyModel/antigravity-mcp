@@ -52,6 +52,7 @@ import {
   readPaneOpen,
   readSnapshot,
   recordCallFinish,
+  releaseCall,
   recordCallStart,
   recordHookFault,
   writePaneOpen,
@@ -288,7 +289,7 @@ export function register(on, rawOptions) {
       const startedAt = await $.clock.now();
       const label = taskLabelFromInput(parsedTool.tool, e);
       const title = taskTitleFromInput(e);
-      const prompt = taskPromptFromInput(e);
+      const { prompt, promptTruncated } = taskPromptFromInput(e);
       const inputCwd = typeof e.cwd === "string" && e.cwd ? sanitizeText(e.cwd, 400) : undefined;
       // The call's own id rides along as client_ref, so the bridge reports it on
       // this call's run and the monitor ties the two exactly. A bridge too old to
@@ -302,7 +303,7 @@ export function register(on, rawOptions) {
         server: parsedTool.server,
         label,
         ...(title ? { title } : {}),
-        ...(prompt ? { prompt } : {}),
+        ...(prompt ? { prompt, promptTruncated } : {}),
         ...(inputCwd ? { cwd: inputCwd } : {}),
         ...(typeof e.agentId === "string" ? { agentId: e.agentId } : {}),
         ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
@@ -363,7 +364,7 @@ export function register(on, rawOptions) {
             tool: parsedTool.tool,
             label,
             ...(title ? { title } : {}),
-            ...(prompt ? { prompt } : {}),
+            ...(prompt ? { prompt, promptTruncated } : {}),
             ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
             ...(call.runId ? { runId: call.runId } : {}),
             ...(call.runState ? { runState: call.runState } : {}),
@@ -382,6 +383,7 @@ export function register(on, rawOptions) {
             warm: Boolean(header?.warm),
             ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
             ...(header?.tokens === undefined ? {} : { tokens: header.tokens }),
+            ...(header?.numTurns === undefined ? {} : { numTurns: header.numTurns }),
             usageIncomplete: Boolean(header?.usageIncomplete),
             ...(header?.readOnly ? { readOnly: header.readOnly } : {}),
             ...(header?.wroteInReadOnlyMode === undefined
@@ -404,6 +406,8 @@ export function register(on, rawOptions) {
             swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
             startPoller($, parsedTool.server);
           }
+        } else {
+          await releaseCall($, e.tool_use_id);
         }
       }
     },

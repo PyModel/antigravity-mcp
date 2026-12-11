@@ -80,13 +80,25 @@ describe("AG-01: plugin launcher prints actionable error and logs fault on non-z
         JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "9.9.9" }),
       );
       const fakeNpx = path.join(binDir, "npx");
-      writeFileSync(fakeNpx, "#!/bin/sh\nexit 1\n");
+      writeFileSync(
+        fakeNpx,
+        '#!/bin/sh\nprintf %s "$npm_config_prefer_offline" > "$CAPTURE"\nexit 1\n',
+      );
       chmodSync(fakeNpx, 0o755);
 
-      const res = spawnSync(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
-        env: { PATH: `${binDir}:/usr/bin:/bin`, XDG_CACHE_HOME: cacheHome },
-        encoding: "utf8",
-      });
+      const capture = path.join(root, "captured");
+      const launch = (env: Record<string, string> = {}) =>
+        spawnSync(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
+          env: {
+            PATH: `${binDir}:/usr/bin:/bin`,
+            XDG_CACHE_HOME: cacheHome,
+            CAPTURE: capture,
+            ...env,
+          },
+          encoding: "utf8",
+        });
+      const res = launch();
+      expect(readFileSync(capture, "utf8")).toBe("true");
       expect(res.status).toBe(1);
       expect(res.stderr).toContain("local dist/ is missing");
       expect(res.stderr).toContain("Offline startup");
@@ -106,6 +118,11 @@ describe("AG-01: plugin launcher prints actionable error and logs fault on non-z
         code: "EXIT_1",
         count: 1,
       });
+      for (const key of ["npm_config_prefer_offline", "NPM_CONFIG_PREFER_OFFLINE"]) {
+        writeFileSync(capture, "");
+        expect(launch({ [key]: "false" }).status).toBe(1);
+        expect(readFileSync(capture, "utf8")).toBe("false");
+      }
     },
   );
 });

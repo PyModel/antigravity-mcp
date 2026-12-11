@@ -123,6 +123,28 @@ describe("scripts/run-ci-tests.mjs", () => {
     expect(snap.descendants.map((p) => p.pid)).toEqual([202]);
   });
 
+  it("reports process snapshot overflow without logging the environment or partial output", () => {
+    const messages: string[] = [];
+    const failed = () => ({
+      status: null,
+      stdout: "private",
+      error: { code: "ENOBUFS", message: "private" },
+    });
+    const deps = {
+      platform: "darwin" as const,
+      runPs: failed,
+      runPsEnv: failed,
+      onStderr: (s: string) => messages.push(s),
+    };
+    expect(snapshotProcessTree(200, deps).descendants).toEqual([]);
+    expect(findTaggedPids("tok123", deps)).toEqual([]);
+    expect(messages).toHaveLength(2);
+    for (const message of messages) {
+      expect(message).toContain("ENOBUFS");
+      expect(message).not.toMatch(/private|tok123/);
+    }
+  });
+
   it("finds env-tagged reparented helpers on Linux (/proc) and macOS (ps -E)", () => {
     expect(
       findTaggedPids("tok123", {

@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing";
-import { neutralizeOutput, parseNonceHeader } from "../hooks/parser.js";
+import { neutralizeOutput, parseNonceHeader, taskPromptFromInput } from "../hooks/parser.js";
 import {
   attentionOf,
   attentionRuns,
@@ -7,7 +7,7 @@ import {
   needsAttention,
   stampMissingDispatchedCalls,
 } from "../hooks/store.js";
-import { RUN_A, RUN_B, header, recentRun, snapshot } from "./stub.ts";
+import { RUN_A, RUN_B, header, liveRun, recentRun, snapshot } from "./stub.ts";
 
 test("lost sessions, incomplete groups and pre-dispatch refusals all reach Attention", () => {
   const tasks = buildTasks({
@@ -138,4 +138,52 @@ test("the output tail drops a whole split grapheme and counts clipped rows", () 
     expect(n.cutChars).toBe(prefix.replace(/\u200d/g, "").length);
     expect(n).toMatchObject({ clippedRows: 1 });
   }
+});
+
+test("a capped status cannot turn a dispatched call into an unknown run", () => {
+  const completedCalls = {
+    a: {
+      tool: "delegate",
+      toolUseId: "a",
+      runId: RUN_A,
+      outcome: "dispatched",
+      runState: "queued",
+      finishedAt: 1000,
+    },
+  };
+  const capped = snapshot({ activeRunsOmitted: 1 });
+  expect(stampMissingDispatchedCalls(completedCalls, capped, 5000)).toBeNull();
+  const tasks = buildTasks({ activeCalls: {}, completedCalls, snapshot: capped, snapshotAt: 5000 });
+  expect(tasks.active[0]?.state).toBe("queued");
+});
+
+test("a planned route is not an actual model until there is execution evidence", () => {
+  const tasks = buildTasks({
+    activeCalls: {},
+    completedCalls: {},
+    snapshot: snapshot({
+      activeRuns: [liveRun({ state: "queued", model: "candidate", stepIndex: 0, tokens: 0 })],
+      recentRuns: [recentRun({ model: "fallback" })],
+    }),
+  });
+  expect(tasks.byId.get(RUN_A)?.model).toBe("candidate");
+  expect(tasks.byId.get(RUN_A)?.actualModel).toBeUndefined();
+  expect(tasks.byId.get(RUN_B)?.actualModel).toBe("fallback");
+});
+
+test("prompt truncation is measured at capture and survives task linking", () => {
+  expect(taskPromptFromInput({ prompt: "Explain [prompt cut markers]" })).toEqual({
+    prompt: "Explain [prompt cut markers]",
+    promptTruncated: false,
+  });
+  const capture = taskPromptFromInput({ prompt: "x".repeat(2100) });
+  expect(capture.promptTruncated).toBe(true);
+  const call = { tool: "delegate", toolUseId: "a", runId: RUN_B, outcome: "answered", ...capture };
+  expect(
+    buildTasks({
+      activeCalls: {},
+      completedCalls: { a: call },
+      snapshot: snapshot({ recentRuns: [recentRun()] }),
+    }).finished[0].promptTruncated,
+  ).toBe(true);
 });

@@ -1,7 +1,13 @@
 import type { Config } from "./config.js";
 import type { Confinement } from "./confine.js";
 import { EMPTY_USAGE } from "./envelope.js";
-import { AgyFailure, classifyRun, classifyTimedOutCause, parseAgyError } from "./failure.js";
+import {
+  AgyFailure,
+  classifyRun,
+  classifyTimedOutCause,
+  markNotStarted,
+  parseAgyError,
+} from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
@@ -21,6 +27,7 @@ export interface WarmAttemptContext {
   cfg: Config;
   confinement?: Confinement;
   warm: WarmSessions;
+  remainingMs: () => number;
   ledger: UsageLedger;
   knownModel?: string;
   runId: string;
@@ -59,6 +66,7 @@ export async function runWarmAttempt(
     const dirs = [...new Set([...dirsForRequest(req), ...(req.writableDirs ?? [])])];
     const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
       timeoutMs: req.timeoutSec * 1000,
+      remainingMs: ctx.remainingMs,
       dirs,
       slashCommands: req.slashCommands,
       ...(req.agent ? { agent: req.agent } : {}),
@@ -207,6 +215,7 @@ export async function runWarmAttempt(
       });
     }
     if (err instanceof WarmUnavailable) {
+      if (ctx.remainingMs() <= 0) throw markNotStarted(err);
       attempts.push(`warm session unavailable (${err.message}); ran a fresh agy process`);
       return null;
     }

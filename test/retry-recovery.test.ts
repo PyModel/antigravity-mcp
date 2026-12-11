@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderRunRecord, renderSteerResult } from "../src/render.js";
 import { MemoryRunStore } from "../src/run-store.js";
 import { canSafelyRepeat, type DelegationRequest } from "../src/delegation-types.js";
 import {
@@ -285,6 +286,115 @@ describe("one budget per call", () => {
     const result = await unlimited.d.run(request);
     expect(result.usageKnown).toBe(false);
     expect(result.usage.totalTokens).toBe(20);
+  });
+  it("never sends a warm prompt or a cold fallback when resident startup exhausted the deadline", async () => {
+    let now = 10000;
+    const writePrompt = vi.fn(() => {
+      throw new Error("unexpected prompt");
+    });
+    const { d, agy, store } = fixture(
+      {},
+      {
+        cfg: { warmSessions: true },
+        now: () => now,
+        spawnSession: () => {
+          now += 1000;
+          return { write: writePrompt, onData: () => {}, onExit: () => {}, kill: () => {} };
+        },
+      },
+    );
+    await expect(
+      d.run({
+        ...request,
+        tool: toolNamed("follow_up"),
+        args: { session_id: "conv-1", question: "more?" },
+        conversationId: "conv-1",
+        timeoutSec: 1,
+      }),
+    ).rejects.toMatchObject({ finishedReason: "not_started" });
+    expect(writePrompt).not.toHaveBeenCalled();
+    expect(agy.runs).toHaveLength(0);
+    expect(store.list(1)[0]?.deadline).toBe(11000);
+  });
+  it.each([1, 5])(
+    "ends retry admission at the earlier of the %is deadline or the breaker limit and keeps the original failure",
+    async (timeoutSec) => {
+      vi.useFakeTimers();
+      let failed!: () => void;
+      const failureChecked = new Promise<void>((resolve) => (failed = resolve));
+      const { d, agy } = fixture(fail(network), {
+        cfg: { upstreamWaitSec: 1 },
+        timing: { retryDelayMs: 500, upstreamHoldMs: 5000 },
+        snapshot: async () => {
+          if (agy.runs.length) failed();
+          return { method: "scan", digest: "clean" };
+        },
+      });
+      try {
+        const queued = await d.dispatch({ ...request, timeoutSec }, { background: true });
+        if (queued.kind !== "detached") throw new Error("expected detached run");
+        await failureChecked;
+        await vi.advanceTimersByTimeAsync(Math.min(timeoutSec * 1000, 1500));
+        const { record } = await d.getRun(queued.record.runId);
+        expect(record).toMatchObject({
+          state: "failed",
+          failureKind: "network",
+          usage: { totalTokens: 80 },
+        });
+        expect(record.error).toContain("EOF");
+        expect(record.error).not.toContain("retrying it is safe");
+        expect(record.finishedReason).not.toBe("not_started");
+        expect(agy.runs).toHaveLength(1);
+      } finally {
+        d.shutdown();
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("starts one deadline after preparation, then shares it across fallback and steering", async () => {
+    let now = 10000;
+    let preparing: string | undefined;
+    let release!: () => void, arrived!: () => void;
+    const held = new Promise<void>((r) => (release = r)),
+      started = new Promise<void>((r) => (arrived = r));
+    let calls = 0;
+    const { d, agy, store } = fixture(
+      () => {
+        calls++;
+        if (calls === 1) {
+          now += 10000;
+          return fail();
+        }
+        if (calls === 2) {
+          arrived();
+          return { envelope: { response: "answer", conversationId: "sess-1" }, hold: held };
+        }
+        return { envelope: { response: "continued", conversationId: "sess-1" } };
+      },
+      {
+        now: () => now,
+        snapshot: async () => {
+          if (!preparing) {
+            preparing = renderRunRecord(store.list(1)[0]!, "abc");
+            now += 50000;
+          }
+          return { method: "scan", digest: "clean" };
+        },
+      },
+    );
+    const outcome = d.run(request);
+    await started;
+    const active = store.list(1)[0]!;
+    const steer = d.steerRun(active.runId, "please add context");
+    release();
+    const result = await outcome;
+    expect(preparing).not.toContain("deadline:");
+    expect(active).toMatchObject({ startedAt: 10000, deadline: 120000 });
+    expect(renderRunRecord(active, "abc")).toContain("deadline: 120000");
+    expect(renderSteerResult(steer, "abc")).toContain(new Date(120000).toISOString());
+    expect(agy.runs.map((args) => valueOf(args, "--print-timeout"))).toEqual(["60s", "50s", "50s"]);
+    expect(result.output).toContain("continued");
+    expect(store.list(1)[0]?.deadline).toBe(120000);
   });
   it("propagates elapsed time and refuses retries past the deadline", async () => {
     let now = 10000;

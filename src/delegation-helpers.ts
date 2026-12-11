@@ -75,14 +75,17 @@ export function extractFailureOutput(params: {
   const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted } = params;
   const cause = err instanceof NotRepeatedError ? err.cause : err;
   const causeObj = cause as { partialOutput?: unknown; finishedReason?: string } | undefined;
-  const errObj = err as { partialOutput?: unknown; finishedReason?: string } | undefined;
+  const errObj = err as
+    { steerTurnPartial?: string; partialOutput?: unknown; finishedReason?: string } | undefined;
   const finishedReason = causeObj?.finishedReason ?? errObj?.finishedReason;
   const neverStarted = acceptedTurns.length === 0 && finishedReason === "not_started";
   const currentPartial =
     pendingScrubbed ||
     lastStreamedText ||
-    (typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") ||
-    (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "");
+    // The run record combines turns. The output file already has the accepted turns.
+    (errObj?.steerTurnPartial ??
+      ((typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") ||
+        (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "")));
   const pieces = [...acceptedTurns, ...(currentPartial ? [currentPartial] : [])];
   const text = pieces.length > 1 ? joinSteerTurns(pieces) : (pieces[0] ?? "");
   const reason = aborted ? "cancelled" : (finishedReason ?? "failed");

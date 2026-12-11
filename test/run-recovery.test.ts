@@ -2,12 +2,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { type Delegation } from "../src/delegation-types.js";
+import { continueWithSteers, SteerBox } from "../src/steering.js";
+import { NotRepeatedError, type Delegation } from "../src/delegation-types.js";
 import { RunManager } from "../src/run-manager.js";
 import {
   FileRunStore,
   type RunStore,
   dropPendingSteers,
+  modelOfSession,
+  isReusableForIdempotency,
   MemoryRunStore,
   type RunRecord,
 } from "../src/run-store.js";
@@ -50,6 +53,94 @@ function handler(response: FakeAgyOptions = {}, store: RunStore = new MemoryRunS
   return { store, call, delegator };
 }
 describe("saved recovery evidence", () => {
+  it("restores the model for cancelled legacy turns only with execution evidence", () => {
+    const saved = record({ state: "cancelled", sessionId: "s", model: "used" });
+    for (const evidence of [
+      { numTurns: 1 },
+      { usage: done.usage },
+      { partialOutput: "started" },
+      { childPid: 123 },
+    ]) {
+      expect(modelOfSession({ ...saved, ...evidence }, "s")).toBe("used");
+      expect(isReusableForIdempotency({ ...saved, ...evidence })).toBe(true);
+    }
+    expect(modelOfSession(saved, "s")).toBeUndefined();
+    expect(modelOfSession({ ...saved, state: "queued", startedAt: 2 }, "s")).toBeUndefined();
+    expect(
+      modelOfSession({ ...saved, startedAt: 2, finishedReason: "not_started" }, "s"),
+    ).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    "keeps an unconfirmed steering stop in recovery (wrapped=%s)",
+    async (wrapped) => {
+      const runs = new RunManager();
+      const box = new SteerBox();
+      const h = runs.start(base, async ({ runId, markRunning, signal, onSteering }) => {
+        markRunning();
+        box.open(runId);
+        box.submit(runId, "sent");
+        return continueWithSteers({
+          runId,
+          box,
+          signal,
+          onSteering,
+          secondsLeft: () => 60,
+          first: { ...done, sessionId: "s", attempts: ["initial"] },
+          runTurn: async () => {
+            box.submit(runId, "still pending");
+            const err = Object.assign(new Error("stop unconfirmed"), {
+              treeKillUnconfirmed: true,
+              finishedReason: "interrupted",
+              partialOutput: "unfinished",
+              usage: done.usage,
+              usageKnown: false,
+              numTurns: 1,
+              attempts: ["second"],
+            });
+            throw wrapped ? new NotRepeatedError(err, "retried") : err;
+          },
+        });
+      });
+      await expect(h.promise).rejects.toThrow("stop unconfirmed");
+      const saved = runs.get(h.runId)!;
+      expect(runs.list({ state: "recovery" }).map((r) => r.runId)).toContain(h.runId);
+      expect(saved).toMatchObject({
+        state: "failed",
+        sessionId: "s",
+        treeKillUnconfirmed: true,
+        partialOutput: expect.stringMatching(/answer[\s\S]*unfinished/),
+        usage: { totalTokens: 4 },
+        usageKnown: false,
+        numTurns: 2,
+        attempts: ["initial", "second"],
+      });
+      expect(saved.steering?.map((s) => s.status)).toEqual(["uncertain", "dropped"]);
+      expect(structuredCancelOutcomes(await runs.cancel({ runId: h.runId }))).toEqual([
+        { run_id: h.runId, status: "unconfirmed", state: "failed" },
+      ]);
+    },
+  );
+
+  it("marks a refused steering turn undelivered and preserves the metered first turn", async () => {
+    const box = new SteerBox();
+    box.open("r");
+    box.submit("r", "unsent");
+    const outcome = await continueWithSteers({
+      runId: "r",
+      box,
+      signal: new AbortController().signal,
+      onSteering: () => {},
+      secondsLeft: () => 60,
+      first: { ...done, sessionId: "s", usageKnown: true },
+      runTurn: async () => {
+        throw Object.assign(new Error("refused"), { finishedReason: "not_started", numTurns: 0 });
+      },
+    });
+    expect(outcome.steering?.[0].status).toBe("dropped");
+    expect(outcome.usageKnown).toBe(true);
+    expect(outcome.usage).toEqual(done.usage);
+  });
   it("lists the last progress of interrupted work after reopening the store without rerunning it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agy-recovery-"));
     try {

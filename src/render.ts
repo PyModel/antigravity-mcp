@@ -282,9 +282,7 @@ function recoveryOf(rec: RunRecord) {
 function progressFields(rec: RunRecord) {
   const step = rec.lastStep ?? rec.liveSteps;
   return [
-    ...(rec.state === "running" && rec.startedAt !== undefined
-      ? [`deadline: ${rec.startedAt + rec.timeoutSec * 1000}`]
-      : []),
+    ...(rec.state === "running" && rec.deadline !== undefined ? [`deadline: ${rec.deadline}`] : []),
     ...(step ? [`last step: ${step}`] : []),
   ];
 }

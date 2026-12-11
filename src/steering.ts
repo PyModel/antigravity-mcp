@@ -17,8 +17,9 @@
 import { redact } from "./egress.js";
 import { applyBriefPrecedence, assertPromptIsSendable, truncate } from "./runner-args.js";
 import type { AgyUsage } from "./envelope.js";
-import type { Delegation } from "./delegation-types.js";
-import { InvalidRequestError } from "./failure.js";
+import { isZeroTurnFailure, type Delegation } from "./delegation-types.js";
+import { AbortError } from "./concurrency.js";
+import { InvalidRequestError, markNotStarted } from "./failure.js";
 import type { RunManager } from "./run-manager.js";
 import { isTerminalState, type RunRecord } from "./run-store.js";
 
@@ -188,7 +189,7 @@ export class SteerBox {
     }
   }
 
-  /** Marks a taken batch as never sent, with the reason. */
+  /** Records whether a taken batch was unsent or its delivery could not be confirmed. */
   drop(batch: Entry[], reason: string, uncertain = false): void {
     const safe = headerSafe(reason);
     for (const e of batch) {
@@ -475,24 +476,36 @@ function notContinued(acc: Delegation, next: Delegation): string | undefined {
   return undefined;
 }
 
+interface SteerFailure {
+  usage?: AgyUsage;
+  usageKnown?: boolean;
+  numTurns?: number;
+  attempts?: string[];
+  finishedReason?: string;
+  treeKillUnconfirmed?: boolean;
+  partialOutput?: string;
+  conversationId?: string;
+}
+
 /**
  * After a run's turn: sends pending steers as further turns of the same
  * conversation until none is pending, then seals the box. A steer that cannot
- * be sent is dropped with its reason; a failed steer turn keeps the answer the
- * run already had and says why the steer was lost. A cancel still propagates,
- * after the in-flight steer is recorded as dropped.
+ * be sent is dropped. Once sent, delivery stays uncertain without an acknowledgement
+ * or proof that execution never started. Cancellation and unconfirmed stops propagate.
  */
 export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegation> {
   let acc = o.first;
   let turn = 1;
   const persist = () => o.onSteering(o.box.log(o.runId) ?? []);
-  const lose = (batch: Entry[], reason: string) => {
-    o.box.drop(batch, reason);
+  const lose = (batch: Entry[], reason: string, uncertain = false) => {
+    o.box.drop(batch, reason, uncertain);
     o.box.seal(o.runId, reason);
     persist();
   };
-  const noted = (reason: string) =>
-    [acc.note, `Steering was not applied: ${headerSafe(reason)}.`].filter(Boolean).join(" ");
+  const noted = (reason: string, uncertain = false) => {
+    const status = uncertain ? "Steering delivery unconfirmed" : "Steering was not applied";
+    return [acc.note, `${status}: ${headerSafe(reason)}.`].filter(Boolean).join(" ");
+  };
   for (;;) {
     const batch = o.box.take(o.runId);
     if (batch.length === 0) break;
@@ -505,6 +518,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     persist();
     let next: Delegation;
     try {
+      if (o.signal.aborted) throw markNotStarted(new AbortError());
       next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
         ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
         ...(o.maxCacheReadTokens !== undefined
@@ -514,30 +528,40 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
         spent: acc.usage,
       });
     } catch (err) {
-      const failure = err as
-        | {
-            usage?: AgyUsage;
-            usageKnown?: boolean;
-            numTurns?: number;
-            cause?: { usage?: AgyUsage; usageKnown?: boolean; numTurns?: number };
-          }
-        | undefined;
-      const attempt = failure?.usage ? failure : (failure?.cause ?? failure);
+      const failure = err as (SteerFailure & { cause?: SteerFailure }) | undefined;
+      const cause = failure?.cause;
+      const unconfirmed = !!(failure?.treeKillUnconfirmed || cause?.treeKillUnconfirmed);
+      const attempt = { ...cause, ...failure };
+      const unsent = !unconfirmed && isZeroTurnFailure(attempt);
       const totals = {
-        usage: attempt?.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
-        usageKnown: acc.usageKnown !== false && attempt?.usageKnown === true && !!attempt.usage,
-        numTurns: (acc.numTurns ?? 0) + (attempt?.numTurns ?? 0),
+        usage: attempt.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
+        usageKnown:
+          acc.usageKnown !== false && (unsent || (attempt.usageKnown === true && !!attempt.usage)),
+        numTurns: acc.numTurns + (attempt.numTurns ?? 0),
+        attempts: [...acc.attempts, ...(attempt.attempts ?? [])],
       };
-      acc = { ...acc, ...totals };
-      if (o.signal.aborted) {
-        lose(batch, "the run was cancelled during the steering turn");
-        if (err instanceof Error) Object.assign(err, totals);
-        throw err;
+      const reason = o.signal.aborted
+        ? "the run was cancelled during the steering turn"
+        : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
+      lose(batch, reason, !unsent);
+      if (o.signal.aborted || unconfirmed) {
+        const partial = attempt.partialOutput ?? "";
+        const joined = partial
+          ? `${acc.output}\n\n--- partial steering turn ${turn + 1} ---\n\n${partial}`
+          : acc.output;
+        const metadata = {
+          ...totals,
+          conversationId: attempt.conversationId ?? acc.sessionId,
+          partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
+          ...(unconfirmed ? { treeKillUnconfirmed: true } : {}),
+          ...(unsent ? { finishedReason: "interrupted" } : {}),
+        };
+        if (cause instanceof Error) Object.assign(cause, metadata);
+        throw Object.assign(err instanceof Error ? err : new Error(reason), metadata, {
+          steerTurnPartial: partial,
+        });
       }
-      const message = redact(err instanceof Error ? err.message : String(err)).text;
-      const reason = `the steering turn failed: ${message}`;
-      lose(batch, reason);
-      acc = { ...acc, note: noted(reason) };
+      acc = { ...acc, ...totals, note: noted(reason, !unsent) };
       break;
     }
     const lost = notContinued(acc, next);

@@ -127,7 +127,8 @@ describe("a steer turn continues the run's own conversation", () => {
     expect(record.usageKnown).toBe(true);
     expect(record.numTurns).toBe(2);
     expect(record.output).toContain("first answer");
-    expect(record.steering?.[0].status).toBe("dropped");
+    expect(record.steering?.[0].status).toBe("uncertain");
+    expect(renderRunRecord(record, "n0nce1")).toContain("inspect before resending");
   });
 
   it("does not claim complete usage after an unmetered steering failure", async () => {

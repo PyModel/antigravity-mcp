@@ -162,6 +162,8 @@ export interface RunTiming {
 }
 
 export interface RunnerDeps {
+  /** Time left on the enclosing run, including earlier attempts. */
+  remainingMs?: () => number;
   spawn?: SpawnAgy;
   timing?: RunTiming;
   track?: (proc: AgyProcess) => () => void;
@@ -430,6 +432,9 @@ export async function runAgy(
   assertCommandLineIsSendable(command.file, command.args, {
     ...(deps.platform ? { platform: deps.platform } : {}),
   });
+  const remainingMs = () => deps.remainingMs?.() ?? req.timeoutSec * 1000;
+  if (remainingMs() <= 0)
+    throw markNotStarted(new Error("Execution deadline reached before launch."));
   const finished = await new Promise<{ stdout: string; stderr: string; code: number | null }>(
     (resolve, reject) => {
       child = spawnAgy(command.file, command.args, {
@@ -449,7 +454,7 @@ export async function runAgy(
         }
       }
       untrack = deps.track?.(proc);
-      const runDeadline = Date.now() + req.timeoutSec * 1000;
+      const runDeadline = Date.now() + remainingMs();
 
       let settled = false;
       let polling = false;
@@ -696,7 +701,7 @@ export async function runAgy(
               }, reapMs),
             );
           },
-          req.timeoutSec * 1000 + graceMs,
+          Math.max(0, runDeadline + graceMs - Date.now()),
         ),
       );
 

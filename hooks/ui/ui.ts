@@ -7,7 +7,14 @@
  * does not know is a type error rather than a runtime surprise.
  */
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, TextProps } from "claude-code";
-import { clipCols, displayWidth, sanitizeText, splitCellChunk, truncateCols } from "../parser.js";
+import {
+  clipCols,
+  displayWidth,
+  graphemesOf,
+  sanitizeText,
+  splitCellChunk,
+  truncateCols,
+} from "../parser.js";
 
 export type Ui = {
   Box: ElementConstructor<BoxProps>;
@@ -139,12 +146,17 @@ export function cycleControl(
   key: string,
   hotkey: string | undefined,
   onPress: () => Promise<void>,
+  warning = false,
 ) {
   return ui.Box({
     flexDirection: "row",
     columnGap: 1,
     children: [
-      line(ui, label, cols - (hotkey ? 8 : 5), { weight: "semibold", underline: true }),
+      line(ui, label, cols - (hotkey ? 8 : 5), {
+        weight: "semibold",
+        underline: true,
+        ...(warning ? { color: "error" as const } : {}),
+      }),
       ui.Button({ key, hotkey, onPress, plain: true, children: [ui.Text({ children: ["More"] })] }),
     ],
   });
@@ -153,8 +165,25 @@ export function cycleControl(
 /** Keep the matching span visible when the beginning of a row would otherwise hide it. */
 export function matchExcerpt(text: string, query: string, cols: number) {
   const clipped = clipCols(text, cols);
-  if (!query || clipped.toLowerCase().includes(query.toLowerCase())) return clipped;
-  const start = text.toLowerCase().indexOf(query.toLowerCase());
-  if (start <= 0) return clipped;
-  return "…" + clipCols(text.slice(start), cols - 1);
+  const needle = query.toLowerCase();
+  if (!needle || clipped.toLowerCase().includes(needle)) return clipped;
+  const start = text.toLowerCase().indexOf(needle);
+  if (start < 0) return clipped;
+
+  // Lowercasing can expand a single grapheme, e.g. İ becomes i + combining dot.
+  // Track offsets in both strings so neither boundary cuts the source grapheme.
+  let folded = 0;
+  let first = 0;
+  let end = 0;
+  for (const cluster of graphemesOf(text)) {
+    folded += cluster.toLowerCase().length;
+    end += cluster.length;
+    if (folded <= start) first = end;
+    if (folded >= start + needle.length) break;
+  }
+  const match = text.slice(first, end);
+  const spare = cols - displayWidth(match);
+  if (spare < 0) return clipCols(match, cols);
+  const prefix = first > 0 && spare > 0 ? "…" : "";
+  return prefix + match + clipCols(text.slice(end), spare - prefix.length);
 }

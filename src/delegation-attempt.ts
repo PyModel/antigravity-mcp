@@ -1,4 +1,4 @@
-import { AttemptBudget } from "./attempt-budget.js";
+import { AttemptBudget, type ExecutionDeadline } from "./attempt-budget.js";
 import type { Capabilities } from "./capabilities.js";
 import type { Config } from "./config.js";
 import type { WriteConfinementSpec } from "./confine.js";
@@ -49,6 +49,7 @@ export interface AttemptHost {
 }
 
 export interface AttemptInput {
+  deadline: ExecutionDeadline;
   req: DelegationRequest;
   prompt: string;
   route: Route;
@@ -82,6 +83,7 @@ function warmEligible(host: AttemptHost, req: DelegationRequest): boolean {
 async function runOnce(
   host: AttemptHost,
   req: DelegationRequest,
+  deadline: ExecutionDeadline,
   prompt: string,
   model: string | undefined,
   effort: Effort | undefined,
@@ -114,6 +116,7 @@ async function runOnce(
       spawn: host.deps.spawn,
       confinement: host.deps.confinement,
       timing: host.deps.timing,
+      remainingMs: () => deadline.remainingMs(),
       track: (proc) => {
         host.live.add(proc);
         return () => host.live.delete(proc);
@@ -167,6 +170,7 @@ async function runAttemptLoop(
 ): Promise<Delegation> {
   const {
     req,
+    deadline,
     prompt,
     route,
     runId,
@@ -190,13 +194,14 @@ async function runAttemptLoop(
     if (!req.fanoutParent) {
       host.liveRuns.update(runId, { warm: true, ...(knownModel ? { model: knownModel } : {}) });
     }
-    const lease = await host.upstream.admit(req.signal);
+    const lease = await host.upstream.admit(req.signal, deadline.admissionLimitMs());
     let warmResult: Delegation | null;
     try {
-      warmResult = await runWarmAttempt(req, prompt, {
+      warmResult = await runWarmAttempt(budget.nextRequest(), prompt, {
         cfg: host.cfg,
         confinement: host.deps.confinement,
         warm: host.warm,
+        remainingMs: () => deadline.remainingMs(),
         ledger: host.ledger,
         knownModel,
         runId,
@@ -234,7 +239,7 @@ async function runAttemptLoop(
     let retrying = false;
     while (true) {
       // Do not charge a refused launch to the model or to the usage ledger.
-      const lease = await host.upstream.admit(req.signal);
+      const lease = await host.upstream.admit(req.signal, deadline.admissionLimitMs());
       let started = false;
       try {
         if (req.conversationId) await host.warm.invalidate(req.conversationId);
@@ -258,6 +263,7 @@ async function runAttemptLoop(
         const result = await runOnce(
           host,
           remaining,
+          deadline,
           prompt,
           model,
           effort,
@@ -352,7 +358,7 @@ export async function executeAttemptWithRefresh(
   host: AttemptHost,
   input: AttemptInput,
 ): Promise<Delegation> {
-  const budget = new AttemptBudget(input.req, host.deps.now ?? Date.now);
+  const budget = new AttemptBudget(input.req, input.deadline);
   try {
     return await runAttemptLoop(host, input, budget);
   } catch (err) {

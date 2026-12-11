@@ -497,7 +497,7 @@ export function taskTitleFromInput(input) {
 }
 
 /**
- * The complete prompt a caller sent, for Details. Whitespace folded to one
+ * The captured prompt a caller sent, for Details. Whitespace folded to one
  * line and secrets redacted; bounded so a huge brief cannot bloat state.
  * Empty when the call carried no prompt text the mod could read.
  */
@@ -512,10 +512,10 @@ export function taskPromptFromInput(input) {
     (Array.isArray(e.tasks) && e.tasks.length ? e.tasks.join(" | ") : null) ??
     pick(e.content) ??
     pick(e.prompt_file);
-  if (!first) return "";
+  if (!first) return { prompt: "", promptTruncated: false };
   const clean = sanitizeText(first, 100_000);
-  if (displayWidth(clean) <= 2000) return clean;
-  return `${clipCols(clean, 1990)}… [prompt cut at 2000 characters]`;
+  const promptTruncated = displayWidth(clean) > 2000;
+  return { prompt: promptTruncated ? clipCols(clean, 2000) : clean, promptTruncated };
 }
 
 function parseMetaSegments(body, parsed) {
@@ -562,8 +562,11 @@ function parseMetaSegments(body, parsed) {
     } else if (seg.startsWith("session: ")) {
       const id = seg.slice("session: ".length).split(" ")[0];
       if (id) parsed.sessionId = sanitizeText(id, 80);
+    } else if (/^turns: [0-9]+$/.test(seg)) {
+      const turns = Number(seg.slice("turns: ".length));
+      if (Number.isSafeInteger(turns)) parsed.numTurns = turns;
     } else if (seg.startsWith("tokens: ")) {
-      const n = Number(seg.slice("tokens: ".length));
+      const n = Number(seg.slice("tokens: ".length).replace(/ \(live\)$/, ""));
       if (Number.isFinite(n)) parsed.tokens = n;
     } else if (seg.startsWith("complete usage unavailable") || seg === "incomplete usage") {
       parsed.usageIncomplete = true;

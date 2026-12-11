@@ -133,6 +133,19 @@ function shortTool(tool) {
   return typeof tool === "string" ? tool : "agy";
 }
 
+/** A queued route candidate is provisional until the bridge observes execution. */
+export function actualModelOf(run) {
+  const state = run.runState ?? run.state ?? run.status;
+  if (state === "queued") return undefined;
+  const executed =
+    state === "completed" ||
+    state === "ok" ||
+    [run.stepIndex, run.lastStep, run.tokens, run.numTurns, run.usage?.totalTokens].some(
+      (value) => num(value) > 0,
+    );
+  return executed && typeof run.model === "string" ? run.model : undefined;
+}
+
 function fromActiveRun(run) {
   return {
     id: run.runId,
@@ -142,7 +155,7 @@ function fromActiveRun(run) {
     title: typeof run.title === "string" ? run.title : null,
     prompt: null,
     model: run.model,
-    actualModel: run.model,
+    actualModel: actualModelOf(run),
     requestedModel: run.requestedModel,
     effort: run.effort,
     state: normalizeRunState(run.state),
@@ -208,7 +221,7 @@ function fromRecentRun(rec) {
     title: typeof rec.title === "string" ? rec.title : null,
     prompt: null,
     model: rec.model,
-    actualModel: rec.model,
+    actualModel: actualModelOf(rec),
     effort: rec.effort,
     state: finishedStateOf(rec),
     write: rec.mode === "accept-edits",
@@ -256,8 +269,9 @@ function fromCallRecord(call, snapshotAt) {
     label: call.label ?? null,
     title: call.title ?? null,
     prompt: call.prompt ?? null,
+    promptTruncated: call.promptTruncated,
     model: call.model ?? call.requestedModel,
-    actualModel: call.model,
+    actualModel: actualModelOf(call),
     ...completionMetadata(call),
     effort: call.effort ?? call.requestedEffort,
     state,
@@ -353,7 +367,10 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       known.warning ??= call.warning;
       known.label = call.label ?? known.label;
       known.title = call.title ?? known.title;
-      known.prompt = call.prompt ?? known.prompt;
+      if (call.prompt) {
+        known.prompt = call.prompt;
+        known.promptTruncated = call.promptTruncated;
+      }
       known.callOutcome = call.outcome ?? known.callOutcome;
       known.toolUseId = call.toolUseId;
       if (call.cwd) known.cwd = call.cwd;
@@ -362,7 +379,10 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       }
       continue;
     }
-    const task = fromCallRecord(call, snapshotAt);
+    const task = fromCallRecord(
+      call,
+      snapshot?.activeRunsOmitted > 0 ? call.unknownAt : snapshotAt,
+    );
     if (!byId.has(task.id)) byId.set(task.id, task);
   }
 
@@ -388,7 +408,10 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     run.requestedModel ??= call.requestedModel;
     run.label = call.label ?? run.label;
     run.title = call.title ?? run.title;
-    run.prompt = call.prompt ?? run.prompt;
+    if (call.prompt) {
+      run.prompt = call.prompt;
+      run.promptTruncated = call.promptTruncated;
+    }
     run.callOutcome = "running";
     run.toolUseId = call.toolUseId;
     if (call.cwd) run.cwd = call.cwd;
@@ -480,6 +503,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
         label: c.label ?? null,
         title: c.title ?? null,
         prompt: c.prompt ?? null,
+        promptTruncated: c.promptTruncated,
         model: c.requestedModel,
         effort: c.requestedEffort,
         state: "starting",
@@ -660,6 +684,10 @@ export function stampMissingDispatchedCalls(completedCalls, snapshot, snapshotAt
         const { unknownAt: _drop, ...rest } = c;
         next[id] = { ...rest, terminal: fromRecentRun(recent) };
         changed = true;
+        continue;
+      }
+      if (snapshot.activeRunsOmitted > 0 && !knownIds.has(c.runId)) {
+        next[id] = c;
         continue;
       }
       const missing = snapshotAt > (c.finishedAt ?? 0) && !knownIds.has(c.runId);

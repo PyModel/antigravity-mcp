@@ -166,7 +166,9 @@ function runFacts(ctx: Ctx): Fact[] {
   add("tool", selected.tool);
   add("mode", selected.write ? "may write" : "read-only");
   add("Requested model", detail?.requestedModel ?? selected.requestedModel);
-  add("Actual model", detail?.model ?? selected.actualModel);
+  const actualModel = detail?.actualModel ?? selected.actualModel;
+  if (actualModel) add("Actual model", actualModel);
+  else add("Planned model", detail?.model ?? selected.model);
   add("effort", detail?.effort ?? selected.effort);
   const lastStep = detail?.lastStep ?? selected.stepIndex;
   if (lastStep !== undefined) add("Last step", String(lastStep));
@@ -188,7 +190,7 @@ function runFacts(ctx: Ctx): Fact[] {
     { text: "PROMPT", section: true },
     { text: prompt || "Not captured by this session." },
   );
-  if (prompt.includes("[prompt cut"))
+  if (selected.promptTruncated)
     facts.push({ text: "The prompt was cut at 2000 characters. The full brief is unavailable." });
   facts.push(
     { text: "CHECKS", section: true },

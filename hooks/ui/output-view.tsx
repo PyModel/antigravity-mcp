@@ -46,7 +46,9 @@ function readerRow(ctx: Ctx, active: boolean) {
   const text = following
     ? active
       ? "Following the newest lines"
-      : "Final output"
+      : ctx.detail?.output?.partial
+        ? "Partial output"
+        : "Final output"
     : reading && (reading.pendingNew > 0 || !reading.pendingExact)
       ? `Paused · ${pending}`
       : "Paused";
@@ -55,6 +57,8 @@ function readerRow(ctx: Ctx, active: boolean) {
   const btnLabel = following ? "Pause" : compact ? "Resume" : "Resume follow";
   const hk = hotkeyFor(ctx.search.open, "v");
   const btnW = (hk ? 3 : 0) + displayWidth(btnLabel);
+  const labelWidth = cols - gap - btnW;
+  const label = text === "Partial output" && labelWidth < displayWidth(text) ? "Partial" : text;
   return ui.Box({
     flexDirection: "row",
     columnGap: gap,
@@ -63,7 +67,7 @@ function readerRow(ctx: Ctx, active: boolean) {
         ...(following ? { dimColor: true } : { color: "warning" }),
         tabular: true,
         wrap: "truncate-end",
-        children: [clipCols(text, Math.max(4, cols - gap - btnW))],
+        children: [clipCols(label, labelWidth)],
       }),
       ui.Button({
         key: "agy-follow",
@@ -101,13 +105,17 @@ export function outputBody(ctx: Ctx) {
     head.push(
       line(
         ui,
-        `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
+        cols < 24
+          ? "Load error"
+          : `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
         cols,
         { color: "error" },
       ),
       dim(ui, "This is a bridge or transport error, not the worker's output.", cols),
     );
   }
+  // A paused reader still needs the reason it cannot refresh, even with only two rows.
+  if (failed && room <= 2) return head.slice(0, room);
   if (!lines.length) {
     if (!failed)
       head.push(
@@ -129,8 +137,8 @@ export function outputBody(ctx: Ctx) {
   const output = detail.output;
   // A frozen window can predate the current response. Only attach cut counts to their own text.
   if (!paused && output) {
-    if (detail.truncatedFrom) {
-      head.push(dim(ui, `Server returned part of ${detail.truncatedFrom} characters.`, cols));
+    if (output.truncatedFrom) {
+      head.push(dim(ui, `Server returned part of ${output.truncatedFrom} characters.`, cols));
     }
     const cuts = [
       output.cutLines ? `${output.cutLines} earlier lines` : "",

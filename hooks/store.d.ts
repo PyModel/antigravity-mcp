@@ -13,6 +13,10 @@ export type TaskState =
   | "not_started"
   | "unknown";
 
+export declare function actualModelOf(
+  run: ParsedHeader | Record<string, unknown>,
+): string | undefined;
+
 export type CallOutcome = "running" | "answered" | "dispatched" | "error" | "denied";
 
 export interface Task {
@@ -24,8 +28,9 @@ export interface Task {
   label: string | null;
   /** Short name the caller gave the run at dispatch, when it sent one. */
   title: string | null;
-  /** The complete prompt the caller sent, kept for Details. */
+  /** The captured prompt the caller sent, kept for Details. */
   prompt: string | null;
+  promptTruncated?: boolean;
   model?: string;
   actualModel?: string;
   requestedModel?: string;

@@ -334,7 +334,10 @@ function runSpawned(command, args, meta) {
       ? {
           env: {
             ...process.env,
-            npm_config_prefer_offline: process.env.npm_config_prefer_offline ?? "true",
+            npm_config_prefer_offline:
+              process.env.npm_config_prefer_offline ??
+              process.env.NPM_CONFIG_PREFER_OFFLINE ??
+              "true",
           },
         }
       : {}),

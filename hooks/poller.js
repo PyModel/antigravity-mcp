@@ -23,7 +23,7 @@ import {
   sanitizeText,
 } from "./parser.js";
 import { TIMED_OUT, withDeadline } from "./deadline.ts";
-import { buildTasks, foldEvents, resolveSelection, summarize } from "./store.js";
+import { actualModelOf, buildTasks, foldEvents, resolveSelection, summarize } from "./store.js";
 import { ANIM_REDRAW_MS } from "./ui/shimmer.js";
 import {
   readOutputReading,
@@ -169,6 +169,8 @@ async function followOutputToEnd($) {
   }
 }
 
+const MISSING_STOP = "Stop unconfirmed. Run missing from status. Check get_run.";
+
 /**
  * A stop request ends when the bridge says the run is no longer active: the
  * monitor never decides on its own that a run stopped.
@@ -178,18 +180,21 @@ async function settleStopRequest($, snapshot, observedAt) {
     const request = await readStopRequest($);
     if (!request || request.requestedAt > observedAt) return;
     const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
-    if (runs.some((r) => r && r.runId === request.runId)) return;
+    if (runs.some((r) => r && r.runId === request.runId)) {
+      if (request.error === MISSING_STOP) {
+        await writeStopRequest(
+          $,
+          { runId: request.runId, requestedAt: request.requestedAt },
+          request,
+        );
+      }
+      return;
+    }
     const terminal =
       Array.isArray(snapshot?.recentRuns) &&
       snapshot.recentRuns.some((r) => r?.runId === request.runId);
-    if (!terminal && request.error) return;
-    await writeStopRequest(
-      $,
-      terminal
-        ? null
-        : { ...request, error: "Stop unconfirmed. Run missing from status. Check get_run." },
-      request,
-    );
+    if (!terminal && (request.error || snapshot?.activeRunsOmitted > 0)) return;
+    await writeStopRequest($, terminal ? null : { ...request, error: MISSING_STOP }, request);
   } catch {
     // A failed settle leaves the request visible until the next poll.
   }
@@ -220,12 +225,19 @@ function detailStamp(snapshot, runId) {
   const run = Array.isArray(snapshot?.activeRuns)
     ? snapshot.activeRuns.find((r) => r?.runId === runId)
     : null;
-  return run ? [run.state, run.updatedAt].join(":") : "finished";
+  if (run) return [run.state, run.updatedAt].join(":");
+  const terminal = Array.isArray(snapshot?.recentRuns)
+    ? snapshot.recentRuns.find((r) => r?.runId === runId)
+    : null;
+  if (terminal)
+    return ["terminal", terminal.status, terminal.failureKind, terminal.finishedAt].join(":");
+  return snapshot?.activeRunsOmitted > 0 ? "omitted" : "missing";
 }
 
 /** Match the pane's selection and refresh its record only on progress or completion. */
 async function refreshVisibleDetail($, snapshot, myEpoch) {
   try {
+    const token = detailToken;
     const [view, paneOpen, selected] = await Promise.all([
       readView($),
       readPaneOpen($),
@@ -245,6 +257,9 @@ async function refreshVisibleDetail($, snapshot, myEpoch) {
       activeDetailLoad.refresh = true;
       return;
     }
+    const confirmed = await resolvedRunId($, snapshot);
+    if (confirmed !== selected || token !== detailToken || myEpoch !== epoch || stoppedByUser)
+      return;
     await fetchRunDetail($, selected, mode);
   } catch (err) {
     if (myEpoch === epoch)
@@ -435,17 +450,7 @@ export async function resolveServer($, fallbackServer = null, callerEpoch = epoc
   }
 }
 
-const FULL_ONLY_KEYS = [
-  "quota",
-  "models",
-  "routes",
-  "agents",
-  "skillsLine",
-  "updateLine",
-  "faults",
-  "login",
-  "modelsError",
-];
+const FULL_ONLY_KEYS = ["models", "routes", "agents", "skillsLine", "faults"];
 
 function mergeSnapshot(prev, incoming, detail, isNewest) {
   if (!prev || typeof prev !== "object") return incoming;
@@ -462,7 +467,7 @@ function mergeSnapshot(prev, incoming, detail, isNewest) {
     return out;
   }
   if (detail === "full") return incoming;
-  const out = { ...prev, ...incoming };
+  const out = { ...incoming };
   for (const k of FULL_ONLY_KEYS) {
     if (incoming[k] === undefined || incoming[k] === null) out[k] = prev[k] ?? incoming[k];
   }
@@ -751,13 +756,21 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       } else {
         output = { lines: [], cutLines: 0, cutChars: 0, partial: false };
       }
+      if (header.truncatedFrom !== undefined) output.truncatedFrom = header.truncatedFrom;
     }
     // If an Output load was superseded by Inspect for the same run, preserve its
     // freshly fetched output so Inspect does not drop it back to null.
     if (myToken !== detailToken) {
       if (mode === "output" && output && myEpoch === epoch) {
-        const cur = await readRunDetail($);
-        if (cur && cur.runId === runId && myEpoch === epoch) {
+        const token = detailToken;
+        const [cur, readings] = await Promise.all([readRunDetail($), readOutputReading($, runId)]);
+        if (
+          cur?.runId === runId &&
+          cur.mode === "record" &&
+          readings[runId]?.follow !== false &&
+          token === detailToken &&
+          myEpoch === epoch
+        ) {
           await writeRunDetail($, { ...cur, output });
         }
       }
@@ -787,6 +800,7 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
       status: "ok",
       fetchedAt,
       ...(header.runState ? { runState: header.runState } : {}),
+      ...(actualModelOf(header) ? { actualModel: header.model } : {}),
       ...(header.cwd ? { cwd: header.cwd } : {}),
       ...(header.error ? { error: header.error } : {}),
       ...(header.finishedReason ? { finishedReason: header.finishedReason } : {}),
@@ -805,7 +819,6 @@ async function executeRunDetail($, runId, mode, myToken, myEpoch, prev, startedA
           "retry",
           "resumable",
           "next",
-          "truncatedFrom",
           "deadline",
           "lastStep",
           "steering",

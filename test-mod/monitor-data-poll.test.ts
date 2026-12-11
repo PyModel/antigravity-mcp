@@ -35,7 +35,13 @@ import {
   recordCallFinish,
   patchFreshness,
 } from "../hooks/state.js";
-import { writeStopRequest, readStopRequest } from "../hooks/view-state.ts";
+import {
+  writeOutputReading,
+  writeSelectedTask,
+  writeView,
+  writeStopRequest,
+  readStopRequest,
+} from "../hooks/view-state.ts";
 
 function mockHost(
   clock: ReturnType<typeof stubSession>["clock"],
@@ -400,4 +406,229 @@ test("a serialized saved delegation is linked to its own run without a client re
   await pane.unmount();
   expect(out).toContain("review unreachable server");
   expect(out).not.toContain("not started");
+});
+
+test("a delegate that settles after a session switch releases its starting row", async ($, on) => {
+  const { clock, mcpCalls } = stubSession(on, { status: () => snapshot() });
+  on("tool.call", async () => {
+    await clock.sleep(600);
+    return { result: header("run: " + RUN_A + " | state: completed") };
+  });
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  const old = $.tool.call({
+    tool: PLUGIN_DELEGATE,
+    tool_use_id: "tu-switch",
+    prompt: "old delegate",
+  });
+  await clock.advance(100);
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/new" });
+  const before = mcpCalls.length;
+  await clock.advance(1000);
+  await old;
+  expect(mcpCalls).toHaveLength(before);
+  const pane = await $.ui.mount(paneProps(70, 20));
+  const out = (await texts(pane)).join(" ");
+  await pane.unmount();
+  expect(out).not.toContain("old delegate");
+  expect(out).toContain("Active 0");
+  expect(out).toContain("Completed 0");
+});
+
+test("an older full probe only backfills diagnostics not owned by live status", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  const host = mockHost(clock, () => "");
+  let recovered = false;
+  host.mcp.call = async (_server, _tool, args) => {
+    const full = args?.detail === "full";
+    if (full) await clock.sleep(500);
+    const status = snapshot({
+      detail: full ? "full" : "live",
+      login: full ? "unauthenticated" : "authenticated",
+      ...(full
+        ? { modelsError: "old", faults: [{ summary: "startup" }] }
+        : recovered
+          ? {}
+          : { modelsError: "new" }),
+    });
+    return { content: [{ type: "text", text: JSON.stringify(status) }], isError: false };
+  };
+  const old = fetchStatusSnapshot(host, { detail: "full" });
+  await clock.advance(50);
+  await fetchStatusSnapshot(host);
+  await clock.advance(600);
+  await old;
+  expect(await readSnapshot(host)).toMatchObject({
+    login: "authenticated",
+    modelsError: "new",
+    faults: [{ summary: "startup" }],
+  });
+  recovered = true;
+  await fetchStatusSnapshot(host);
+  expect((await readSnapshot(host)).modelsError).toBeUndefined();
+});
+
+test("a capped active list leaves Stop pending until a terminal observation", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  let status = snapshot({ activeRunsOmitted: 1 });
+  const host = mockHost(clock, () => JSON.stringify(status));
+  const stop = { runId: RUN_A, requestedAt: 1000 };
+  await writeStopRequest(host, stop);
+  await fetchStatusSnapshot(host);
+  expect(await readStopRequest(host)).toEqual(stop);
+  status = snapshot({ activeRuns: [liveRun()] });
+  await fetchStatusSnapshot(host);
+  expect(await readStopRequest(host)).toEqual(stop);
+  expect((await readSnapshot(host)).activeRunsOmitted).toBeUndefined();
+  status = snapshot({});
+  await fetchStatusSnapshot(host);
+  expect((await readStopRequest(host))?.error).toContain("Stop unconfirmed");
+  status = snapshot({ activeRuns: [liveRun()] });
+  await fetchStatusSnapshot(host);
+  expect(await readStopRequest(host)).toEqual(stop);
+  const refused = { ...stop, error: "Stop refused by owner" };
+  await writeStopRequest(host, refused);
+  await fetchStatusSnapshot(host);
+  expect(await readStopRequest(host)).toEqual(refused);
+  status = snapshot({ activeRunsOmitted: 1, recentRuns: [recentRun({ runId: RUN_A })] });
+  await fetchStatusSnapshot(host);
+  expect(await readStopRequest(host)).toBeNull();
+});
+
+test("an omitted queued record refreshes at cancellation even if it never appears in the active list", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  let done = false;
+  const host = mockHost(clock, (tool) =>
+    tool === "get_run"
+      ? recordText(RUN_A, { state: done ? "cancelled" : "queued" })
+      : JSON.stringify(
+          snapshot({
+            activeRunsOmitted: 1,
+            recentRuns: done
+              ? [recentRun({ runId: RUN_A, status: "error", failureKind: "cancelled" })]
+              : [],
+          }),
+        ),
+  );
+  await recordCallFinish(host, "a", {
+    tool: "delegate",
+    toolUseId: "a",
+    runId: RUN_A,
+    outcome: "dispatched",
+    runState: "queued",
+    finishedAt: 1000,
+  });
+  await writePaneOpen(host, true);
+  await writeView(host, "details");
+  await writeSelectedTask(host, RUN_A);
+  await fetchStatusSnapshot(host);
+  await clock.advance(50);
+  expect(await readRunDetail(host)).toMatchObject({ runId: RUN_A, runState: "queued" });
+  done = true;
+  await fetchStatusSnapshot(host);
+  await clock.advance(50);
+  expect(await readRunDetail(host)).toMatchObject({ runId: RUN_A, runState: "cancelled" });
+});
+
+test("a status refresh cannot take the load token from a newer selection", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  let switchNow = false;
+  const calls: unknown[] = [];
+  const host = mockHost(
+    clock,
+    (tool, args) => {
+      if (tool === "agy_status")
+        return JSON.stringify(snapshot({ activeRuns: [liveRun(), liveRun({ runId: RUN_B })] }));
+      calls.push(args.run_id);
+      return recordText(String(args.run_id));
+    },
+    async (key) => {
+      if (!switchNow || !JSON.stringify(key).includes("selectedTask")) return;
+      switchNow = false;
+      await writeSelectedTask(host, RUN_B);
+      await fetchRunDetail(host, RUN_B, "record");
+    },
+  );
+  await writePaneOpen(host, true);
+  await writeView(host, "details");
+  await writeSelectedTask(host, RUN_A);
+  switchNow = true;
+  await fetchStatusSnapshot(host);
+  await clock.advance(100);
+  expect(calls).toEqual([RUN_B]);
+  expect((await readRunDetail(host)).runId).toBe(RUN_B);
+});
+
+test("paused output retains its own server truncation count until new text is accepted", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  let count = 3000;
+  const host = mockHost(clock, () =>
+    header(
+      "run: " + RUN_A + " | state: running | truncated from " + count + " chars",
+      "output " + count,
+    ),
+  );
+  await fetchRunDetail(host, RUN_A, "output");
+  await writeOutputReading(host, RUN_A, { follow: false });
+  count = 9000;
+  await fetchRunDetail(host, RUN_A, "output");
+  await writeOutputReading(host, RUN_A, { follow: true });
+  expect((await readRunDetail(host)).output).toMatchObject({
+    lines: ["output 3000"],
+    truncatedFrom: 3000,
+  });
+  await fetchRunDetail(host, RUN_A, "output");
+  expect((await readRunDetail(host)).output).toMatchObject({
+    lines: ["output 9000"],
+    truncatedFrom: 9000,
+  });
+});
+
+test("a superseded output read cannot replace a paused snapshot during Inspect", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  const host = mockHost(clock, () =>
+    header("run: " + RUN_A + " | state: running | truncated from 3000 chars", "original"),
+  );
+  await fetchRunDetail(host, RUN_A, "output");
+  await writeOutputReading(host, RUN_A, { follow: false });
+  host.mcp.call = async (_server, _tool, args) => {
+    await clock.sleep(200);
+    const text = header(
+      "run: " + RUN_A + " | state: running | truncated from 9000 chars",
+      args?.include_output ? "replacement" : undefined,
+    );
+    return { content: [{ type: "text", text }], isError: false };
+  };
+  const outputLoad = fetchRunDetail(host, RUN_A, "output");
+  await clock.advance(25);
+  const inspect = fetchRunDetail(host, RUN_A, "record");
+  await clock.advance(500);
+  await Promise.all([outputLoad, inspect]);
+  expect((await readRunDetail(host)).output).toMatchObject({
+    lines: ["original"],
+    truncatedFrom: 3000,
+  });
+});
+
+test("Details only confirms the executing model once work is observed", async (_$, on) => {
+  bumpEpoch();
+  const { clock } = stubSession(on);
+  let meta = "state: queued | model: candidate";
+  const host = mockHost(clock, () => header("run: " + RUN_A + " | " + meta));
+  await fetchRunDetail(host, RUN_A, "record");
+  expect((await readRunDetail(host)).actualModel).toBeUndefined();
+  for (const evidence of [
+    "state: running | tokens: 2 (live)",
+    "state: failed | turns: 1",
+    "state: completed",
+  ]) {
+    meta = evidence + " | model: fallback";
+    await fetchRunDetail(host, RUN_A, "record");
+    expect((await readRunDetail(host)).actualModel).toBe("fallback");
+  }
 });

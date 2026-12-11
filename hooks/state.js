@@ -46,12 +46,16 @@ export async function recordCallStart($, entry) {
   await update($, activeCallsAtom, (prev) => ({ ...(prev ?? {}), [entry.toolUseId]: entry }));
 }
 
-export async function recordCallFinish($, toolUseId, completed) {
+export async function releaseCall($, toolUseId) {
   await update($, activeCallsAtom, (prev) => {
     const next = { ...(prev ?? {}) };
     delete next[toolUseId];
     return next;
   });
+}
+
+export async function recordCallFinish($, toolUseId, completed) {
+  await releaseCall($, toolUseId);
   await update($, completedCallsAtom, (prev) => {
     const entries = Object.entries(prev ?? {}).filter(([id]) => id !== toolUseId);
     entries.push([toolUseId, completed]);
