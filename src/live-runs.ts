@@ -405,6 +405,7 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   /** Time spent waiting in the admission queue before the run started. */
   queuedMs: z.number().optional(),
   numTurns: z.number(),
+  lastStep: z.number().optional(),
   sessionId: z.string().optional(),
   resumed: z.boolean().optional(),
   usage: USAGE_SCHEMA,
@@ -839,6 +840,7 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
     durationMs: Math.max(0, finishedAt - startedAt),
     queuedMs: Math.max(0, startedAt - rec.enqueuedAt),
     numTurns: rec.numTurns ?? 0,
+    ...(rec.lastStep !== undefined ? { lastStep: rec.lastStep } : {}),
     ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
     ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
     usage: rec.usage ? { ...rec.usage } : { ...EMPTY_USAGE },

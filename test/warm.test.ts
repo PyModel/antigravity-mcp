@@ -76,7 +76,7 @@ function fakeSession() {
       },
     })}\n`;
 
-  const step = (text: string) =>
+  const step = (text: string, usage?: Record<string, number>) =>
     `${JSON.stringify({
       event: "step_update",
       step_update: {
@@ -84,6 +84,7 @@ function fakeSession() {
         state: "ACTIVE",
         step_type: "agent_response",
         text_delta: text,
+        usage,
       },
     })}\n`;
 
@@ -289,6 +290,30 @@ describe("WarmSessions", () => {
     s.answer("b", 15709);
     expect((await second).usage.totalTokens).toBe(15709 - 7815);
     warm.shutdown();
+  });
+
+  it.each(["exit", "abort", "timeout"])("counts only the current warm turn on %s", async (end) => {
+    const s = fakeSession();
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
+    const first = warm.turn("conv-1", "/repo", "one", TURN);
+    s.answer("a", 100);
+    await first;
+
+    const ac = new AbortController();
+    const seen: number[] = [];
+    const second = warm.turn("conv-1", "/repo", "two", {
+      timeoutMs: end === "timeout" ? 10 : TURN.timeoutMs,
+      signal: ac.signal,
+      onProgress: (_, meta) => seen.push(meta!.tokens),
+    });
+    s.emit(s.step("partial", { total_tokens: 130, input_tokens: 21, output_tokens: 11 }));
+    s.emit(s.step(" continued"));
+    if (end === "exit") s.die();
+    if (end === "abort") ac.abort();
+    await expect(second).rejects.toMatchObject({
+      usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
+    });
+    expect(seen).toEqual([30, 30]);
   });
 
   it("does not wipe usageSoFar when an intermediate turn lacks usage metadata", async () => {

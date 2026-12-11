@@ -872,6 +872,7 @@ export class Delegator {
           if (!parent) {
             this.liveRuns.finish(ctx.runId, {
               ...completedFromDelegation(req.tool.name, mode, finished),
+              lastStep: this.runs.get(ctx.runId)?.lastStep,
               startedAt,
             });
           }
@@ -892,6 +893,7 @@ export class Delegator {
                 effort: initialEffort,
                 readOnly,
               }),
+              lastStep: this.runs.get(ctx.runId)?.lastStep,
               startedAt,
             });
           }

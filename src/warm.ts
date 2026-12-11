@@ -288,6 +288,7 @@ interface Session {
     reject(err: Error): void;
     onProgress?: (text: string, meta?: WarmProgressMeta) => void;
     text: string;
+    /** This turn only, shared by live progress and every failure path. */
     usage?: AgyUsage;
     steps: number;
   };
@@ -826,10 +827,8 @@ export class WarmSessions {
       if (ev.kind === "step" && session.pending) {
         if (ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) session.pending.steps++;
         session.pending.text += ev.textDelta;
-        if (ev.usage) session.pending.usage = ev.usage;
-        const liveUsage = session.pending.usage
-          ? usageDelta(session.pending.usage, session.usageSoFar)
-          : undefined;
+        if (ev.usage) session.pending.usage = usageDelta(ev.usage, session.usageSoFar);
+        const liveUsage = session.pending.usage;
         try {
           session.pending.onProgress?.(session.pending.text, {
             stepIndex: ev.stepIndex,
