@@ -532,7 +532,8 @@ export class Delegator {
         ...(req.referenceDirs?.length ? { referenceDirs: req.referenceDirs } : {}),
         model: initialModel,
         effort: initialEffort,
-        sessionId: req.conversationId,
+        requestedSessionId: req.conversationId,
+        requestedModel: req.model,
         idempotencyKey: req.idempotencyKey,
         ...(attempt !== undefined ? { attempt } : {}),
         ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
@@ -682,6 +683,7 @@ export class Delegator {
                 ...(briefPrecedence ? { transformReplacement: applyBriefPrecedence } : {}),
                 onSteering: (log) => ctx.onSteering(log),
               });
+              const networkRetry = { used: false };
               let childSpawned = false;
               const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
                 seatbelt.start();
@@ -702,6 +704,8 @@ export class Delegator {
               try {
                 result = await this.attemptWithInventoryRefresh(managedReq, {
                   prompt: folded.prompt,
+                  networkRetry,
+                  onModelChange: ctx.markRunning,
                   route,
                   runId: ctx.runId,
                   onSessionId,
@@ -714,6 +718,8 @@ export class Delegator {
                   onScrubbedOutput,
                 });
                 turn1Completed = true;
+                if (result.timedOut) folded.rollback("the first turn timed out", true);
+                else folded.commit();
                 if (outputTarget) {
                   acceptedTurns.push(
                     pendingScrubbed ||
@@ -765,6 +771,7 @@ export class Delegator {
                       },
                       {
                         prompt: steerText,
+                        networkRetry,
                         route: { candidates: [{}] },
                         runId: ctx.runId,
                         // Only the run's own conversation may name the run's session.

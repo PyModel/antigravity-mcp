@@ -1,3 +1,4 @@
+import { AttemptBudget } from "./attempt-budget.js";
 import type { Capabilities } from "./capabilities.js";
 import type { Config } from "./config.js";
 import type { WriteConfinementSpec } from "./confine.js";
@@ -18,7 +19,7 @@ import {
 } from "./delegation-types.js";
 import { runWarmAttempt } from "./delegation-warm.js";
 import { AgyFailure, markNotStarted } from "./failure.js";
-import type { LiveRunTracker } from "./live-runs.js";
+import { effortFromModel, type LiveRunTracker } from "./live-runs.js";
 import type { Effort, ModelRegistry } from "./models.js";
 import { formatDuration, QuotaError } from "./quota.js";
 import type { Route } from "./routing.js";
@@ -53,6 +54,8 @@ export interface AttemptInput {
   route: Route;
   runId: string;
   onSessionId: (id: string) => void;
+  onModelChange?: (model?: string, effort?: string) => void;
+  networkRetry?: { used: boolean };
   readOnlyPlan: boolean;
   readOnlyEnforced: boolean;
   before: TreeSnapshot;
@@ -91,8 +94,6 @@ async function runOnce(
   onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void,
   onScrubbedOutput?: (text: string) => void,
 ): Promise<Delegation> {
-  if (req.conversationId) await host.warm.invalidate(req.conversationId);
-  host.ledger.assertWithinBudget();
   const result = await runAgy(
     buildRunAgyRequest({
       req,
@@ -137,7 +138,9 @@ async function runOnce(
     host.cfg,
     {
       output: result.output,
-      ...(attributedModel ? { model: attributedModel } : {}),
+      ...(attributedModel
+        ? { model: attributedModel, effort: effort ?? effortFromModel(attributedModel) }
+        : {}),
       attempts,
       ...(note ? { note } : {}),
       ...(result.conversationId ? { sessionId: result.conversationId } : {}),
@@ -157,7 +160,11 @@ async function runOnce(
   );
 }
 
-async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<Delegation> {
+async function runAttemptLoop(
+  host: AttemptHost,
+  input: AttemptInput,
+  budget: AttemptBudget,
+): Promise<Delegation> {
   const {
     req,
     prompt,
@@ -172,7 +179,8 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
     onChildSpawn,
     onScrubbedOutput,
   } = input;
-  const attempts: string[] = [];
+  const { attempts } = budget;
+  const networkRetry = input.networkRetry ?? { used: false };
   const retryDelayMs = host.deps.timing?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const recordFailedSpend = (model: string | undefined, err: unknown, id?: string, tool?: string) =>
     recordFailedAttemptSpend(host.ledger, model, err, id, tool);
@@ -214,27 +222,42 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
   }
 
   for (const [i, { model, effort }] of route.candidates.entries()) {
-    const pinned = i === 0 && req.model !== undefined && req.modelOrigin !== "automatic";
+    const pinned =
+      i === 0 &&
+      req.modelOrigin !== "automatic" &&
+      (req.model !== undefined || (model && route.savedPin === model));
     const cooling = model && !pinned ? await host.inventory.coolingFor(model) : undefined;
     if (cooling !== undefined) {
       attempts.push(`${model}: ${cooling}`);
       continue;
     }
-    let retriedNetwork = false;
+    let retrying = false;
     while (true) {
-      // Outside the try: a run the breaker refuses never started, so it is final.
+      // Do not charge a refused launch to the model or to the usage ledger.
       const lease = await host.upstream.admit(req.signal);
+      let started = false;
       try {
+        if (req.conversationId) await host.warm.invalidate(req.conversationId);
+        host.ledger.assertWithinBudget();
+        const remaining = budget.nextRequest();
+        const actualEffort = effort ?? effortFromModel(model);
+        if (model && i > 0) input.onModelChange?.(model, actualEffort);
         if (!req.fanoutParent) {
           host.liveRuns.update(runId, {
             warm: false,
             ...(model ? { model } : {}),
-            ...(effort ? { effort } : {}),
+            ...(actualEffort ? { effort: actualEffort } : {}),
+          });
+        } else if (model) {
+          host.liveRuns.updateFanoutLeg(req.fanoutParent.runId, req.fanoutParent.legIndex, {
+            model,
           });
         }
+        if (retrying) attempts[attempts.length - 1] += "; retried once";
+        started = true;
         const result = await runOnce(
           host,
-          req,
+          remaining,
           prompt,
           model,
           effort,
@@ -249,13 +272,15 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
         );
         // A run cut off at its deadline says nothing about the upstream.
         if (!result.timedOut) host.upstream.recordHealthy();
-        return result;
+        return budget.success(result);
       } catch (err) {
+        if (!started) throw err;
         host.upstream.recordOutcome(err);
         // Free the probe slot now before awaiting cooldown/fingerprint/backoff.
         lease.release();
         const attributed = model ?? host.lookupConversationModel(req.conversationId);
         recordFailedSpend(attributed, err, runId, req.tool.name);
+        budget.recordFailure(err, attributed, effort);
         const quota =
           err instanceof QuotaError || (err instanceof AgyFailure && err.policy.failover);
         const network = err instanceof AgyFailure && err.kind === "network";
@@ -263,8 +288,11 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
         if (!quota && !network && !invalidModel) throw err;
 
         const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
-        const repeatable = canSafelyRepeat(err, readOnlyPlan, treeMoved, readOnlyEnforced);
-        let budgetAllowsRetry = true;
+        // Only the runner sees silent tool steps. Counters alone cannot authorize another write.
+        const repeatable =
+          (readOnlyPlan || ("noExecution" in err && err.noExecution === true)) &&
+          canSafelyRepeat(err, readOnlyPlan, treeMoved, readOnlyEnforced);
+        let budgetAllowsRetry = budget.canRetry();
         if (repeatable) {
           try {
             host.ledger.assertWithinBudget();
@@ -288,9 +316,10 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
         }
         if (network) {
           if (!repeatable) throw new NotRepeatedError(err, "retried");
-          if (!budgetAllowsRetry || retriedNetwork) throw err;
-          retriedNetwork = true;
-          attempts.push(`${model ?? "default"}: transient network error; retried once`);
+          if (!budgetAllowsRetry || networkRetry.used || !budget.canRetry(retryDelayMs)) throw err;
+          networkRetry.used = true;
+          retrying = true;
+          attempts.push(`${model ?? "default"}: transient network error`);
           await waitRetryBackoff(retryDelayMs, req.signal);
           continue;
         }
@@ -311,13 +340,11 @@ async function runAttemptLoop(host: AttemptHost, input: AttemptInput): Promise<D
     }
   }
 
-  throw markNotStarted(
-    new Error(
-      `All candidate models are quota-exhausted or cooling down:\n` +
-        `${attempts.map((a) => `- ${a}`).join("\n")}\n` +
-        `Retry after the quota resets, or pass an explicit \`model\`.`,
-    ),
-  );
+  const message =
+    `All candidate models are quota-exhausted or cooling down:\n` +
+    `${attempts.map((a) => `- ${a}`).join("\n")}\n` +
+    `Retry after the quota resets, or pass an explicit \`model\`.`;
+  throw budget.exhausted(message) ?? markNotStarted(new Error(message));
 }
 
 /** Runs warm/candidate attempts and invalidates cached models on auth or retired-model failures. */
@@ -325,8 +352,9 @@ export async function executeAttemptWithRefresh(
   host: AttemptHost,
   input: AttemptInput,
 ): Promise<Delegation> {
+  const budget = new AttemptBudget(input.req, host.deps.now ?? Date.now);
   try {
-    return await runAttemptLoop(host, input);
+    return await runAttemptLoop(host, input, budget);
   } catch (err) {
     const cause = err instanceof NotRepeatedError ? err.cause : err;
     if (
@@ -335,6 +363,6 @@ export async function executeAttemptWithRefresh(
     ) {
       host.models.invalidate();
     }
-    throw err;
+    throw budget.failure(err);
   }
 }

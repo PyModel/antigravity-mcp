@@ -130,3 +130,31 @@ export function wrapLines(raw: string, cols: number, maxRows: number): string[] 
   if (current) lines.push(current);
   return lines.length ? lines : [""];
 }
+
+/** When even abbreviated tabs would wrap, cycle through them in their normal order. */
+export function cycleControl(
+  ui: Ui,
+  cols: number,
+  label: string,
+  key: string,
+  hotkey: string | undefined,
+  onPress: () => Promise<void>,
+) {
+  return ui.Box({
+    flexDirection: "row",
+    columnGap: 1,
+    children: [
+      line(ui, label, cols - (hotkey ? 8 : 5), { weight: "semibold", underline: true }),
+      ui.Button({ key, hotkey, onPress, plain: true, children: [ui.Text({ children: ["More"] })] }),
+    ],
+  });
+}
+
+/** Keep the matching span visible when the beginning of a row would otherwise hide it. */
+export function matchExcerpt(text: string, query: string, cols: number) {
+  const clipped = clipCols(text, cols);
+  if (!query || clipped.toLowerCase().includes(query.toLowerCase())) return clipped;
+  const start = text.toLowerCase().indexOf(query.toLowerCase());
+  if (start <= 0) return clipped;
+  return "…" + clipCols(text.slice(start), cols - 1);
+}

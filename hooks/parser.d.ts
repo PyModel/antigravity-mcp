@@ -14,6 +14,18 @@ export interface ParsedChangedFile {
 }
 
 export interface ParsedHeader {
+  resumed?: boolean;
+  requestedSession?: string;
+  requestedModel?: string;
+  effort?: string;
+  next?: string;
+  retry?: string;
+  resumable?: string;
+  route?: string;
+  steering?: string;
+  deadline?: number;
+  lastStep?: number;
+  warning?: string;
   nonce: string;
   warm: boolean;
   usageIncomplete: boolean;
@@ -58,12 +70,14 @@ export declare function fitCols(text: string, width: number): string;
 export declare function neutralizeOutput(
   raw: string,
   opts?: { maxChars?: number; maxLines?: number; maxLineCols?: number },
-): { lines: string[]; cutLines: number; cutChars: number };
+): { lines: string[]; cutLines: number; cutChars: number; clippedRows?: number };
 export declare function formatTokens(count: number): string;
 export declare function formatTokensOrUnknown(count: number | undefined, known?: boolean): string;
 export declare function formatElapsed(ms: number): string;
 export declare function formatClock(epochMs: number): string;
 export declare function extractTextFromResult(raw: unknown): string;
+export declare function runRecordOf(raw: unknown): { text: string; header: ParsedHeader | null };
+export declare function structuredCandidates(raw: unknown): Record<string, unknown>[];
 export declare function extractStructuredContent(raw: unknown): Record<string, unknown> | null;
 export declare function describeUnrecognizedStatus(raw: unknown): string;
 export declare function taskLabelFromInput(tool: string, input: Record<string, unknown>): string;

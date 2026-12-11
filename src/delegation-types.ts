@@ -141,6 +141,8 @@ export interface Delegation {
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
+  /** Effective tier of the answering model, when known. */
+  effort?: string;
   /** One line per model skipped or exhausted before this one answered. */
   attempts: string[];
   /** Set when model resolution had to degrade. */
@@ -316,10 +318,17 @@ export class DelegationDepthError extends Error {
 /** True when agy failed before executing a turn, producing output, or spending tokens. */
 export function isZeroTurnFailure(err: unknown): boolean {
   const meta = err as
-    | { numTurns?: number; partialOutput?: string; usage?: AgyUsage; usageKnown?: boolean }
+    | {
+        noExecution?: boolean;
+        numTurns?: number;
+        partialOutput?: string;
+        usage?: AgyUsage;
+        usageKnown?: boolean;
+      }
     | undefined;
   return (
     meta?.numTurns === 0 &&
+    meta.noExecution !== false &&
     !meta.partialOutput &&
     meta.usageKnown !== false &&
     (meta.usage === undefined || meta.usage.totalTokens === 0)
@@ -338,11 +347,11 @@ export function canSafelyRepeat(
   treeMoved: boolean | undefined,
   confinementEnforced = false,
 ): boolean {
-  if (treeMoved === true) return false;
+  const meta = err as { partialOutput?: string; treeKillUnconfirmed?: boolean } | undefined;
+  if (treeMoved === true || meta?.treeKillUnconfirmed) return false;
   if (isZeroTurnFailure(err)) return true;
   if (!readOnlyPlan) return false;
   if (treeMoved !== false && !confinementEnforced) return false;
-  const meta = err as { partialOutput?: string } | undefined;
   return !meta?.partialOutput;
 }
 

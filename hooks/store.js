@@ -15,6 +15,8 @@
  * Pure: no `claude-code` import, so Vitest tests it directly.
  */
 
+import { sanitizeText } from "./parser.js";
+
 export const TERMINAL_STATES = new Set([
   "completed",
   "failed",
@@ -24,27 +26,42 @@ export const TERMINAL_STATES = new Set([
 ]);
 export const ACTIVE_STATES = new Set(["queued", "running", "starting"]);
 /** Finished states that need a look: they never read as plain success. */
-export const PROBLEM_STATES = new Set(["failed", "timed_out", "interrupted", "unknown"]);
+export const PROBLEM_STATES = new Set([
+  "failed",
+  "timed_out",
+  "interrupted",
+  "unknown",
+  "not_started",
+]);
 
-/** Problem runs that finished after `since` (the last time the monitor was seen). */
+/** Problem runs and refusals observed after `since` (the last time the monitor was seen). */
 export function attentionOf(tasks, since) {
-  return tasks.finished.filter(
-    (t) => PROBLEM_STATES.has(t.state) && (t.finishedAt ?? t.updatedAt ?? 0) > (since ?? 0),
+  return attentionRuns(tasks).filter((t) => attentionTime(t) > (since ?? 0));
+}
+
+function attentionTime(task) {
+  return task.finishedAt ?? task.updatedAt ?? task.startedAt ?? 0;
+}
+
+/** Keep pre-dispatch refusals visible without counting them as executed runs. */
+export function attentionRuns(tasks) {
+  return [...tasks.finished.filter(needsAttention), ...tasks.refused].sort(
+    (a, b) => attentionTime(b) - attentionTime(a),
   );
 }
 
-/** Every finished run that needs a look, newest first: the Attention filter's rows. */
-export function attentionRuns(tasks) {
-  return tasks.finished.filter((t) => PROBLEM_STATES.has(t.state));
-}
-
-/**
- * Whether a run needs the person: it ended in a state that never reads as
- * plain success, or the server no longer reports it. Never inferred from a
- * worker that merely finished.
- */
 export function needsAttention(task) {
-  return Boolean(task) && PROBLEM_STATES.has(task.state);
+  if (!task) return false;
+  if (PROBLEM_STATES.has(task.state)) return true;
+  if (task.state !== "completed") return false;
+  const { fanout } = task;
+  return (
+    task.resumed === false ||
+    Boolean(task.warning) ||
+    Boolean(
+      fanout && (fanout.done < fanout.total || fanout.legs?.some((leg) => leg.status !== "ok")),
+    )
+  );
 }
 
 /** Word, theme color and one-glyph ASCII mark for each state; color never stands alone. */
@@ -125,6 +142,8 @@ function fromActiveRun(run) {
     title: typeof run.title === "string" ? run.title : null,
     prompt: null,
     model: run.model,
+    actualModel: run.model,
+    requestedModel: run.requestedModel,
     effort: run.effort,
     state: normalizeRunState(run.state),
     write: run.mode === "accept-edits",
@@ -151,6 +170,35 @@ function fromActiveRun(run) {
   };
 }
 
+function completionMetadata(rec) {
+  const legs = Array.isArray(rec.fanout?.legs)
+    ? rec.fanout.legs
+        .filter((leg) => leg && typeof leg.status === "string")
+        .map((leg) => ({
+          label: sanitizeText(leg.label, 80),
+          status: sanitizeText(leg.status, 32),
+          ...(leg.error ? { error: sanitizeText(leg.error, 160) } : {}),
+        }))
+    : undefined;
+  const resumed = rec.resumed ?? rec.continuation?.resumed;
+  return {
+    ...(typeof resumed === "boolean" ? { resumed } : {}),
+    ...(rec.requestedSession ? { requestedSession: sanitizeText(rec.requestedSession, 160) } : {}),
+    ...(rec.requestedModel ? { requestedModel: sanitizeText(rec.requestedModel, 80) } : {}),
+    ...(rec.warning ? { warning: sanitizeText(rec.warning, 400) } : {}),
+    ...(rec.fanout
+      ? {
+          fanout: {
+            done: num(rec.fanout.answered) ?? 0,
+            total: num(rec.fanout.total) ?? 0,
+            kind: "answered",
+            ...(legs ? { legs } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 function fromRecentRun(rec) {
   return {
     id: rec.runId,
@@ -160,6 +208,7 @@ function fromRecentRun(rec) {
     title: typeof rec.title === "string" ? rec.title : null,
     prompt: null,
     model: rec.model,
+    actualModel: rec.model,
     effort: rec.effort,
     state: finishedStateOf(rec),
     write: rec.mode === "accept-edits",
@@ -168,15 +217,7 @@ function fromRecentRun(rec) {
     durationMs: num(rec.durationMs),
     tokens: num(rec.usage?.totalTokens),
     tokensKnown: rec.usageKnown !== false && num(rec.usage?.totalTokens) !== undefined,
-    ...(rec.fanout
-      ? {
-          fanout: {
-            done: num(rec.fanout.answered) ?? 0,
-            total: num(rec.fanout.total) ?? 0,
-            kind: "answered",
-          },
-        }
-      : {}),
+    ...completionMetadata(rec),
     sessionId: rec.sessionId,
     ...(typeof rec.clientRef === "string" ? { clientRef: rec.clientRef } : {}),
     ...(typeof rec.failureKind === "string" ? { failureKind: rec.failureKind } : {}),
@@ -216,10 +257,13 @@ function fromCallRecord(call, snapshotAt) {
     title: call.title ?? null,
     prompt: call.prompt ?? null,
     model: call.model ?? call.requestedModel,
+    actualModel: call.model,
+    ...completionMetadata(call),
     effort: call.effort ?? call.requestedEffort,
     state,
     write: call.write === true,
     startedAt: num(call.startedAt),
+    ...(state === "not_started" ? { updatedAt: num(call.finishedAt) } : {}),
     ...(state === "unknown"
       ? { updatedAt: num(call.unknownAt) ?? num(snapshotAt) ?? num(call.finishedAt) }
       : {}),
@@ -229,6 +273,15 @@ function fromCallRecord(call, snapshotAt) {
     tokensKnown: num(call.tokens) !== undefined && !call.usageIncomplete,
     sessionId: call.sessionId,
     error: call.error,
+    ...(call.terminal && call.terminal.runId === call.runId
+      ? {
+          ...call.terminal,
+          title: call.title ?? call.terminal.title,
+          prompt: call.prompt ?? null,
+          label: call.label ?? null,
+          requestedModel: call.requestedModel ?? call.terminal.requestedModel,
+        }
+      : {}),
     callOutcome: call.outcome,
     toolUseId: call.toolUseId,
     cwd: call.cwd,
@@ -282,8 +335,22 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       recentRefCounts.get(call.clientRef) === 1
         ? recentByRef.get(call.clientRef)
         : undefined;
-    const known = (call.runId ? byId.get(call.runId) : undefined) ?? byRef;
+    // Older bridges can return a failed call without its run ID. Only a
+    // matching failure during the call can supply the missing identity.
+    const compatible =
+      byRef &&
+      call.outcome === "error" &&
+      call.tool === byRef.tool &&
+      !callByRun.has(byRef.runId) &&
+      ["failed", "timed_out", "interrupted", "cancelled"].includes(byRef.state) &&
+      byRef.startedAt >= call.startedAt &&
+      byRef.finishedAt <= call.finishedAt;
+    const known = call.runId ? byId.get(call.runId) : compatible ? byRef : undefined;
     if (known) {
+      known.requestedModel ??= call.requestedModel;
+      known.requestedSession ??= call.requestedSession;
+      known.resumed ??= call.resumed;
+      known.warning ??= call.warning;
       known.label = call.label ?? known.label;
       known.title = call.title ?? known.title;
       known.prompt = call.prompt ?? known.prompt;
@@ -318,6 +385,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     byTool.get(c.tool).push(c);
   }
   const attach = (call, run) => {
+    run.requestedModel ??= call.requestedModel;
     run.label = call.label ?? run.label;
     run.title = call.title ?? run.title;
     run.prompt = call.prompt ?? run.prompt;
@@ -561,6 +629,7 @@ function ageOf(f, now) {
 }
 
 /**
+ * Keep a bounded terminal summary per dispatch when it leaves the server window.
  * Freezes the first observation time (`unknownAt`) at which a dispatched call
  * disappeared from the server snapshot so its attention-band timestamp does not
  * advance on subsequent polls. Returns a new map only when changed, else null.
@@ -569,16 +638,30 @@ export function stampMissingDispatchedCalls(completedCalls, snapshot, snapshotAt
   if (typeof snapshotAt !== "number" || !Number.isFinite(snapshotAt)) return null;
   if (!snapshot || typeof snapshot !== "object" || !completedCalls) return null;
   const knownIds = new Set();
+  const terminalById = new Map();
   for (const r of Array.isArray(snapshot.activeRuns) ? snapshot.activeRuns : []) {
     if (r && typeof r.runId === "string") knownIds.add(r.runId);
   }
   for (const r of Array.isArray(snapshot.recentRuns) ? snapshot.recentRuns : []) {
-    if (r && typeof r.runId === "string") knownIds.add(r.runId);
+    if (!r || typeof r.runId !== "string" || knownIds.has(r.runId)) continue;
+    knownIds.add(r.runId);
+    terminalById.set(r.runId, r);
   }
   let changed = false;
   const next = {};
   for (const [id, c] of Object.entries(completedCalls)) {
     if (c && c.outcome === "dispatched" && typeof c.runId === "string") {
+      if (c.terminal) {
+        next[id] = c;
+        continue;
+      }
+      const recent = terminalById.get(c.runId);
+      if (recent) {
+        const { unknownAt: _drop, ...rest } = c;
+        next[id] = { ...rest, terminal: fromRecentRun(recent) };
+        changed = true;
+        continue;
+      }
       const missing = snapshotAt > (c.finishedAt ?? 0) && !knownIds.has(c.runId);
       if (missing && typeof c.unknownAt !== "number") {
         next[id] = { ...c, unknownAt: snapshotAt };

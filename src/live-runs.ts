@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { redact, redactDeep } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import type { FanoutLegResult } from "./delegation-fanout.js";
+import { addUsage } from "./steering.js";
 import type { Delegation, ReadOnlyState } from "./delegation-types.js";
 import { recordUsageKnown, type RunRecord } from "./run-store.js";
 
@@ -154,7 +156,10 @@ export class LiveRunTracker {
   update(runId: string, patch: UpdateRunPatch): void {
     const run = this.active.get(runId);
     if (!run) return;
-    if (patch.model !== undefined) run.model = patch.model;
+    if (patch.model !== undefined && run.model !== patch.model) {
+      run.model = patch.model;
+      run.effort = effortFromModel(patch.model);
+    }
     if (patch.effort !== undefined) run.effort = patch.effort;
     if (patch.warm !== undefined) run.warm = patch.warm;
     if (patch.state !== undefined) run.state = patch.state;
@@ -219,14 +224,9 @@ export class LiveRunTracker {
     ).length;
     run.tokens = run.fanout.legs.reduce((sum, l) => sum + l.tokens, 0);
     if (run.fanout.legs.some((l) => l.usage)) {
-      const sum = { ...EMPTY_USAGE };
+      let sum = EMPTY_USAGE;
       for (const l of run.fanout.legs) {
-        if (!l.usage) continue;
-        sum.inputTokens += l.usage.inputTokens;
-        sum.outputTokens += l.usage.outputTokens;
-        sum.thinkingTokens += l.usage.thinkingTokens;
-        sum.cacheReadTokens += l.usage.cacheReadTokens;
-        sum.totalTokens += l.usage.totalTokens;
+        if (l.usage) sum = addUsage(sum, l.usage);
       }
       run.usage = sum;
     }
@@ -646,7 +646,7 @@ export type SetModelStructured = z.infer<typeof SET_MODEL_OUTPUT_SCHEMA>;
 const MODEL_ID_EFFORT_RE = /-(low|medium|high|xhigh|max|thinking)$/i;
 const MODEL_NAME_EFFORT_RE = /\((low|medium|high|xhigh|max|thinking)\)\s*$/i;
 
-function effortFromModel(model: string | undefined): string | undefined {
+export function effortFromModel(model: string | undefined): string | undefined {
   if (!model) return undefined;
   const match = MODEL_ID_EFFORT_RE.exec(model) ?? MODEL_NAME_EFFORT_RE.exec(model);
   return match?.[1]?.toLowerCase();
@@ -658,7 +658,7 @@ export function completedFromDelegation(
   d: Delegation,
   opts: { effort?: string } = {},
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
-  const effort = opts.effort ?? effortFromModel(d.model);
+  const effort = opts.effort ?? d.effort ?? effortFromModel(d.model);
   return {
     tool,
     ...(d.model ? { model: d.model } : {}),
@@ -690,6 +690,9 @@ export function completedFromError(
   opts: { model?: string; effort?: string; warm?: boolean; readOnly?: ReadOnlyState } = {},
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
   const e = err as {
+    model?: string;
+    effort?: string;
+    attempts?: string[];
     name?: string;
     kind?: string;
     message?: string;
@@ -702,6 +705,12 @@ export function completedFromError(
     cause?: unknown;
   };
   const cause = (e?.cause ?? e) as typeof e;
+  const model = e?.model ?? cause?.model ?? opts.model;
+  const effort =
+    e?.effort ??
+    cause?.effort ??
+    effortFromModel(model) ??
+    (model === opts.model ? opts.effort : undefined);
   const usage: AgyUsage = cause?.usage ?? e?.usage ?? { ...EMPTY_USAGE };
   const denied = cause?.deniedActions ?? e?.deniedActions ?? [];
   const failureKind =
@@ -714,8 +723,8 @@ export function completedFromError(
           : undefined;
   return {
     tool,
-    ...(opts.model ? { model: opts.model } : {}),
-    ...(opts.effort ? { effort: opts.effort } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     mode,
     warm: opts.warm ?? false,
     status:
@@ -730,7 +739,7 @@ export function completedFromError(
     deniedNames: [...new Set(denied.map((a) => a.displayName || a.action))],
     redactions: 0,
     ...(opts.readOnly ? { readOnly: { ...opts.readOnly } } : {}),
-    attempts: [],
+    attempts: e?.attempts ?? cause?.attempts ?? [],
     ...(failureKind ? { failureKind } : {}),
     ...((cause?.finishedReason ?? e?.finishedReason)
       ? { finishedReason: cause?.finishedReason ?? e?.finishedReason }
@@ -739,13 +748,29 @@ export function completedFromError(
   };
 }
 
+/** A failed leg can spend tokens too. Missing counters only establish a lower bound. */
+export function fanoutUsage(results: readonly FanoutLegResult[]) {
+  let usage = EMPTY_USAGE;
+  let numTurns = 0;
+  let usageKnown = true;
+  for (const result of results) {
+    const observed = result.delegation ?? result.failure;
+    if (!observed) {
+      usageKnown = false;
+      continue;
+    }
+    usage = addUsage(usage, observed.usage);
+    numTurns += observed.numTurns;
+    usageKnown &&= observed.usageKnown !== false;
+  }
+  return { usage, usageKnown, numTurns };
+}
+
 export function completedFromFanout(
   tool: string,
-  results: { label: string; delegation?: Delegation; error?: string }[],
+  results: readonly FanoutLegResult[],
 ): Omit<CompletedRunRecord, "runId" | "startedAt" | "finishedAt" | "durationMs"> {
-  const usage: AgyUsage = { ...EMPTY_USAGE };
   let answered = 0;
-  let usageKnown = true;
   let deniedActions = 0;
   const deniedSet = new Set<string>();
   let redactions = 0;
@@ -753,12 +778,6 @@ export function completedFromFanout(
     if (r.delegation) {
       const d = r.delegation;
       if (!d.timedOut) answered++;
-      usage.inputTokens += d.usage.inputTokens;
-      usage.outputTokens += d.usage.outputTokens;
-      usage.thinkingTokens += d.usage.thinkingTokens;
-      usage.cacheReadTokens += d.usage.cacheReadTokens;
-      usage.totalTokens += d.usage.totalTokens;
-      if (d.usageKnown === false) usageKnown = false;
       deniedActions += d.deniedActions.length;
       for (const a of d.deniedActions) deniedSet.add(a.displayName || a.action);
       redactions += d.redactions;
@@ -774,7 +793,8 @@ export function completedFromFanout(
     return {
       label: r.label,
       status: "error" as const,
-      tokens: 0,
+      ...(r.failure?.model ? { model: r.failure.model } : {}),
+      tokens: r.failure?.usage.totalTokens ?? 0,
       ...(r.error ? { error: r.error.slice(0, 160) } : {}),
     };
   });
@@ -786,9 +806,7 @@ export function completedFromFanout(
     mode: "plan",
     warm: false,
     status: allTimedOut ? "timed_out" : allFailed ? "error" : "ok",
-    numTurns: results.reduce((n, r) => n + (r.delegation?.numTurns ?? 0), 0),
-    usage,
-    usageKnown,
+    ...fanoutUsage(results),
     deniedActions,
     deniedNames: [...deniedSet],
     redactions,

@@ -27,6 +27,11 @@ export interface Task {
   /** The complete prompt the caller sent, kept for Details. */
   prompt: string | null;
   model?: string;
+  actualModel?: string;
+  requestedModel?: string;
+  resumed?: boolean;
+  requestedSession?: string;
+  warning?: string;
   effort?: string;
   state: TaskState;
   write: boolean;
@@ -39,7 +44,12 @@ export interface Task {
   preview?: string;
   tokens?: number;
   tokensKnown: boolean;
-  fanout?: { done: number; total: number };
+  fanout?: {
+    done: number;
+    total: number;
+    kind?: "answered" | "settled";
+    legs?: { label: string; status: string; error?: string }[];
+  };
   sessionId?: string;
   error?: string;
   finishedReason?: string;

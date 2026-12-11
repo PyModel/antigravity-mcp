@@ -2,9 +2,9 @@ import path from "node:path";
 import { raceWithAbort, type DispatchOutcome } from "./delegation-policy.js";
 import type { Delegation, DelegationRequest } from "./delegation-types.js";
 import { redact } from "./egress.js";
-import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
+import { EMPTY_USAGE, type DeniedAction } from "./envelope.js";
 import { InvalidRequestError } from "./failure.js";
-import { completedFromFanout, type LiveRunTracker } from "./live-runs.js";
+import { completedFromFanout, fanoutUsage, type LiveRunTracker } from "./live-runs.js";
 import type { ModelRegistry } from "./models.js";
 import type { ProgressNotificationUpdate } from "./progress.js";
 import { prepareFanoutLegs, type FanoutLeg } from "./routing.js";
@@ -14,6 +14,7 @@ import type { FanoutLegRecord, FanoutSummary, RunRecord } from "./run-store.js";
 export interface FanoutLegResult {
   label: string;
   delegation?: Delegation;
+  failure?: Pick<Delegation, "model" | "usage" | "usageKnown" | "numTurns">;
   error?: string;
 }
 
@@ -155,25 +156,13 @@ function aggregateFanoutDelegation(
   maxOutputChars?: number,
   redactErrors = true,
 ): Delegation {
-  const usage: AgyUsage = { ...EMPTY_USAGE };
-  let usageKnown = true;
-  let numTurns = 0;
   let redactions = 0;
   const deniedActions: DeniedAction[] = [];
   for (const r of results) {
     if (r.delegation) {
       const d = r.delegation;
-      usage.inputTokens += d.usage.inputTokens;
-      usage.outputTokens += d.usage.outputTokens;
-      usage.thinkingTokens += d.usage.thinkingTokens;
-      usage.cacheReadTokens += d.usage.cacheReadTokens;
-      usage.totalTokens += d.usage.totalTokens;
-      if (d.usageKnown === false) usageKnown = false;
-      numTurns += d.numTurns;
       redactions += d.redactions;
       deniedActions.push(...d.deniedActions);
-    } else {
-      usageKnown = false;
     }
   }
   const allTimedOut =
@@ -184,9 +173,7 @@ function aggregateFanoutDelegation(
     attempts: [],
     timedOut: allTimedOut,
     deniedActions,
-    usage,
-    usageKnown,
-    numTurns,
+    ...fanoutUsage(results),
     warm: false,
     redactions,
   };
@@ -383,6 +370,7 @@ export async function executeFanout(params: {
   const rawPrompt = (req.args as { prompt?: unknown } | undefined)?.prompt;
   const semanticPrompt = typeof rawPrompt === "string" ? rawPrompt : "";
   const fanoutFingerprint = computeRunFingerprint({
+    request: req,
     tool: req.tool.name,
     cwd: normCwd,
     lane: "read",
@@ -402,7 +390,8 @@ export async function executeFanout(params: {
   let priorAttemptRunId: string | undefined;
   // Replay before resolving models: a saved answer stays retrievable even if a
   // model it used has since left the inventory (PR #102 review).
-  if (runs) {
+  const checkAdmission = (): FanoutOutcome | Promise<FanoutOutcome> | undefined => {
+    if (!runs) return;
     const dup = runs.checkDuplicate({
       idempotencyKey: req.idempotencyKey,
       retryFailed: req.retryFailed,
@@ -434,9 +423,18 @@ export async function executeFanout(params: {
       attempt = dup.attempt;
       priorAttemptRunId = dup.priorRunId;
     }
-  }
+  };
+  const previous = checkAdmission();
+  if (previous) return previous;
   params.assertNotDraining?.();
   const prepared = await prepareFanoutLegs(legs, req.effort, models);
+  // Model resolution yields to concurrent callers. Recheck and register in one task.
+  const concurrent = checkAdmission();
+  if (concurrent) return concurrent;
+  params.assertNotDraining?.();
+  if (!background && waitSec === undefined && req.signal?.aborted) {
+    throw new Error("agy run cancelled by client.");
+  }
 
   const runPreparedLegs = async (
     fanoutRunId: string,
@@ -477,6 +475,7 @@ export async function executeFanout(params: {
           const legReq: DelegationRequest = {
             ...req,
             idempotencyKey: legIdempotencyKey,
+            retryFailed: runs ? undefined : req.retryFailed,
             ...(legSignal ? { signal: legSignal } : {}),
             fanoutParent: {
               runId: fanoutRunId,
@@ -567,19 +566,39 @@ export async function executeFanout(params: {
             ...(delegation.model ? { model: delegation.model } : {}),
             state: delegation.timedOut ? "timed_out" : "done",
             tokens: delegation.usage.totalTokens,
+            usage: delegation.usage,
           });
           return { label: leg.label, delegation };
         } catch (err) {
-          const message = (err as Error).message;
-          const errRunId = (err as { runId?: string }).runId;
-          if (legRecords) {
-            if (errRunId) legRecords[legIndex]!.runId = errRunId;
-            legRecords[legIndex]!.state = "failed";
-            legRecords[legIndex]!.error = message;
+          const message = err instanceof Error ? err.message : String(err);
+          const info = err as Partial<Delegation> | undefined;
+          const record = legRecords?.[legIndex];
+          const runId = info?.runId ?? record?.runId;
+          const telemetry = info?.usage ? info : runId ? runs?.get(runId) : undefined;
+          const failure = telemetry?.usage
+            ? {
+                model: telemetry.model,
+                usage: telemetry.usage,
+                usageKnown: telemetry.usageKnown === true,
+                numTurns: telemetry.numTurns ?? 0,
+              }
+            : undefined;
+          if (record) {
+            if (runId) record.runId = runId;
+            if (failure?.model) record.model = failure.model;
+            if (failure) record.tokens = failure.usage.totalTokens;
+            record.state = "failed";
+            record.error = message;
             syncParent?.();
           }
-          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, { state: "error", error: message });
-          return { label: leg.label, error: message };
+          liveRuns.updateFanoutLeg(fanoutRunId, legIndex, {
+            state: "error",
+            error: message,
+            ...(failure
+              ? { model: failure.model, usage: failure.usage, tokens: failure.usage.totalTokens }
+              : {}),
+          });
+          return { label: leg.label, error: message, ...(failure ? { failure } : {}) };
         }
       }),
     );
@@ -617,7 +636,7 @@ export async function executeFanout(params: {
       priority: req.priority ?? "high",
       cwd: path.resolve(req.cwd),
       ...(req.dirs?.length ? { dirs: req.dirs } : {}),
-      ...(req.model ? { model: req.model } : {}),
+      ...(req.model ? { model: req.model, requestedModel: req.model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
       ...(req.idempotencyKey ? { idempotencyKey: req.idempotencyKey } : {}),
       ...(attempt !== undefined ? { attempt } : {}),
@@ -672,7 +691,7 @@ export async function executeFanout(params: {
         });
       }
       if (ctx.signal.aborted) {
-        throw new Error(`Run ${fanoutRunId} cancelled.`);
+        throw Object.assign(new Error(`Run ${fanoutRunId} cancelled.`), fanoutUsage(results));
       }
       return aggregateFanoutDelegation(fanoutRunId, results, maxOutputChars, redactErrors);
     },

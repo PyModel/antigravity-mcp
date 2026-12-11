@@ -98,6 +98,8 @@ export interface Candidate {
 
 export interface Route {
   candidates: Candidate[];
+  /** A saved choice that survived family filtering and effort reconciliation. */
+  savedPin?: string;
   note?: string;
 }
 
@@ -321,6 +323,7 @@ export async function resolveRoute(
       }
       return {
         candidates: [{ model: pref.model }],
+        savedPin: pref.model,
         note: `could not list agy models${causeSuffix}; passing saved model through unvalidated`,
       };
     }
@@ -397,6 +400,11 @@ export async function resolveRoute(
   const primaryEffort =
     explicitEffort ?? toolEffortDefault ?? (pref ? undefined : cfg.defaultEffort);
 
+  const saved =
+    leadModel && available && (useSavedDefault || (isReview && pref?.reviewerModel))
+      ? resolveEntry(leadModel, available)
+      : undefined;
+  let savedPin: string | undefined;
   const candidates: Candidate[] = [];
   for (const [i, model] of finalModels.entries()) {
     if (!model) {
@@ -426,6 +434,7 @@ export async function resolveRoute(
     // dropped; check the picked ID too (ROUTE-3).
     const picked = candidate.model ? available?.find((m) => m.id === candidate.model) : undefined;
     if (excludeList.length > 0 && picked && matchesExcludedFamily(picked, excludeList)) continue;
+    if (i === 0 && model === saved) savedPin = candidate.model;
     if (!candidates.some((c) => c.model === candidate.model)) candidates.push(candidate);
   }
   if (excludeList.length > 0 && candidates.length === 0) {
@@ -433,7 +442,11 @@ export async function resolveRoute(
       `No available model outside excluded family (${excludeList.join(", ")}). Nothing was dispatched.`,
     );
   }
-  return { candidates, ...(resolution.note ? { note: resolution.note } : {}) };
+  return {
+    candidates,
+    ...(savedPin ? { savedPin } : {}),
+    ...(resolution.note ? { note: resolution.note } : {}),
+  };
 }
 
 /**

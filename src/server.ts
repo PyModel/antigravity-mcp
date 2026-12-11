@@ -49,6 +49,7 @@ import { progressReporter, signalOf, type HandlerContext } from "./progress.js";
 import {
   failureStructuredOfRecord,
   renderCancelResult,
+  structuredCancelOutcomes,
   renderSteerBroadcast,
   renderSteerResult,
   renderDelegation,
@@ -60,6 +61,7 @@ import {
   structuredOf,
   structuredOfRecord,
   structuredRunAny,
+  structuredRunSummary,
   structuredSteerBroadcast,
 } from "./render.js";
 import {
@@ -329,21 +331,17 @@ export function createToolHandler(
           const structured =
             (parsed.include_output !== false ? structuredOfRecord(record) : undefined) ??
             failureStructuredOfRecord(record);
+          const text = renderRunRecord(record, nonce, {
+            includeOutput: parsed.include_output,
+            queuePosition,
+            queueBlocker,
+            ...(parsed.wait_sec && parsed.wait_sec > 0 ? { waitedSec: parsed.wait_sec } : {}),
+            redact: cfg.redact,
+            ...(unsaved ? { unsaved: true } : {}),
+          });
           return {
-            content: [
-              {
-                type: "text",
-                text: renderRunRecord(record, nonce, {
-                  includeOutput: parsed.include_output,
-                  queuePosition,
-                  queueBlocker,
-                  ...(parsed.wait_sec && parsed.wait_sec > 0 ? { waitedSec: parsed.wait_sec } : {}),
-                  redact: cfg.redact,
-                  ...(unsaved ? { unsaved: true } : {}),
-                }),
-              },
-            ],
-            ...(structured ? { structuredContent: structured } : {}),
+            content: [{ type: "text", text }],
+            ...(structured ? { structuredContent: { ...structured, record_text: text } } : {}),
             isError: unsuccessful(record) || undefined,
           };
         } finally {
@@ -358,7 +356,11 @@ export function createToolHandler(
           cwd: parsed.cwd,
           failureKind: parsed.failure_kind,
         });
-        return { content: [{ type: "text", text: renderRunList(records, nonce) }] };
+        const runs = records.map(structuredRunSummary);
+        return {
+          content: [{ type: "text", text: renderRunList(records, nonce) }],
+          structuredContent: { runs },
+        };
       }
       if (tool.kind === "steer_run") {
         const parsed = STEER_RUN_SCHEMA.parse(args);
@@ -398,18 +400,19 @@ export function createToolHandler(
         const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : undefined;
         return {
           content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
-          ...(drain
-            ? {
-                structuredContent: {
+          structuredContent: {
+            ...(wantsCancel ? { outcomes: structuredCancelOutcomes(result) } : {}),
+            ...(drain
+              ? {
                   draining: drain.draining,
                   safe_to_update: drain.safeToUpdate,
                   in_flight: drain.inFlight,
                   queued: drain.queued,
                   ...(drain.since !== undefined ? { since: drain.since } : {}),
                   cancelled_count: result.cancelled.length,
-                },
-              }
-            : {}),
+                }
+              : {}),
+          },
         };
       }
 
@@ -552,7 +555,12 @@ export function createToolHandler(
             const meta = buildDelegationPluginMeta(savedRecord, cfg.redact);
             // A replay of a run that did not succeed is an error, with the same
             // strict-mode instructions as the first reply.
-            if (unsuccessful(saved)) return { ...failed(text), _meta: meta };
+            if (unsuccessful(saved))
+              return {
+                ...failed(text),
+                structuredContent: { ...failureStructuredOfRecord(saved), record_text: text },
+                _meta: meta,
+              };
             return { content: [{ type: "text", text }], _meta: meta };
           }
           const results = fanout.results;
@@ -620,7 +628,7 @@ export function createToolHandler(
             : { content: [{ type: "text" as const, text }] };
           return {
             ...reply,
-            ...(structured ? { structuredContent: structured } : {}),
+            ...(structured ? { structuredContent: { ...structured, record_text: text } } : {}),
             _meta: buildDelegationPluginMeta(savedRecord, cfg.redact),
           };
         }

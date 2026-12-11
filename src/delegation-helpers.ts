@@ -103,7 +103,7 @@ export async function finalizeFailedDelegation(params: {
   readOnly: ReadOnlyState | undefined;
   beforeSnap: TreeSnapshot;
   fingerprint: () => Promise<TreeSnapshot>;
-  rollbackSteers: (reason: string) => void;
+  rollbackSteers: (reason: string, uncertain?: boolean) => void;
   collectSeatbeltDenials: (settleMs?: number) => Promise<SeatbeltDenial[] | undefined>;
   /** Stops the run's live Seatbelt log stream when nothing will be collected. */
   releaseSeatbeltStream?: () => void;
@@ -123,8 +123,16 @@ export async function finalizeFailedDelegation(params: {
     aborted,
   });
   const neverStarted = !turn1Completed && failed.neverStarted;
-  if (!turn1Completed && (neverStarted || !childSpawned || aborted)) {
-    params.rollbackSteers(aborted ? "the run was cancelled" : "the run failed before starting");
+  if (!turn1Completed) {
+    const uncertain = childSpawned && !neverStarted;
+    params.rollbackSteers(
+      uncertain
+        ? "the first turn ended without confirming delivery"
+        : aborted
+          ? "the run was cancelled"
+          : "the run failed before starting",
+      uncertain,
+    );
   }
   if (
     !neverStarted &&

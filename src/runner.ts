@@ -122,14 +122,20 @@ export interface RunResult {
   finishedReason?: string;
 }
 
+interface OutputLimit {
+  source: string;
+  limitBytes: number;
+  treeSignalSent?: boolean;
+}
+
 export interface AgyProcess {
   pid?: number;
   stdout(): string;
   stdoutDropped?(): number;
   stderr(): string;
-  outputLimit?(): { source: string; limitBytes: number } | undefined;
+  outputLimit?(): OutputLimit | undefined;
   wait(): Promise<{ code: number | null; error?: NodeJS.ErrnoException }>;
-  kill(signal: NodeJS.Signals): void;
+  kill(signal: NodeJS.Signals): void | boolean;
 }
 
 export interface SpawnOptions {
@@ -180,10 +186,10 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
   let err = "";
   let outBytes = 0;
   let errBytes = 0;
-  let outputLimit: { source: string; limitBytes: number } | undefined;
+  let outputLimit: OutputLimit | undefined;
   const stopAtLimit = (source: string, limitBytes: number) => {
-    outputLimit ??= { source, limitBytes };
-    signalAgyProcess(child, "SIGTERM");
+    // Remember the first signal. The group may already be gone when the poller runs.
+    outputLimit ??= { source, limitBytes, treeSignalSent: signalAgyProcess(child, "SIGTERM") };
   };
   const outDecoder = new StringDecoder("utf8");
   const errDecoder = new StringDecoder("utf8");
@@ -240,7 +246,10 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
     stderr: () => err,
     outputLimit: () => outputLimit,
     wait: () => done,
-    kill: (signal) => signalAgyProcess(child, signal),
+    kill: (signal) =>
+      signal === "SIGTERM" && outputLimit
+        ? outputLimit.treeSignalSent
+        : signalAgyProcess(child, signal),
   };
 };
 
@@ -288,7 +297,7 @@ function report(onProgress: ((p: RunProgress) => void) | undefined, p: RunProgre
   }
 }
 
-function outputLimitOf(proc: AgyProcess): { source: string; limitBytes: number } | undefined {
+function outputLimitOf(proc: AgyProcess): OutputLimit | undefined {
   if (proc.outputLimit) return proc.outputLimit();
   if ((proc.stdoutDropped?.() ?? 0) > 0 || Buffer.byteLength(proc.stdout()) > MAX_RAW_OUTPUT_BYTES)
     return { source: "stdout", limitBytes: MAX_RAW_OUTPUT_BYTES };
@@ -387,6 +396,7 @@ export async function runAgy(
   let exited = false;
   let reapWaited = false;
   let killStartedAt: number | undefined;
+  let treeKillUnconfirmed = false;
   let streamedText = "";
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
@@ -450,9 +460,11 @@ export async function runAgy(
 
       const killChild = () => {
         killStartedAt ??= Date.now();
-        proc.kill("SIGTERM");
+        const stopped = proc.kill("SIGTERM");
+        if (stopped === false) treeKillUnconfirmed = true;
         escalate ??= setTimeout(() => proc.kill("SIGKILL"), killGraceMs);
         escalate.unref?.();
+        return stopped;
       };
       const finish = (fn: () => void) => {
         if (settled) return;
@@ -689,7 +701,7 @@ export async function runAgy(
       );
 
       const onAbort = () => {
-        killChild();
+        const stopped = killChild();
         drainProgress(true);
         const envelope = outputFormat ? parseEnvelope(proc.stdout()) : null;
         const partial = answerOf(envelope, proc.stdout(), outputFormat, streamedText);
@@ -697,6 +709,7 @@ export async function runAgy(
         finish(() =>
           reject(
             Object.assign(new AgyFailure("agy_error", "agy run cancelled by client.", req.model), {
+              ...(stopped === false ? { treeKillUnconfirmed: true } : {}),
               usageKnown: envelope?.usageKnown ?? false,
               ...(spent ? { usage: spent } : {}),
               ...(envelope ? { numTurns: envelope.numTurns } : {}),
@@ -720,6 +733,7 @@ export async function runAgy(
         if (settled) return;
         const limit = outputLimitOf(proc);
         if (limit) {
+          if (limit.treeSignalSent === false) treeKillUnconfirmed = true;
           stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
           return;
         }
@@ -763,6 +777,7 @@ export async function runAgy(
     }
   }
   return settleRunResult({
+    treeKillUnconfirmed,
     req,
     cfg,
     outputFormat,

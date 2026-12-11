@@ -306,11 +306,11 @@ function recordLauncherFault(summary, { version = "unknown", code, env = process
   }
 }
 
-function describeFallbackFailure(command, args, code, meta) {
+function describeFallbackFailure(command, code, meta) {
   const spec = meta?.version ? `${meta.name}@${meta.version}` : DEFAULT_PACKAGE;
   const isNpx = /^npx(?:\.cmd)?$/i.test(path.basename(command));
   const detail = isNpx
-    ? `local dist/ is missing and no version-matched global "${DEFAULT_BIN}" was found, so fallback "${command} ${args.join(" ")}" exited with code ${code}`
+    ? `local dist/ is missing and no version-matched global "${DEFAULT_BIN}" was found, so the pinned fallback "${command} -y ${spec}" failed (${code}). Offline startup needs a built checkout, a matching global binary or a populated npm cache`
     : `spawned "${command}" exited with code ${code}`;
   return (
     `antigravity-mcp plugin launcher: ${detail}. ` +
@@ -330,6 +330,14 @@ function runSpawned(command, args, meta) {
   }
   const child = spawn(resolved.command, resolved.args, {
     stdio: "inherit",
+    ...(/^npx(?:\.cmd)?$/i.test(path.basename(command))
+      ? {
+          env: {
+            ...process.env,
+            npm_config_prefer_offline: process.env.npm_config_prefer_offline ?? "true",
+          },
+        }
+      : {}),
     windowsHide: true,
     ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
@@ -342,7 +350,7 @@ function runSpawned(command, args, meta) {
   for (const sig of signals) process.on(sig, forward);
   child.on("error", (err) => {
     detachSignals();
-    const msg = `antigravity-mcp plugin launcher failed (${command}): ${err.message}`;
+    const msg = describeFallbackFailure(command, err.code ?? "SPAWN_ERR", meta);
     console.error(msg);
     recordLauncherFault(msg, { version: meta?.version, code: err.code ?? "SPAWN_ERR" });
     process.exit(1);
@@ -358,7 +366,7 @@ function runSpawned(command, args, meta) {
       return;
     }
     if (code !== null && code !== 0) {
-      const msg = describeFallbackFailure(command, args, code, meta);
+      const msg = describeFallbackFailure(command, code, meta);
       console.error(msg);
       recordLauncherFault(msg, { version: meta?.version, code: `EXIT_${code}` });
     }

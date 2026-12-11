@@ -1,3 +1,5 @@
+import { cancelRuns, type CancelResult } from "./run-cancel.js";
+export type { CancelResult } from "./run-cancel.js";
 import type { SteerRecord } from "./steering.js";
 import type { AgyUsage } from "./envelope.js";
 import { redact, redactDeep } from "./egress.js";
@@ -25,7 +27,7 @@ import {
   type RunStoreHealth,
   dropPendingSteers,
   settleLegs,
-  type RunState,
+  modelOfSession,
   type RunStore,
   type SeatbeltDenial,
   type WriteSummary,
@@ -34,6 +36,16 @@ export { computeRunFingerprint, DuplicateRunError, normalizeCwdKey };
 
 /** Maximum unsaved terminal records kept in memory when the disk run store fails. */
 const MAX_UNSAVED_FALLBACK = 50;
+
+function inFinishOrder(records: RunRecord[]): string[] {
+  return records
+    .filter((r) => isTerminalState(r.state))
+    .sort(
+      (a, b) =>
+        (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || a.runId.localeCompare(b.runId),
+    )
+    .map((r) => r.runId);
+}
 
 /** Maximum tail characters kept for streaming `partialOutput` in memory, on disk, and in `get_run`. */
 export const MAX_PARTIAL_OUTPUT_CHARS = 16_000;
@@ -82,6 +94,8 @@ export interface ManagedRunMeta {
   referenceDirs?: string[];
   model?: string;
   effort?: string;
+  requestedModel?: string;
+  requestedSessionId?: string;
   sessionId?: string;
   idempotencyKey?: string;
   attempt?: number;
@@ -107,22 +121,6 @@ export interface LiveRunHandle {
   record: RunRecord;
   deduplicated?: boolean;
   onRunning?: (model?: string) => void;
-}
-
-export interface CancelResult {
-  cancelled: {
-    runId: string;
-    previousState: RunState;
-    sessionId?: string;
-    hadSideEffects: boolean;
-    /** Collected diff/git summary when a running write turn settled before cancel returned (`AG-23`). */
-    writeSummary?: WriteSummary;
-    outputPath?: string;
-  }[];
-  alreadyFinished: { runId: string; state: RunState }[];
-  /** Queued or running in another bridge process: this one cannot stop it. */
-  otherProcess: { runId: string; state: RunState; pid: number }[];
-  notFound: string[];
 }
 
 /**
@@ -280,7 +278,7 @@ export class RunManager {
     execute: (ctx: {
       runId: string;
       signal: AbortSignal;
-      markRunning: (model?: string) => void;
+      markRunning: (model?: string, effort?: string) => void;
       onSessionId: (sessionId: string) => void;
       onPartialText: (text: string) => void;
       onLiveUsage: (usage: AgyUsage | undefined, steps: number) => void;
@@ -307,6 +305,8 @@ export class RunManager {
       ...(meta.referenceDirs?.length ? { referenceDirs: meta.referenceDirs } : {}),
       ...(meta.model ? { model: meta.model } : {}),
       ...(meta.effort ? { effort: meta.effort } : {}),
+      ...(meta.requestedSessionId ? { requestedSessionId: meta.requestedSessionId } : {}),
+      ...(meta.requestedModel ? { requestedModel: meta.requestedModel } : {}),
       ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
       ...(meta.idempotencyKey ? { idempotencyKey: meta.idempotencyKey } : {}),
       ...(meta.attempt !== undefined ? { attempt: meta.attempt } : {}),
@@ -329,11 +329,13 @@ export class RunManager {
     let lastPartialSave = 0;
     let handle: LiveRunHandle | undefined;
 
-    const markRunning = (model?: string) => {
+    const markRunning = (model?: string, effort?: string) => {
       if (isTerminalState(record.state)) return;
       record.state = "running";
       record.startedAt ??= this.now();
+      if (model && model !== record.model) delete record.effort;
       if (model) record.model = model;
+      if (effort) record.effort = effort;
       this.persist(record);
       handle?.onRunning?.(model);
     };
@@ -372,8 +374,14 @@ export class RunManager {
     const onLiveUsage = (usage: AgyUsage | undefined, steps: number) => {
       if (isTerminalState(record.state)) return;
       if (usage !== undefined) record.liveUsage = { ...usage };
-      if (steps > 0) record.liveSteps = steps;
       const t = this.now();
+      if (steps > 0) {
+        record.liveSteps = steps;
+        if (steps > (record.lastStep ?? 0)) {
+          record.lastStep = steps;
+          record.lastProgressAt = t;
+        }
+      }
       if (t - lastUsageSave >= 5_000) {
         lastUsageSave = t;
         this.persist(record);
@@ -447,7 +455,9 @@ export class RunManager {
         delete record.childPid;
         delete record.childPgid;
         delete record.childLogPath;
+        if (tagged.model && tagged.model !== record.model) delete record.effort;
         if (tagged.model) record.model = tagged.model;
+        if (tagged.effort) record.effort = tagged.effort;
         if (tagged.sessionId) record.sessionId = tagged.sessionId;
         record.timedOut = tagged.timedOut;
         if (tagged.finishedReason) record.finishedReason = tagged.finishedReason;
@@ -482,6 +492,10 @@ export class RunManager {
       (err: unknown) => {
         const e = err as Error & {
           cause?: Error & Record<string, unknown>;
+          model?: string;
+          effort?: string;
+          treeKillUnconfirmed?: boolean;
+          attempts?: string[];
           conversationId?: string;
           partialOutput?: string;
           finishedReason?: string;
@@ -505,6 +519,10 @@ export class RunManager {
         };
         if (isTerminalState(record.state)) {
           let dirty = false;
+          if (e.treeKillUnconfirmed || e.cause?.treeKillUnconfirmed === true) {
+            record.treeKillUnconfirmed = true;
+            dirty = true;
+          }
           if (e.outputPath || e.outputError) {
             applyOutputFile();
             dirty = true;
@@ -540,11 +558,20 @@ export class RunManager {
               ? typedCause.kind
               : undefined;
         if (failureKind) record.failureKind = failureKind;
+        if (e.model && record.model !== e.model) delete record.effort;
+        if (e.model) record.model = e.model;
+        if (e.effort) record.effort = e.effort;
+        if (e.attempts?.length) record.attempts = e.attempts;
+        if (e.treeKillUnconfirmed || cause.treeKillUnconfirmed) record.treeKillUnconfirmed = true;
         if (e instanceof NotRepeatedError) record.replayRefused = true;
         if (typeof cause.conversationId === "string" && cause.conversationId) {
           record.sessionId = cause.conversationId;
         } else if (e.conversationId) {
           record.sessionId = e.conversationId;
+        }
+        if (failureKind === "session_not_found") {
+          record.requestedSessionId ??= record.sessionId;
+          delete record.sessionId;
         }
         if (typeof cause.partialOutput === "string" && cause.partialOutput) {
           record.partialOutput = clipPartialOutput(cause.partialOutput, this.redactOutput);
@@ -559,10 +586,10 @@ export class RunManager {
           // Pre-start failures (queue wait timeout, queue full, lock/budget refusal) never spawned agy.
           record.finishedReason = "not_started";
         }
-        if (cause.usage && typeof cause.usage === "object") {
-          record.usage = cause.usage as RunRecord["usage"];
-        } else if (e.usage) {
+        if (e.usage) {
           record.usage = e.usage;
+        } else if (cause.usage && typeof cause.usage === "object") {
+          record.usage = cause.usage as RunRecord["usage"];
         } else if (record.liveUsage) {
           // The last streamed counters: a lower bound, never the whole spend.
           record.usage = record.liveUsage;
@@ -570,10 +597,10 @@ export class RunManager {
         }
         delete record.liveUsage;
         delete record.liveSteps;
-        if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
-        else if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
-        if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;
-        else if (typeof e.numTurns === "number") record.numTurns = e.numTurns;
+        if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
+        else if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
+        if (typeof e.numTurns === "number") record.numTurns = e.numTurns;
+        else if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;
         if (Array.isArray(cause.deniedActions) && cause.deniedActions.length) {
           record.deniedActions = cause.deniedActions as RunRecord["deniedActions"];
         } else if (Array.isArray(e.deniedActions) && e.deniedActions.length) {
@@ -692,7 +719,7 @@ export class RunManager {
       return rec;
     });
     const lastKnown = new Map<string, RunRecord>(initialRecords.map((r) => [r.runId, r]));
-    let settledIds = initialRecords.filter((r) => isTerminalState(r.state)).map((r) => r.runId);
+    let settledIds = inFinishOrder(initialRecords);
     if (settledIds.length > 0 || waitSec <= 0 || signal?.aborted) {
       return { done: settledIds.length > 0, settledIds, records: initialRecords };
     }
@@ -770,7 +797,7 @@ export class RunManager {
       const live = liveHandles.get(id);
       return this.get(id) ?? (live ? { ...live.record } : undefined) ?? lastKnown.get(id)!;
     });
-    settledIds = records.filter((r) => isTerminalState(r.state)).map((r) => r.runId);
+    settledIds = inFinishOrder(records);
     return { done: settledIds.length > 0, settledIds, records };
   }
 
@@ -818,6 +845,8 @@ export class RunManager {
     let rows = [...merged.values()].sort((a, b) => b.enqueuedAt - a.enqueuedAt);
     if (opts.state && opts.state !== "all") {
       if (opts.state === "active") rows = rows.filter((r) => !isTerminalState(r.state));
+      else if (opts.state === "recovery")
+        rows = rows.filter((r) => isTerminalState(r.state) && r.state !== "completed");
       else rows = rows.filter((r) => r.state === opts.state);
     }
     if (opts.failureKind) {
@@ -832,93 +861,19 @@ export class RunManager {
 
   findModelBySession(sessionId: string): string | undefined {
     for (const h of this.live.values()) {
-      if (h.record.sessionId === sessionId && h.record.model) return h.record.model;
+      const model = modelOfSession(h.record, sessionId);
+      if (model) return model;
     }
     for (const rec of this.unsavedFallback.values()) {
-      if (rec.sessionId === sessionId && rec.model) return rec.model;
+      const model = modelOfSession(rec, sessionId);
+      if (model) return model;
     }
     return this.store.findModelBySession(sessionId);
   }
 
   /** Deterministically cancels/dequeues one run, all queued runs, or all active runs. */
-  async cancel(opts: {
-    runId?: string;
-    allQueued?: boolean;
-    all?: boolean;
-  }): Promise<CancelResult> {
-    const result: CancelResult = {
-      cancelled: [],
-      alreadyFinished: [],
-      otherProcess: [],
-      notFound: [],
-    };
-    const targets: LiveRunHandle[] = [];
-
-    if (opts.runId) {
-      const live = this.live.get(opts.runId);
-      if (live) {
-        targets.push(live);
-      } else {
-        const saved = this.store.get(opts.runId);
-        if (!saved) result.notFound.push(opts.runId);
-        else if (!isTerminalState(saved.state)) {
-          // The store heals a dead owner's run to interrupted, so this one's owner is alive.
-          result.otherProcess.push({ runId: saved.runId, state: saved.state, pid: saved.pid });
-        } else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
-      }
-    } else if (opts.all) {
-      targets.push(...this.live.values());
-    } else if (opts.allQueued) {
-      for (const h of this.live.values()) {
-        if (h.record.state === "queued") targets.push(h);
-      }
-    }
-
-    const activeTargets: { handle: LiveRunHandle; prev: RunState }[] = [];
-    for (const handle of targets) {
-      const prev = handle.record.state;
-      if (isTerminalState(prev)) {
-        result.alreadyFinished.push({ runId: handle.runId, state: prev });
-        continue;
-      }
-      activeTargets.push({ handle, prev });
-    }
-    // Abort queued runs BEFORE running runs, synchronously before any await, so
-    // releasing a running slot can never dequeue and spawn a queued target.
-    activeTargets.sort((a, b) => (a.prev === "queued" ? 0 : 1) - (b.prev === "queued" ? 0 : 1));
-    for (const { handle } of activeTargets) {
-      handle.controller.abort(new Error(`Run ${handle.runId} cancelled via cancel_run.`));
-    }
-    // Wait in parallel so dequeue / kill settles and persists final state & partial output.
-    await Promise.all(
-      activeTargets.map(({ handle }) => {
-        let timer: NodeJS.Timeout | undefined;
-        return Promise.race([
-          handle.promise.then(
-            () => {},
-            () => {},
-          ),
-          new Promise<void>((r) => {
-            timer = setTimeout(r, 3_000);
-            timer.unref?.();
-          }),
-        ]).finally(() => {
-          if (timer) clearTimeout(timer);
-        });
-      }),
-    );
-    for (const { handle, prev } of activeTargets) {
-      const latest = this.get(handle.runId) ?? handle.record;
-      result.cancelled.push({
-        runId: handle.runId,
-        previousState: prev,
-        ...(latest.sessionId ? { sessionId: latest.sessionId } : {}),
-        hadSideEffects: prev === "running" && handle.record.lane === "write",
-        ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
-        ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
-      });
-    }
-    return result;
+  cancel(opts: { runId?: string; allQueued?: boolean; all?: boolean }): Promise<CancelResult> {
+    return cancelRuns(this.live, (id) => this.get(id), opts);
   }
 
   /** Marks all live runs interrupted/cancelled on server shutdown. */

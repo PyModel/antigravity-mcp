@@ -588,6 +588,8 @@ describe("Delegator warm sessions", () => {
     expect(d.warm).toBe(true);
     expect(d.sessionId).toBe("conv-new");
     expect(d.continuation).toEqual({ requested: "conv-1", resumed: false });
+    await delegator.run(followUp());
+    expect(resident.envs).toHaveLength(2);
     delegator.shutdown();
   });
 

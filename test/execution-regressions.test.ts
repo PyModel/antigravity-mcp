@@ -239,6 +239,32 @@ describe("bounded raw output", () => {
     });
   });
 
+  it("preserves the output failure and session when stopping the tree is unconfirmed", async () => {
+    await expect(
+      runAgy(
+        { prompt: "q", cwd: "/repo", conversationId: "conv", timeoutSec: 1 },
+        testConfig,
+        fullCaps,
+        {
+          spawn: () => ({
+            stdout: () => envelopeJson({ response: "partial", conversationId: "actual" }),
+            stderr: () => "",
+            outputLimit: () => ({ source: "stderr", limitBytes: 32 }),
+            wait: () => new Promise(() => {}),
+            kill: () => false,
+          }),
+          timing: FAST_TIMING,
+        },
+      ),
+    ).rejects.toMatchObject({
+      source: "stderr",
+      finishedReason: "output_limit",
+      conversationId: "actual",
+      partialOutput: "partial",
+      treeKillUnconfirmed: true,
+    });
+  });
+
   it("stops the native child when stderr exceeds its byte limit", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "agy-output-cap-"));
     const pidFile = path.join(dir, "pid");

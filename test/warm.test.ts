@@ -222,17 +222,17 @@ describe("WarmSessions", () => {
     );
     for (const id of ["a", "b"]) {
       const p = warm.turn(id, "/repo", "q", TURN);
-      s.answer("ok");
+      s.emit(s.result("ok", id));
       await p;
     }
     // Re-touch "a" so "b" is strictly the least recently used resident.
     const touchA = warm.turn("a", "/repo", "q2", TURN);
-    s.answer("ok-a2");
+    s.emit(s.result("ok-a2", "a"));
     await touchA;
 
     expect(warm.stats().resident).toBe(2);
     const p = warm.turn("c", "/repo", "q", TURN);
-    s.answer("ok");
+    s.emit(s.result("ok", "c"));
     await p;
     expect(warm.stats().resident).toBe(2);
     expect(warm.stats().keys.sort()).toEqual(["a", "c"]);

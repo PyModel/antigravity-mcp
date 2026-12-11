@@ -35,6 +35,12 @@ declare module "claude-code" {
           runId?: string;
           runState?: string;
           clientRef?: string;
+          unknownAt?: number;
+          terminal?: Record<string, unknown>;
+          requestedEffort?: string;
+          requestedSession?: string;
+          resumed?: boolean;
+          warning?: string;
           outcome: "answered" | "dispatched" | "error" | "denied";
           error?: string;
           startedAt: number;
@@ -72,6 +78,7 @@ declare module "claude-code" {
       connection: {
         status: "unknown" | "connected" | "unavailable";
         server: string | null;
+        phase?: "startup" | "lost";
         reason?: string;
         message?: string;
       };
@@ -101,7 +108,13 @@ declare module "claude-code" {
       /** Narrow panes: the selected run replaces the list until Back. */
       monitorDetail: boolean;
       /** Search over the current view's rows. */
-      monitorSearch: { open: boolean; query: string };
+      monitorSearch: {
+        open: boolean;
+        query: string;
+        target?: "runs" | "activity" | "output" | "files" | "details";
+        page?: number;
+        helpPage?: number;
+      };
       /** Output reading state per run id: follow, position, and what arrived since. */
       outputReading: Record<string, AgyOutputReading>;
       /** Run id whose stop is being confirmed. */
@@ -137,6 +150,22 @@ export type AgyRunDetail = {
   mode: "record" | "output";
   status: "loading" | "ok" | "error";
   fetchedAt: number;
+  resumed?: boolean;
+  requestedSession?: string;
+  requestedModel?: string;
+  effort?: string;
+  next?: string;
+  retry?: string;
+  resumable?: string;
+  route?: string;
+  steering?: string;
+  deadline?: number;
+  lastStep?: number;
+  warning?: string;
+  model?: string;
+  sessionId?: string;
+  note?: string;
+  truncatedFrom?: number;
   runState?: string;
   cwd?: string;
   error?: string;
@@ -145,7 +174,13 @@ export type AgyRunDetail = {
   title?: string;
   files?: { total: number; truncated: boolean; reason?: string; list: AgyChangedFile[] } | null;
   scopeViolation?: boolean;
-  output?: { lines: string[]; cutLines: number; cutChars: number; partial: boolean } | null;
+  output?: {
+    lines: string[];
+    cutLines: number;
+    cutChars: number;
+    clippedRows?: number;
+    partial: boolean;
+  } | null;
 };
 
 /**

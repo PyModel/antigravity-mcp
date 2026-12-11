@@ -9,6 +9,7 @@ import { SERVER_NAME } from "./identity.js";
 import { QuotaError } from "./quota.js";
 import {
   failureText,
+  unconfirmedStopAdvice,
   renderDroppedSteeringLines,
   renderSeatbeltDenialLines,
   renderWriteSummaryLines,
@@ -54,6 +55,7 @@ export function formatToolFailureResponse(params: {
 
   const rawErr = err as Error & {
     runId?: string;
+    treeKillUnconfirmed?: boolean;
     writeSummary?: WriteSummary;
     seatbeltDenials?: SeatbeltDenial[];
     steering?: SteerRecord[];
@@ -77,16 +79,26 @@ export function formatToolFailureResponse(params: {
         .join("\n")
     : "";
   const steerLines = renderDroppedSteeringLines(rawErr.steering, nonce).join("\n");
-  const recovery =
-    agyCause && reason
+  const session = reason === "session_not_found" ? undefined : agyCause?.conversationId;
+  const unconfirmed =
+    rawErr.treeKillUnconfirmed ||
+    (cause as { treeKillUnconfirmed?: boolean } | undefined)?.treeKillUnconfirmed;
+  const recovery = unconfirmed
+    ? { retryable: false, started: true, next: unconfirmedStopAdvice }
+    : agyCause && reason
       ? recoveryFor(reason, {
-          ...(agyCause.conversationId ? { sessionId: agyCause.conversationId } : {}),
+          ...(session ? { sessionId: session } : {}),
           ...(agyCause.finishedReason ? { finishedReason: agyCause.finishedReason } : {}),
           replayRefused: err instanceof NotRepeatedError,
         })
       : undefined;
   const recoveryFields = recovery
-    ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
+    ? {
+        ...(unconfirmed ? { stop_confirmed: false } : {}),
+        retryable: recovery.retryable,
+        started: recovery.started,
+        next_action: recovery.next,
+      }
     : {};
   const nextLine = recovery
     ? `\n[${SERVER_NAME} ${nonce}] next: ${headerSafe(recovery.next, 400)}`
@@ -106,15 +118,10 @@ export function formatToolFailureResponse(params: {
   const errMeta = failedRec ? buildDelegationPluginMeta(failedRec, cfg.redact) : undefined;
   if (
     agyCause &&
-    (agyCause.partialOutput ||
-      agyCause.conversationId ||
-      rawErr.writeSummary ||
-      rawErr.seatbeltDenials?.length)
+    (agyCause.partialOutput || session || rawErr.writeSummary || rawErr.seatbeltDenials?.length)
   ) {
     const partial = failureText(agyCause.partialOutput ?? "", cfg);
-    const safeSession = agyCause.conversationId
-      ? ` | session: ${headerSafe(agyCause.conversationId, 160)}`
-      : "";
+    const safeSession = session ? ` | session: ${headerSafe(session, 160)}` : "";
     const safeFinished = agyCause.finishedReason
       ? ` | finished reason: ${headerSafe(agyCause.finishedReason, 160)}`
       : "";
@@ -135,7 +142,7 @@ export function formatToolFailureResponse(params: {
         // Why the run is incomplete; finished_reason keeps agy's own value.
         reason,
         ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-        ...(agyCause.conversationId ? { session_id: agyCause.conversationId } : {}),
+        ...(session ? { session_id: session } : {}),
         ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
         ...(partial.from !== undefined ? { partial_truncated_from: partial.from } : {}),
         ...(agyCause.structuredOutput !== undefined
@@ -163,19 +170,22 @@ export function formatToolFailureResponse(params: {
         ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
         ...(agyCause.finishedReason ? { finished_reason: agyCause.finishedReason } : {}),
         ...(rawErr.steering?.length ? { steering: rawErr.steering } : {}),
+        ...(agyCause.usage ? { reported_usage: agyCause.usage } : {}),
         usage_known: agyCause.usageKnown !== false,
         ...recoveryFields,
       },
     };
   }
-  const extraStructured = rawErr.steering?.length
-    ? {
-        structuredContent: {
-          complete: false,
-          ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
-          steering: rawErr.steering,
-        },
-      }
-    : {};
+  const extraStructured =
+    rawErr.steering?.length || unconfirmed
+      ? {
+          structuredContent: {
+            complete: false,
+            ...(rawErr.runId ? { run_id: rawErr.runId } : {}),
+            ...recoveryFields,
+            steering: rawErr.steering,
+          },
+        }
+      : {};
   return { ...bare, ...(errMeta ? { _meta: errMeta } : {}), ...extraStructured };
 }

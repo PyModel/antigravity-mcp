@@ -16,6 +16,7 @@ import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from ".
 export { renderStatus } from "./render-status.js";
 export {
   renderCancelResult,
+  structuredCancelOutcomes,
   renderSeatbeltDenialLines,
   renderSteerBroadcast,
   renderSteerResult,
@@ -43,7 +44,7 @@ function formatOutputFileMeta(
   return `output-file: ${safeField(file, 200, redactOutput)}${size}`;
 }
 
-function deniedNote(d: Delegation): string | undefined {
+function deniedNote(d: Pick<Delegation, "deniedActions">): string | undefined {
   if (d.deniedActions.length === 0) return undefined;
   const names = [...new Set(d.deniedActions.map((a) => a.displayName || a.action))];
   return (
@@ -119,8 +120,8 @@ export function renderDelegation(
   if (steered) meta.push(steered);
 
   const warnings: string[] = [];
-  if (d.steering?.some((s) => s.status === "dropped")) {
-    warnings.push(STEERING_DROPPED, ...droppedSteerLines(d.steering));
+  if (d.steering?.some((s) => s.status === "dropped" || s.status === "uncertain")) {
+    warnings.push(steeringWarning(d.steering), ...droppedSteerLines(d.steering));
   }
   if (d.outputError) warnings.push(`OUTPUT FILE NOT WRITTEN: ${safeField(d.outputError, 240)}`);
   if (updateNotice) warnings.push(updateNotice);
@@ -162,7 +163,7 @@ export function renderDelegation(
 
 export function structuredOf(d: Delegation): Record<string, unknown> | undefined {
   if (d.structuredOutput === undefined) {
-    const hasDropped = d.steering?.some((s) => s.status === "dropped");
+    const hasDropped = d.steering?.some((s) => s.status === "dropped" || s.status === "uncertain");
     if (!hasDropped && !d.outputError) return undefined;
     return {
       ...(d.runId ? { run_id: d.runId } : {}),
@@ -210,6 +211,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
   const unfinished = isTerminalState(rec.state) && rec.state !== "completed";
   const shownUsage = rec.usage ?? rec.liveUsage;
   return {
+    ...failureStructuredOfRecord(rec),
     ...(unfinished
       ? {
           complete: false,
@@ -219,8 +221,12 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
       : { result: rec.structuredOutput }),
     run_id: rec.runId,
     ...(rec.model ? { model: rec.model } : {}),
-    ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
-    ...(rec.continuation ? { resumed: rec.continuation.resumed } : {}),
+    ...(rec.failureKind !== "session_not_found" && rec.sessionId
+      ? { session_id: rec.sessionId }
+      : {}),
+    ...(rec.continuation
+      ? { resumed: rec.continuation.resumed, requested_session: rec.continuation.requested }
+      : {}),
     denied_actions: rec.deniedActions ?? [],
     tokens: shownUsage?.totalTokens ?? 0,
     ...(shownUsage ? { usage: shownUsage } : {}),
@@ -245,6 +251,44 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
   };
 }
 
+export const unconfirmedStopAdvice =
+  "A child process may still be running. Confirm it stopped and inspect the workspace before retrying.";
+
+function recoveryOf(rec: RunRecord) {
+  if (!isTerminalState(rec.state) || rec.state === "completed") return;
+  const started = rec.startedAt !== undefined && rec.finishedReason !== "not_started";
+  if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
+  if (rec.failureKind)
+    return recoveryFor(rec.failureKind, {
+      ...(rec.failureKind !== "session_not_found" && rec.sessionId
+        ? { sessionId: rec.sessionId }
+        : {}),
+      finishedReason: rec.finishedReason,
+      replayRefused: rec.replayRefused,
+    });
+  const resume =
+    rec.sessionId && rec.continuation?.resumed !== false
+      ? "Use follow_up with the saved session after checking its context."
+      : "Supply the required context in a new delegation.";
+  return {
+    started,
+    retryable: false,
+    next: started
+      ? `Inspect saved output and workspace changes before continuing. ${resume}`
+      : "Inspect the saved record before starting another attempt.",
+  };
+}
+
+function progressFields(rec: RunRecord) {
+  const step = rec.lastStep ?? rec.liveSteps;
+  return [
+    ...(rec.state === "running" && rec.startedAt !== undefined
+      ? [`deadline: ${rec.startedAt + rec.timeoutSec * 1000}`]
+      : []),
+    ...(step ? [`last step: ${step}`] : []),
+  ];
+}
+
 /**
  * Structured failure metadata for `get_run` on unfinished terminal runs that
  * carried no schema `structuredOutput`, giving background callers parity with
@@ -253,29 +297,38 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
 export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknown> | undefined {
   if (!isTerminalState(rec.state)) return undefined;
   if (rec.state === "completed") {
-    const hasDropped = rec.steering?.some((s) => s.status === "dropped");
-    if (!hasDropped && !rec.outputError) return undefined;
+    const hasDropped = rec.steering?.some(
+      (s) => s.status === "dropped" || s.status === "uncertain",
+    );
+    if (!hasDropped && !rec.outputError && rec.continuation?.resumed !== false) return undefined;
     return {
       run_id: rec.runId,
-      ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
+      ...(rec.failureKind !== "session_not_found" && rec.sessionId
+        ? { session_id: rec.sessionId }
+        : {}),
+      ...(rec.continuation
+        ? { resumed: rec.continuation.resumed, requested_session: rec.continuation.requested }
+        : {}),
       ...(hasDropped ? { steering: rec.steering } : {}),
       ...(rec.promptFile ? { prompt_file: rec.promptFile } : {}),
       ...(rec.promptSha256 ? { prompt_sha256: rec.promptSha256 } : {}),
       ...(rec.outputError ? { output_error: rec.outputError } : {}),
     };
   }
-  const recovery = rec.failureKind
-    ? recoveryFor(rec.failureKind, {
-        ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
-        ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
-        ...(rec.replayRefused ? { replayRefused: true } : {}),
-      })
-    : undefined;
+  const recovery = recoveryOf(rec);
   return {
     complete: false,
     reason: rec.failureKind ?? rec.state,
+    ...(rec.requestedSessionId ? { requested_session: rec.requestedSessionId } : {}),
+    ...(rec.model ? { model: rec.model } : {}),
+    ...(rec.attempts?.length ? { attempts: rec.attempts } : {}),
+    ...(rec.treeKillUnconfirmed ? { stop_confirmed: false } : {}),
+    ...(rec.lastStep !== undefined ? { last_step: rec.lastStep } : {}),
+    ...(rec.lastProgressAt !== undefined ? { last_progress_at: rec.lastProgressAt } : {}),
     run_id: rec.runId,
-    ...(rec.sessionId ? { session_id: rec.sessionId } : {}),
+    ...(rec.failureKind !== "session_not_found" && rec.sessionId
+      ? { session_id: rec.sessionId }
+      : {}),
     ...(rec.finishedReason ? { finished_reason: rec.finishedReason } : {}),
     ...(rec.usage ? { reported_usage: rec.usage } : {}),
     ...(rec.writeSummary ? { write_summary: rec.writeSummary } : {}),
@@ -390,8 +443,15 @@ export function renderDetachedRun(
     ...(rec.title ? [`title: ${safeField(rec.title, 80, redactOut)}`] : []),
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
+    ...progressFields(rec),
+    ...(rec.requestedModel
+      ? [`requested model: ${safeField(rec.requestedModel, 160, redactOut)}`]
+      : []),
+    ...(rec.effort ? [`effort: ${safeField(rec.effort, 80, redactOut)}`] : []),
     ...(rec.model ? [`model: ${safeField(rec.model, 160, redactOut)}`] : []),
-    ...(rec.sessionId ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`] : []),
+    ...(rec.failureKind !== "session_not_found" && rec.sessionId
+      ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`]
+      : []),
     ...(queueLine ? [queueLine] : []),
     ...(blockerText ? [blockerText] : []),
     `cwd: ${safeField(rec.cwd, 300, redactOut)}`,
@@ -413,6 +473,7 @@ export function renderDetachedRun(
         ]
       : []),
     ...renderFanoutSummaryLines(rec, nonce, redactOut),
+    `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
   if (rec.partialOutput?.trim()) {
@@ -456,8 +517,22 @@ export function renderRunRecord(
     ...(rec.title ? [`title: ${safeField(rec.title, 80, redactOut)}`] : []),
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
+    ...progressFields(rec),
+    ...(rec.requestedModel
+      ? [`requested model: ${safeField(rec.requestedModel, 160, redactOut)}`]
+      : []),
+    ...(rec.effort ? [`effort: ${safeField(rec.effort, 80, redactOut)}`] : []),
     ...(rec.model ? [`model: ${safeField(rec.model, 160, redactOut)}`] : []),
-    ...(rec.sessionId ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`] : []),
+    ...(rec.failureKind !== "session_not_found" && rec.sessionId
+      ? [`session: ${safeField(rec.sessionId, 160, redactOut)}`]
+      : []),
+    ...((rec.requestedSessionId ?? rec.continuation?.requested)
+      ? [
+          `requested session: ${safeField(rec.requestedSessionId ?? rec.continuation!.requested, 160, redactOut)}`,
+        ]
+      : []),
+    ...(rec.continuation ? [`resumed: ${rec.continuation.resumed ? "yes" : "no"}`] : []),
+    ...(rec.truncatedFrom ? [`truncated from ${rec.truncatedFrom} chars`] : []),
     ...(opts.queuePosition !== undefined ? [`queue position: #${opts.queuePosition}`] : []),
     ...(blockerText ? [blockerText] : []),
     `cwd: ${safeField(rec.cwd, 300, redactOut)}`,
@@ -503,12 +578,33 @@ export function renderRunRecord(
     );
   }
   header.push(`[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`);
-  if (rec.steering?.some((s) => s.status === "dropped")) {
-    header.push(`[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`);
+  if (rec.steering?.some((s) => s.status === "dropped" || s.status === "uncertain")) {
+    header.push(`[${SERVER_NAME} ${nonce}] ${steeringWarning(rec.steering)}`);
     for (const line of droppedSteerLines(rec.steering)) {
       header.push(`[${SERVER_NAME} ${nonce}] ${line}`);
     }
   }
+  if (rec.continuation?.resumed === false) {
+    header.push(
+      `[${SERVER_NAME} ${nonce}] SESSION NOT RESUMED: agy answered in a different conversation. Supply the missing context before continuing.`,
+    );
+  }
+  if (rec.treeKillUnconfirmed)
+    header.push(
+      `[${SERVER_NAME} ${nonce}] WARNING: child process termination unconfirmed. Inspect the workspace before retrying.`,
+    );
+  if (rec.attempts?.length)
+    header.push(
+      `[${SERVER_NAME} ${nonce}] route: ${rec.attempts.map((a) => safeField(a, 200, redactOut)).join("; ")}`,
+    );
+  if (rec.note)
+    header.push(`[${SERVER_NAME} ${nonce}] note: ${safeField(rec.note, 500, redactOut)}`);
+  if (rec.deniedActions?.length)
+    header.push(
+      `[${SERVER_NAME} ${nonce}] WARNING: ${safeField(deniedNote({ deniedActions: rec.deniedActions })!, 500, redactOut)}`,
+    );
+  if (rec.wroteInReadOnlyMode)
+    header.push(`[${SERVER_NAME} ${nonce}] ${treeMovedWarning(rec.readOnly)}`);
   header.push(...renderFanoutSummaryLines(rec, nonce, redactOut));
   if (rec.outputError) {
     header.push(
@@ -528,12 +624,8 @@ export function renderRunRecord(
       header.push(`[${SERVER_NAME} ${nonce}]   ${extra}`);
     }
   }
-  if (rec.failureKind && rec.state === "failed") {
-    const recovery = recoveryFor(rec.failureKind, {
-      ...(rec.sessionId ? { sessionId: rec.sessionId } : {}),
-      ...(rec.finishedReason ? { finishedReason: rec.finishedReason } : {}),
-      ...(rec.replayRefused ? { replayRefused: true } : {}),
-    });
+  const recovery = recoveryOf(rec);
+  if (recovery) {
     header.push(`[${SERVER_NAME} ${nonce}] next: ${safeField(recovery.next, 400, redactOut)}`);
   }
   if (opts.unsaved) {
@@ -544,6 +636,9 @@ export function renderRunRecord(
   if (
     opts.deduplicated &&
     rec.idempotencyKey &&
+    !rec.replayRefused &&
+    !rec.treeKillUnconfirmed &&
+    rec.failureKind !== "session_not_found" &&
     isTerminalState(rec.state) &&
     rec.state !== "completed"
   ) {
@@ -553,6 +648,8 @@ export function renderRunRecord(
   }
   if (
     rec.sessionId &&
+    rec.failureKind !== "session_not_found" &&
+    !rec.treeKillUnconfirmed &&
     (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
   ) {
     // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
@@ -597,6 +694,46 @@ export function renderRunRecord(
   return header.join("\n");
 }
 
+export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
+  const recRecovery = recoveryOf(r);
+  return {
+    run_id: r.runId,
+    state: r.state,
+    tool: r.tool,
+    lane: r.lane,
+    priority: r.priority,
+    cwd: r.cwd,
+    ...(r.model ? { model: r.model } : {}),
+    ...(r.failureKind !== "session_not_found" && r.sessionId ? { session_id: r.sessionId } : {}),
+    ...(r.requestedSessionId ? { requested_session: r.requestedSessionId } : {}),
+    ...(r.continuation ? { resumed: r.continuation.resumed } : {}),
+    ...(r.requestedModel ? { requested_model: r.requestedModel } : {}),
+    ...(r.effort ? { effort: r.effort } : {}),
+    ...(r.treeKillUnconfirmed ? { stop_confirmed: false } : {}),
+    ...((r.lastStep ?? r.liveSteps) !== undefined ? { last_step: r.lastStep ?? r.liveSteps } : {}),
+    ...(r.lastProgressAt !== undefined ? { last_progress_at: r.lastProgressAt } : {}),
+    ...(r.writeSummary ? { changed_files: r.writeSummary.totalChanged } : {}),
+    usage_known: recordUsageKnown(r),
+    ...(r.failureKind ? { failure_kind: r.failureKind, reason: r.failureKind } : {}),
+    ...(r.finishedReason ? { finished_reason: r.finishedReason } : {}),
+    ...(r.promptFile ? { prompt_file: r.promptFile } : {}),
+    ...(r.promptSha256 ? { prompt_sha256: r.promptSha256 } : {}),
+    ...(r.outputPath ? { output_path: r.outputPath } : {}),
+    ...(r.outputBytes !== undefined ? { output_bytes: r.outputBytes } : {}),
+    ...(r.outputError ? { output_error: r.outputError } : {}),
+    ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
+    ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
+    ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
+    ...(recRecovery
+      ? {
+          retryable: recRecovery.retryable,
+          started: recRecovery.started,
+          next_action: recRecovery.next,
+        }
+      : {}),
+  };
+}
+
 export function structuredRunAny(anyRes: {
   done: boolean;
   settledIds: string[];
@@ -605,40 +742,7 @@ export function structuredRunAny(anyRes: {
   return {
     done: anyRes.done,
     settled_run_ids: anyRes.settledIds,
-    runs: anyRes.items.map(({ record: r }) => {
-      const recRecovery =
-        r.state === "failed" && r.failureKind
-          ? recoveryFor(r.failureKind, {
-              ...(r.sessionId ? { sessionId: r.sessionId } : {}),
-              ...(r.finishedReason ? { finishedReason: r.finishedReason } : {}),
-              ...(r.replayRefused ? { replayRefused: true } : {}),
-            })
-          : undefined;
-      return {
-        run_id: r.runId,
-        state: r.state,
-        tool: r.tool,
-        ...(r.model ? { model: r.model } : {}),
-        ...(r.sessionId ? { session_id: r.sessionId } : {}),
-        ...(r.failureKind ? { failure_kind: r.failureKind } : {}),
-        ...(r.finishedReason ? { finished_reason: r.finishedReason } : {}),
-        ...(r.promptFile ? { prompt_file: r.promptFile } : {}),
-        ...(r.promptSha256 ? { prompt_sha256: r.promptSha256 } : {}),
-        ...(r.outputPath ? { output_path: r.outputPath } : {}),
-        ...(r.outputBytes !== undefined ? { output_bytes: r.outputBytes } : {}),
-        ...(r.outputError ? { output_error: r.outputError } : {}),
-        ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
-        ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
-        ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
-        ...(recRecovery
-          ? {
-              retryable: recRecovery.retryable,
-              started: recRecovery.started,
-              next_action: recRecovery.next,
-            }
-          : {}),
-      };
-    }),
+    runs: anyRes.items.map(({ record }) => structuredRunSummary(record)),
   };
 }
 
@@ -694,14 +798,14 @@ export function renderRunAny(
     if (firstSettled) {
       if (result.settledIds.length > 1) {
         lines.push(
-          `[${SERVER_NAME} ${nonce}] showing first finished run (${safeField(firstSettled.record.runId, 80, false)}); inspect remaining finished runs with get_run: ${result.settledIds
+          `[${SERVER_NAME} ${nonce}] showing ${firstSettled.record.finishedAt === undefined ? "a finished run (finish time unknown)" : "first finished run"} (${safeField(firstSettled.record.runId, 80, false)}); inspect remaining finished runs with get_run: ${result.settledIds
             .slice(1)
             .map((id) => safeField(id, 80, false))
             .join(", ")}`,
         );
       }
       lines.push(
-        `[${SERVER_NAME} ${nonce}] --- first finished run ---`,
+        `[${SERVER_NAME} ${nonce}] --- ${firstSettled.record.finishedAt === undefined ? "finished run (time unknown)" : "first finished run"} ---`,
         renderRunRecord(firstSettled.record, nonce, {
           includeOutput: opts.includeOutput,
           redact: opts.redact,
@@ -728,11 +832,24 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
     const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
     const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
     const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
-    const sid = r.sessionId ? ` session=${r.sessionId}` : "";
+    const sid =
+      r.failureKind !== "session_not_found" && r.sessionId
+        ? ` session=${safeField(r.sessionId, 160)}`
+        : "";
+    const recovery = recoveryOf(r);
+    const next = recovery ? ` next=${safeField(recovery.next, 400)}` : "";
+    const lastStep =
+      r.lastStep !== undefined && isTerminalState(r.state) ? ` last_step=${r.lastStep}` : "";
     const reason = r.failureKind ? ` reason=${r.failureKind}` : "";
-    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${steps}${tokens}${cache}${changes}${sid}${reason} cwd=${r.cwd}`;
+    return `  ${r.runId} [${r.state}] ${r.tool} (${r.lane}/${r.priority}) model=${r.model ?? "pending"} ${elapsed}${steps}${tokens}${cache}${changes}${sid}${reason}${lastStep} cwd=${safeField(r.cwd, 300)}${next}`;
   });
   return `[${SERVER_NAME} ${nonce}] runs (${records.length}):\n${lines.join("\n")}`;
+}
+
+function steeringWarning(log: readonly SteerRecord[]): string {
+  return log.some((s) => s.status === "uncertain")
+    ? "STEERING UNCONFIRMED - inspect the conversation before resending a message."
+    : STEERING_DROPPED;
 }
 
 const STEERING_DROPPED =
@@ -745,11 +862,11 @@ export function renderDroppedSteeringLines(
   log: readonly SteerRecord[] | undefined,
   nonce: string,
 ): string[] {
-  if (!log?.some((s) => s.status === "dropped")) return [];
+  if (!log?.some((s) => s.status === "dropped" || s.status === "uncertain")) return [];
   const summary = steeringSummary(log);
   return [
     ...(summary ? [`[${SERVER_NAME} ${nonce}] ${summary}`] : []),
-    `[${SERVER_NAME} ${nonce}] ${STEERING_DROPPED}`,
+    `[${SERVER_NAME} ${nonce}] ${steeringWarning(log)}`,
     ...droppedSteerLines(log).map((l) => `[${SERVER_NAME} ${nonce}] ${l}`),
   ];
 }

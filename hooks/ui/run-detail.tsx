@@ -10,19 +10,16 @@ import { clipCols, displayWidth, formatClock, formatElapsed, sanitizeText } from
 import { ACTIVE_STATES } from "../store.js";
 import type { MonitorView } from "../view-state.ts";
 import { activeQueryFor, type Ctx } from "./context.ts";
-import {
-  activityLine,
-  identityLine,
-  monitorState,
-  runTitle,
-  shortRunId,
-  stateLine,
-} from "./look.js";
+import { activityLine, monitorState, runTitle, shortRunId, stateLine } from "./look.js";
+import { detailsBody, bridgeRows, recoveryText } from "./run-facts.tsx";
+import { pageBody } from "./page-body.tsx";
 import { outputBody } from "./output-view.tsx";
 import { shimmerNodes, spinnerNode, SPINNER_WIDTH } from "./shimmer.js";
 import {
   baseName,
   blank,
+  cycleControl,
+  matchExcerpt,
   dim,
   hotkeyFor,
   line,
@@ -58,23 +55,43 @@ const FILE_COLORS: Record<string, string> = {
 function stopRows(ctx: Ctx) {
   const { ui, cols, selected } = ctx;
   if (!selected?.runId) return [];
-  if (ctx.stopConfirm === selected.runId) {
+  if (ctx.stopConfirm === selected.runId && ACTIVE_STATES.has(selected.state)) {
     const gap = cols < 34 ? 1 : 2;
-    const promptBudget = Math.max(4, cols - (gap === 1 ? 18 : 20));
+    const compact = cols < 24;
+    const promptBudget = cols - 16 - gap * 2;
     const promptText =
       promptBudget < 8
         ? clipCols("Stop?", promptBudget)
         : clipCols(`Stop ${runTitle(selected)}?`, promptBudget);
+    const id = shortRunId(selected.runId);
+    const target = compact
+      ? `Stop ${id}?`
+      : `${id} · ${selected.write ? "may write" : "read-only"}`;
+    const workspace = selected.cwd ?? "workspace unknown";
+    const inline = cols - displayWidth(target) - 3;
     return [
+      line(ui, inline >= 10 ? `${target} · ${middlePath(workspace, inline)}` : target, cols, {
+        color: "warning",
+      }),
+      ...(inline < 10
+        ? [
+            dim(
+              ui,
+              compact
+                ? `${selected.write ? "write" : "read"} · ${middlePath(workspace, cols - 8)}`
+                : middlePath(workspace, cols),
+              cols,
+            ),
+          ]
+        : []),
+      ...(selected.write && ctx.bodyRows >= 7
+        ? [dim(ui, "Stop leaves existing changes in place.", cols)]
+        : []),
       ui.Box({
         flexDirection: "row",
         columnGap: gap,
         children: [
-          ui.Text({
-            color: "warning",
-            wrap: "truncate-end",
-            children: [promptText],
-          }),
+          ...(compact ? [] : [line(ui, promptText, promptBudget, { color: "warning" })]),
           ui.Button({
             key: "agy-stop-confirm",
             hotkey: hotkeyFor(ctx.search.open, "y"),
@@ -89,7 +106,7 @@ function stopRows(ctx: Ctx) {
             dimColor: true,
             autoFocus: true,
             onPress: () => ctx.act.cancelStop(),
-            children: [ui.Text({ children: ["Cancel"] })],
+            children: [ui.Text({ children: [compact ? "Back" : "Cancel"] })],
           }),
         ],
       }),
@@ -120,7 +137,7 @@ function titleCols(ctx: Pick<Ctx, "cols" | "animate">) {
 export function runHeader(ctx: Ctx) {
   const { ui, cols, selected, now } = ctx;
   if (!selected) return [];
-  const lines = wrapLines(runTitle(selected), titleCols(ctx), 2);
+  const lines = wrapLines(runTitle(selected), titleCols(ctx), ctx.bodyRows >= 7 ? 2 : 1);
   const out = lines.map((text, i) => {
     const heading = {
       weight: "semibold" as const,
@@ -138,7 +155,15 @@ export function runHeader(ctx: Ctx) {
     });
   });
   const look = monitorState(selected.state);
+  const outside = ctx.roomy && !ctx.list.some((t) => t.id === selected.id);
+  const id = selected.runId ? shortRunId(selected.runId) : "";
   const parts = [stateLine(selected, now)];
+  if (outside) parts.unshift("Pinned");
+  if (id) {
+    if (displayWidth([...parts, id].join(" · ")) > cols) {
+      parts.splice(0, parts.length, `${outside ? "Pinned · " : ""}${look.word} ${id}`);
+    } else parts.push(id);
+  }
   if (ACTIVE_STATES.has(selected.state) && typeof selected.updatedAt === "number" && cols >= 44) {
     parts.push(`activity ${formatElapsed(Math.max(0, now - selected.updatedAt))} ago`);
   }
@@ -150,7 +175,6 @@ export function runHeader(ctx: Ctx) {
       children: [clipCols(parts.join(" · "), cols)],
     }),
   );
-  out.push(...stopRows(ctx));
   return out;
 }
 
@@ -163,6 +187,18 @@ export function viewTabs(ctx: Ctx) {
     gap * (VIEWS.length - 1);
   const compact = widthOf(99, 2) > cols;
   const tight = compact && widthOf(3, 1) > cols;
+  if (tight && widthOf(2, 1) > cols) {
+    const index = VIEWS.findIndex((v) => v.id === ctx.view);
+    const next = VIEWS[(index + 1) % VIEWS.length]!;
+    return cycleControl(
+      ui,
+      cols,
+      VIEWS[index]!.label,
+      "agy-view-more",
+      hotkeyFor(ctx.search.open, "m"),
+      () => ctx.act.setView(next.id),
+    );
+  }
   return ui.Box({
     flexDirection: "row",
     columnGap: compact ? 1 : 2,
@@ -253,7 +289,8 @@ export function activityBody(ctx: Ctx) {
         : "Finished with no final activity line reported.";
   const summaryGrounded = active ? now.grounded : Boolean(selected.error || now.grounded);
   const rawEvents = selected.runId ? (ctx.events[selected.runId] ?? []) : [];
-  const formattedEvents = recentRows(rawEvents).slice(0, 4);
+  const hints = recoveryText(ctx);
+  const formattedEvents = [...hints, ...recentRows(rawEvents).slice(0, 4)];
 
   if (needle) {
     const matchedSummary = summaryText.toLowerCase().includes(needle);
@@ -266,13 +303,19 @@ export function activityBody(ctx: Ctx) {
     if (matchedSummary) {
       out.push(
         sectionLabel(ui, active ? "NOW" : "OUTCOME", cols),
-        line(ui, summaryText, cols, summaryGrounded ? {} : { dimColor: true }),
+        line(
+          ui,
+          matchExcerpt(summaryText, query, cols),
+          cols,
+          summaryGrounded ? {} : { dimColor: true },
+        ),
       );
     }
     if (matchedEvents.length > 0) {
       if (matchedSummary) out.push(blank(ui));
       out.push(sectionLabel(ui, "RECENT", cols));
-      for (const row of matchedEvents) out.push(dim(ui, row, cols, { tabular: true }));
+      for (const row of matchedEvents)
+        out.push(dim(ui, matchExcerpt(row, query, cols), cols, { tabular: true }));
     }
     if (matched === 0) out.push(dim(ui, "No activity row matches the search.", cols));
     return out;
@@ -287,9 +330,14 @@ export function activityBody(ctx: Ctx) {
       !active && selected.error ? { color: "error" } : summaryGrounded ? {} : { dimColor: true },
     ),
   ];
-  if (formattedEvents.length > 0) {
+  for (const hint of hints) {
+    for (const segment of wrapLines(hint, cols, 32))
+      out.push(line(ui, segment, cols, { color: "warning" }));
+  }
+  if (formattedEvents.length > hints.length) {
     out.push(blank(ui), sectionLabel(ui, "RECENT", cols));
-    for (const row of formattedEvents) out.push(dim(ui, row, cols, { tabular: true }));
+    for (const row of formattedEvents.slice(hints.length))
+      out.push(dim(ui, row, cols, { tabular: true }));
   } else if (selected.state === "running") {
     out.push(blank(ui), dim(ui, "No earlier events reported for this run.", cols));
   }
@@ -310,7 +358,7 @@ function fileRow(
   const { ui, cols } = ctx;
   const name = baseName(file.path);
   const dir = parentDir(file.path);
-  const word = FILE_WORDS[file.code] ?? file.code;
+  const word = cols < 20 ? file.code : (FILE_WORDS[file.code] ?? file.code);
   // The record's path is sanitized and bounded; only an intact one is worth copying.
   const canCopy = file.path.length < 240 && !file.path.endsWith("...");
   const fixedW = displayWidth(word) + 1 + (canCopy ? 5 : 0);
@@ -324,6 +372,15 @@ function fileRow(
     shownName = clipCols(name, Math.min(avail, maxNameW));
     const dirBudget = avail - displayWidth(shownName) - 1;
     if (dirBudget >= 4) shownDir = middlePath(dir, dirBudget);
+  }
+  const query = activeQueryFor(ctx, "files");
+  if (
+    query &&
+    file.path.toLowerCase().includes(query.toLowerCase()) &&
+    !`${shownName} ${shownDir}`.toLowerCase().includes(query.toLowerCase())
+  ) {
+    shownName = matchExcerpt(file.path, query, avail);
+    shownDir = "";
   }
   const children: RenderNode[] = [
     ui.Text({
@@ -350,7 +407,7 @@ function fileRow(
 }
 
 /** Files: what this run changed, as the bridge tracked it. Names first, directories second. */
-export function filesBody(ctx: Ctx): { head: RenderNode[]; rows: RenderNode[] } {
+function filesBody(ctx: Ctx) {
   const { ui, cols, selected, detail } = ctx;
   const only = (rows: RenderNode[]) => ({ head: rows, rows: [] as RenderNode[] });
   if (!selected) return only([dim(ui, "Select a run to see what it changed.", cols)]);
@@ -401,7 +458,11 @@ export function filesBody(ctx: Ctx): { head: RenderNode[]; rows: RenderNode[] } 
     out.push(
       dim(
         ui,
-        `No file changed under this run's roots${files.reason ? ` (${files.reason})` : ""}.`,
+        files.reason
+          ? `${files.reason} · no changes observed. Verify the workspace.`
+          : ACTIVE_STATES.has(selected.state)
+            ? "No changes observed so far."
+            : "No file changed under this run's roots.",
         cols,
       ),
     );
@@ -442,201 +503,40 @@ export function filesBody(ctx: Ctx): { head: RenderNode[]; rows: RenderNode[] } 
   if (matchedList.length === 0) {
     return { head: out, rows: [dim(ui, "No file matches the search.", cols)] };
   }
-  const shown = matchedList.slice(0, 50);
-  const rows = shown.map((file, index) => fileRow(ctx, file, index));
-  const hidden = matchedList.length - shown.length;
-  if (hidden > 0)
-    rows.push(dim(ui, `+${hidden} more in this run's record`, cols, { tabular: true }));
+  const rows = matchedList.map((file, index) => () => fileRow(ctx, file, index));
   return { head: out, rows };
 }
 
-/** Bridge identity and default model, available even when no run is selected. */
-function bridgeRows(ctx: Ctx): RenderNode[] {
-  const { ui, cols, snapshot } = ctx;
-  const preference = snapshot?.preference as { model?: string; effort?: string } | undefined;
-  return [
-    sectionLabel(ui, "BRIDGE", cols),
-    dim(ui, identityLine(snapshot, ctx.sep), cols),
-    dim(
-      ui,
-      `default model: ${preference?.model ? sanitizeText(preference.model, 40) : "not reported"} - ask Claude to change it`,
-      cols,
-    ),
-  ];
-}
-
-/** Details: everything that stays out of the reading flow. */
-export function detailsBody(ctx: Ctx) {
-  const { ui, cols, selected, detail } = ctx;
-  if (!selected) {
-    return [dim(ui, "Select a run to see its details.", cols), blank(ui), ...bridgeRows(ctx)];
-  }
-  const prompt = selected.prompt ?? selected.label ?? "";
-  const maxPromptRows = ctx.scrollable
-    ? Math.max(40, Math.ceil(displayWidth(prompt) / Math.max(1, cols)) + 20)
-    : Math.max(6, ctx.bodyRows);
-  const promptRows = prompt ? wrapLines(prompt, cols, maxPromptRows) : [];
-  const recordTitle =
-    detail && detail.runId === selected.runId && detail.title
-      ? sanitizeText(detail.title, 80)
-      : null;
-  const facts: Array<[string, string]> = [
-    ["run id", selected.runId ?? "none yet"],
-    ...(recordTitle ? ([["dispatched title", recordTitle]] as Array<[string, string]>) : []),
-    ["tool", String(selected.tool ?? "unknown")],
-    ["model", selected.model ? sanitizeText(selected.model, 60) : "not reported"],
-    ["effort", selected.effort ? sanitizeText(selected.effort, 20) : "not reported"],
-    ["mode", selected.write ? "may write" : "read-only"],
-    ["workspace", selected.cwd ? sanitizeText(selected.cwd, 200) : "not reported"],
-    ["session", selected.sessionId ? sanitizeText(selected.sessionId, 60) : "not reported"],
-  ];
-  const events = selected.runId ? (ctx.events[selected.runId] ?? []) : [];
-  const query = activeQueryFor(ctx, "details");
-  const needle = query.toLowerCase();
-
-  if (needle) {
-    const allLines: Array<{ text: string; isDim: boolean; tabular?: boolean }> = [
-      ...promptRows.map((text) => ({ text, isDim: false })),
-      ...facts.map(([k, v]) => ({ text: `${k}: ${v}`, isDim: true })),
-      { text: "verification: not reported by this bridge", isDim: true },
-      { text: "review: not reported by this bridge", isDim: true },
-      ...events.map((ev) => ({
-        text: `${formatClock(ev.at)} step ${ev.step} ${sanitizeText(ev.stepType ?? "", 24)} ${sanitizeText(ev.text ?? "", 80)}`,
-        isDim: true,
-        tabular: true,
-      })),
-      { text: identityLine(ctx.snapshot, ctx.sep), isDim: true },
-    ];
-    const matched = allLines.filter((r) => r.text.toLowerCase().includes(needle));
-    const out: RenderNode[] = [
-      dim(ui, `${matched.length} of ${allLines.length} detail line(s) match "${query}"`, cols, {
-        tabular: true,
-      }),
-    ];
-    if (matched.length === 0) {
-      out.push(dim(ui, "No detail line matches the search.", cols));
-      return out;
-    }
-    for (const row of matched) {
-      out.push(
-        row.isDim
-          ? dim(ui, row.text, cols, row.tabular ? { tabular: true } : {})
-          : line(ui, row.text, cols),
-      );
-    }
-    return out;
-  }
-
-  const out: RenderNode[] = [sectionLabel(ui, "PROMPT", cols)];
-  if (prompt) {
-    for (const text of promptRows) out.push(line(ui, text, cols));
-    if (prompt.includes("[prompt cut")) {
-      out.push(
-        dim(ui, "The prompt was cut at 2000 characters; the full brief is not stored.", cols),
-      );
-    }
-  } else {
-    out.push(dim(ui, "Not captured by this session.", cols));
-  }
-  out.push(blank(ui), sectionLabel(ui, "RUN", cols));
-  for (const [key, value] of facts) out.push(dim(ui, `${key}: ${value}`, cols));
-  out.push(blank(ui), sectionLabel(ui, "CHECKS", cols));
-  out.push(dim(ui, "verification: not reported by this bridge", cols));
-  out.push(dim(ui, "review: not reported by this bridge", cols));
-  out.push(blank(ui), sectionLabel(ui, "RAW EVENTS", cols));
-  if (events.length === 0) {
-    out.push(dim(ui, "none reported", cols));
-  } else {
-    for (const ev of events) {
-      out.push(
-        dim(
-          ui,
-          `${formatClock(ev.at)} step ${ev.step} ${sanitizeText(ev.stepType ?? "", 24)} ${sanitizeText(ev.text ?? "", 80)}`,
-          cols,
-          { tabular: true },
-        ),
-      );
-    }
-  }
-  out.push(blank(ui), ...bridgeRows(ctx));
-  out.push(
-    dim(ui, `run ${shortRunId(selected.runId)} · ${monitorState(selected.state).word}`, cols),
-  );
-  return out;
-}
-
-/** Count of fixed rows drawn above the scrolling body inside `selectedRun`. */
-export function selectedRunFixedRows(
-  ctx: Pick<
-    Ctx,
-    | "selected"
-    | "cols"
-    | "view"
-    | "stopConfirm"
-    | "stopRequest"
-    | "detail"
-    | "search"
-    | "searchTarget"
-    | "animate"
-  >,
-): number {
-  const { selected, detail } = ctx;
-  if (!selected) return 5;
-  const titleRows = wrapLines(runTitle(selected), titleCols(ctx), 2).length;
-  const hasStopRow = Boolean(
-    selected.runId &&
-    (ctx.stopConfirm === selected.runId ||
-      (ctx.stopRequest && ctx.stopRequest.runId === selected.runId)),
-  );
-  let extra = 0;
-  if (ctx.view === "files") {
-    if (!selected.runId || !detail || detail.runId !== selected.runId) {
-      extra = 1;
-    } else if ((detail.status === "loading" && !detail.files) || detail.status === "error") {
-      extra = 1;
-    } else {
-      const files = detail.files;
-      extra = detail.scopeViolation ? 1 : 0;
-      if (!files || files.total === 0) {
-        extra += 1;
-      } else {
-        extra += 2 + (files.truncated ? 1 : 0) + (activeQueryFor(ctx, "files") ? 1 : 0);
-      }
-    }
-  } else if (ctx.view === "output") {
-    const errored = Boolean(detail && detail.runId === selected.runId && detail.status === "error");
-    extra = 1 + (errored ? 2 : 0) + (activeQueryFor(ctx, "output") ? 1 : 0);
-  }
-  return titleRows + 1 + (hasStopRow ? 1 : 0) + 1 + extra;
-}
-
-/** The whole selected-run section: header, tabs, and the open view. */
+/** Reserve the actual fixed rows, including confirmation, before sizing each body. */
 export function selectedRun(ctx: Ctx) {
-  const { ui, cols } = ctx;
-  if (!ctx.selected) {
-    return [dim(ui, "No run selected.", cols), blank(ui), ...bridgeRows(ctx)];
+  const { ui, cols, selected, bodyRows } = ctx;
+  if (!selected) {
+    return [dim(ui, "No run selected.", cols), blank(ui), ...bridgeRows(ctx)].slice(0, bodyRows);
   }
-  // Output owns the one scrolling Box. Files scrolls only its rows, so the
-  // count and caveats stay on screen; every other view scrolls as a whole.
+  const stop = stopRows(ctx);
+  const header = runHeader(ctx);
+  if (stop.length && bodyRows <= header.length + stop.length + 1) {
+    return [...header.slice(0, Math.max(0, bodyRows - stop.length)), ...stop].slice(-bodyRows);
+  }
+  const fixed = [...header, ...stop, viewTabs(ctx)];
+  // Leave room for the reader or a page of results and its pager before spending rows on the title.
+  const minBody = ctx.view === "files" && ctx.detail?.scopeViolation ? 3 : 2;
+  while (fixed.length > 1 && bodyRows - fixed.length < minBody) fixed.shift();
+  const room = Math.max(1, bodyRows - fixed.length);
+  const bodyCtx = { ...ctx, bodyRows: room };
   if (ctx.view === "files") {
-    const { head, rows } = filesBody(ctx);
-    return [
-      ...runHeader(ctx),
-      viewTabs(ctx),
-      ...head,
-      ...(ctx.scrollable
-        ? [ui.Box({ flexDirection: "column", overflowY: "scroll", children: rows })]
-        : rows),
-    ];
+    const { head, rows } = filesBody(bodyCtx);
+    const reserve = rows.length
+      ? Math.min(room, rows.length > (ctx.scrollable ? 50 : 1) ? 2 : 1)
+      : 0;
+    const shown = head.slice(0, room - reserve);
+    return [...fixed, ...shown, ...pageBody(bodyCtx, rows, room - shown.length, "files")];
   }
-  let body = activityBody(ctx);
-  if (ctx.view === "output") body = outputBody(ctx);
-  else if (ctx.view === "details") body = detailsBody(ctx);
-  return [
-    ...runHeader(ctx),
-    viewTabs(ctx),
-    ...(ctx.view !== "output" && ctx.scrollable
-      ? [ui.Box({ flexDirection: "column", overflowY: "scroll", children: body })]
-      : body),
-  ];
+  if (ctx.view === "output") return [...fixed, ...outputBody(bodyCtx)];
+  if (ctx.view === "details") {
+    return [...fixed, ...pageBody(bodyCtx, detailsBody(bodyCtx), room, "details")];
+  }
+  const activity = activityBody(bodyCtx);
+  if (room < 3 && !activeQueryFor(ctx, "activity")) activity.shift();
+  return [...fixed, ...pageBody(bodyCtx, activity, room, "activity")];
 }

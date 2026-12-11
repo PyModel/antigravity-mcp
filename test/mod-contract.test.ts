@@ -559,7 +559,7 @@ describe("task store", () => {
     expect(list.map((e) => e.at)).toEqual([300, 400, 500]);
   });
 
-  it("keeps refused pre-dispatch calls out of finished slots and attentionOf", () => {
+  it("shows unseen refusals in Attention without counting them as finished runs", () => {
     const tasks = buildTasks({
       snapshot: { activeRuns: [], recentRuns: [recentRun()] },
       snapshotAt: 10_000,
@@ -579,7 +579,8 @@ describe("task store", () => {
     expect(tasks.refused[0]?.state).toBe("not_started");
     expect(tasks.refused[0]?.durationMs).toBeUndefined();
     expect(tasks.refused[0]?.finishedAt).toBeUndefined();
-    expect(attentionOf(tasks, 0)).toHaveLength(0);
+    expect(attentionOf(tasks, 0)).toEqual(tasks.refused);
+    expect(attentionOf(tasks, 9_500)).toHaveLength(0);
   });
 
   it("keeps freshness apart from connection and reports timeouts and staleness", () => {

@@ -224,9 +224,11 @@ What that means in practice, and what the bridge does about it:
 - **Safe automatic recovery without blind write replay.** The bridge automatically fails over on
   quota/`invalid_model` and retries a transient network error once only when safe (a read-only run
   whose working tree did not move and emitted no partial output, or a zero-turn/zero-token failure
-  before any turn ran). Once a writable run has executed turns or produced partial output, the
+  with no evidence of execution, tool activity or partial output). Once a writable run has executed turns or produced partial output, the
   bridge refuses automatic replay (`NotRepeatedError`); inspect the result and workspace before an
-  intentional continuation. Native CLI retries remain the CLI's responsibility.
+  intentional continuation. A cancelled started write keeps its key. Use `list_runs` with
+  `state: "recovery"` to find interrupted work. Inspect `get_run` and verify that any unconfirmed
+  worker stopped before retrying. Native CLI retries remain the CLI's responsibility.
 - **The denied-actions note only appears when the grant is off.** With the default grant you will not
   see one, so its absence proves nothing. The violation warning is the signal to trust.
 - **A restriction that cannot be enforced fails the call.** If the installed agy does not support

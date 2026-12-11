@@ -71,7 +71,7 @@ const CHANGED_HEAD_RE = /^changed files \((\d+)(?:, (.*))?\):$/;
  * annotations containing parentheses parse cleanly.
  */
 function parseChangedFileLine(body) {
-  if (!body.endsWith(")")) return null;
+  if (!body.endsWith(")")) return changedFile(body);
   let depth = 0;
   let annotStart = -1;
   for (let i = body.length - 1; i >= 0; i -= 1) {
@@ -86,7 +86,10 @@ function parseChangedFileLine(body) {
     }
   }
   if (annotStart <= 0 || body[annotStart - 1] !== " ") return null;
-  const head = body.slice(0, annotStart - 1);
+  return changedFile(body.slice(0, annotStart - 1));
+}
+
+function changedFile(head) {
   const m = /^\s+([AMRDT]) (.+?)( \[gitignored\])?$/.exec(head);
   if (!m) return null;
   return {
@@ -304,14 +307,27 @@ export function neutralizeOutput(raw, opts = {}) {
       .replace(/\t/g, "  ")
       .replace(LINE_CONTROL_RE, " "),
   );
-  const tail =
-    fullClean.length > maxChars ? fullClean.slice(fullClean.length - maxChars) : fullClean;
+  let start = Math.max(0, fullClean.length - maxChars);
+  if (start > 0) {
+    // Keep the newest complete graphemes within the UTF-16 storage budget.
+    const cluster = GRAPHEME_SEG?.segment(fullClean).containing(start);
+    if (cluster && cluster.index < start) start = cluster.index + cluster.segment.length;
+    else if (!cluster && /[\uDC00-\uDFFF]/.test(fullClean.charAt(start))) start += 1;
+  }
+  const tail = fullClean.slice(start);
   const all = tail.split("\n");
-  const kept = all.slice(-maxLines).map((l) => cut(l.trimEnd(), maxLineCols));
+  let clippedRows = 0;
+  const kept = all.slice(-maxLines).map((l) => {
+    const line = l.trimEnd();
+    const clipped = cut(line, maxLineCols);
+    if (clipped !== line) clippedRows += 1;
+    return clipped;
+  });
   return {
     lines: kept,
     cutLines: all.length - kept.length,
     cutChars: fullClean.length - tail.length,
+    ...(clippedRows ? { clippedRows } : {}),
   };
 }
 
@@ -378,7 +394,7 @@ function isStatusShape(v) {
 }
 
 /** Candidate JSON objects in an MCP tool result (structuredContent or whole JSON text blocks). */
-function statusCandidates(raw) {
+export function structuredCandidates(raw) {
   if (!raw || typeof raw !== "object") return [];
   const out = [];
   if (raw.structuredContent && typeof raw.structuredContent === "object") {
@@ -401,6 +417,30 @@ function statusCandidates(raw) {
   return out;
 }
 
+/** Claude may serialize the structured reply instead of preserving the text block. */
+export function runRecordOf(raw) {
+  const direct = raw?.text || extractTextFromResult(raw?.result ?? raw);
+  const serialized = typeof direct === "string" && direct.trimStart().startsWith("{");
+  const record = structuredCandidates(
+    serialized
+      ? {
+          structuredContent: raw?.structuredContent ?? raw?.result?.structuredContent,
+          content: [{ type: "text", text: direct }],
+        }
+      : raw,
+  ).find((c) => typeof c.record_text === "string");
+  const text = record?.record_text ?? direct;
+  const header = parseNonceHeader(text);
+  if (
+    record &&
+    (!header?.runId || (record.run_id !== undefined && record.run_id !== header.runId))
+  ) {
+    return { text: "Run record identity mismatch", header: null };
+  }
+  if (serialized && !record) return { text: "No run record in structured reply", header: null };
+  return { text, header };
+}
+
 /**
  * The structured status, validated with one shape check across all host shapes:
  * `structuredContent` where the host passes it, or a whole JSON text block
@@ -408,7 +448,7 @@ function statusCandidates(raw) {
  * `content` with its serialized JSON as the sole text block).
  */
 export function extractStructuredContent(raw) {
-  for (const candidate of statusCandidates(raw)) {
+  for (const candidate of structuredCandidates(raw)) {
     if (isStatusShape(candidate)) return candidate;
   }
   return null;
@@ -416,7 +456,7 @@ export function extractStructuredContent(raw) {
 
 /** Neutral diagnostic when `agy_status` answered in an unrecognised format or schema version. */
 export function describeUnrecognizedStatus(raw) {
-  for (const candidate of statusCandidates(raw)) {
+  for (const candidate of structuredCandidates(raw)) {
     if (typeof candidate.schemaVersion === "number") {
       const srvVer =
         typeof candidate.server?.version === "string"
@@ -481,7 +521,21 @@ export function taskPromptFromInput(input) {
 function parseMetaSegments(body, parsed) {
   for (const part of body.split(" | ")) {
     const seg = part.trim();
-    if (seg.startsWith("model: ")) {
+    if (/^(deadline|last step): [0-9]+$/.test(seg)) {
+      const value = Number(seg.split(": ")[1]);
+      if (Number.isSafeInteger(value))
+        parsed[seg.startsWith("deadline") ? "deadline" : "lastStep"] = value;
+    } else if (seg.startsWith("steering: ")) {
+      parsed.steering = sanitizeText(seg.slice("steering: ".length), 400);
+    } else if (seg === "resumed: yes" || seg === "resumed: no") {
+      parsed.resumed = seg === "resumed: yes";
+    } else if (seg.startsWith("requested session: ")) {
+      parsed.requestedSession = sanitizeText(seg.slice("requested session: ".length), 160);
+    } else if (seg.startsWith("requested model: ")) {
+      parsed.requestedModel = sanitizeText(seg.slice("requested model: ".length), 80);
+    } else if (seg.startsWith("effort: ")) {
+      parsed.effort = sanitizeText(seg.slice("effort: ".length), 32);
+    } else if (seg.startsWith("model: ")) {
       parsed.model = sanitizeText(seg.slice("model: ".length), 80);
     } else if (seg.startsWith("run: ")) {
       const id = seg.slice("run: ".length).split(" ")[0];
@@ -590,6 +644,14 @@ export function parseNonceHeader(rawText) {
       parsed.files = {
         total: Number(headMatch[1]),
         truncated: notes.includes("list truncated"),
+        ...(notes.includes("scan note: ")
+          ? {
+              reason: sanitizeText(
+                notes.slice(notes.indexOf("scan note: ") + "scan note: ".length),
+                200,
+              ),
+            }
+          : {}),
         list: [],
       };
       inFiles = true;
@@ -622,6 +684,28 @@ export function parseNonceHeader(rawText) {
       parsed.wroteInReadOnlyMode = true;
       continue;
     }
+    if (
+      /^(STEERING NOT APPLIED|STEERING UNCONFIRMED|SESSION NOT RESUMED —|OUTPUT FILE NOT WRITTEN)/.test(
+        body,
+      )
+    ) {
+      if (body.startsWith("SESSION NOT RESUMED")) parsed.resumed = false;
+      parsed.warning = sanitizeText([parsed.warning, body].filter(Boolean).join(" · "), 800);
+      continue;
+    }
+    const recovery = /^(next|retry|resumable|route|note|WARNING|SESSION NOT RESUMED): (.+)$/.exec(
+      body,
+    );
+    if (recovery) {
+      const [, kind, text] = recovery;
+      if (kind === "SESSION NOT RESUMED") parsed.resumed = false;
+      if (kind === "WARNING" || kind === "SESSION NOT RESUMED") {
+        parsed.warning = sanitizeText([parsed.warning, text].filter(Boolean).join(" · "), 800);
+      } else {
+        parsed[kind] = sanitizeText(text, 480);
+      }
+      continue;
+    }
     if (body.startsWith("error: ")) {
       parsed.error = sanitizeText(body.slice("error: ".length), 200);
       continue;
@@ -635,7 +719,11 @@ export function parseNonceHeader(rawText) {
         .filter(Boolean);
       continue;
     }
-    if (body.startsWith("model: ") || body.startsWith("run: ")) {
+    if (
+      /^(model|run|requested session|requested model|effort|resumed|steering|deadline|last step): /.test(
+        body,
+      )
+    ) {
       parseMetaSegments(body, parsed);
     }
   }

@@ -137,6 +137,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-10 Windows descendants that outlive a self-exiting leader cannot be reaped
 
+- Mitigation: A failed tree stop now surfaces as unconfirmed in cancellation and recovery results. Automatic replay is blocked.
 - Where: `skills/antigravity-mcp/scripts/kill-tree.mjs:49-82`, `src/agy-process.ts:112,130`
 - Trigger: on Windows, `agy` spawns helper descendants and the leader `agy` process exits before a
   timeout or kill runs, leaving descendants running while the leader PID is eligible for reuse.
@@ -153,6 +154,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-11 No mid-turn steering or soft-deadline wrap-up inside an active `agy` turn (E3 / E27 / I3 / OP10 upstream)
 
+- Mitigation: The bridge reports deadlines and distinguishes pending, sending, delivered, dropped and uncertain steering.
 - Where: `src/runner.ts`, `src/steering.ts`
 - Trigger: a run is already executing turn 1 inside `agy --print` when the orchestrator sends a
   `steer_run` message or the run approaches `timeout_sec` during a long final test gate.
@@ -169,6 +171,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-14 Offline git-clone / plugin-cache installs without `dist/` cannot launch without registry/global binary (E11 / I14)
 
+- Mitigation: The pinned launcher prefers cached npm data and explains how to prepare for offline use. A cold cache still needs a distribution.
 - Where: `scripts/launch-mcp.mjs`, `package.json`
 - Trigger: a plugin host installs directly from a git checkout (not the npm tarball, which ships
   `dist/`) in an offline or registry-restricted environment with no matching global `antigravity-mcp`
@@ -184,6 +187,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-21 Runs and queue die with the host stdio MCP process; no persistent local daemon handoff (L1 / E13 / E34 / AR1 / AR13)
 
+- Mitigation: Saved records expose the last observed step and time after restart. Active processes still belong to the host.
 - Read at: `b5808cf`
 - Where: `src/index.ts:28-48`, `src/server.ts:621-715`, `src/delegation.ts:339-347`, `src/run-manager.ts:869-886`
 - Trigger: the host MCP client restarts, compacts/reloads its MCP connection, or crashes while
@@ -205,6 +209,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-22 No checkpointed pause/resume lifecycle, per-turn progress state, or bulk interrupted-run recovery (L2 / E12 / E14 / E15 / E17 / E18 / E20 / AR2 / AR14)
 
+- Mitigation: `list_runs({ state: "recovery" })` lists interrupted and unsuccessful work for inspection. A step count cannot restore a process.
 - Read at: `b5808cf`
 - Where: `src/run-store.ts:20-21,60-130`, `src/delegation-attempt.ts:251-306`, `src/tools.ts:586-615,745-830`
 - Trigger: a long write run hits mid-run quota exhaustion, auth expiration, interruption, or needs
@@ -223,6 +228,7 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
 
 ### AG-25 No server-pushed completion/stall notifications to MCP hosts (L4 / FR4 / E5 push / AR7)
 
+- Mitigation: The monitor reports stale data and refresh failures and bounds connection waits. Delivery still requires polling.
 - Read at: `b5808cf`
 - Where: `src/server.ts:293-350,621-741`
 - Trigger: an orchestrator wants host-waking push notifications on run completion, stall, or budget

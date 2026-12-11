@@ -104,6 +104,8 @@ export interface RunRecord {
   referenceDirs?: string[];
   model?: string;
   effort?: string;
+  requestedModel?: string;
+  requestedSessionId?: string;
   sessionId?: string;
   idempotencyKey?: string;
   /** Logical-task attempt number when dispatched with `idempotency_key` (`AG-26`). */
@@ -124,6 +126,9 @@ export interface RunRecord {
   liveUsage?: AgyUsage;
   /** Model steps streamed so far while active, across turns. */
   liveSteps?: number;
+  /** Last observed model step, never a guarantee about file effects. */
+  lastStep?: number;
+  lastProgressAt?: number;
   enqueuedAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -134,6 +139,7 @@ export interface RunRecord {
   failureKind?: FailureKind;
   /** True when automatic retry/failover was refused because the turn may have taken effect. */
   replayRefused?: boolean;
+  treeKillUnconfirmed?: boolean;
   finishedReason?: string;
   timedOut?: boolean;
   /** Active child process identity while running; cleared on normal exit, verified before crash reaping. */
@@ -278,13 +284,25 @@ export function isTerminalState(state: RunState): boolean {
   return state !== "queued" && state !== "running";
 }
 
-/**
- * True when a record should still match an incoming `idempotency_key`.
- * Cancelled runs and `not_started` failures had zero side effects, so retrying
- * under the same key starts cleanly instead of replaying a pre-spawn refusal.
- */
+/** Only observed conversations can change the model restored by follow_up. */
+export function modelOfSession(rec: RunRecord, id: string): string | undefined {
+  if (
+    rec.sessionId !== id ||
+    rec.failureKind === "session_not_found" ||
+    rec.state === "queued" ||
+    rec.finishedReason === "not_started" ||
+    (rec.state === "cancelled" && rec.startedAt === undefined)
+  )
+    return;
+  return rec.model;
+}
+
+/** A cancelled write may already have modified the workspace. Keep its key. */
 export function isReusableForIdempotency(rec: RunRecord): boolean {
-  if (rec.state === "cancelled") return false;
+  if (rec.state === "cancelled")
+    return (
+      rec.lane === "write" && (rec.startedAt !== undefined || !!rec.writeSummary || !!rec.childPid)
+    );
   if (rec.state === "failed" && rec.finishedReason === "not_started") return false;
   return true;
 }
@@ -304,8 +322,11 @@ export function dropPendingSteers(
   log: SteerRecord[] | undefined,
   reason: string,
 ): SteerRecord[] | undefined {
-  if (!log?.some((s) => s.status === "pending")) return log;
-  return log.map((s) => (s.status === "pending" ? { ...s, status: "dropped", reason } : s));
+  return log?.map((s) => {
+    if (s.status === "sending") return { ...s, status: "uncertain", reason };
+    if (s.status === "pending") return { ...s, status: "dropped", reason };
+    return s;
+  });
 }
 
 /**
@@ -634,7 +655,8 @@ export class FileRunStore implements RunStore {
   findModelBySession(sessionId: string): string | undefined {
     const all = this.list(this.maxRecords);
     for (const rec of all) {
-      if (rec.sessionId === sessionId && rec.model) return rec.model;
+      const model = modelOfSession(rec, sessionId);
+      if (model) return model;
     }
     return undefined;
   }
@@ -722,7 +744,8 @@ export class MemoryRunStore implements RunStore {
 
   findModelBySession(sessionId: string): string | undefined {
     for (const rec of this.list(this.maxRecords)) {
-      if (rec.sessionId === sessionId && rec.model) return rec.model;
+      const model = modelOfSession(rec, sessionId);
+      if (model) return model;
     }
     return undefined;
   }

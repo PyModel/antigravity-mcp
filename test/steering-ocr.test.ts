@@ -88,16 +88,16 @@ async function startDelegate(delegator: Delegator) {
 }
 
 // ---------------------------------------------------------------- C9
-describe("C9: a cancel that lands after `delivered` but before agy spawns", () => {
+describe("C9: a cancel that lands after `sending` but before agy spawns", () => {
   it("does not leave the steer recorded as delivered", async () => {
     const { delegator, agy, release, started } = setup();
     const runId = await startDelegate(delegator);
     await started.opened;
-    // Cancel arrives in the window between delivered() and the steer turn's spawn.
+    // Cancel arrives in the window between sending() and the steer turn's spawn.
     const box = (delegator as unknown as { steers: SteerBox }).steers;
-    const orig = box.delivered.bind(box);
-    box.delivered = (batch, turn) => {
-      orig(batch, turn);
+    const orig = box.sending.bind(box);
+    box.sending = (batch) => {
+      orig(batch);
       void delegator.cancelRun({ runId });
     };
     delegator.steerRun(runId, "narrow it");

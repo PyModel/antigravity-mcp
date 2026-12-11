@@ -1,0 +1,113 @@
+import type { LiveRunHandle } from "./run-manager.js";
+import { isTerminalState, type RunRecord, type RunState, type WriteSummary } from "./run-store.js";
+
+export interface CancelResult {
+  cancelled: {
+    runId: string;
+    previousState: RunState;
+    sessionId?: string;
+    hadSideEffects: boolean;
+    /** Collected diff/git summary when a running write turn settled before cancel returned (`AG-23`). */
+    writeSummary?: WriteSummary;
+    outputPath?: string;
+  }[];
+  alreadyFinished: { runId: string; state: RunState }[];
+  /** Queued or running in another bridge process: this one cannot stop it. */
+  otherProcess: { runId: string; state: RunState; pid: number }[];
+  pending?: { runId: string; state: RunState }[];
+  unconfirmed?: { runId: string; state: RunState }[];
+  notFound: string[];
+}
+
+export async function cancelRuns(
+  liveRuns: ReadonlyMap<string, LiveRunHandle>,
+  get: (id: string) => RunRecord | null,
+  opts: {
+    runId?: string;
+    allQueued?: boolean;
+    all?: boolean;
+  },
+): Promise<CancelResult> {
+  const result: CancelResult = {
+    cancelled: [],
+    alreadyFinished: [],
+    otherProcess: [],
+    notFound: [],
+  };
+  const targets: LiveRunHandle[] = [];
+
+  if (opts.runId) {
+    const live = liveRuns.get(opts.runId);
+    if (live) {
+      targets.push(live);
+    } else {
+      const saved = get(opts.runId);
+      if (!saved) result.notFound.push(opts.runId);
+      else if (saved.treeKillUnconfirmed)
+        (result.unconfirmed ??= []).push({ runId: saved.runId, state: saved.state });
+      else if (!isTerminalState(saved.state)) {
+        // The store heals a dead owner's run to interrupted, so this one's owner is alive.
+        result.otherProcess.push({ runId: saved.runId, state: saved.state, pid: saved.pid });
+      } else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
+    }
+  } else if (opts.all) {
+    targets.push(...liveRuns.values());
+  } else if (opts.allQueued) {
+    for (const h of liveRuns.values()) {
+      if (h.record.state === "queued") targets.push(h);
+    }
+  }
+
+  const activeTargets: { handle: LiveRunHandle; prev: RunState }[] = [];
+  for (const handle of targets) {
+    const prev = handle.record.state;
+    if (isTerminalState(prev)) {
+      const observed = { runId: handle.runId, state: prev };
+      if (handle.record.treeKillUnconfirmed) (result.unconfirmed ??= []).push(observed);
+      else result.alreadyFinished.push(observed);
+      continue;
+    }
+    activeTargets.push({ handle, prev });
+  }
+  // Abort queued runs BEFORE running runs, synchronously before any await, so
+  // releasing a running slot can never dequeue and spawn a queued target.
+  activeTargets.sort((a, b) => (a.prev === "queued" ? 0 : 1) - (b.prev === "queued" ? 0 : 1));
+  for (const { handle } of activeTargets) {
+    handle.controller.abort(new Error(`Run ${handle.runId} cancelled via cancel_run.`));
+  }
+  // Wait in parallel so dequeue / kill settles and persists final state & partial output.
+  await Promise.all(
+    activeTargets.map(({ handle }) => {
+      let timer: NodeJS.Timeout | undefined;
+      return Promise.race([
+        handle.promise.then(
+          () => {},
+          () => {},
+        ),
+        new Promise<void>((r) => {
+          timer = setTimeout(r, 3_000);
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }),
+  );
+  for (const { handle, prev } of activeTargets) {
+    const latest = get(handle.runId) ?? handle.record;
+    const observed = { runId: handle.runId, state: latest.state };
+    if (latest.treeKillUnconfirmed) (result.unconfirmed ??= []).push(observed);
+    else if (!isTerminalState(latest.state)) (result.pending ??= []).push(observed);
+    else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
+    else
+      result.cancelled.push({
+        runId: handle.runId,
+        previousState: prev,
+        ...(latest.sessionId ? { sessionId: latest.sessionId } : {}),
+        hadSideEffects: prev === "running" && handle.record.lane === "write",
+        ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
+        ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
+      });
+  }
+  return result;
+}

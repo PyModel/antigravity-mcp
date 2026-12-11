@@ -32,12 +32,13 @@ type BandEvent = RenderInput<"AbovePrompt", RenderSurface>;
 
 /** The one problem worth a line: transport first, then a refresh that failed. */
 function actionableProblem(
-  connection: { status?: string } | null,
+  connection: { status?: string; phase?: string } | null,
   fresh: { word: string },
 ): string | null {
   if (connection?.status === "unavailable") {
     const c = connectionWords(connection);
-    return `${c.word}, ${c.hint}`;
+    const issue = connection.phase === "startup" ? "Startup failed" : c.word;
+    return `${issue}, ${c.hint}`;
   }
   if (fresh.word === "Refresh timed out" || fresh.word === "Refresh failed") return fresh.word;
   return null;
@@ -77,6 +78,15 @@ export async function renderAbovePrompt(
   const ui: Ui = $.ui.resolve(e);
   const cols = typeof e.props.bodyColumns === "number" ? e.props.bodyColumns : 80;
 
+  if (paneOpen && !problem) return next(e);
+  if (cols < 16) {
+    const issue =
+      problem ??
+      (attention.length ? `!${attention.length} alert` : active ? `${active} active` : "");
+    return issue && cols > 0
+      ? ui.Text({ wrap: "truncate-end", children: [clipCols(issue, cols)] })
+      : next(e);
+  }
   if (paneOpen) {
     if (!problem) return next(e);
     return ui.Text({
@@ -88,17 +98,31 @@ export async function renderAbovePrompt(
   if (active === 0 && attention.length === 0 && !problem) return next(e);
 
   const compact = cols < 34;
-  const label = compact ? "Monitor" : "Open monitor";
+  const label = cols < 24 ? "Open" : compact ? "Monitor" : "Open monitor";
   const buttonCols = displayWidth(label) + 2;
   const isScreenReader = Boolean((info as { isScreenReader?: boolean } | null)?.isScreenReader);
   const animate =
-    !problem && active > 0 && opts.motion !== false && e.surface === "terminal" && !isScreenReader;
+    cols >= 20 &&
+    !problem &&
+    active > 0 &&
+    opts.motion !== false &&
+    e.surface === "terminal" &&
+    !isScreenReader;
   const budget = Math.max(6, cols - buttonCols - 2 - (animate ? SPINNER_WIDTH : 0));
   const parts: string[] = [];
-  if (active > 0) parts.push(`${active} active`);
   if (attention.length > 0) {
-    parts.push(`${attention.length} ${attention.length === 1 ? "needs" : "need"} attention`);
+    const attentionText = `${attention.length} ${attention.length === 1 ? "needs" : "need"} attention`;
+    if (budget < 13) parts.push(`!${attention.length}`);
+    else
+      parts.push(
+        budget >= 6 + displayWidth(attentionText)
+          ? attentionText
+          : `${attention.length} alert${attention.length > 1 ? "s" : ""}`,
+      );
   }
+  if (active > 0) parts.push(`${active} active`);
+  if (displayWidth(`AGY · ${parts.join(" · ")}`) <= budget) parts.reverse();
+  else if (attention.length) parts.splice(1);
   const summary = parts.length ? `AGY · ${parts.join(" · ")}` : "AGY";
   const children = problem
     ? [

@@ -67,9 +67,11 @@ export async function readCompletedCalls($) {
 }
 
 export async function stampUnknownCalls($, snapshot, observedAt) {
-  const current = await readCompletedCalls($);
-  const next = stampMissingDispatchedCalls(current, snapshot, observedAt);
-  if (next) await update($, completedCallsAtom, () => next);
+  await update(
+    $,
+    completedCallsAtom,
+    (current) => stampMissingDispatchedCalls(current, snapshot, observedAt) ?? current,
+  );
 }
 
 export async function readSnapshot($) {

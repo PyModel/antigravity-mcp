@@ -491,6 +491,7 @@ export function prepareDispatchPlan(
   const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
   const fingerprint = computeRunFingerprint({
+    request: req,
     tool: req.tool.name,
     cwd: req.cwd,
     lane,

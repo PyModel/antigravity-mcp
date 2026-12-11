@@ -632,6 +632,10 @@ export class WarmSessions {
           this.drop(session, "write failed");
         }
       });
+      // A fork can never serve another turn for the requested conversation.
+      if (envelope.conversationId && envelope.conversationId !== session.key) {
+        this.drop(session, "agy returned a different conversation");
+      }
       const turnStderr = session.proc.stderr?.() ?? "";
       if (session.logTail) {
         try {

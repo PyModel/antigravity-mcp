@@ -89,6 +89,7 @@ describe("AG-01: plugin launcher prints actionable error and logs fault on non-z
       });
       expect(res.status).toBe(1);
       expect(res.stderr).toContain("local dist/ is missing");
+      expect(res.stderr).toContain("Offline startup");
       expect(res.stderr).toContain("npm install -g @pymodel/antigravity-mcp@9.9.9");
 
       const faultsPath = path.join(cacheHome, "antigravity-mcp", "faults.jsonl");

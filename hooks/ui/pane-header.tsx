@@ -46,7 +46,7 @@ export function headerLayout(ctx: Pick<Ctx, "cols" | "connection" | "freshLook" 
   // A healthy sync stays quiet; anything else says so in words.
   const healthy = look.word === "live" || look.word === "refreshing";
   const longSync = sec === null ? look.word : `last sync ${sec}s ago`;
-  const freshLong = healthy ? longSync : `${look.word}${SEP}${longSync}`;
+  const freshLong = healthy || sec === null ? longSync : `${look.word}${SEP}${longSync}`;
   const freshShort = sec === null || !healthy ? look.word : `${sec}s ago`;
   const connText = `${dot} ${conn.word}`;
   const w = displayWidth;
@@ -75,7 +75,13 @@ export function headerLayout(ctx: Pick<Ctx, "cols" | "connection" | "freshLook" 
   if (fit) return { layout: fit, connColor: conn.color, healthy };
   // Narrower than `AGY · ● <state>`: keep the dot and the state's leading whole words.
   const room = cols - w("AGY") - w(SEP) - w(dot) - 1;
-  const word = fitWords(conn.word, room);
+  const word =
+    fitWords(conn.word, room) ||
+    (ctx.connection.status === "connected"
+      ? "online"
+      : ctx.connection.status === "unknown"
+        ? "linking"
+        : "offline");
   return {
     layout: { split: false, left: "AGY", conn: word ? `${dot} ${word}` : dot, fresh: "" },
     connColor: conn.color,

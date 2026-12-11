@@ -9,7 +9,7 @@
  * pending steer, inside the same run (same slot, write lock and tracking), and
  * the caller gets the steered answer.
  *
- * Invariant: every accepted steer ends `delivered` or `dropped` with a reason,
+ * Invariant: every accepted steer records confirmed delivery, a drop, or uncertainty,
  * and the run's record shows which. Accept-or-refuse and the turn-end check are
  * each one synchronous step, so a steer can never be accepted after the run
  * decided it had nothing more to deliver.
@@ -31,7 +31,7 @@ export const MIN_STEER_TURN_SEC = 15;
 /** Characters of a steer's text kept, scrubbed, in the run record. */
 const RECORDED_STEER_CHARS = 500;
 
-export type SteerStatus = "pending" | "delivered" | "dropped";
+export type SteerStatus = "pending" | "sending" | "delivered" | "dropped" | "uncertain";
 export type SteerMode = "append" | "replace";
 
 /** What a run record keeps about one steer. */
@@ -176,7 +176,11 @@ export class SteerBox {
     return batch;
   }
 
-  /** Marks a taken batch as sent to agy after `turn`. */
+  sending(batch: Entry[]): void {
+    for (const e of batch) e.record.status = "sending";
+  }
+
+  /** Only a confirmed turn can establish delivery. */
   delivered(batch: Entry[], turn: number): void {
     for (const e of batch) {
       e.record.status = "delivered";
@@ -185,10 +189,10 @@ export class SteerBox {
   }
 
   /** Marks a taken batch as never sent, with the reason. */
-  drop(batch: Entry[], reason: string): void {
+  drop(batch: Entry[], reason: string, uncertain = false): void {
     const safe = headerSafe(reason);
     for (const e of batch) {
-      e.record.status = "dropped";
+      e.record.status = uncertain ? "uncertain" : "dropped";
       e.record.reason = safe;
       delete e.record.afterTurn;
     }
@@ -223,6 +227,8 @@ export function steeringSummary(log: readonly SteerRecord[] | undefined): string
   if (!log?.length) return undefined;
   const count = (s: SteerStatus) => log.filter((r) => r.status === s).length;
   const parts = [
+    count("sending") ? `${count("sending")} sending (awaiting confirmation)` : "",
+    count("uncertain") ? `${count("uncertain")} unconfirmed (inspect before resending)` : "",
     count("delivered") ? `${count("delivered")} delivered` : "",
     count("pending") ? `${count("pending")} pending (sent when the current turn ends)` : "",
     count("dropped") ? `${count("dropped")} dropped` : "",
@@ -237,10 +243,10 @@ export function steeringSummary(log: readonly SteerRecord[] | undefined): string
 export function droppedSteerLines(log: readonly SteerRecord[] | undefined): string[] {
   if (!log?.length) return [];
   return log
-    .filter((r) => r.status === "dropped")
+    .filter((r) => r.status === "dropped" || r.status === "uncertain")
     .map((r, i) => {
       const why = r.reason ? ` (${headerSafe(r.reason, 160)})` : "";
-      return `undelivered steer #${i + 1}${why}: ${headerSafe(r.text, 240)}`;
+      return `${r.status === "uncertain" ? "unconfirmed" : "undelivered"} steer #${i + 1}${why}: ${headerSafe(r.text, 240)}`;
     });
 }
 
@@ -294,7 +300,11 @@ export function foldQueuedSteersForStart(opts: {
   allowLeadingDash: boolean;
   transformReplacement?: (raw: string) => string;
   onSteering: (log: SteerRecord[]) => void;
-}): { prompt: string; rollback: (reason: string) => void } {
+}): {
+  prompt: string;
+  commit: () => void;
+  rollback: (reason: string, uncertain?: boolean) => void;
+} {
   const canSend = (entries: readonly { text: string; mode: SteerMode }[]): boolean => {
     try {
       assertPromptIsSendable(composeQueuedPrompt(opts.prompt, entries, opts.transformReplacement), {
@@ -326,14 +336,18 @@ export function foldQueuedSteersForStart(opts: {
     return lo;
   });
   if (droppedUnfitReplace) opts.onSteering(opts.box.log(opts.runId) ?? []);
-  if (batch.length === 0) return { prompt: opts.prompt, rollback: () => {} };
+  if (batch.length === 0) return { prompt: opts.prompt, commit: () => {}, rollback: () => {} };
   const merged = composeQueuedPrompt(opts.prompt, batch, opts.transformReplacement);
-  opts.box.delivered(batch, 0);
+  opts.box.sending(batch);
   opts.onSteering(opts.box.log(opts.runId) ?? []);
   return {
     prompt: merged,
-    rollback: (reason) => {
-      opts.box.drop(batch, reason);
+    commit: () => {
+      opts.box.delivered(batch, 0);
+      opts.onSteering(opts.box.log(opts.runId) ?? []);
+    },
+    rollback: (reason, uncertain) => {
+      opts.box.drop(batch, reason, uncertain);
       opts.onSteering(opts.box.log(opts.runId) ?? []);
     },
   };
@@ -487,7 +501,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
       lose(batch, why);
       break;
     }
-    o.box.delivered(batch, turn);
+    o.box.sending(batch);
     persist();
     let next: Delegation;
     try {
@@ -500,8 +514,24 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
         spent: acc.usage,
       });
     } catch (err) {
+      const failure = err as
+        | {
+            usage?: AgyUsage;
+            usageKnown?: boolean;
+            numTurns?: number;
+            cause?: { usage?: AgyUsage; usageKnown?: boolean; numTurns?: number };
+          }
+        | undefined;
+      const attempt = failure?.usage ? failure : (failure?.cause ?? failure);
+      const totals = {
+        usage: attempt?.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
+        usageKnown: acc.usageKnown !== false && attempt?.usageKnown === true && !!attempt.usage,
+        numTurns: (acc.numTurns ?? 0) + (attempt?.numTurns ?? 0),
+      };
+      acc = { ...acc, ...totals };
       if (o.signal.aborted) {
         lose(batch, "the run was cancelled during the steering turn");
+        if (err instanceof Error) Object.assign(err, totals);
         throw err;
       }
       const message = redact(err instanceof Error ? err.message : String(err)).text;
@@ -522,6 +552,8 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
       };
       break;
     }
+    o.box.delivered(batch, turn);
+    persist();
     acc = mergeTurns(acc, next, turn, o.maxOutputChars);
     o.onTurnMerged?.(turn, next);
     turn += 1;

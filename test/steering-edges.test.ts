@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry } from "../src/models.js";
 import { renderRunRecord } from "../src/render.js";
@@ -101,6 +101,44 @@ describe("a steer turn continues the run's own conversation", () => {
     release.open();
     await delegator.getRun(runId, { waitSec: 5 });
     expect(delegator.status().spent).toBe(30);
+  });
+
+  it("persists the sending state until acknowledgement and retains failed turn usage", async () => {
+    const second = gate();
+    const { delegator, release, started } = setup({
+      envelope: { status: "ERROR", error: "provider stopped", totalTokens: 27 },
+      exitCode: 1,
+      hold: second.opened,
+    });
+    const id = await startDelegate(delegator);
+    await started.opened;
+    delegator.steerRun(id, "include the final step");
+    release.open();
+    try {
+      await vi.waitFor(async () => {
+        const { record } = await delegator.getRun(id);
+        expect(record.steering?.[0].status).toBe("sending");
+      });
+    } finally {
+      second.open();
+    }
+    const { record } = await delegator.getRun(id, { waitSec: 5 });
+    expect(record.usage?.totalTokens).toBe(42);
+    expect(record.usageKnown).toBe(true);
+    expect(record.numTurns).toBe(2);
+    expect(record.output).toContain("first answer");
+    expect(record.steering?.[0].status).toBe("dropped");
+  });
+
+  it("does not claim complete usage after an unmetered steering failure", async () => {
+    const { delegator, release, started } = setup({ stdout: "", stderr: "stopped", exitCode: 1 });
+    const id = await startDelegate(delegator);
+    await started.opened;
+    delegator.steerRun(id, "continue");
+    release.open();
+    const { record } = await delegator.getRun(id, { waitSec: 5 });
+    expect(record.usage?.totalTokens).toBe(15);
+    expect(record.usageKnown).toBe(false);
   });
 
   it("keeps a failed steer turn's error to one header-safe line", async () => {

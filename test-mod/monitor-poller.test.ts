@@ -117,11 +117,16 @@ test("forced full refresh queues behind an ordinary full probe, and an older ful
   // Opens Models with an ordinary (non-forced) slow full probe.
   await runCommand($, "agy", "full");
   await clock.advance(100);
-  const pane = await $.ui.mount(paneProps(64, 24));
+  const probes = () => mcpCalls.filter((c) => c.tool === "agy_status" && c.args?.detail === "full");
+  expect(probes()).toHaveLength(1);
   // Pressing Refresh while ordinary full probe is in flight queues one forced full probe.
   await runCommand($, "agy", "refresh");
   // Advance past live polls (succeed quickly) and past full deadline (30s) so the older full probe times out.
   await clock.advance(31_000);
+  expect(probes()).toHaveLength(1);
+  expect(mcpCalls.filter((c) => c.args?.detail === "live").length).toBeGreaterThan(1);
+  // Mount at the observation point to avoid animating 31 seconds of virtual idle time.
+  const pane = await $.ui.mount(paneProps(64, 24));
   await pane.redraw();
   const mid = await texts(pane);
   // Newer live polls succeeded after the older full probe started, so freshness stays "live" (not timed out).
@@ -129,6 +134,7 @@ test("forced full refresh queues behind an ordinary full probe, and an older ful
   expect(mid).not.toContain("Refresh timed out");
   // Once the timed-out ordinary full probe settles at 35s, the queued forced full probe fires.
   await clock.advance(5_000);
+  expect(probes()).toHaveLength(2);
   expect(
     mcpCalls.some(
       (c) => c.tool === "agy_status" && c.args?.detail === "full" && c.args?.force_refresh === true,

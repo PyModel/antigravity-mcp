@@ -23,9 +23,8 @@ import {
   AGY_TOOL_RE,
   PANE_ID,
   TASK_TOOLS,
-  extractTextFromResult,
   parseAgyToolName,
-  parseNonceHeader,
+  runRecordOf,
   sanitizeText,
   taskLabelFromInput,
   taskPromptFromInput,
@@ -35,6 +34,7 @@ import {
   bumpEpoch,
   clearOutputState,
   clearStopPause,
+  currentEpoch,
   fetchStatusSnapshot,
   isStoppedByUser,
   pauseForStop,
@@ -232,6 +232,7 @@ export function register(on, rawOptions) {
   }).catch((_$, e, next) => next(e));
 
   on("session.end", async ($, e, next) => {
+    bumpEpoch();
     stopPoller($);
     return next(e);
   }).catch((_$, e, next) => next(e));
@@ -263,8 +264,10 @@ export function register(on, rawOptions) {
     async ($, e, next) => {
       const parsedTool = parseAgyToolName(e.tool);
       if (!parsedTool) return next(e);
+      const callEpoch = currentEpoch();
       if (!TASK_TOOLS.has(parsedTool.tool)) {
         const out = await next(e);
+        if (callEpoch !== currentEpoch() || isStoppedByUser()) return out;
         if (
           parsedTool.tool === "cancel_run" ||
           parsedTool.tool === "steer_run" ||
@@ -320,89 +323,87 @@ export function register(on, rawOptions) {
         throw err;
       } finally {
         const finishedAt = await $.clock.now();
-        let rawText = "";
-        if (outcome) {
-          rawText =
-            typeof outcome.text === "string" && outcome.text.length > 0
-              ? outcome.text
-              : extractTextFromResult(outcome.result ?? outcome);
-        }
-        const header = parseNonceHeader(rawText);
-        const pluginMeta = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"];
-        const metaRunId =
-          pluginMeta?.runId ??
-          outcome?.structuredContent?.run_id ??
-          outcome?.result?.structuredContent?.run_id;
-        const trustedMetaRunId =
-          typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
-            ? metaRunId
-            : undefined;
-        const metaEffort = pluginMeta?.effort;
-        const trustedMetaEffort =
-          typeof metaEffort === "string" && /^[A-Za-z0-9._-]{1,16}$/.test(metaEffort)
-            ? metaEffort
-            : undefined;
-        const requestedEffort =
-          typeof e.effort === "string" && e.effort ? sanitizeText(e.effort, 16) : undefined;
-        const resolvedEffort = trustedMetaEffort ?? requestedEffort;
-        let effectiveHeader = header;
-        if (trustedMetaRunId) {
-          if (header && !header.runId) effectiveHeader = { ...header, runId: trustedMetaRunId };
-          else if (!header) effectiveHeader = { runId: trustedMetaRunId };
-        }
-        const denied = Boolean(outcome?.deny);
-        const isError = threw || denied || Boolean(outcome?.isError);
-        const call = callOutcomeOf({ header: effectiveHeader, isError, threw, denied });
-        const errorText =
-          call.outcome === "error" || call.outcome === "denied"
-            ? sanitizeText(
-                (header?.error ?? (denied ? outcome.deny : rawText.split(/\r?\n/)[0])) ||
-                  "call failed",
-                160,
-              )
-            : header?.error;
-        await recordCallFinish($, e.tool_use_id, {
-          toolUseId: e.tool_use_id,
-          tool: parsedTool.tool,
-          label,
-          ...(title ? { title } : {}),
-          ...(prompt ? { prompt } : {}),
-          ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
-          ...(call.runId ? { runId: call.runId } : {}),
-          ...(call.runState ? { runState: call.runState } : {}),
-          ...(clientRef ? { clientRef } : {}),
-          outcome: call.outcome,
-          ...(errorText ? { error: errorText } : {}),
-          startedAt,
-          finishedAt,
-          durationMs: Math.max(0, finishedAt - startedAt),
-          isError,
-          write: e.write === true,
-          ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
-          ...(requestedEffort ? { requestedEffort } : {}),
-          ...(header?.model ? { model: header.model } : {}),
-          ...(resolvedEffort ? { effort: resolvedEffort } : {}),
-          warm: Boolean(header?.warm),
-          ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
-          ...(header?.tokens === undefined ? {} : { tokens: header.tokens }),
-          usageIncomplete: Boolean(header?.usageIncomplete),
-          ...(header?.readOnly ? { readOnly: header.readOnly } : {}),
-          ...(header?.wroteInReadOnlyMode === undefined
-            ? {}
-            : { wroteInReadOnlyMode: header.wroteInReadOnlyMode }),
-          deniedActions: header?.deniedActions ?? 0,
-          deniedNames: header?.deniedNames ?? [],
-          redactions: header?.redactions ?? 0,
-          ...(header?.truncatedFrom === undefined ? {} : { truncatedFrom: header.truncatedFrom }),
-          timedOut: Boolean(header?.timedOut),
-          ...(header?.failover ? { failover: header.failover } : {}),
-          ...(header?.note ? { note: header.note } : {}),
-          ...(header?.fanout ? { fanout: header.fanout } : {}),
-        });
-        // Refresh outside the call's own time, without clearing an active Stop pause.
-        if (!isStoppedByUser()) {
-          swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
-          startPoller($, parsedTool.server);
+        if (callEpoch === currentEpoch()) {
+          const { text: rawText, header } = runRecordOf(outcome);
+          const pluginMeta = outcome?._meta?.["claude/plugins"]?.["antigravity-mcp"];
+          const metaRunId =
+            pluginMeta?.runId ??
+            outcome?.structuredContent?.run_id ??
+            outcome?.result?.structuredContent?.run_id;
+          const trustedMetaRunId =
+            typeof metaRunId === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(metaRunId)
+              ? metaRunId
+              : undefined;
+          const metaEffort = pluginMeta?.effort;
+          const trustedMetaEffort =
+            typeof metaEffort === "string" && /^[A-Za-z0-9._-]{1,16}$/.test(metaEffort)
+              ? metaEffort
+              : undefined;
+          const requestedEffort =
+            typeof e.effort === "string" && e.effort ? sanitizeText(e.effort, 16) : undefined;
+          const resolvedEffort = trustedMetaEffort ?? header?.effort ?? requestedEffort;
+          let effectiveHeader = header;
+          if (trustedMetaRunId) {
+            if (header && !header.runId) effectiveHeader = { ...header, runId: trustedMetaRunId };
+            else if (!header) effectiveHeader = { runId: trustedMetaRunId };
+          }
+          const denied = Boolean(outcome?.deny);
+          const isError = threw || denied || Boolean(outcome?.isError);
+          const call = callOutcomeOf({ header: effectiveHeader, isError, threw, denied });
+          const errorText =
+            call.outcome === "error" || call.outcome === "denied"
+              ? sanitizeText(
+                  (header?.error ?? (denied ? outcome.deny : rawText.split(/\r?\n/)[0])) ||
+                    "call failed",
+                  160,
+                )
+              : header?.error;
+          await recordCallFinish($, e.tool_use_id, {
+            toolUseId: e.tool_use_id,
+            tool: parsedTool.tool,
+            label,
+            ...(title ? { title } : {}),
+            ...(prompt ? { prompt } : {}),
+            ...((header?.cwd ?? inputCwd) ? { cwd: header?.cwd ?? inputCwd } : {}),
+            ...(call.runId ? { runId: call.runId } : {}),
+            ...(call.runState ? { runState: call.runState } : {}),
+            ...(clientRef ? { clientRef } : {}),
+            outcome: call.outcome,
+            ...(errorText ? { error: errorText } : {}),
+            startedAt,
+            finishedAt,
+            durationMs: Math.max(0, finishedAt - startedAt),
+            isError,
+            write: e.write === true,
+            ...(typeof e.model === "string" ? { requestedModel: sanitizeText(e.model, 60) } : {}),
+            ...(requestedEffort ? { requestedEffort } : {}),
+            ...(header?.model ? { model: header.model } : {}),
+            ...(resolvedEffort ? { effort: resolvedEffort } : {}),
+            warm: Boolean(header?.warm),
+            ...(header?.sessionId ? { sessionId: header.sessionId } : {}),
+            ...(header?.tokens === undefined ? {} : { tokens: header.tokens }),
+            usageIncomplete: Boolean(header?.usageIncomplete),
+            ...(header?.readOnly ? { readOnly: header.readOnly } : {}),
+            ...(header?.wroteInReadOnlyMode === undefined
+              ? {}
+              : { wroteInReadOnlyMode: header.wroteInReadOnlyMode }),
+            deniedActions: header?.deniedActions ?? 0,
+            deniedNames: header?.deniedNames ?? [],
+            redactions: header?.redactions ?? 0,
+            ...(header?.truncatedFrom === undefined ? {} : { truncatedFrom: header.truncatedFrom }),
+            timedOut: Boolean(header?.timedOut),
+            ...(header?.failover ? { failover: header.failover } : {}),
+            ...(header?.note ? { note: header.note } : {}),
+            ...(header?.warning ? { warning: header.warning } : {}),
+            ...(header?.resumed === undefined ? {} : { resumed: header.resumed }),
+            ...(header?.requestedSession ? { requestedSession: header.requestedSession } : {}),
+            ...(header?.fanout ? { fanout: header.fanout } : {}),
+          });
+          // Refresh outside the call's own time, without clearing an active Stop pause.
+          if (callEpoch === currentEpoch() && !isStoppedByUser()) {
+            swallow(fetchStatusSnapshot($, { detail: "live", fallbackServer: parsedTool.server }));
+            startPoller($, parsedTool.server);
+          }
         }
       }
     },

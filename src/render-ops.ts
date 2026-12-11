@@ -192,9 +192,13 @@ export function renderSteerResult(
         `current turn ends if it starts first). get_run shows whether it was delivered.`
       );
     }
+    const deadline =
+      rec.startedAt !== undefined
+        ? ` Hard deadline: ${new Date(rec.startedAt + rec.timeoutSec * 1000).toISOString()}.`
+        : "";
     return (
       `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
-      `run's current turn ends, as the next turn of the same conversation. ` +
+      `run's current turn ends, as the next turn of the same conversation.${deadline} ` +
       `get_run shows whether it was delivered.`
     );
   }
@@ -241,6 +245,30 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
   return lines.join("\n");
 }
 
+export function structuredCancelOutcomes(res: CancelResult) {
+  return [
+    ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
+    ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
+    ...(res.unconfirmed ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "unconfirmed",
+      state: c.state,
+    })),
+    ...res.alreadyFinished.map((c) => ({
+      run_id: c.runId,
+      status: "already_finished",
+      state: c.state,
+    })),
+    ...res.otherProcess.map((c) => ({
+      run_id: c.runId,
+      status: "other_process",
+      state: c.state,
+      pid: c.pid,
+    })),
+    ...res.notFound.map((run_id) => ({ run_id, status: "not_found" })),
+  ];
+}
+
 export function renderCancelResult(res: CancelResult, nonce: string, drain?: DrainState): string {
   const lines: string[] = [];
   if (drain) {
@@ -252,6 +280,12 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
         : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
     );
   }
+  for (const c of res.pending ?? [])
+    lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);
+  for (const c of res.unconfirmed ?? [])
+    lines.push(
+      `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`,
+    );
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {
@@ -260,9 +294,9 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           ? "dequeued before start - zero side effects"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `killed while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
-              : "killed while running write turn - inspect working tree / get_run for partial output & changed files"
-            : "killed while running";
+              ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files"
+            : "cancelled while running";
       lines.push(
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
       );

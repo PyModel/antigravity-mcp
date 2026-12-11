@@ -103,6 +103,10 @@ export function collectDescendants(table, rootPid) {
   return table.filter((entry) => selected.has(entry.pid)).sort((a, b) => a.pid - b.pid);
 }
 
+// Busy developer machines exceed spawnSync's 1 MiB default even for the
+// process table without environments. An incomplete table loses detached jobs.
+const PS_MAX_BYTES = 64 * 1024 * 1024;
+
 /** Finds POSIX PIDs carrying `CI_WATCHDOG_TOKEN=<runToken>` in their OS environment (catches reparented detached helpers). */
 export function findTaggedPids(runToken, deps = {}) {
   if (!runToken) return [];
@@ -142,6 +146,7 @@ export function findTaggedPids(runToken, deps = {}) {
       spawnSync("ps", ["-ww", "-e", "-E", "-o", "pid=,command="], {
         encoding: "utf8",
         timeout: 5_000,
+        maxBuffer: PS_MAX_BYTES,
         stdio: ["ignore", "pipe", "ignore"],
       }));
   const res = runPsEnv();
@@ -171,6 +176,7 @@ export function snapshotProcessTree(rootPid, deps = {}) {
       spawnSync("ps", ["-ww", "-eo", "pid=,ppid=,pgid=,stat=,etime=,args="], {
         encoding: "utf8",
         timeout: 5_000,
+        maxBuffer: PS_MAX_BYTES,
         stdio: ["ignore", "pipe", "ignore"],
       }));
   const res = runPs();

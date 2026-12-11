@@ -23,6 +23,9 @@ test("failed delegation with clientRef merges into one labeled failed row with n
       recentRuns: [
         recentRun({
           runId: RUN_B,
+          startedAt: 10000,
+          finishedAt: 12000,
+          durationMs: 2000,
           status: "error",
           error: "agy failed: network reset",
           clientRef: "toolu_fail_1",

@@ -6,13 +6,13 @@
  * leading accent marker plus bright text; a focused control is the engine's
  * own ring, so the two never read as the same thing.
  */
-import { needsAttention, type Task } from "../store.js";
+import { attentionRuns, needsAttention, type Task } from "../store.js";
 import type { MonitorFilter } from "../view-state.ts";
 import { activeQueryFor, type Ctx } from "./context.ts";
-import { elapsedText, monitorState, runTitle } from "./look.js";
-import { clipCols, displayWidth } from "../parser.js";
+import { connectionWords, elapsedText, monitorState, runTitle } from "./look.js";
+import { clipCols, displayWidth, sanitizeText } from "../parser.js";
 import { spinnerNode } from "./shimmer.js";
-import { dim, hotkeyFor, padStartTo, padTo } from "./ui.ts";
+import { cycleControl, dim, hotkeyFor, matchExcerpt, padStartTo, padTo } from "./ui.ts";
 
 const TIME_COLUMNS = 7;
 const MARKER = "▌";
@@ -28,7 +28,7 @@ const FILTERS: ReadonlyArray<{ id: MonitorFilter; label: string; tight: string; 
 export function filterCounts(ctx: Ctx): Record<MonitorFilter, number> {
   return {
     active: ctx.tasks.active.length,
-    attention: ctx.tasks.finished.filter((t) => needsAttention(t)).length,
+    attention: attentionRuns(ctx.tasks).length,
     completed: ctx.tasks.finished.length,
   };
 }
@@ -43,6 +43,18 @@ export function filtersRow(ctx: Ctx) {
     gap * (FILTERS.length - 1);
   const compact = widthOf((f) => f.label, 2) > cols;
   const tight = compact && widthOf((f) => f.label.slice(0, 3), 1) > cols;
+  if (tight && widthOf((f) => f.tight, 1) > cols) {
+    const index = FILTERS.findIndex((f) => f.id === ctx.filter);
+    const next = FILTERS[(index + 1) % FILTERS.length]!;
+    return cycleControl(
+      ui,
+      cols,
+      `${FILTERS[index]!.label.slice(0, 3)} ${counts[ctx.filter]}`,
+      "agy-filter-more",
+      hotkeyFor(ctx.search.open, "f"),
+      () => ctx.act.setFilter(next.id),
+    );
+  }
   const children = FILTERS.map((f) => {
     const on = ctx.filter === f.id;
     const base = tight ? f.tight : compact ? f.label.slice(0, 3) : f.label;
@@ -91,11 +103,18 @@ export function runRow(ctx: Ctx, task: Task) {
   const { ui, cols, now } = ctx;
   const selected = ctx.selected?.id === task.id;
   const look = monitorState(task.state);
+  const fan = task.fanout;
+  const status =
+    fan && fan.total && needsAttention(task)
+      ? `${fan.done}/${fan.total} ${fan.kind ?? "answered"}`
+      : task.warning
+        ? "warning"
+        : look.word;
   const name = runTitle(task);
   const time = elapsedText(task, now);
   const showTime = cols >= 44;
-  const showState = cols >= 22;
-  const stateW = showState ? Math.min(11, Math.max(6, cols - 8)) : 0;
+  const showState = cols >= 22 || needsAttention(task);
+  const stateW = showState ? Math.min(Math.max(11, displayWidth(status)), cols - 8) : 0;
   const timeW = showTime && showState ? TIME_COLUMNS : 0;
   const nameW = Math.max(4, cols - 2 - stateW - timeW - (stateW ? 1 : 0) - (timeW ? 1 : 0));
   const children = [
@@ -103,7 +122,7 @@ export function runRow(ctx: Ctx, task: Task) {
     ui.Text({
       ...(selected ? { weight: "semibold" as const } : {}),
       wrap: "truncate-end",
-      children: [padTo(name, nameW)],
+      children: [padTo(matchExcerpt(name, activeQueryFor(ctx, "runs"), nameW), nameW)],
     }),
   ];
   if (showState) {
@@ -111,7 +130,7 @@ export function runRow(ctx: Ctx, task: Task) {
       ui.Text({
         ...(look.color ? { color: look.color } : {}),
         ...(selected ? { weight: "semibold" as const } : {}),
-        children: [` ${padStartTo(look.word, stateW)}`],
+        children: [` ${padStartTo(status, stateW)}`],
       }),
     );
   }
@@ -143,15 +162,25 @@ function emptyLines(ctx: Ctx) {
         cols,
       )
     : null;
+  if (transportBad || ctx.fresh?.status === "timed_out") {
+    const conn = connectionWords(ctx.connection);
+    const phase = ctx.connection.phase === "startup" ? "Startup failed" : "Connection lost";
+    const cause =
+      ctx.connection.status === "unavailable"
+        ? `${phase}: ${conn.hint}`
+        : ctx.nextRefresh != null
+          ? `${ctx.freshLook.word}. Retrying status.`
+          : ctx.freshLook.word;
+    const rows = [dim(ui, cause, cols)];
+    if (faultLine) rows.push(faultLine);
+    if (ctx.connection.message) rows.push(dim(ui, sanitizeText(ctx.connection.message, 200), cols));
+    return rows;
+  }
   if (ctx.filter === "attention") {
-    return faultLine
-      ? [dim(ui, "Nothing needs attention.", cols), faultLine]
-      : [dim(ui, "Nothing needs attention.", cols)];
+    return [dim(ui, "Nothing needs attention.", cols)];
   }
   if (ctx.filter === "completed") {
-    return faultLine
-      ? [dim(ui, "No finished runs in this server process yet.", cols), faultLine]
-      : [dim(ui, "No finished runs in this server process yet.", cols)];
+    return [dim(ui, "No finished runs in this server process yet.", cols)];
   }
   if (refused.length > 0) {
     const reason = refused.find((r) => r.error)?.error;
@@ -161,7 +190,6 @@ function emptyLines(ctx: Ctx) {
   const lines = [dim(ui, "No active runs.", cols)];
   if (cols >= 40)
     lines.push(dim(ui, "Ask Claude to delegate work to AGY; each run shows here.", cols));
-  if (faultLine) lines.push(faultLine);
   return lines;
 }
 
@@ -183,8 +211,8 @@ function pagerRow(ctx: Ctx, page: number, pages: number) {
       btnCount >
       cols;
   const gap = compact ? 1 : 2;
-  const newerLabel = tight ? "New" : "Newer";
-  const olderLabel = tight ? "Old" : "Older";
+  const newerLabel = tight ? "‹" : "Newer";
+  const olderLabel = tight ? "›" : "Older";
   const buttonsW =
     (hasNewer ? hkCols + displayWidth(newerLabel) : 0) +
     (hasOlder ? hkCols + displayWidth(olderLabel) : 0) +
@@ -231,11 +259,12 @@ function pagerRow(ctx: Ctx, page: number, pages: number) {
  */
 export function runsList(ctx: Ctx, maxRows: number) {
   const { ui, cols } = ctx;
+  if (maxRows <= 0) return [];
   const query = activeQueryFor(ctx, "runs").toLowerCase();
   const rows = query ? ctx.list.filter((t) => runTitle(t).toLowerCase().includes(query)) : ctx.list;
   if (rows.length === 0) {
     if (query) return [dim(ui, `No run matches "${ctx.search.query.trim()}".`, cols)];
-    return emptyLines(ctx);
+    return emptyLines(ctx).slice(0, maxRows);
   }
   const safeMax = Math.max(1, maxRows);
   // Reserve a row for the pager only when more runs exist than fit in `safeMax`.
@@ -243,6 +272,6 @@ export function runsList(ctx: Ctx, maxRows: number) {
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const page = Math.min(Math.max(0, ctx.listPage), pages - 1);
   const out = rows.slice(page * pageSize, (page + 1) * pageSize).map((t) => runRow(ctx, t));
-  if (pages > 1) out.push(pagerRow(ctx, page, pages));
-  return [ui.Box({ flexDirection: "column", mono: true, children: out })];
+  if (pages > 1 && safeMax >= 2) out.push(pagerRow(ctx, page, pages));
+  return out.map((row) => ui.Box({ flexDirection: "column", mono: true, children: [row] }));
 }
