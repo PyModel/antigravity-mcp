@@ -35,6 +35,7 @@ import {
   isStoppedByUser,
   resetOutputFetch,
   resolvedRunId,
+  scheduleAnimFrame,
   STALE_AFTER_MS,
   startPoller,
 } from "../poller.js";
@@ -85,6 +86,7 @@ import {
 } from "../view-state.ts";
 import type { Actions, Ctx, SearchTarget } from "./context.ts";
 import { connectionWords, runTitle } from "./look.js";
+import { headerRow } from "./pane-header.tsx";
 import { selectedRun, selectedRunFixedRows } from "./run-detail.tsx";
 import { filtersRow, runsList } from "./runs-list.tsx";
 import { baseName, blank, dim, hotkeyFor, line, rule, type Ui } from "./ui.ts";
@@ -291,61 +293,6 @@ function actionsFor($: EngineInterface, ctx: Omit<Ctx, "act">): Actions {
   };
 }
 
-/** `AGY · POS Rail` on the left, connection and last sync on the right. */
-function headerRow(ctx: Ctx) {
-  const { ui, cols } = ctx;
-  const conn = connectionWords(ctx.connection);
-  const dot = ctx.connection.status === "connected" ? "●" : "○";
-  const sec =
-    ctx.freshLook.age === undefined ? null : Math.max(0, Math.round(ctx.freshLook.age / 1000));
-  const sync = sec === null ? ctx.freshLook.word : `last sync ${sec}s ago`;
-  // A healthy sync stays quiet; anything else says so in words.
-  const healthy = ctx.freshLook.word === "live" || ctx.freshLook.word === "refreshing";
-  let freshness = healthy ? sync : `${ctx.freshLook.word} · ${sync}`;
-  let connText = `${dot} ${conn.word}`;
-  let freshSeg = ` · ${freshness}`;
-  if (displayWidth(connText) + displayWidth(freshSeg) > cols - 5) {
-    freshness = sec === null ? ctx.freshLook.word : healthy ? `${sec}s` : ctx.freshLook.word;
-    freshSeg = ` · ${freshness}`;
-  }
-  if (displayWidth(connText) + displayWidth(freshSeg) > cols - 5) {
-    freshSeg = "";
-    connText = clipCols(connText, Math.max(4, cols - 5));
-  }
-  const rightW = displayWidth(connText) + displayWidth(freshSeg);
-  const leftRaw = ctx.project ? `AGY · ${ctx.project}` : "AGY";
-  const left = truncateCols(leftRaw, Math.max(3, cols - rightW - 1));
-  return ui.Box({
-    flexDirection: "row",
-    justifyContent: "space-between",
-    columnGap: 1,
-    children: [
-      ui.Text({
-        weight: "semibold",
-        size: "heading",
-        wrap: "truncate-end",
-        children: [left],
-      }),
-      ui.Box({
-        flexDirection: "row",
-        children: [
-          ui.Text({ color: conn.color, children: [connText] }),
-          ...(freshSeg
-            ? [
-                ui.Text({
-                  ...(healthy ? { dimColor: true } : { color: ctx.freshLook.color }),
-                  tabular: true,
-                  wrap: "truncate-end",
-                  children: [freshSeg],
-                }),
-              ]
-            : []),
-        ],
-      }),
-    ],
-  });
-}
-
 /** The keys that fit the moment; the rest are in Help. */
 function footerRow(ctx: Ctx) {
   const { ui, cols, selected } = ctx;
@@ -518,7 +465,14 @@ async function hostScrollsBody($: EngineInterface): Promise<boolean> {
   return result;
 }
 
-async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
+/** The options the pane reads: whether running work may animate. */
+export type PaneOptions = { motion?: boolean };
+
+async function buildContext(
+  $: EngineInterface,
+  e: PaneEvent,
+  opts: PaneOptions = {},
+): Promise<Ctx> {
   const ui: Ui = $.ui.resolve(e);
   const bodyCols = Math.max(
     16,
@@ -588,6 +542,10 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
   const pad = bodyCols >= 44 ? 1 : 0;
   const cols = Math.max(12, bodyCols - pad * 2);
   const isScreenReader = Boolean((info as { isScreenReader?: boolean } | null)?.isScreenReader);
+  const motionOk = opts.motion !== false && e.surface === "terminal" && !isScreenReader;
+  // The selected run's title spins only while it runs; the row budget below
+  // counts its narrower title, so both use the same width.
+  const titleSpins = motionOk && selected?.state === "running";
   const terminalScroll = e.surface === "terminal" && scrollable;
   const hasSearchBar = search.open || search.query.trim().length > 0;
   const baseFixed = 1 + 1 + (hasSearchBar ? 1 : 0) + 1 + 2; // header + filters + search + rule + footer
@@ -609,6 +567,7 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     detail,
     search,
     searchTarget: provisionalTarget,
+    animate: titleSpins,
   });
   const availForListInRoomy = rows - baseFixed - 1 - detailFixed - 2; // reserve rule + >=2 scroll rows
   const roomy = cols >= 40 && rows >= 14 && (!terminalScroll || availForListInRoomy >= 1);
@@ -658,6 +617,9 @@ async function buildContext($: EngineInterface, e: PaneEvent): Promise<Ctx> {
     roomy,
     scrollable: terminalScroll,
     bodyRows: Math.max(1, rows - 10),
+    motionOk,
+    // Something animated must be on screen: the run's header, or a running row in the list.
+    animate: titleSpins && !helpOpen && (showDetail || list.some((t) => t.state === "running")),
   };
   return { ...base, act: actionsFor($, base) };
 }
@@ -754,12 +716,20 @@ function drawPane(ctx: Ctx) {
   });
 }
 
-export async function renderPane($: EngineInterface, e: PaneEvent, next: PaneNext) {
+export async function renderPane(
+  $: EngineInterface,
+  e: PaneEvent,
+  next: PaneNext,
+  opts: PaneOptions = {},
+) {
   if (e.requestId !== PANE_ID) return next(e);
   try {
-    const ctx = await buildContext($, e);
+    const ctx = await buildContext($, e, opts);
     if (e.props.placement === "widget") return widget(ctx);
-    return drawPane(ctx);
+    const drawn = drawPane(ctx);
+    // One coalesced 100 ms frame, only while the selected run is running.
+    if (ctx.animate) scheduleAnimFrame($);
+    return drawn;
   } catch (err) {
     const { Text } = $.ui.resolve(e);
     return Text({

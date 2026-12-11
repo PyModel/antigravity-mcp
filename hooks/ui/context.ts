@@ -94,6 +94,17 @@ export type Ctx = {
   scrollable: boolean;
   /** Rows the open view's body may take on a host that does not scroll it. */
   bodyRows: number;
+  /**
+   * Motion may play on this surface: the `motion` option is on, the surface
+   * is the terminal, and no screen reader is in use.
+   */
+  motionOk: boolean;
+  /**
+   * The pane animates this drawing: motion is allowed and the selected run is
+   * running. Only then does the pane ask for another frame, so an idle or
+   * finished monitor runs no timer.
+   */
+  animate: boolean;
   act: Actions;
 };
 

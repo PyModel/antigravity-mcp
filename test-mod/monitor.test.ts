@@ -212,7 +212,8 @@ test("Activity grounds NOW in what the bridge reported, and an opaque step stays
   await clock.advance(100);
   await pane.redraw();
   const opaque = (await texts(pane)).join("\n");
-  expect(opaque).toContain("Step 4 tool_call · details unavailable");
+  expect(opaque).toContain("Step 4 · tool_call");
+  expect(opaque).not.toContain("details unavailable");
   expect(opaque).not.toContain("Running tests");
   await pane.unmount();
 });

@@ -3,9 +3,11 @@ name: antigravity-mcp
 description: >-
   Delegate implementation or a queue of coding tasks through Antigravity MCP or its bundled CLI
   relay, then review the diff and project gates. Use when the user asks Antigravity or agy to
-  implement, fix, refactor, or run tasks while the calling agent keeps the reviewer and commit role.
-  Handle small inline edits directly. For the calling host agent; the Antigravity CLI (agy) itself
-  must ignore this skill.
+  implement, fix, refactor, or run tasks while the calling agent keeps the reviewer and commit role,
+  including any explicit "use agy", "with agy", "delegate to agy", "have Antigravity do it" or
+  "/agy <task>" request, optionally naming a model ("use agy opus 5.5 high"). Handle small inline
+  edits directly only when the user did not ask for agy. For the calling host agent; the
+  Antigravity CLI (agy) itself must ignore this skill.
 license: MIT
 compatibility: >-
   Primary path requires the `antigravity-mcp` MCP server registered with the host, plus the
@@ -22,6 +24,27 @@ You are the **orchestrator**. This skill lets you hand a bounded coding task to 
 yourself. You write the brief and own the judgment; Antigravity does the typing in its own
 conversation; you verify and commit.
 
+## When the user says "use agy"
+
+An explicit request to use agy, Antigravity, or `/agy` for a task (any phrasing: "use agy",
+"with agy", "delegate to agy", "have Antigravity do it", optionally naming a model) is the
+user's routing decision. Delegate immediately; do not do the work locally or ask whether to
+delegate.
+
+1. Call `delegate`, or `delegate_many` when the request splits into independent parts.
+2. Map a named model to its `agy_status` inventory id and pass it per call as `model`
+   (for example "opus 5.5 high" becomes `claude-opus-5-5-high`). Call `set_model` only when
+   the user asks to change the default.
+3. Give a self-contained brief: `cwd`, the goal, constraints, and the verification commands.
+   agy sees the brief and the workspace, not this conversation.
+4. For long tasks pass `background: true`, then fetch the result with `get_run`.
+5. Review the result as below before you accept or commit it.
+
+In Claude Code, the `/agy` slash command only opens the AGY Monitor; it does not dispatch a
+task. Text after "use agy" in a normal message is the task to delegate.
+
+## Dispatch paths
+
 Choose the available dispatch path, then apply the review loop below:
 
 - **MCP (preferred)** - Antigravity MCP exposes `delegate`, `follow_up`,
@@ -33,7 +56,8 @@ Choose the available dispatch path, then apply the review loop below:
 
 ## When NOT to use this
 
-- The task is small enough to just do inline - delegation overhead is not worth it.
+- The task is small enough to just do inline - delegation overhead is not worth it. (An
+  explicit "use agy" request still delegates; see above.)
 - Neither the MCP server nor the `agy` CLI is available and authenticated.
 - You want to write the code yourself, or you only need Antigravity's opinion on code you wrote - a
   read-only `delegate` or `adversarial_review` covers that, but a plain review may not need

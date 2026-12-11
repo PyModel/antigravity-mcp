@@ -11,6 +11,7 @@ import type { MonitorFilter } from "../view-state.ts";
 import { activeQueryFor, type Ctx } from "./context.ts";
 import { elapsedText, monitorState, runTitle } from "./look.js";
 import { clipCols, displayWidth } from "../parser.js";
+import { spinnerNode } from "./shimmer.js";
 import { dim, hotkeyFor, padStartTo, padTo } from "./ui.ts";
 
 const TIME_COLUMNS = 7;
@@ -65,7 +66,27 @@ export function filtersRow(ctx: Ctx) {
   return ui.Box({ flexDirection: "row", columnGap: compact ? 1 : 2, children });
 }
 
-/** One run: marker, short name, state word, elapsed time. */
+/**
+ * The row's two-cell gutter. The selected row carries the accent marker. A
+ * running row shows the braille frame while the pane animates (the header
+ * already spins for the selected run), else a static dot; screen readers get
+ * plain space because the state word already says "running".
+ */
+function gutterNode(ctx: Ctx, task: Task, selected: boolean) {
+  const { ui } = ctx;
+  if (selected) return ui.Text({ color: "suggestion", children: [`${MARKER} `] });
+  if (task.state === "running" && !ctx.isScreenReader) {
+    if (ctx.animate) return spinnerNode(ui.Text, ctx.now);
+    return ui.Text({ dimColor: true, children: ["● "] });
+  }
+  return ui.Text({ dimColor: true, children: ["  "] });
+}
+
+/**
+ * One run: marker, short name, state word, elapsed time. Selection is the
+ * marker and semibold text only: no inverse or background, so the host's own
+ * focus ring is the one thing that marks the focused control.
+ */
 export function runRow(ctx: Ctx, task: Task) {
   const { ui, cols, now } = ctx;
   const selected = ctx.selected?.id === task.id;
@@ -78,10 +99,7 @@ export function runRow(ctx: Ctx, task: Task) {
   const timeW = showTime && showState ? TIME_COLUMNS : 0;
   const nameW = Math.max(4, cols - 2 - stateW - timeW - (stateW ? 1 : 0) - (timeW ? 1 : 0));
   const children = [
-    ui.Text({
-      ...(selected ? { color: "suggestion" } : { dimColor: true }),
-      children: [selected ? `${MARKER} ` : "  "],
-    }),
+    gutterNode(ctx, task, selected),
     ui.Text({
       ...(selected ? { weight: "semibold" as const } : {}),
       wrap: "truncate-end",

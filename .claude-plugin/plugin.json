@@ -36,6 +36,12 @@
       "title": "Show tool telemetry footers",
       "description": "Attach Antigravity model, token, confinement, and session telemetry lines to tool rows in the transcript.",
       "default": true
+    },
+    "motion": {
+      "type": "boolean",
+      "title": "Animate running work",
+      "description": "Show a small spinner and a soft shimmer on running work only: the selected running run in the AGY Monitor, the line above the prompt, and running tool rows. Paused for screen readers and on non-terminal surfaces; nothing animates when no run is running. Turn off for fully static text.",
+      "default": true
     }
   }
 }
