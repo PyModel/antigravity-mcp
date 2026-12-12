@@ -39,4 +39,5 @@ Refs PYM-456
 - [ ] `npm run build`
 - [ ] `npm run check:release`
 - [ ] `npm run test:package`
+- [ ] `npm run test:plugin-launch`
 - [ ] `npm run test:agy-contract` (optional when authenticated `agy` is available locally)

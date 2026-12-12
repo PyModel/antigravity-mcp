@@ -4,8 +4,16 @@
  *
  * Git-cloned plugin caches omit the gitignored `dist/` directory. Resolution order:
  *   1. Built local `dist/index.js` when its runtime dependency resolves.
- *   2. Global `antigravity-mcp` on PATH when its version matches package.json.
- *   3. `npx -y @pymodel/antigravity-mcp@<version>` pinned to this plugin's version.
+ *   2. The launcher-managed runtime for exactly this plugin's version, installed earlier
+ *      under `<cache>/antigravity-mcp/runtime/<version>`.
+ *   3. Global `antigravity-mcp` on PATH when its version matches package.json.
+ *   4. Install the pinned version into that managed runtime, then run it.
+ *
+ * The launcher does not use `npx`. npx resolves a spec against the caller's working
+ * directory and global tree, so inside this package's own checkout it ran a stale global
+ * binary. With `prefer-offline` it trusted a cached packument that predated a new
+ * release and failed with `ETARGET`. A managed-runtime hit needs no npm call, so later
+ * starts also work offline.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -13,10 +21,13 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -26,6 +37,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DEFAULT_PACKAGE = "@pymodel/antigravity-mcp";
 const DEFAULT_BIN = "antigravity-mcp";
+const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+const RUNTIME_DEPENDENCY = "@modelcontextprotocol/server/stdio";
+const RUNTIME_INSTALL_TIMEOUT_MS = 5 * 60_000;
+const RUNTIME_VERSIONS_KEPT = 3;
+const RUNTIME_STAGE_PREFIX = ".stage-";
+const RUNTIME_STAGE_MAX_AGE_MS = 60 * 60_000;
+const NPM_CLI_SCRIPTS = { "npm.cmd": "npm-cli.js", "npx.cmd": "npx-cli.js" };
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
 const CMD_SHIM_RE = /\.(?:cmd|bat)$/i;
@@ -57,8 +75,8 @@ function quoteCmdToken(token, forceQuote) {
 
 /**
  * Resolves `.cmd`/`.bat` shims for Node 20.12+/24+ on Windows (where direct
- * `spawn`/`execFileSync` throws `EINVAL`). Prefers `npx-cli.js` under
- * `node.exe` when present; otherwise routes through `cmd.exe /d /s /c`.
+ * `spawn`/`execFileSync` throws `EINVAL`). Prefers npm's own `npm-cli.js` /
+ * `npx-cli.js` under `node.exe` when present; otherwise routes through `cmd.exe /d /s /c`.
  */
 export function resolveSpawnInvocation(
   command,
@@ -73,16 +91,17 @@ export function resolveSpawnInvocation(
   if (platform !== "win32" || !CMD_SHIM_RE.test(command)) {
     return { command, args: [...args] };
   }
-  if (path.win32.basename(command).toLowerCase() === "npx.cmd") {
-    const npxCli = path.win32.join(
+  const npmCliScript = NPM_CLI_SCRIPTS[path.win32.basename(command).toLowerCase()];
+  if (npmCliScript) {
+    const cli = path.win32.join(
       path.win32.dirname(execPath),
       "node_modules",
       "npm",
       "bin",
-      "npx-cli.js",
+      npmCliScript,
     );
-    if (exists(npxCli)) {
-      return { command: execPath, args: [npxCli, ...args] };
+    if (exists(cli)) {
+      return { command: execPath, args: [cli, ...args] };
     }
   }
   const cmdExe = path.win32.join(resolveWindowsSystemRoot(env), "System32", "cmd.exe");
@@ -101,6 +120,9 @@ export function readPluginPackageMeta(pluginRoot) {
     const name =
       typeof raw?.name === "string" && raw.name.trim() ? raw.name.trim() : DEFAULT_PACKAGE;
     const rawVersion = typeof raw?.version === "string" ? raw.version.trim() : "";
+    if (!PACKAGE_NAME_RE.test(name)) {
+      return { name, version: undefined, error: `invalid package name in ${pkgPath}` };
+    }
     if (!rawVersion || !SEMVER_RE.test(rawVersion)) {
       return {
         name,
@@ -118,16 +140,186 @@ export function readPluginPackageMeta(pluginRoot) {
   }
 }
 
-function hasLocalRuntime(pluginRoot) {
-  const distEntry = path.join(pluginRoot, "dist", "index.js");
-  if (!existsSync(distEntry)) return false;
+/** True when `packageRoot` holds a built entry whose runtime dependency resolves from it. */
+function isRunnablePackage(packageRoot) {
+  if (!existsSync(path.join(packageRoot, "dist", "index.js"))) return false;
   try {
-    const req = createRequire(path.join(pluginRoot, "package.json"));
-    req.resolve("@modelcontextprotocol/server/stdio");
+    createRequire(path.join(packageRoot, "package.json")).resolve(RUNTIME_DEPENDENCY);
     return true;
   } catch {
     return false;
   }
+}
+
+export function runtimeCacheRoot(env = process.env) {
+  const base = env.XDG_CACHE_HOME || path.join(homedir(), ".cache");
+  return path.join(base, DEFAULT_BIN, "runtime");
+}
+
+/**
+ * Returns the entry of a complete install of exactly `meta.name@meta.version` under
+ * `runtimeDir`, or undefined, so a directory holding any other release is never run.
+ */
+export function managedRuntimeEntry(runtimeDir, meta) {
+  const packageRoot = path.join(runtimeDir, "node_modules", ...meta.name.split("/"));
+  try {
+    const installed = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
+    if (installed?.name !== meta.name || installed?.version !== meta.version) return undefined;
+  } catch {
+    return undefined;
+  }
+  return isRunnablePackage(packageRoot) ? path.join(packageRoot, "dist", "index.js") : undefined;
+}
+
+function findManagedRuntime(meta, env) {
+  return managedRuntimeEntry(path.join(runtimeCacheRoot(env), meta.version), meta);
+}
+
+/** Keeps the newest few releases (a running older session may still need its files). */
+export function pruneManagedRuntimes(root, keepVersion, now = Date.now()) {
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {
+    return;
+  }
+  const versions = [];
+  for (const entry of entries) {
+    const dir = path.join(root, entry.name);
+    let mtimeMs;
+    try {
+      mtimeMs = statSync(dir).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (entry.name.startsWith(RUNTIME_STAGE_PREFIX)) {
+      // A stage this old belongs to a killed install; a live install finishes far sooner.
+      if (now - mtimeMs > RUNTIME_STAGE_MAX_AGE_MS) rmSync(dir, { recursive: true, force: true });
+    } else if (entry.name !== keepVersion && SEMVER_RE.test(entry.name)) {
+      versions.push({ dir, mtimeMs });
+    }
+  }
+  versions.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const { dir } of versions.slice(RUNTIME_VERSIONS_KEPT - 1)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Renames a complete stage to `finalDir`. A `finalDir` that is not a runnable install of
+ * this release (for example, partly removed by a cache cleaner) is moved aside under the
+ * stage prefix for pruning, so it cannot block every later start. A runnable `finalDir`
+ * belongs to a concurrent launcher that won the rename and is left in place.
+ */
+function placeStage(stage, finalDir, meta) {
+  try {
+    renameSync(stage, finalDir);
+    return true;
+  } catch {
+    if (!existsSync(finalDir) || managedRuntimeEntry(finalDir, meta)) return false;
+  }
+  try {
+    const aside = `${path.join(path.dirname(finalDir), RUNTIME_STAGE_PREFIX)}${meta.version}-broken-${randomBytes(4).toString("hex")}`;
+    renameSync(finalDir, aside);
+    renameSync(stage, finalDir);
+    rmSync(aside, { recursive: true, force: true });
+    return true;
+  } catch {
+    return existsSync(path.join(finalDir, "package.json")) && !existsSync(stage);
+  }
+}
+
+function describeNpmFailure(result, spec) {
+  if (result.error) {
+    const code = result.error.code ?? "SPAWN_ERR";
+    return { error: `npm could not run (${code})`, code };
+  }
+  const outcome = result.status ?? result.signal;
+  return { error: `npm install ${spec} failed (exit ${outcome})`, code: `EXIT_${outcome}` };
+}
+
+/**
+ * Installs exactly `meta.name@meta.version` into the managed runtime cache and returns
+ * `{ entry }` or `{ error, code }`.
+ *
+ * npm output goes to stderr only, because stdout carries the MCP protocol.
+ * `--prefer-online` revalidates the packument, so a cache written before this release
+ * cannot cause `ETARGET`. npm installs into a private stage that is then renamed into
+ * place. Concurrent launchers therefore never see a partial tree. When another launcher
+ * wins the rename, its complete install is used.
+ */
+export function installManagedRuntime(
+  meta,
+  { env = process.env, platform = process.platform, run = spawnSync } = {},
+) {
+  const spec = `${meta.name}@${meta.version}`;
+  const root = runtimeCacheRoot(env);
+  const finalDir = path.join(root, meta.version);
+  let stage;
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    stage = mkdtempSync(path.join(root, `${RUNTIME_STAGE_PREFIX}${meta.version}-`));
+    const manifest = { private: true, dependencies: { [meta.name]: meta.version } };
+    writeFileSync(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  } catch (err) {
+    if (stage) rmSync(stage, { recursive: true, force: true });
+    return {
+      error: `cannot prepare the runtime cache (${err.code ?? err.message})`,
+      code: "CACHE",
+    };
+  }
+  const npmArgs = [
+    "install",
+    "--prefix",
+    stage,
+    "--prefer-online",
+    "--prefer-offline=false",
+    "--ignore-scripts",
+    "--omit=dev",
+    "--global=false",
+    "--dry-run=false",
+    "--no-audit",
+    "--no-fund",
+    "--no-update-notifier",
+  ];
+  let result;
+  try {
+    const resolved = resolveSpawnInvocation(platform === "win32" ? "npm.cmd" : "npm", npmArgs, {
+      platform,
+      env,
+    });
+    result = run(resolved.command, resolved.args, {
+      cwd: stage,
+      env,
+      stdio: ["ignore", 2, 2],
+      timeout: RUNTIME_INSTALL_TIMEOUT_MS,
+      windowsHide: true,
+      ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+  } catch (err) {
+    result = { error: err };
+  }
+  let failure;
+  if (result.error || result.status !== 0) {
+    failure = describeNpmFailure(result, spec);
+  } else if (!managedRuntimeEntry(stage, meta)) {
+    failure = { error: `npm install ${spec} produced no runnable package`, code: "INCOMPLETE" };
+  }
+  if (failure) {
+    rmSync(stage, { recursive: true, force: true });
+    return failure;
+  }
+  if (!placeStage(stage, finalDir, meta)) {
+    rmSync(stage, { recursive: true, force: true });
+    const winner = managedRuntimeEntry(finalDir, meta);
+    if (winner) return { entry: winner };
+    return { error: `cannot move the new install into ${finalDir}`, code: "RENAME" };
+  }
+  pruneManagedRuntimes(root, meta.version);
+  const entry = managedRuntimeEntry(finalDir, meta);
+  return entry
+    ? { entry }
+    : { error: `the install in ${finalDir} is not runnable`, code: "INCOMPLETE" };
 }
 
 export function probeGlobalBinaryVersion(binName, env = process.env, timeoutMs = 5_000) {
@@ -156,7 +348,8 @@ export function resolveLaunchPlan({
   argv = process.argv.slice(2),
   env = process.env,
   platform = process.platform,
-  hasLocal = hasLocalRuntime,
+  hasLocal = isRunnablePackage,
+  findManaged = findManagedRuntime,
   probeGlobal = probeGlobalBinaryVersion,
 }) {
   if (hasLocal(pluginRoot)) {
@@ -168,14 +361,16 @@ export function resolveLaunchPlan({
       `antigravity-mcp plugin launcher: invalid package.json (${meta.error ?? "missing version"}); cannot select a version-matched fallback runtime.`,
     );
   }
+  const managedEntry = findManaged(meta, env);
+  if (managedEntry) {
+    return { kind: "local", entry: managedEntry };
+  }
   const globalBin = platform === "win32" ? `${DEFAULT_BIN}.cmd` : DEFAULT_BIN;
   const globalVersion = probeGlobal(globalBin, env);
   if (globalVersion && globalVersion === meta.version) {
     return { kind: "spawn", command: globalBin, args: [...argv] };
   }
-  const npxBin = platform === "win32" ? "npx.cmd" : "npx";
-  const spec = `${meta.name}@${meta.version}`;
-  return { kind: "spawn", command: npxBin, args: ["-y", spec, ...argv] };
+  return { kind: "install", meta: { name: meta.name, version: meta.version } };
 }
 
 const terminatedTrees = new WeakSet();
@@ -306,15 +501,20 @@ function recordLauncherFault(summary, { version = "unknown", code, env = process
   }
 }
 
-function describeFallbackFailure(command, code, meta) {
+function restoreHint(meta) {
   const spec = meta?.version ? `${meta.name}@${meta.version}` : DEFAULT_PACKAGE;
-  const isNpx = /^npx(?:\.cmd)?$/i.test(path.basename(command));
-  const detail = isNpx
-    ? `local dist/ is missing and no version-matched global "${DEFAULT_BIN}" was found, so the pinned fallback "${command} -y ${spec}" failed (${code}). Offline startup needs a built checkout, a matching global binary or a populated npm cache`
-    : `spawned "${command}" exited with code ${code}`;
+  return `Restore it with \`npm install -g ${spec}\` (or run \`npm ci && npm run build\` in the plugin checkout).`;
+}
+
+function describeFallbackFailure(command, code, meta) {
+  return `antigravity-mcp plugin launcher: spawned "${command}" exited with code ${code}. ${restoreHint(meta)}`;
+}
+
+function describeInstallFailure(error, meta) {
   return (
-    `antigravity-mcp plugin launcher: ${detail}. ` +
-    `Restore it with \`npm install -g ${spec}\` (or run \`npm ci && npm run build\` in the plugin checkout).`
+    `antigravity-mcp plugin launcher: local dist/ is missing, no version-matched global "${DEFAULT_BIN}" was found, ` +
+    `and installing ${meta.name}@${meta.version} into the launcher runtime cache failed: ${error}. ` +
+    `The first start of each release needs npm registry access; later starts run offline. ${restoreHint(meta)}`
   );
 }
 
@@ -330,17 +530,6 @@ function runSpawned(command, args, meta) {
   }
   const child = spawn(resolved.command, resolved.args, {
     stdio: "inherit",
-    ...(/^npx(?:\.cmd)?$/i.test(path.basename(command))
-      ? {
-          env: {
-            ...process.env,
-            npm_config_prefer_offline:
-              process.env.npm_config_prefer_offline ??
-              process.env.NPM_CONFIG_PREFER_OFFLINE ??
-              "true",
-          },
-        }
-      : {}),
     windowsHide: true,
     ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
@@ -398,6 +587,16 @@ if (isMain) {
     console.error(msg);
     recordLauncherFault(msg, { code: "PLAN_ERR" });
     process.exit(1);
+  }
+  if (plan.kind === "install") {
+    const installed = installManagedRuntime(plan.meta);
+    if (!installed.entry) {
+      const msg = describeInstallFailure(installed.error, plan.meta);
+      console.error(msg);
+      recordLauncherFault(msg, { version: plan.meta.version, code: `INSTALL_${installed.code}` });
+      process.exit(1);
+    }
+    plan = { kind: "local", entry: installed.entry };
   }
   if (plan.kind === "local") {
     await import(pathToFileURL(plan.entry).href);
