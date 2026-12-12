@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.10.0](https://github.com/PyModel/antigravity-mcp/compare/v2.9.0...v2.10.0) (2026-12-12)
+
+
+### Features
+
+* **mod:** spinner and shimmer on running work, clearer activity, "use agy" routing ([#142](https://github.com/PyModel/antigravity-mcp/issues/142)) ([6c8bd61](https://github.com/PyModel/antigravity-mcp/commit/6c8bd6188360314397b6a848ce1b432b40894242)) by @elkaix
+
+
+### Bug Fixes
+
+* **confine:** stream Seatbelt denials live during confined runs ([#143](https://github.com/PyModel/antigravity-mcp/issues/143)) ([c5eb502](https://github.com/PyModel/antigravity-mcp/commit/c5eb50221ea56b31af1b6efaf49e9c8b39daae39)) by @elkaix
+* guard retries and show recovery state in the Claude monitor ([#145](https://github.com/PyModel/antigravity-mcp/issues/145)) ([9a4a742](https://github.com/PyModel/antigravity-mcp/commit/9a4a742d660dfd37af5605ad6d0aa766929b9668)) by @elkaix
+* stop progress for answered requests and move the plugin MCP config ([#141](https://github.com/PyModel/antigravity-mcp/issues/141)) ([dfb43ae](https://github.com/PyModel/antigravity-mcp/commit/dfb43ae53b21264088a2b913598f5aa006da840b)) by @elkaix
+
+
+### Documentation
+
+* **readme:** stop caching the stars badge for 30 days ([#139](https://github.com/PyModel/antigravity-mcp/issues/139)) ([0dbf533](https://github.com/PyModel/antigravity-mcp/commit/0dbf533972a522540318ede20076ed8b14f924f4)) by @elkaix
+
+### Contributors
+
+Thanks to @elkaix for contributing to this release!
+
 ## [2.9.0](https://github.com/PyModel/antigravity-mcp/compare/v2.8.0...v2.9.0) (2026-12-10)
 
 
