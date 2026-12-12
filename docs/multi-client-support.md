@@ -64,9 +64,13 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
     MCP server and monitor updates; new versions also load automatically on next launch).
 
   The plugin's `.claude-plugin/mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
-  which prefers a local built `dist/index.js` whose dependencies resolve, falls back to a
-  matching global `antigravity-mcp`, and finally runs version-pinned
-  `npx -y @pymodel/antigravity-mcp@<version>`.
+  which prefers a local built `dist/index.js` whose dependencies resolve, then the
+  launcher-managed runtime for exactly the plugin's version
+  (`~/.cache/antigravity-mcp/runtime/<version>`, or under `$XDG_CACHE_HOME`), then a
+  matching global `antigravity-mcp`. If none exists, it installs
+  `@pymodel/antigravity-mcp@<version>` into that managed runtime with npm (scripts off,
+  output on stderr) and runs it. Only the first start of each release needs registry access.
+  The launcher keeps the three newest releases there.
   Claude Code namespaces plugin-provided MCP tools as
   `mcp__plugin_antigravity-mcp_antigravity__<tool>`.
 

@@ -63,7 +63,7 @@ afterEach(() => {
 
 describe("AG-01: plugin launcher prints actionable error and logs fault on non-zero exit", () => {
   it.skipIf(process.platform === "win32")(
-    "prints missing-runtime message and writes 0600 faults.jsonl entry when npx fails silently",
+    "prints missing-runtime message and writes 0600 faults.jsonl entry when the runtime install fails",
     () => {
       const root = tempDir("agy-ag01-");
       const plugin = path.join(root, "plugin");
@@ -79,29 +79,18 @@ describe("AG-01: plugin launcher prints actionable error and logs fault on non-z
         path.join(plugin, "package.json"),
         JSON.stringify({ name: "@pymodel/antigravity-mcp", version: "9.9.9" }),
       );
-      const fakeNpx = path.join(binDir, "npx");
-      writeFileSync(
-        fakeNpx,
-        '#!/bin/sh\nprintf %s "$npm_config_prefer_offline" > "$CAPTURE"\nexit 1\n',
-      );
-      chmodSync(fakeNpx, 0o755);
+      const fakeNpm = path.join(binDir, "npm");
+      writeFileSync(fakeNpm, '#!/bin/sh\necho "npm error code ETARGET" >&2\nexit 1\n');
+      chmodSync(fakeNpm, 0o755);
 
-      const capture = path.join(root, "captured");
-      const launch = (env: Record<string, string> = {}) =>
-        spawnSync(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
-          env: {
-            PATH: `${binDir}:/usr/bin:/bin`,
-            XDG_CACHE_HOME: cacheHome,
-            CAPTURE: capture,
-            ...env,
-          },
-          encoding: "utf8",
-        });
-      const res = launch();
-      expect(readFileSync(capture, "utf8")).toBe("true");
+      const res = spawnSync(process.execPath, [path.join(plugin, "scripts", "launch-mcp.mjs")], {
+        env: { PATH: `${binDir}:/usr/bin:/bin`, XDG_CACHE_HOME: cacheHome },
+        encoding: "utf8",
+      });
       expect(res.status).toBe(1);
+      expect(res.stdout).toBe("");
       expect(res.stderr).toContain("local dist/ is missing");
-      expect(res.stderr).toContain("Offline startup");
+      expect(res.stderr).toContain("first start of each release needs npm registry access");
       expect(res.stderr).toContain("npm install -g @pymodel/antigravity-mcp@9.9.9");
 
       const faultsPath = path.join(cacheHome, "antigravity-mcp", "faults.jsonl");
@@ -115,14 +104,9 @@ describe("AG-01: plugin launcher prints actionable error and logs fault on non-z
       expect(rows[0]).toMatchObject({
         category: "launcher_exit",
         component: "launcher",
-        code: "EXIT_1",
+        code: "INSTALL_EXIT_1",
         count: 1,
       });
-      for (const key of ["npm_config_prefer_offline", "NPM_CONFIG_PREFER_OFFLINE"]) {
-        writeFileSync(capture, "");
-        expect(launch({ [key]: "false" }).status).toBe(1);
-        expect(readFileSync(capture, "utf8")).toBe("false");
-      }
     },
   );
 });
