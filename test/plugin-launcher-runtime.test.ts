@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -163,8 +164,12 @@ describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
         "--omit=dev",
       ]),
     );
-    expect(call.args[call.args.indexOf("--prefix") + 1]).toBe(call.cwd);
-    expect(path.dirname(call.cwd)).toBe(runtimeRoot);
+    // npm ran in the stage it installed to; the stage sits in the runtime root. The
+    // stage is renamed away by now, and macOS may report cwd through /private.
+    const prefix = call.args[call.args.indexOf("--prefix") + 1];
+    expect(path.basename(call.cwd)).toBe(path.basename(prefix));
+    expect(path.dirname(prefix)).toBe(runtimeRoot);
+    expect(realpathSync(path.dirname(call.cwd))).toBe(realpathSync(runtimeRoot));
     expect(readdirSync(runtimeRoot)).toEqual([VERSION]);
   });
 
