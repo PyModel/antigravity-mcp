@@ -8,7 +8,7 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@2.10.1` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.11.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
@@ -32,8 +32,11 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
   ```
 
   The marketplace entry installs the plugin from this repository's `stable` branch.
-  The release workflow fast-forwards `stable` to a release tag only after npm serves
-  that version, so Claude Code never offers a plugin whose server is not on npm yet.
+  The release workflow moves `stable` only after npm serves a release and its plugin
+  launch matrix passes from the tag, so Claude Code never offers a plugin whose server
+  is not on npm yet. Each `stable` commit has two parents, the previous `stable` and the
+  release tag, and adds the prebuilt `plugin-runtime/` bundle to the tag's tree, so
+  `stable` only fast-forwards and `main` never carries generated files.
   Because `.claude-plugin/plugin.json` bumps `version` on each release, Claude Code
   detects updates cleanly whenever the marketplace refreshes.
 
@@ -64,13 +67,24 @@ recommended 61-minute tool timeout) together with both skills (`antigravity-mcp`
     MCP server and monitor updates; new versions also load automatically on next launch).
 
   The plugin's `.claude-plugin/mcp.json` launches `scripts/launch-mcp.mjs` (`timeout: 3660000` ms),
-  which prefers a local built `dist/index.js` whose dependencies resolve, then the
-  launcher-managed runtime for exactly the plugin's version
-  (`~/.cache/antigravity-mcp/runtime/<version>`, or under `$XDG_CACHE_HOME`), then a
-  matching global `antigravity-mcp`. If none exists, it installs
-  `@pymodel/antigravity-mcp@<version>` into that managed runtime with npm (scripts off,
-  output on stderr) and runs it. Only the first start of each release needs registry access.
-  The launcher keeps the three newest releases there.
+  which runs the first of these that exists for exactly the plugin's version:
+
+  1. a local built `dist/index.js` whose dependencies resolve (a source checkout);
+  2. the prebuilt `plugin-runtime/index.js` that `stable` carries: one self-contained file
+     with every dependency bundled. The launcher runs it only when
+     `plugin-runtime/manifest.json` names exactly this package and version and every file
+     matches its recorded sha256; otherwise it prints why, records a `launcher_exit` fault
+     with a `PREBUILT_*` code in `faults.jsonl`, and tries the next runtime;
+  3. the launcher-managed runtime (`~/.cache/antigravity-mcp/runtime/<version>`, or under
+     `$XDG_CACHE_HOME`);
+  4. a global `antigravity-mcp` whose `--version` matches;
+  5. an install of `@pymodel/antigravity-mcp@<version>` into that managed runtime with npm
+     (`--ignore-scripts`, inherited `offline`/`prefer-offline` overridden, output on stderr).
+
+  A plugin installed from `stable` therefore starts with no npm call and no network,
+  even on its first start after an update. Other git checkouts need the registry once per
+  release. The launcher never uses `npx` and keeps the three newest managed releases.
+  Set `ANTIGRAVITY_MCP_LAUNCHER_TRACE=1` to print the chosen runtime on stderr.
   Claude Code namespaces plugin-provided MCP tools as
   `mcp__plugin_antigravity-mcp_antigravity__<tool>`.
 

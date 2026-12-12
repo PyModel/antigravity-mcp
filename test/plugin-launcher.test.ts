@@ -43,6 +43,7 @@ describe("native plugin launcher", () => {
     });
     expect(plan).toEqual({
       kind: "local",
+      source: "dist",
       entry: path.join(REPO_ROOT, "dist", "index.js"),
     });
   });
@@ -53,11 +54,13 @@ describe("native plugin launcher", () => {
       argv: ["--version"],
       platform: "darwin",
       hasLocal: () => false,
+      findPrebuilt: () => undefined,
       findManaged: () => undefined,
       probeGlobal: () => PKG.version,
     });
     expect(plan).toEqual({
       kind: "spawn",
+      source: "global",
       command: "antigravity-mcp",
       args: ["--version"],
     });
@@ -69,6 +72,7 @@ describe("native plugin launcher", () => {
       argv: [],
       platform: "linux",
       hasLocal: () => false,
+      findPrebuilt: () => undefined,
       findManaged: () => undefined,
       probeGlobal: () => "1.1.0",
     });
@@ -81,6 +85,7 @@ describe("native plugin launcher", () => {
     const plan = resolveLaunchPlan({
       pluginRoot: REPO_ROOT,
       hasLocal: () => false,
+      findPrebuilt: () => undefined,
       findManaged: (meta: unknown) => {
         seen.push(meta);
         return entry;
@@ -89,7 +94,7 @@ describe("native plugin launcher", () => {
         throw new Error("should not probe global when the managed runtime exists");
       },
     });
-    expect(plan).toEqual({ kind: "local", entry });
+    expect(plan).toEqual({ kind: "local", source: "managed", entry });
     expect(seen).toEqual([{ name: PKG.name, version: PKG.version }]);
   });
 
@@ -114,11 +119,13 @@ describe("native plugin launcher", () => {
       argv: ["--help"],
       platform: "win32",
       hasLocal: () => false,
+      findPrebuilt: () => undefined,
       findManaged: () => undefined,
       probeGlobal: () => PKG.version,
     });
     expect(globalPlan).toEqual({
       kind: "spawn",
+      source: "global",
       command: "antigravity-mcp.cmd",
       args: ["--help"],
     });
@@ -128,6 +135,7 @@ describe("native plugin launcher", () => {
       argv: [],
       platform: "win32",
       hasLocal: () => false,
+      findPrebuilt: () => undefined,
       findManaged: () => undefined,
       probeGlobal: () => undefined,
     });
@@ -213,6 +221,7 @@ describe("native plugin launcher", () => {
         }),
       ).toEqual({
         kind: "local",
+        source: "dist",
         entry: path.join(tmp, "dist", "index.js"),
       });
     } finally {

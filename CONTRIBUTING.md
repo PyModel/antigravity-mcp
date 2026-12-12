@@ -16,13 +16,40 @@ npm test                 # Vitest unit, protocol, confinement, and relay suites
 npm run build            # esbuild bundle to dist/index.js
 npm run check:release    # metadata, docs, and template consistency check
 npm run test:package     # clean production tarball install + stdio smoke
-npm run test:plugin-launch # git-installed Claude Code plugin starts the published version (needs npm registry access)
+npm run test:plugin-launch # fault-injection matrix for the git-installed Claude Code plugin (see below)
 ```
 
 The mod's own type-check (`npm run typecheck:mod`) needs the declarations the engine writes into
 `.claude-plugin/types` when a session loads this plugin from the folder; it skips when they are
 absent. Editors that resolve modules through `node_modules` alone cannot see them, so after such a
 session run `node scripts/dev-mod-types.mjs` to write a local, untracked shim that points at them.
+
+### Claude Code plugin launch
+
+Claude Code installs the plugin from the `stable` branch as a git checkout without `dist/`.
+`scripts/launch-mcp.mjs` starts it; its resolution order is in
+[docs/multi-client-support.md](docs/multi-client-support.md). `stable` also carries
+`plugin-runtime/`, a self-contained bundle with a sha256 manifest
+(`npm run build:plugin-runtime` writes it locally; it is gitignored on `main`).
+
+`npm run test:plugin-launch` runs the fault-injection matrix (`scripts/smoke-plugin-launch.mjs`,
+cells in `scripts/plugin-launch-matrix.mjs`) over the installed shape: the tracked tree plus or
+minus the bundle, started with the command from `.claude-plugin/mcp.json`, across working
+directory, global binary, npm `offline`/`prefer-offline` from env and `.npmrc`, cache state
+(cold, warm, stale, corrupt runtime, corrupt bundle) and blocked network (proxies at
+`127.0.0.1:9`, `npm`/`npx` traps exiting 97). One cell replays a stale cached packument on a
+local Verdaccio (`scripts/plugin-launch-registry.mjs`), installed with `--ignore-scripts` into a
+temp prefix at the exact version pinned there; it is test tooling, not a dependency. The matrix
+needs `npm run build` first, a POSIX shell, and network for the Verdaccio install and the
+published-version cells. Useful flags: `--skip-unpublished` (release PRs), `--only <regex>`,
+`--skip-registry`, `--tree-rev <tag>` (test an old release, for example `v2.10.0`), `--keep`.
+CI runs it on Linux and macOS with Node 20 and 24, and `release.yml` runs it in full from the
+tag before `stable` moves.
+
+Every launcher bug fixed so far has a case in `test/launcher-regressions.test.ts`.
+`node scripts/replay-launcher-regressions.mjs` (full history needed) proves each case fails on
+the revision before its fix and passes on the working tree. Add a case and a `CASES` row with
+every launcher fix.
 
 Optional checks when an authenticated `agy` binary is on `PATH`:
 
