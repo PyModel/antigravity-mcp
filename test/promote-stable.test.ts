@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { promoteStable } from "../scripts/promote-stable.mjs";
+import { githubApi, promoteStable } from "../scripts/promote-stable.mjs";
 import { tempDir, writePrebuilt } from "./launcher-fixtures.js";
 
 const REPO = "PyModel/antigravity-mcp";
@@ -307,5 +307,24 @@ describe("promoteStable", () => {
     await expect(
       promoteStable({ api: gh.api, repo: REPO, tag: "v1.2.0", pluginRoot: root, log: quiet }),
     ).rejects.toThrow(/does not match/);
+  });
+});
+
+describe("githubApi", () => {
+  const answering = (status: number) =>
+    githubApi({
+      token: "t",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ message: "Not Found" }), { status })) as typeof fetch,
+    });
+
+  it("reads a 404 lookup as absent", async () => {
+    await expect(answering(404)("GET", "/repos/o/r/git/ref/heads/stable")).resolves.toBeUndefined();
+  });
+
+  it.each(["PATCH", "POST"])("fails a %s answered 404 instead of reporting success", async (m) => {
+    await expect(
+      answering(404)(m, "/repos/o/r/git/refs/heads/stable", { sha: "x" }),
+    ).rejects.toThrow(/failed \(404\)/);
   });
 });

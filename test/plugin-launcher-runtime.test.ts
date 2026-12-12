@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { writeExecutable } from "./launcher-fixtures.js";
 import {
   installManagedRuntime,
   managedRuntimeEntry,
@@ -74,24 +75,19 @@ function writeFakeNpm(binDir: string): string {
       JSON.stringify({ name: "@modelcontextprotocol/server", exports: { "./stdio": "./stdio.js" } }));
     writeFileSync(path.join(server, "stdio.js"), "export {};\\n");
   }`;
-  writeFileSync(
-    path.join(binDir, "npm"),
-    [
-      `#!${process.execPath}`,
-      'const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");',
-      'const path = require("node:path");',
-      "const args = process.argv.slice(2);",
-      `appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ args, cwd: process.cwd(), preferOffline: process.env.npm_config_prefer_offline ?? null }) + "\\n");`,
-      'console.log("added 5 packages in 1s");',
-      "if (process.env.FAKE_NPM_EXIT) process.exit(Number(process.env.FAKE_NPM_EXIT));",
-      'const prefix = args[args.indexOf("--prefix") + 1];',
-      'const deps = JSON.parse(readFileSync(path.join(prefix, "package.json"), "utf8")).dependencies;',
-      "const [name, version] = Object.entries(deps)[0];",
-      `const writeRelease = ${writeReleaseSrc};`,
-      "writeRelease(prefix, process.env.FAKE_NPM_VERSION || version, name);",
-    ].join("\n"),
-  );
-  chmodSync(path.join(binDir, "npm"), 0o755);
+  writeExecutable(path.join(binDir, "npm"), [
+    'const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");',
+    'const path = require("node:path");',
+    "const args = process.argv.slice(2);",
+    `appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ args, cwd: process.cwd(), preferOffline: process.env.npm_config_prefer_offline ?? null }) + "\\n");`,
+    'console.log("added 5 packages in 1s");',
+    "if (process.env.FAKE_NPM_EXIT) process.exit(Number(process.env.FAKE_NPM_EXIT));",
+    'const prefix = args[args.indexOf("--prefix") + 1];',
+    'const deps = JSON.parse(readFileSync(path.join(prefix, "package.json"), "utf8")).dependencies;',
+    "const [name, version] = Object.entries(deps)[0];",
+    `const writeRelease = ${writeReleaseSrc};`,
+    "writeRelease(prefix, process.env.FAKE_NPM_VERSION || version, name);",
+  ]);
   return capture;
 }
 
@@ -150,6 +146,17 @@ describe("managed runtime entry", () => {
     mkdirSync(path.join(dir, "node_modules", "zod"));
     writeFileSync(path.join(dir, "node_modules", "zod", "package.json"), '{"name":"zod"}');
     expect(managedRuntimeEntry(dir, META)).toBeDefined();
+  });
+
+  it("rejects an install whose dependency metadata was emptied", () => {
+    const dir = tempDir("agy-runtime-dep-empty-");
+    writeRelease(dir, VERSION);
+    // Exists on disk, but Node fails the import with ERR_INVALID_PACKAGE_CONFIG.
+    writeFileSync(
+      path.join(dir, "node_modules", "@modelcontextprotocol", "server", "package.json"),
+      "",
+    );
+    expect(managedRuntimeEntry(dir, META)).toBeUndefined();
   });
 });
 

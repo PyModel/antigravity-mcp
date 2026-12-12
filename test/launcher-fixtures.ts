@@ -40,9 +40,24 @@ export function tempDir(prefix: string): string {
   return dir;
 }
 
+/** POSIX single-quoting: safe for any path, spaces and quotes included. */
+const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * A node script run through a /bin/sh wrapper. A `#!<node>` shebang splits at the first
+ * space, so a Node path with a space would never start. The script keeps no extension, as
+ * before, so Node loads it the same way.
+ */
+/** The node script behind a stub written by writeExecutable. */
+export function stubScript(file: string): string {
+  return path.join(path.dirname(file), ".node-stubs", path.basename(file));
+}
+
 export function writeExecutable(file: string, lines: string[]): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, [`#!${process.execPath}`, ...lines].join("\n") + "\n");
+  const script = stubScript(file);
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(script, lines.join("\n") + "\n");
+  writeFileSync(file, `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(script)} "$@"\n`);
   chmodSync(file, 0o755);
 }
 

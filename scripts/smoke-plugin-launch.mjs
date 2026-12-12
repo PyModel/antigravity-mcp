@@ -98,13 +98,20 @@ function exportRevision(rev, dest) {
   return dest;
 }
 
+/** Relative paths of the regular files under `root` (no Dirent.parentPath: Node 20.11). */
+function listFiles(root, rel = "") {
+  return readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((e) => {
+    const child = rel ? path.join(rel, e.name) : e.name;
+    if (e.isDirectory()) return listFiles(root, child);
+    return e.isFile() ? [child] : [];
+  });
+}
+
 /** Copies the git-tracked tree: what a git-based plugin install receives (no dist/). */
 function copyTrackedTree(from, dest) {
   // An export already is exactly the tracked tree.
   const files = existsSync(path.join(from, EXPORT_MARKER))
-    ? readdirSync(from, { recursive: true, withFileTypes: true })
-        .filter((e) => e.isFile() && e.name !== EXPORT_MARKER)
-        .map((e) => path.relative(from, path.join(e.parentPath, e.name)))
+    ? listFiles(from).filter((rel) => rel !== EXPORT_MARKER)
     : execFileSync("git", ["ls-files", "-z"], { cwd: from, encoding: "utf8" })
         .split("\0")
         .filter(Boolean);
@@ -239,11 +246,12 @@ async function main() {
     const byId = new Map();
     await runPool(cells, opts.jobs, async (cell) => {
       const description = describeCell(cell);
+      // A gate that cannot run the stable shape has not proven it: fail, never skip.
       if (cell.tree.startsWith("stable") && bundleIssue) {
         byId.set(cell.id, {
           id: cell.id,
           description,
-          status: "SKIP",
+          status: "FAIL",
           reasons: [`no usable bundle: ${bundleIssue}`],
         });
         return;

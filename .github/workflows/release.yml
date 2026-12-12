@@ -277,7 +277,12 @@ jobs:
             exit 0
           fi
           node scripts/build-plugin-runtime.mjs
-          echo "manifest_sha256=$(sha256sum plugin-runtime/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # Assigned on its own line: a failure inside $(...) in an echo argument does not
+          # stop the step, and an empty hash would read as a tag without a bundle.
+          hash="$(sha256sum plugin-runtime/manifest.json)"
+          hash="${hash%% *}"
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::cannot hash plugin-runtime/manifest.json"; exit 1; }
+          echo "manifest_sha256=$hash" >> "$GITHUB_OUTPUT"
 
   # The full plugin launch matrix from the tag, on Linux and macOS, Node 20 and 24.
   stable-gate:

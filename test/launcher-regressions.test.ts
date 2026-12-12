@@ -19,6 +19,7 @@ import {
   readJsonl,
   runLauncher,
   tempDir,
+  stubScript,
   writeExecutable,
   writeFakeNpm,
   writeNpmTrap,
@@ -240,7 +241,7 @@ describe.skipIf(!posix)("launcher regressions (process level)", () => {
   it("R16 imports a runtime that replaced a broken one in the same process", () => {
     const w = npmWorld();
     // Release whose entry imports its dependency, as the real server does.
-    const fakeNpm = path.join(w.binDir, "npm");
+    const fakeNpm = stubScript(path.join(w.binDir, "npm"));
     writeFileSync(
       fakeNpm,
       readFileSync(fakeNpm, "utf8").replace(

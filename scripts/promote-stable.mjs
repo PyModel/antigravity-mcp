@@ -24,7 +24,11 @@ import { PREBUILT_DIR, PREBUILT_MANIFEST, verifyPrebuiltRuntime } from "./launch
 const TRAILER = "Release-Commit";
 const TRAILER_RE = new RegExp(`^${TRAILER}: ([0-9a-f]{40})$`, "m");
 
-/** GitHub REST client: `(method, route, body) => data`, throwing on non-2xx except 404. */
+/**
+ * GitHub REST client: `(method, route, body) => data`. A GET answered 404 returns undefined
+ * (absence is an answer for a lookup); every other non-2xx throws, so a write never
+ * reports success it did not have.
+ */
 export function githubApi({ token, baseUrl = "https://api.github.com", fetchImpl = fetch }) {
   return async (method, route, body) => {
     const res = await fetchImpl(`${baseUrl}${route}`, {
@@ -37,7 +41,7 @@ export function githubApi({ token, baseUrl = "https://api.github.com", fetchImpl
       },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (res.status === 404) return undefined;
+    if (res.status === 404 && method === "GET") return undefined;
     const data = await res.json().catch(() => ({}));
     if (!res.ok)
       throw new Error(`${method} ${route} failed (${res.status}): ${data.message ?? ""}`);

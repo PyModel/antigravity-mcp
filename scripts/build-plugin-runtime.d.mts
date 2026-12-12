@@ -17,3 +17,5 @@ export function buildPluginRuntime(opts?: { root?: string; outDir?: string }): P
   manifestSha256: string;
   outDir: string;
 }>;
+
+export function assertReplaceableOutDir(outDir: string, root: string): void;

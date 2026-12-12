@@ -173,8 +173,15 @@ function isRunnablePackage(packageRoot) {
 /** Node's lookup: `node_modules/<name>` in `fromDir` or any ancestor. */
 function hasInstalledPackage(fromDir, name) {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, "node_modules", ...name.split("/"), "package.json"))) {
-      return true;
+    const manifest = path.join(dir, "node_modules", ...name.split("/"), "package.json");
+    if (existsSync(manifest)) {
+      // Node resolves to the nearest copy, so a damaged one (e.g. emptied by a cache
+      // cleaner: ERR_INVALID_PACKAGE_CONFIG at import) is not saved by a later ancestor.
+      try {
+        return JSON.parse(readFileSync(manifest, "utf8"))?.name === name;
+      } catch {
+        return false;
+      }
     }
     if (path.dirname(dir) === dir) return false;
   }
@@ -251,6 +258,8 @@ export function verifyPrebuiltRuntime(pluginRoot, meta) {
   const files = manifest?.files;
   if (
     manifest?.schema !== PREBUILT_SCHEMA ||
+    typeof manifest.name !== "string" ||
+    typeof manifest.version !== "string" ||
     typeof manifest.entry !== "string" ||
     !files ||
     typeof files !== "object" ||
@@ -268,7 +277,8 @@ export function verifyPrebuiltRuntime(pluginRoot, meta) {
     if (
       !PREBUILT_FILE_RE.test(file) ||
       file.split("/").includes("..") ||
-      !SHA256_RE.test(expected?.sha256 ?? "") ||
+      typeof expected?.sha256 !== "string" ||
+      !SHA256_RE.test(expected.sha256) ||
       !Number.isSafeInteger(expected?.bytes)
     ) {
       return prebuiltFailure(

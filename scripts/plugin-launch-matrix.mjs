@@ -35,6 +35,7 @@ export const STALE_VERSION = "0.0.1";
 export const TRACE_ENV = "ANTIGRAVITY_MCP_LAUNCHER_TRACE";
 const SERVE_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 240_000;
+const PIPE_CLOSE_GRACE_MS = 5_000;
 
 const CWDS = ["neutral", "checkout"];
 const GLOBALS = ["none", "stale", "match"];
@@ -459,11 +460,25 @@ export function startPlugin({ command, args }, { cwd, env }, { serve, timeoutMs 
     let stderr = "";
     let version;
     let settled = false;
+    let closed = false;
+    child.on("close", () => (closed = true));
+    // Judge the output only once stdout and stderr have closed: bytes a descendant writes
+    // after the launcher exits still count. A pipe that stays open (an orphan holding the
+    // MCP stdout) is reported instead of hanging the gate.
+    const resolveAfterClose = (result) => {
+      const report = (extra) => resolve({ stdout, stderr, version, ...result, ...extra });
+      if (closed) return report({});
+      const held = setTimeout(() => report({ pipeHeld: true }), PIPE_CLOSE_GRACE_MS);
+      child.once("close", () => {
+        clearTimeout(held);
+        report({});
+      });
+    };
     const finish = (extra) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const done = (exitCode) => resolve({ stdout, stderr, version, exitCode, ...extra });
+      const done = (exitCode) => resolveAfterClose({ exitCode, ...extra });
       if (child.exitCode !== null || child.signalCode !== null) return done(child.exitCode);
       child.once("exit", (code) => done(code));
       child.kill("SIGTERM");
@@ -491,7 +506,7 @@ export function startPlugin({ command, args }, { cwd, env }, { serve, timeoutMs 
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ stdout, stderr, version, exitCode: code });
+        resolveAfterClose({ exitCode: code });
       }
     });
     child.stdin.on("error", () => {});
@@ -576,6 +591,7 @@ export function judge(ctx, expect, run, world) {
       failures.push("exited 0 without serving");
   }
   if (run.spawnError) failures.push(`could not start: ${run.spawnError}`);
+  if (run.pipeHeld) failures.push("stdout stayed open after the launcher exited (orphan process)");
   if (world.staleGlobal && globalRuns.length) {
     failures.push(`ran the stale global antigravity-mcp (${STALE_VERSION})`);
   }

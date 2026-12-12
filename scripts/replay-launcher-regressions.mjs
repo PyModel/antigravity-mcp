@@ -151,6 +151,9 @@ function runCase(id, subjectRoot, outFile) {
     ran: passed.length + failed.length,
     passed: passed.length,
     failed: failed.length,
+    // A thrown setup error (missing fixture, bad import) is not the regression failing.
+    setupErrors: failed.filter((t) => !/^AssertionError\b/.test(t.failureMessages?.[0] ?? ""))
+      .length,
     why: failed[0]?.failureMessages?.[0]?.split("\n")[0]?.slice(0, 110) ?? "",
   };
 }
@@ -159,12 +162,17 @@ const cell = (r) =>
   r.ran === 0
     ? "did not run"
     : r.failed
-      ? `FAIL ${r.failed}/${r.ran}: ${r.why.replaceAll("|", "\\|")}`
+      ? `${r.setupErrors ? "SETUP ERROR" : "FAIL"} ${r.failed}/${r.ran}: ${r.why.replaceAll("|", "\\|")}`
       : `PASS ${r.passed}/${r.ran}`;
 
 function main() {
   const at = process.argv.indexOf("--only");
   const only = at === -1 ? undefined : new RegExp(process.argv[at + 1]);
+  const selected = CASES.filter((x) => !only || only.test(x.id));
+  if (!selected.length) {
+    console.error(`--only ${process.argv[at + 1]} matches no regression case`);
+    return 1;
+  }
   const temp = mkdtempSync(path.join(tmpdir(), "agy-replay-"));
   const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
     cwd: ROOT,
@@ -174,7 +182,7 @@ function main() {
   let ok = true;
   try {
     const trees = new Map();
-    for (const c of CASES.filter((x) => !only || only.test(x.id))) {
+    for (const c of selected) {
       if (!trees.has(c.before)) {
         const dir = path.join(temp, c.before);
         mkdirSync(dir);
@@ -187,7 +195,8 @@ function main() {
       }
       const before = runCase(c.id, trees.get(c.before), path.join(temp, `${c.id}-before.json`));
       const after = runCase(c.id, undefined, path.join(temp, `${c.id}-head.json`));
-      const good = before.failed > 0 && after.ran > 0 && after.failed === 0;
+      const good =
+        before.failed > 0 && before.setupErrors === 0 && after.ran > 0 && after.failed === 0;
       ok &&= good;
       rows.push(
         `| ${c.id} | ${c.fix} | ${c.before} | ${c.bug} | ${cell(before)} | ${cell(after)} | ${good ? "yes" : "NO"} |`,

@@ -119,6 +119,34 @@ describe("verifyPrebuiltRuntime", () => {
     });
     expect(verifyPrebuiltRuntime(plugin, META)).toMatchObject({ code: "PREBUILT_MANIFEST" });
   });
+
+  it.each([
+    ["name", (m: Record<string, unknown>) => (m.name = { toString: null })],
+    ["version", (m: Record<string, unknown>) => (m.version = 2)],
+    [
+      "sha256",
+      (m: Record<string, unknown>) => {
+        const files = m.files as Record<string, { sha256: unknown }>;
+        files["index.js"].sha256 = { toString: null };
+      },
+    ],
+  ])("returns a fault, never throws, for a non-string manifest %s", (_field, mutate) => {
+    const plugin = tempDir("agy-prebuilt-types-");
+    writePrebuilt(plugin, { version: VERSION });
+    rewriteManifest(plugin, mutate);
+    expect(verifyPrebuiltRuntime(plugin, META)).toMatchObject({ code: "PREBUILT_MANIFEST" });
+  });
+});
+
+describe("buildPluginRuntime output directory", () => {
+  it("refuses to empty the repository, its parents, or an unrelated directory", async () => {
+    const other = tempDir("agy-prebuilt-outdir-");
+    writeFileSync(path.join(other, "keep.txt"), "user data");
+    for (const outDir of [REPO_ROOT, path.dirname(REPO_ROOT), other]) {
+      await expect(buildPluginRuntime({ root: REPO_ROOT, outDir })).rejects.toThrow(/--out-dir/);
+    }
+    expect(readFileSync(path.join(other, "keep.txt"), "utf8")).toBe("user data");
+  });
 });
 
 describe("launch order with a prebuilt runtime", () => {

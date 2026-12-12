@@ -92,13 +92,31 @@ function verdaccioConfig(dir, port, pkgName) {
   ].join("\n");
 }
 
+/**
+ * The env for setting up the registry (install, publish, cache priming): always online,
+ * whatever offline settings the invoking shell or .npmrc carries. Only the launcher under
+ * test gets the cell's npm settings.
+ */
+export function onlineNpmEnv(env) {
+  const out = Object.fromEntries(
+    Object.entries(env).filter(([key]) => !/^npm_config_(offline|prefer[-_]offline)$/i.test(key)),
+  );
+  return {
+    ...out,
+    npm_config_offline: "false",
+    npm_config_prefer_offline: "false",
+    npm_config_update_notifier: "false",
+  };
+}
+
 async function waitReady(url, child) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`verdaccio exited (${child.exitCode})`);
     try {
-      const res = await fetch(`${url}-/ping`);
-      if (res.ok) return;
+      const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+      const res = await fetch(`${url}-/ping`, { signal });
+      if (res.ok && Date.now() < deadline) return;
     } catch {
       // Not listening yet.
     }
@@ -149,7 +167,7 @@ export async function runStalePackumentCell(ctx, dir) {
     throw new Error("dist/index.js is missing; run `npm run build` first");
   }
   mkdirSync(dir, { recursive: true });
-  const baseEnv = { ...process.env, npm_config_update_notifier: "false" };
+  const baseEnv = onlineNpmEnv(process.env);
   const bin = installVerdaccio(ctx.realTools.npm, baseEnv);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}/`;

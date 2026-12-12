@@ -73,12 +73,35 @@ function assertSelfContained(metafile) {
   }
 }
 
+/**
+ * The build empties `outDir` first, so it must be absent, empty or an earlier bundle (it
+ * holds manifest.json). A mistyped `--out-dir .` or `--out-dir ~` is refused, never deleted.
+ */
+export function assertReplaceableOutDir(outDir, root) {
+  const resolved = path.resolve(outDir);
+  const rel = path.relative(resolved, path.resolve(root));
+  if (rel === "" || !rel.startsWith("..")) {
+    throw new Error(`--out-dir ${outDir} is the repository or one of its parents`);
+  }
+  let entries;
+  try {
+    entries = readdirSync(resolved);
+  } catch (err) {
+    if (err?.code === "ENOENT") return;
+    throw err;
+  }
+  if (entries.length && !entries.includes("manifest.json")) {
+    throw new Error(`--out-dir ${outDir} is not empty and holds no earlier plugin runtime`);
+  }
+}
+
 export async function buildPluginRuntime({
   root = ROOT,
   outDir = path.join(root, "plugin-runtime"),
 } = {}) {
   const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   const { build } = await import("esbuild");
+  assertReplaceableOutDir(outDir, root);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const entryFile = path.join(outDir, PREBUILT_ENTRY);
