@@ -1,4 +1,5 @@
 dist
+plugin-runtime
 node_modules
 package
 *.tgz

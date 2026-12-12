@@ -4,9 +4,20 @@ export interface PackageSpec {
 }
 
 export type LaunchPlan =
-  | { kind: "local"; entry: string }
-  | { kind: "spawn"; command: string; args: string[] }
+  | { kind: "local"; source: "dist" | "prebuilt" | "managed"; entry: string }
+  | { kind: "spawn"; source: "global"; command: string; args: string[] }
   | { kind: "install"; meta: PackageSpec };
+
+export type PrebuiltResult = { entry: string } | { entry?: undefined; error: string; code: string };
+
+export const PREBUILT_DIR: "plugin-runtime";
+export const PREBUILT_MANIFEST: "manifest.json";
+
+/** Undefined when the plugin has no `plugin-runtime/`; never an entry unless every hash matches. */
+export function verifyPrebuiltRuntime(
+  pluginRoot: string,
+  meta: PackageSpec,
+): PrebuiltResult | undefined;
 
 export interface SpawnInvocation {
   command: string;
@@ -64,6 +75,32 @@ export function resolveLaunchPlan(opts: {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   hasLocal?: (pluginRoot: string) => boolean;
+  findPrebuilt?: (pluginRoot: string, meta: PackageSpec) => PrebuiltResult | undefined;
   findManaged?: (meta: PackageSpec, env: NodeJS.ProcessEnv) => string | undefined;
   probeGlobal?: (binName: string, env: NodeJS.ProcessEnv) => string | undefined;
+  reportFault?: (message: string, code: string, meta: PackageSpec, env: NodeJS.ProcessEnv) => void;
 }): LaunchPlan;
+
+export function relayChildExit(
+  result: { code: number | null; signal: NodeJS.Signals | null },
+  deps?: {
+    exit?: (code: number) => void;
+    reraise?: (signal: NodeJS.Signals) => void;
+    onFailure?: (code: number) => void;
+  },
+): void;
+
+export function forwardSignalToChild(
+  child: {
+    pid?: number;
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+    kill: (signal?: NodeJS.Signals) => boolean;
+  },
+  signal: NodeJS.Signals,
+  deps?: {
+    platform?: NodeJS.Platform;
+    env?: Record<string, string | undefined>;
+    runTaskkill?: (file: string, args: string[]) => number | null;
+  },
+): void;

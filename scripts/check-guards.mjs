@@ -685,10 +685,10 @@ export function checkPluginManifests(root) {
     } else {
       if (entry.name !== expectedName)
         errors.push(`.claude-plugin/marketplace.json: plugins[0].name must be "${expectedName}"`);
-      // main carries the next version before release.yml publishes it to npm, and
-      // the launcher's fallback runs `npx <pkg>@<plugin version>`. The plugin is
-      // served from the `stable` branch, which release.yml advances only after npm
-      // serves the release; plugin.json at that ref supplies the version.
+      // main carries the next version before release.yml publishes it to npm. The plugin
+      // is served from the `stable` branch, which release.yml advances only after npm
+      // serves the release, with the prebuilt plugin runtime added; plugin.json at that
+      // ref supplies the version.
       // (An npm source is refused by npm 12's allow-remote=none default.)
       if (Object.hasOwn(entry, "version"))
         errors.push(

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Generated plugin runtime; release.yml commits it to the stable branch only.
+plugin-runtime/
 *.log
 *.tgz
 .DS_Store

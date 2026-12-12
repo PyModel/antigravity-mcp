@@ -7,7 +7,8 @@ const ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.u
 const MAX_LINES = 1000;
 const WARN_LINES = 920;
 const EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
-const SKIP_DIRS = new Set([".git", "node_modules", "dist", "coverage"]);
+// plugin-runtime/ holds the generated bundle that release.yml commits to `stable` only.
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", "coverage", "plugin-runtime"]);
 
 const isCode = (name) => EXTENSIONS.has(path.extname(name));
 
@@ -33,7 +34,7 @@ function listCodeFiles(root) {
     );
     return raw
       .split("\0")
-      .filter((rel) => rel && isCode(rel))
+      .filter((rel) => rel && isCode(rel) && !SKIP_DIRS.has(rel.split("/")[0]))
       .map((rel) => path.join(root, rel))
       .filter((full) => existsSync(full) && lstatSync(full).isFile());
   } catch {

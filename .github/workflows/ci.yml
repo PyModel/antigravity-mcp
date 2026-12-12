@@ -65,20 +65,42 @@ jobs:
       - run: npm run test:package
         env:
           npm_config_engine_strict: "true"
-      # Starts the git-installed Claude Code plugin (no dist/) against the published
-      # release of this version; skipped on a release PR, before npm serves the version.
-      - run: npm run test:plugin-launch -- --skip-unpublished
       - run: docker build -t antigravity-mcp-smoke .
         if: matrix.node == 24
       - name: Smoke-test non-root Docker image MCP discovery
         if: matrix.node == 24
         run: node scripts/smoke-docker.mjs antigravity-mcp-smoke
 
+  # The plugin launch fault-injection matrix (scripts/smoke-plugin-launch.mjs) over the
+  # git-installed Claude Code plugin shape. Cells that need npm to serve this version
+  # are listed as skipped on a release PR; the release workflow runs them all from the
+  # tag before it moves stable.
+  plugin-launch:
+    name: plugin launch (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 24]
+    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.node != 24
+        with: { node-version: "${{ matrix.node }}" }
+      - run: npm run test:plugin-launch -- --skip-unpublished
+
   # The one status the main branch ruleset requires; green only when every
   # platform and package gate succeeds.
   test:
     if: ${{ always() }}
-    needs: [suite, package]
+    needs: [suite, package, plugin-launch]
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -86,6 +108,8 @@ jobs:
         env:
           SUITE_RESULT: ${{ needs.suite.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
+          PLUGIN_LAUNCH_RESULT: ${{ needs.plugin-launch.result }}
         run: |
           test "$SUITE_RESULT" = success
           test "$PACKAGE_RESULT" = success
+          test "$PLUGIN_LAUNCH_RESULT" = success

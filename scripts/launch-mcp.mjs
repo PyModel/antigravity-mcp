@@ -4,10 +4,14 @@
  *
  * Git-cloned plugin caches omit the gitignored `dist/` directory. Resolution order:
  *   1. Built local `dist/index.js` when its runtime dependency resolves.
- *   2. The launcher-managed runtime for exactly this plugin's version, installed earlier
+ *   2. The prebuilt, self-contained `plugin-runtime/index.js` that release.yml commits to
+ *      the `stable` branch, only when its manifest names exactly this package and version
+ *      and every file matches its recorded sha256. A cold start then needs no npm and no
+ *      network. A rejected bundle is recorded as a fault and never run.
+ *   3. The launcher-managed runtime for exactly this plugin's version, installed earlier
  *      under `<cache>/antigravity-mcp/runtime/<version>`.
- *   3. Global `antigravity-mcp` on PATH when its version matches package.json.
- *   4. Install the pinned version into that managed runtime, then run it.
+ *   4. Global `antigravity-mcp` on PATH when its version matches package.json.
+ *   5. Install the pinned version into that managed runtime, then run it.
  *
  * The launcher does not use `npx`. npx resolves a spec against the caller's working
  * directory and global tree, so inside this package's own checkout it ran a stale global
@@ -16,7 +20,7 @@
  * starts also work offline.
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -38,7 +42,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const DEFAULT_PACKAGE = "@pymodel/antigravity-mcp";
 const DEFAULT_BIN = "antigravity-mcp";
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
-const RUNTIME_DEPENDENCY = "@modelcontextprotocol/server/stdio";
+const RUNTIME_DEPENDENCY_PACKAGE = "@modelcontextprotocol/server";
+const RUNTIME_DEPENDENCY = `${RUNTIME_DEPENDENCY_PACKAGE}/stdio`;
 const RUNTIME_INSTALL_TIMEOUT_MS = 5 * 60_000;
 const RUNTIME_VERSIONS_KEPT = 3;
 const RUNTIME_STAGE_PREFIX = ".stage-";
@@ -50,6 +55,13 @@ const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
 const CMD_SHIM_RE = /\.(?:cmd|bat)$/i;
 const CMD_SAFE_ARG_RE = /^[A-Za-z0-9._:@/\\-]+$/;
+export const PREBUILT_DIR = "plugin-runtime";
+export const PREBUILT_MANIFEST = "manifest.json";
+const PREBUILT_SCHEMA = 1;
+// Forward-slash relative paths only: no absolute, drive, UNC, `..` or backslash forms.
+const PREBUILT_FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const TRACE_ENV = "ANTIGRAVITY_MCP_LAUNCHER_TRACE";
 
 function resolveWindowsSystemRoot(env = process.env) {
   for (const raw of [env.SystemRoot, env.SYSTEMROOT, env.WINDIR, env.windir]) {
@@ -161,8 +173,15 @@ function isRunnablePackage(packageRoot) {
 /** Node's lookup: `node_modules/<name>` in `fromDir` or any ancestor. */
 function hasInstalledPackage(fromDir, name) {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, "node_modules", ...name.split("/"), "package.json"))) {
-      return true;
+    const manifest = path.join(dir, "node_modules", ...name.split("/"), "package.json");
+    if (existsSync(manifest)) {
+      // Node resolves to the nearest copy, so a damaged one (e.g. emptied by a cache
+      // cleaner: ERR_INVALID_PACKAGE_CONFIG at import) is not saved by a later ancestor.
+      try {
+        return JSON.parse(readFileSync(manifest, "utf8"))?.name === name;
+      } catch {
+        return false;
+      }
     }
     if (path.dirname(dir) === dir) return false;
   }
@@ -185,20 +204,100 @@ export function runtimeCacheRoot(env = process.env) {
 /**
  * Returns the entry of a complete install of exactly `meta.name@meta.version` under
  * `runtimeDir`, or undefined, so a directory holding any other release is never run.
+ *
+ * The check reads files and never asks Node's module resolver. The resolver caches
+ * package.json lookups per process, so a lookup made while the directory was broken (a
+ * cache cleaner removed part of it) made the import of the install that replaced it fail
+ * in the same process, and the first start after the repair exited 1.
  */
 export function managedRuntimeEntry(runtimeDir, meta) {
   const packageRoot = path.join(runtimeDir, "node_modules", ...meta.name.split("/"));
+  let installed;
   try {
-    const installed = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
-    if (installed?.name !== meta.name || installed?.version !== meta.version) return undefined;
+    installed = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
   } catch {
     return undefined;
   }
-  return isRunnablePackage(packageRoot) ? path.join(packageRoot, "dist", "index.js") : undefined;
+  if (installed?.name !== meta.name || installed?.version !== meta.version) return undefined;
+  const entry = path.join(packageRoot, "dist", "index.js");
+  if (!existsSync(entry)) return undefined;
+  // The bundle keeps its dependencies external: a tree missing any of them fails at import.
+  const deps = new Set([RUNTIME_DEPENDENCY_PACKAGE, ...Object.keys(installed.dependencies ?? {})]);
+  return [...deps].every((name) => hasInstalledPackage(packageRoot, name)) ? entry : undefined;
 }
 
 function findManagedRuntime(meta, env) {
   return managedRuntimeEntry(path.join(runtimeCacheRoot(env), meta.version), meta);
+}
+
+function prebuiltFailure(error, code) {
+  return { error: `${PREBUILT_DIR}/ rejected: ${error}`, code };
+}
+
+/**
+ * Checks the prebuilt runtime under `<pluginRoot>/plugin-runtime`. Returns undefined when
+ * there is none, `{ entry }` when its manifest names exactly `meta.name@meta.version` and
+ * every listed file matches its size and sha256, or `{ error, code }` otherwise.
+ *
+ * The hashes catch a partial checkout, a cache cleaner or a bundle left from another
+ * release. They are not a signature: whoever can write the plugin root can also edit
+ * this launcher.
+ */
+export function verifyPrebuiltRuntime(pluginRoot, meta) {
+  const dir = path.join(pluginRoot, PREBUILT_DIR);
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(path.join(dir, PREBUILT_MANIFEST), "utf8"));
+  } catch (err) {
+    if (err?.code === "ENOENT" && !existsSync(dir)) return undefined;
+    return prebuiltFailure(
+      `cannot read ${PREBUILT_MANIFEST} (${err?.code ?? "invalid JSON"})`,
+      "PREBUILT_MANIFEST",
+    );
+  }
+  const files = manifest?.files;
+  if (
+    manifest?.schema !== PREBUILT_SCHEMA ||
+    typeof manifest.name !== "string" ||
+    typeof manifest.version !== "string" ||
+    typeof manifest.entry !== "string" ||
+    !files ||
+    typeof files !== "object" ||
+    !Object.hasOwn(files, manifest.entry)
+  ) {
+    return prebuiltFailure(`${PREBUILT_MANIFEST} has an unknown shape`, "PREBUILT_MANIFEST");
+  }
+  if (manifest.name !== meta.name || manifest.version !== meta.version) {
+    return prebuiltFailure(
+      `it was built for ${manifest.name}@${manifest.version}, not ${meta.name}@${meta.version}`,
+      "PREBUILT_VERSION",
+    );
+  }
+  for (const [file, expected] of Object.entries(files)) {
+    if (
+      !PREBUILT_FILE_RE.test(file) ||
+      file.split("/").includes("..") ||
+      typeof expected?.sha256 !== "string" ||
+      !SHA256_RE.test(expected.sha256) ||
+      !Number.isSafeInteger(expected?.bytes)
+    ) {
+      return prebuiltFailure(
+        `${PREBUILT_MANIFEST} lists an invalid file entry`,
+        "PREBUILT_MANIFEST",
+      );
+    }
+    let body;
+    try {
+      body = readFileSync(path.join(dir, ...file.split("/")));
+    } catch (err) {
+      return prebuiltFailure(`${file} is unreadable (${err?.code ?? "error"})`, "PREBUILT_MISSING");
+    }
+    const actual = createHash("sha256").update(body).digest("hex");
+    if (body.length !== expected.bytes || actual !== expected.sha256) {
+      return prebuiltFailure(`${file} does not match its recorded sha256`, "PREBUILT_SHA");
+    }
+  }
+  return { entry: path.join(dir, ...manifest.entry.split("/")) };
 }
 
 /** Keeps the newest few releases (a running older session may still need its files). */
@@ -345,6 +444,8 @@ export function installManagedRuntime(
     stage,
     "--prefer-online",
     "--prefer-offline=false",
+    // An inherited `offline=true` (env or .npmrc) would refuse the registry outright.
+    "--offline=false",
     "--ignore-scripts",
     "--omit=dev",
     "--global=false",
@@ -410,6 +511,13 @@ export function probeGlobalBinaryVersion(binName, env = process.env, timeoutMs =
   }
 }
 
+// Recorded as `launcher_exit`: a server rewriting the fault log keeps only the categories it
+// knows, and every released server knows this one.
+function reportRejectedPrebuilt(message, code, meta, env) {
+  console.error(message);
+  recordLauncherFault(message, { version: meta.version, code, env });
+}
+
 /**
  * Selects the fastest safe execution plan for the MCP server from a plugin root.
  * Preserves process.cwd() so clients without MCP roots still resolve project paths.
@@ -420,11 +528,13 @@ export function resolveLaunchPlan({
   env = process.env,
   platform = process.platform,
   hasLocal = isRunnablePackage,
+  findPrebuilt = verifyPrebuiltRuntime,
   findManaged = findManagedRuntime,
   probeGlobal = probeGlobalBinaryVersion,
+  reportFault = reportRejectedPrebuilt,
 }) {
   if (hasLocal(pluginRoot)) {
-    return { kind: "local", entry: path.join(pluginRoot, "dist", "index.js") };
+    return { kind: "local", source: "dist", entry: path.join(pluginRoot, "dist", "index.js") };
   }
   const meta = readPluginPackageMeta(pluginRoot);
   if (meta.error || !meta.version) {
@@ -432,14 +542,26 @@ export function resolveLaunchPlan({
       `antigravity-mcp plugin launcher: invalid package.json (${meta.error ?? "missing version"}); cannot select a version-matched fallback runtime.`,
     );
   }
+  const prebuilt = findPrebuilt(pluginRoot, meta);
+  if (prebuilt?.entry) {
+    return { kind: "local", source: "prebuilt", entry: prebuilt.entry };
+  }
+  if (prebuilt?.error) {
+    reportFault(
+      `antigravity-mcp plugin launcher: ${prebuilt.error}; trying the next runtime.`,
+      prebuilt.code,
+      meta,
+      env,
+    );
+  }
   const managedEntry = findManaged(meta, env);
   if (managedEntry) {
-    return { kind: "local", entry: managedEntry };
+    return { kind: "local", source: "managed", entry: managedEntry };
   }
   const globalBin = platform === "win32" ? `${DEFAULT_BIN}.cmd` : DEFAULT_BIN;
   const globalVersion = probeGlobal(globalBin, env);
   if (globalVersion && globalVersion === meta.version) {
-    return { kind: "spawn", command: globalBin, args: [...argv] };
+    return { kind: "spawn", source: "global", command: globalBin, args: [...argv] };
   }
   return { kind: "install", meta: { name: meta.name, version: meta.version } };
 }
@@ -583,9 +705,9 @@ function describeFallbackFailure(command, code, meta) {
 
 function describeInstallFailure(error, meta) {
   return (
-    `antigravity-mcp plugin launcher: local dist/ is missing, no version-matched global "${DEFAULT_BIN}" was found, ` +
+    `antigravity-mcp plugin launcher: local dist/ is missing, no verified prebuilt runtime or version-matched global "${DEFAULT_BIN}" was found, ` +
     `and installing ${meta.name}@${meta.version} into the launcher runtime cache failed: ${error}. ` +
-    `The first start of each release needs npm registry access; later starts run offline. ${restoreHint(meta)}`
+    `Installs from the stable branch carry a prebuilt runtime and need no registry; other checkouts need npm registry access once per release. ${restoreHint(meta)}`
   );
 }
 
@@ -620,21 +742,37 @@ function runSpawned(command, args, meta) {
   });
   child.on("exit", (code, signal) => {
     detachSignals();
-    if (signal) {
-      try {
-        process.kill(process.pid, signal);
-      } catch {
-        process.exit(1);
-      }
-      return;
-    }
-    if (code !== null && code !== 0) {
-      const msg = describeFallbackFailure(command, code, meta);
-      console.error(msg);
-      recordLauncherFault(msg, { version: meta?.version, code: `EXIT_${code}` });
-    }
-    process.exit(code ?? 0);
+    relayChildExit(
+      { code, signal },
+      {
+        onFailure: (exitCode) => {
+          const msg = describeFallbackFailure(command, exitCode, meta);
+          console.error(msg);
+          recordLauncherFault(msg, { version: meta?.version, code: `EXIT_${exitCode}` });
+        },
+      },
+    );
   });
+}
+
+/**
+ * Ends the launcher the way its spawned server ended: re-raises the child's signal, or
+ * exits with its code after `onFailure` reports a non-zero exit. Windows cannot re-raise
+ * some signals (SIGHUP throws ENOSYS), so a failed re-raise exits 1.
+ */
+export function relayChildExit({ code, signal }, deps = {}) {
+  const exit = deps.exit ?? ((c) => process.exit(c));
+  const reraise = deps.reraise ?? ((s) => process.kill(process.pid, s));
+  if (signal) {
+    try {
+      reraise(signal);
+    } catch {
+      exit(1);
+    }
+    return;
+  }
+  if (code !== null && code !== 0) deps.onFailure?.(code);
+  exit(code ?? 0);
 }
 
 function isSameEntry(argvPath, moduleUrl) {
@@ -667,7 +805,12 @@ if (isMain) {
       recordLauncherFault(msg, { version: plan.meta.version, code: `INSTALL_${installed.code}` });
       process.exit(1);
     }
-    plan = { kind: "local", entry: installed.entry };
+    plan = { kind: "local", source: "install", entry: installed.entry };
+  }
+  if (process.env[TRACE_ENV] === "1") {
+    console.error(
+      `antigravity-mcp plugin launcher: source=${plan.source} entry=${plan.entry ?? plan.command}`,
+    );
   }
   if (plan.kind === "local") {
     await import(pathToFileURL(plan.entry).href);
