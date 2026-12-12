@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +8,11 @@ import {
   resolveLaunchPlan,
   verifyPrebuiltRuntime,
 } from "../scripts/launch-mcp.mjs";
-import { buildPluginRuntime } from "../scripts/build-plugin-runtime.mjs";
+import {
+  assertReplaceableOutDir,
+  buildPluginRuntime,
+  isRepoOrAncestor,
+} from "../scripts/build-plugin-runtime.mjs";
 import {
   NAME,
   REPO_ROOT,
@@ -146,6 +150,28 @@ describe("buildPluginRuntime output directory", () => {
       await expect(buildPluginRuntime({ root: REPO_ROOT, outDir })).rejects.toThrow(/--out-dir/);
     }
     expect(readFileSync(path.join(other, "keep.txt"), "utf8")).toBe("user data");
+  });
+
+  it("treats another Windows drive as unrelated, and the repo and its parents as protected", () => {
+    const root = "C:\\work\\repo";
+    expect(isRepoOrAncestor("D:\\temp\\bundle", root, path.win32)).toBe(false);
+    expect(isRepoOrAncestor("C:\\work\\repo\\plugin-runtime", root, path.win32)).toBe(false);
+    expect(isRepoOrAncestor("C:\\work\\repo", root, path.win32)).toBe(true);
+    expect(isRepoOrAncestor("C:\\", root, path.win32)).toBe(true);
+  });
+
+  it("removes its own partial output when a build fails, and retries over a stopped build", async () => {
+    const root = tempDir("agy-prebuilt-fail-");
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "x", version: "1.0.0" }));
+    const outDir = path.join(tempDir("agy-prebuilt-fail-out-"), "bundle");
+    // No src/index.ts: esbuild fails after the directory was taken over.
+    await expect(buildPluginRuntime({ root, outDir })).rejects.toThrow();
+    expect(existsSync(outDir)).toBe(false);
+
+    mkdirSync(outDir);
+    writeFileSync(path.join(outDir, ".build-in-progress"), "");
+    writeFileSync(path.join(outDir, "index.js"), "partial");
+    expect(() => assertReplaceableOutDir(outDir, root)).not.toThrow();
   });
 });
 

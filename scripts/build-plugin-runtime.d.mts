@@ -19,3 +19,9 @@ export function buildPluginRuntime(opts?: { root?: string; outDir?: string }): P
 }>;
 
 export function assertReplaceableOutDir(outDir: string, root: string): void;
+
+export function isRepoOrAncestor(
+  dir: string,
+  root: string,
+  p?: typeof import("node:path"),
+): boolean;

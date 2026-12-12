@@ -38,7 +38,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyPrebuiltRuntime } from "./launch-mcp.mjs";
 import { STALE_VERSION, describeCell, matrixCells, runCell } from "./plugin-launch-matrix.mjs";
-import { VERDACCIO_VERSION, runStalePackumentCell } from "./plugin-launch-registry.mjs";
+import {
+  VERDACCIO_VERSION,
+  onlineNpmEnv,
+  runStalePackumentCell,
+} from "./plugin-launch-registry.mjs";
 
 const repoRoot = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const EXPORT_MARKER = ".plugin-matrix-export";
@@ -78,6 +82,8 @@ function realTool(name) {
  */
 function isPublished(spec, version, realNpm) {
   const res = spawnSync(realNpm, ["view", spec, "version", "--prefer-online"], {
+    // The caller's offline settings belong to the cells under test, not to this lookup.
+    env: onlineNpmEnv(process.env),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 60_000,

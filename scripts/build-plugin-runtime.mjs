@@ -73,14 +73,24 @@ function assertSelfContained(metafile) {
   }
 }
 
+// Written first and removed last: a directory holding it is a build of ours that stopped.
+const BUILD_MARKER = ".build-in-progress";
+
+/** True when `dir` is `root` or one of its ancestors (`p` is injectable for win32 tests). */
+export function isRepoOrAncestor(dir, root, p = path) {
+  const rel = p.relative(p.resolve(dir), p.resolve(root));
+  // On Windows a path on another drive comes back absolute: not an ancestor.
+  return rel === "" || (!rel.startsWith("..") && !p.isAbsolute(rel));
+}
+
 /**
- * The build empties `outDir` first, so it must be absent, empty or an earlier bundle (it
- * holds manifest.json). A mistyped `--out-dir .` or `--out-dir ~` is refused, never deleted.
+ * The build empties `outDir` first, so it must be absent, empty, an earlier bundle (it holds
+ * manifest.json) or a stopped build of ours. A mistyped `--out-dir .` or `--out-dir ~` is
+ * refused, never deleted.
  */
 export function assertReplaceableOutDir(outDir, root) {
   const resolved = path.resolve(outDir);
-  const rel = path.relative(resolved, path.resolve(root));
-  if (rel === "" || !rel.startsWith("..")) {
+  if (isRepoOrAncestor(resolved, root)) {
     throw new Error(`--out-dir ${outDir} is the repository or one of its parents`);
   }
   let entries;
@@ -90,7 +100,7 @@ export function assertReplaceableOutDir(outDir, root) {
     if (err?.code === "ENOENT") return;
     throw err;
   }
-  if (entries.length && !entries.includes("manifest.json")) {
+  if (entries.length && !entries.includes("manifest.json") && !entries.includes(BUILD_MARKER)) {
     throw new Error(`--out-dir ${outDir} is not empty and holds no earlier plugin runtime`);
   }
 }
@@ -104,6 +114,19 @@ export async function buildPluginRuntime({
   assertReplaceableOutDir(outDir, root);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
+  writeFileSync(path.join(outDir, BUILD_MARKER), "");
+  try {
+    const built = await writeBundle(root, outDir, pkg, build);
+    rmSync(path.join(outDir, BUILD_MARKER));
+    return built;
+  } catch (err) {
+    // The directory is ours now: leave nothing half-built behind.
+    rmSync(outDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function writeBundle(root, outDir, pkg, build) {
   const entryFile = path.join(outDir, PREBUILT_ENTRY);
   const result = await build({
     absWorkingDir: root,
