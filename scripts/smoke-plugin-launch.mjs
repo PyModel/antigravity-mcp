@@ -15,7 +15,7 @@
  * `--skip-unpublished` exits 0 when npm does not serve this version yet (a release PR).
  * The release workflow runs it without the flag before it moves `stable`.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -37,16 +37,22 @@ const root = path.dirname(fileURLToPath(new URL("../package.json", import.meta.u
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const spec = `${pkg.name}@${pkg.version}`;
 
-function publishedVersion() {
-  try {
-    return execFileSync("npm", ["view", spec, "version", "--prefer-online"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 60_000,
-    }).trim();
-  } catch {
-    return "";
-  }
+/**
+ * True when npm serves this version, false only when the registry confirms it does not
+ * (E404). Any other lookup failure throws, so a registry outage cannot turn the gate into
+ * a skip.
+ */
+function isPublished() {
+  const res = spawnSync("npm", ["view", spec, "version", "--prefer-online"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+  });
+  if (res.status === 0 && res.stdout.trim() === pkg.version) return true;
+  if (res.status !== 0 && /\bcode E404\b/.test(res.stderr)) return false;
+  throw new Error(
+    `cannot tell whether npm serves ${spec} (status ${res.status ?? res.signal ?? res.error?.code}): ${res.stderr.trim().slice(-400)}`,
+  );
 }
 
 /** Copies the git-tracked tree: what a git-based plugin install receives (no dist/). */
@@ -134,7 +140,7 @@ if (process.platform === "win32") {
   console.log("Plugin launch smoke skipped: the fixture uses POSIX shell stubs.");
   process.exit(0);
 }
-if (process.argv.includes("--skip-unpublished") && publishedVersion() !== pkg.version) {
+if (process.argv.includes("--skip-unpublished") && !isPublished()) {
   console.log(`Plugin launch smoke skipped: npm does not serve ${spec} yet.`);
   process.exit(0);
 }

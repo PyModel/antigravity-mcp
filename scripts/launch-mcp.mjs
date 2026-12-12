@@ -43,6 +43,8 @@ const RUNTIME_INSTALL_TIMEOUT_MS = 5 * 60_000;
 const RUNTIME_VERSIONS_KEPT = 3;
 const RUNTIME_STAGE_PREFIX = ".stage-";
 const RUNTIME_STAGE_MAX_AGE_MS = 60 * 60_000;
+const RUNTIME_LOCK_WAIT_MS = 30_000;
+const RUNTIME_LOCK_STALE_MS = 2 * 60_000;
 const NPM_CLI_SCRIPTS = { "npm.cmd": "npm-cli.js", "npx.cmd": "npx-cli.js" };
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]/;
@@ -143,11 +145,35 @@ export function readPluginPackageMeta(pluginRoot) {
 /** True when `packageRoot` holds a built entry whose runtime dependency resolves from it. */
 function isRunnablePackage(packageRoot) {
   if (!existsSync(path.join(packageRoot, "dist", "index.js"))) return false;
+  let dependencies;
   try {
     createRequire(path.join(packageRoot, "package.json")).resolve(RUNTIME_DEPENDENCY);
-    return true;
+    const manifest = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
+    dependencies = Object.keys(manifest?.dependencies ?? {});
   } catch {
     return false;
+  }
+  // The bundle keeps its dependencies external, so a tree missing any of them (for
+  // example, one removed by a cache cleaner) fails at import and must not be selected.
+  return dependencies.every((name) => hasInstalledPackage(packageRoot, name));
+}
+
+/** Node's lookup: `node_modules/<name>` in `fromDir` or any ancestor. */
+function hasInstalledPackage(fromDir, name) {
+  for (let dir = fromDir; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, "node_modules", ...name.split("/"), "package.json"))) {
+      return true;
+    }
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
+/** Best-effort removal: cleanup must never fail a start whose runtime is already usable. */
+function removeQuietly(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Left for a later prune; a permission error here changes no launch outcome.
   }
 }
 
@@ -194,14 +220,14 @@ export function pruneManagedRuntimes(root, keepVersion, now = Date.now()) {
     }
     if (entry.name.startsWith(RUNTIME_STAGE_PREFIX)) {
       // A stage this old belongs to a killed install; a live install finishes far sooner.
-      if (now - mtimeMs > RUNTIME_STAGE_MAX_AGE_MS) rmSync(dir, { recursive: true, force: true });
+      if (now - mtimeMs > RUNTIME_STAGE_MAX_AGE_MS) removeQuietly(dir);
     } else if (entry.name !== keepVersion && SEMVER_RE.test(entry.name)) {
       versions.push({ dir, mtimeMs });
     }
   }
   versions.sort((a, b) => b.mtimeMs - a.mtimeMs);
   for (const { dir } of versions.slice(RUNTIME_VERSIONS_KEPT - 1)) {
-    rmSync(dir, { recursive: true, force: true });
+    removeQuietly(dir);
   }
 }
 
@@ -216,16 +242,61 @@ function placeStage(stage, finalDir, meta) {
     renameSync(stage, finalDir);
     return true;
   } catch {
-    if (!existsSync(finalDir) || managedRuntimeEntry(finalDir, meta)) return false;
+    // finalDir exists: replace it below only if it is still broken.
+  }
+  // Only a lock holder ever moves an existing finalDir, and it rechecks validity under the
+  // lock, so a runtime another launcher just published (and may be importing) is never
+  // moved. A lock-free rename above can only fill an absent finalDir.
+  const placed = withRuntimeLock(path.dirname(finalDir), meta.version, () => {
+    if (managedRuntimeEntry(finalDir, meta)) return false;
+    const aside = `${path.join(path.dirname(finalDir), RUNTIME_STAGE_PREFIX)}${meta.version}-broken-${randomBytes(4).toString("hex")}`;
+    try {
+      if (existsSync(finalDir)) renameSync(finalDir, aside);
+      renameSync(stage, finalDir);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      removeQuietly(aside);
+    }
+  });
+  return placed === true;
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `fn` while holding `<root>/.lock-<version>` (mkdir is atomic), and returns its
+ * result, or undefined if the lock stays busy for RUNTIME_LOCK_WAIT_MS. A lock older than
+ * RUNTIME_LOCK_STALE_MS belongs to a killed launcher and is taken over.
+ */
+function withRuntimeLock(root, version, fn) {
+  const lock = path.join(root, `.lock-${version}`);
+  const deadline = Date.now() + RUNTIME_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") return undefined;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > RUNTIME_LOCK_STALE_MS) {
+        removeQuietly(lock);
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    if (Date.now() > deadline) return undefined;
+    sleepSync(50);
   }
   try {
-    const aside = `${path.join(path.dirname(finalDir), RUNTIME_STAGE_PREFIX)}${meta.version}-broken-${randomBytes(4).toString("hex")}`;
-    renameSync(finalDir, aside);
-    renameSync(stage, finalDir);
-    rmSync(aside, { recursive: true, force: true });
-    return true;
-  } catch {
-    return existsSync(path.join(finalDir, "package.json")) && !existsSync(stage);
+    return fn();
+  } finally {
+    removeQuietly(lock);
   }
 }
 
@@ -262,7 +333,7 @@ export function installManagedRuntime(
     const manifest = { private: true, dependencies: { [meta.name]: meta.version } };
     writeFileSync(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   } catch (err) {
-    if (stage) rmSync(stage, { recursive: true, force: true });
+    if (stage) removeQuietly(stage);
     return {
       error: `cannot prepare the runtime cache (${err.code ?? err.message})`,
       code: "CACHE",
@@ -306,11 +377,11 @@ export function installManagedRuntime(
     failure = { error: `npm install ${spec} produced no runnable package`, code: "INCOMPLETE" };
   }
   if (failure) {
-    rmSync(stage, { recursive: true, force: true });
+    removeQuietly(stage);
     return failure;
   }
   if (!placeStage(stage, finalDir, meta)) {
-    rmSync(stage, { recursive: true, force: true });
+    removeQuietly(stage);
     const winner = managedRuntimeEntry(finalDir, meta);
     if (winner) return { entry: winner };
     return { error: `cannot move the new install into ${finalDir}`, code: "RENAME" };

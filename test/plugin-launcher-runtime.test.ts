@@ -132,6 +132,25 @@ describe("managed runtime entry", () => {
     rmSync(path.join(dir, "node_modules", "@modelcontextprotocol"), { recursive: true });
     expect(managedRuntimeEntry(dir, META)).toBeUndefined();
   });
+
+  it("rejects an install missing any declared runtime dependency", () => {
+    const dir = tempDir("agy-runtime-deps-");
+    writeRelease(dir, VERSION);
+    const pkgJson = path.join(dir, "node_modules", "@pymodel", "antigravity-mcp", "package.json");
+    writeFileSync(
+      pkgJson,
+      JSON.stringify({
+        name: NAME,
+        version: VERSION,
+        dependencies: { "@modelcontextprotocol/server": "^2.4.0", zod: "^4.6.7" },
+      }),
+    );
+    // zod is external to the bundle: without it the import fails before MCP starts.
+    expect(managedRuntimeEntry(dir, META)).toBeUndefined();
+    mkdirSync(path.join(dir, "node_modules", "zod"));
+    writeFileSync(path.join(dir, "node_modules", "zod", "package.json"), '{"name":"zod"}');
+    expect(managedRuntimeEntry(dir, META)).toBeDefined();
+  });
 });
 
 describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
@@ -200,6 +219,21 @@ describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
     expect(readdirSync(runtimeRoot)).toEqual([VERSION]);
   });
 
+  it("takes over a stale replacement lock left by a killed launcher", () => {
+    const { env, runtimeRoot } = fixture();
+    const broken = path.join(runtimeRoot, VERSION);
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(path.join(broken, "partial"), "");
+    const lock = path.join(runtimeRoot, `.lock-${VERSION}`);
+    mkdirSync(lock);
+    const old = (Date.now() - 10 * 60_000) / 1000;
+    utimesSync(lock, old, old);
+    const result = installManagedRuntime(META, { env });
+    expect(result).toEqual({ entry: managedRuntimeEntry(broken, META) });
+    expect(result.entry).toBeDefined();
+    expect(readdirSync(runtimeRoot)).toEqual([VERSION]);
+  });
+
   it("replaces a broken runtime directory instead of failing every later start", () => {
     const { capture, env, runtimeRoot } = fixture();
     const broken = path.join(runtimeRoot, VERSION);
@@ -244,6 +278,33 @@ describe("installManagedRuntime on Windows", () => {
     expect(readdirSync(runtimeCacheRoot({ XDG_CACHE_HOME: cache }))).toEqual([]);
   });
 });
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "pruneManagedRuntimes permission errors",
+  () => {
+    it("does not throw when an old runtime cannot be removed", () => {
+      const root = tempDir("agy-runtime-prune-perm-");
+      const now = Date.now();
+      for (const [name, ageMs] of [
+        ["1.0.0", 9_000],
+        ["1.1.0", 3_000],
+        ["1.2.0", 2_000],
+      ] as const) {
+        mkdirSync(path.join(root, name, "locked", "inner"), { recursive: true });
+        const t = (now - ageMs) / 1000;
+        utimesSync(path.join(root, name), t, t);
+      }
+      const locked = path.join(root, "1.0.0", "locked");
+      chmodSync(locked, 0o000);
+      try {
+        expect(() => pruneManagedRuntimes(root, "2.0.0", now)).not.toThrow();
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+      expect(readdirSync(root).sort()).toEqual(["1.0.0", "1.1.0", "1.2.0"]);
+    });
+  },
+);
 
 describe("pruneManagedRuntimes", () => {
   it("keeps the current release and the two newest others, and drops abandoned stages", () => {
