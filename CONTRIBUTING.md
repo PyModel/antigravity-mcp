@@ -30,6 +30,13 @@ npm run test:agy-contract # read-only live agy CLI contract probe (0 model turns
 npx vitest run test/agy.live.test.ts
 ```
 
+On busy macOS hosts, `ps` output can exceed the 1 MiB default for `spawnSync`. Both process snapshots in
+`scripts/run-ci-tests.mjs` use a bounded 64 MiB buffer so the watchdog can still find detached helpers.
+If a cleanup test times out, check the watchdog’s stderr for a `ps` snapshot failure with `ENOBUFS`
+before changing any timeout. The diagnostic identifies which snapshot failed and omits its contents.
+For monitor tests, advance the polling clock with the monitor open. Mount the animated pane at the
+first visual assertion when earlier frames are irrelevant to the test.
+
 ## Engineering Guardrails
 
 Every change must uphold these invariants. Reviewers and CI reject PRs that weaken them.

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import type { DelegationRequest } from "./delegation-types.js";
 import type { Lane } from "./concurrency.js";
 import { InvalidRequestError } from "./failure.js";
 import {
@@ -36,6 +37,7 @@ export function computeRunFingerprint(parts: {
   conversationId?: string;
   writePaths?: string[];
   outputPath?: string;
+  request?: DelegationRequest;
 }): string {
   const hash = createHash("sha256");
   hash.update(parts.tool).update("\0");
@@ -46,7 +48,39 @@ export function computeRunFingerprint(parts: {
   hash.update(parts.prompt);
   // Preserve legacy hashes when outputPath is omitted; prompts forbid NUL bytes.
   if (parts.outputPath) hash.update("\0output_path:").update(parts.outputPath);
-  return hash.digest("hex").slice(0, 24);
+  const work = hash.digest("hex").slice(0, 24);
+  const req = parts.request;
+  if (!req?.idempotencyKey) return work;
+  // Keep the original work identity for duplicate writers. The versioned suffix
+  // binds explicit choices to a key without binding it to mutable model inventory.
+  const sorted = (values?: readonly string[]) => (values?.length ? [...values].sort() : undefined);
+  const execution = JSON.stringify({
+    model: req.model,
+    effort: req.effort,
+    excludeModelFamilies: sorted(req.excludeModelFamilies),
+    differentFamilyFromSession: req.differentFamilyFromSession,
+    jsonSchema: req.jsonSchema,
+    agent: req.agent,
+    project: req.project,
+    remoteAgent: req.remoteAgent,
+    slashCommands: req.slashCommands,
+    sandbox: req.sandbox,
+    dirs: sorted(req.dirs),
+    referenceDirs: sorted(req.referenceDirs),
+    writableDirs: sorted(req.writableDirs),
+    writePaths: sorted(req.writePaths),
+    writeProfiles: sorted(req.writeProfiles),
+    writeScope: req.writeScope,
+    backup: req.backup,
+    briefPrecedence: req.briefPrecedence,
+    promptFile: req.promptFile,
+    after: sorted(req.after),
+    timeoutSec: req.timeoutSec,
+    idleTimeoutSec: req.idleTimeoutSec,
+    maxTokens: req.maxTokens,
+    maxCacheReadTokens: req.maxCacheReadTokens,
+  });
+  return work + ":v2:" + createHash("sha256").update(execution).digest("hex").slice(0, 24);
 }
 
 export type DuplicateCheckResult<H> =
@@ -134,7 +168,10 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   }
   if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
     for (const h of opts.live) {
-      if (!isTerminalState(h.record.state) && h.record.fingerprint === opts.fingerprint) {
+      if (
+        !isTerminalState(h.record.state) &&
+        h.record.fingerprint?.split(":")[0] === opts.fingerprint.split(":")[0]
+      ) {
         throw new DuplicateRunError(h.record);
       }
     }

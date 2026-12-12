@@ -23,7 +23,12 @@ function fold(
   box: SteerBox,
   prompt: string,
   transformReplacement?: (raw: string) => string,
-): { prompt: string; rollback: (reason: string) => void; logs: SteerRecord[][] } {
+): {
+  prompt: string;
+  commit: () => void;
+  rollback: (reason: string) => void;
+  logs: SteerRecord[][];
+} {
   const logs: SteerRecord[][] = [];
   const res = foldQueuedSteersForStart({
     runId,
@@ -70,10 +75,12 @@ describe("queued steer folding before turn 1", () => {
     expect(expected).toBeGreaterThan(0);
     expect(expected).toBeLessThan(entries.length);
 
-    const { prompt } = fold("run_prefix", box, "BASE PROMPT");
+    const { prompt, commit } = fold("run_prefix", box, "BASE PROMPT");
     expect(prompt).toBe(composeQueuedPrompt("BASE PROMPT", entries.slice(0, expected)));
     expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 
+    expect(box.log("run_prefix")?.filter((r) => r.status === "sending")).toHaveLength(expected);
+    commit();
     const log = box.log("run_prefix") ?? [];
     const delivered = log.filter((r) => r.status === "delivered");
     expect(delivered).toHaveLength(expected);
@@ -112,11 +119,13 @@ describe("queued steer folding before turn 1", () => {
     const expected = largestSendablePrefix("BASE PROMPT", entries);
     expect(expected).toBeGreaterThanOrEqual(1);
 
-    const { prompt } = fold("run_replace", box, "BASE PROMPT");
+    const { prompt, commit } = fold("run_replace", box, "BASE PROMPT");
     expect(prompt).toBe(composeQueuedPrompt("BASE PROMPT", entries.slice(0, expected)));
     expect(prompt.startsWith("ORIGINAL PROMPT")).toBe(true);
     expect(prompt).not.toContain("BASE PROMPT");
 
+    expect(box.log("run_replace")?.filter((r) => r.status === "sending")).toHaveLength(expected);
+    commit();
     const log = box.log("run_replace") ?? [];
     expect(log.filter((r) => r.status === "delivered")).toHaveLength(expected);
     expect(log.filter((r) => r.status === "pending")).toHaveLength(entries.length - expected);

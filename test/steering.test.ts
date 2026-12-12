@@ -249,9 +249,9 @@ describe("steer_run on a live run", () => {
     const outcome = await delegator.getRun(runId, { waitSec: 5 });
     expect(outcome.record.state).toBe("completed");
     expect(outcome.record.output).toBe("first answer");
-    expect(outcome.record.steering?.[0]?.status).toBe("dropped");
+    expect(outcome.record.steering?.[0]?.status).toBe("uncertain");
     expect(outcome.record.steering?.[0]?.reason).toMatch(/^the steering turn failed: /);
-    expect(outcome.record.note).toMatch(/Steering was not applied/);
+    expect(outcome.record.note).toMatch(/Steering delivery unconfirmed/);
   });
 
   it("drops a pending steer when the run is cancelled", async () => {

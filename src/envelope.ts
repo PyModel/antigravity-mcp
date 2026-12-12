@@ -114,7 +114,7 @@ function shape(o: Record<string, unknown>): AgyEnvelope | null {
     response: str(o.response),
     ...(str(o.error) ? { error: str(o.error) } : {}),
     numTurns: num(o.num_turns),
-    numTurnsKnown: typeof o.num_turns === "number",
+    numTurnsKnown: isUsageNumber(o.num_turns) && Number.isSafeInteger(o.num_turns),
     durationSeconds: num(o.duration_seconds),
     usage: usageOf(o.usage),
     usageKnown: hasUsage(o.usage),

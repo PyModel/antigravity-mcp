@@ -16,6 +16,7 @@ export type SearchTarget = "runs" | "activity" | "output" | "files" | "details";
 export type Connection = {
   status: "unknown" | "connected" | "unavailable";
   server: string | null;
+  phase?: "startup" | "lost";
   reason?: string;
   message?: string;
 };
@@ -35,6 +36,7 @@ export type Actions = {
   setFilter: (filter: MonitorFilter) => Promise<void>;
   /** Show another page of the run list; 0 is the newest rows. */
   page: (page: number) => Promise<void>;
+  bodyPage: (page: number) => Promise<void>;
   setView: (view: MonitorView) => Promise<void>;
   backToList: () => Promise<void>;
   openSearch: () => Promise<void>;
@@ -47,7 +49,7 @@ export type Actions = {
   askStop: () => Promise<void>;
   confirmStop: () => Promise<void>;
   cancelStop: () => Promise<void>;
-  copyPath: (path: string, surface?: RenderSurface) => Promise<void>;
+  copyPath: (path: string, surface?: RenderSurface, label?: string) => Promise<void>;
   toggleHelp: () => Promise<void>;
 };
 
@@ -66,6 +68,7 @@ export type Ctx = {
   connection: Connection;
   fresh: Freshness;
   freshLook: FreshLook;
+  nextRefresh: number | null;
   /** The session's project, for the header. */
   project: string;
   tasks: Tasks;
@@ -81,6 +84,7 @@ export type Ctx = {
   listPage: number;
   view: MonitorView;
   detailOpen: boolean;
+  showDetail: boolean;
   search: MonitorSearch;
   /** Which surface the active search query filters. */
   searchTarget: SearchTarget;

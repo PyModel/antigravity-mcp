@@ -13,6 +13,7 @@ import { clipPartialOutput } from "./runner-args.js";
 import type { RunRequest, RunResult } from "./runner.js";
 
 export interface SettleRunInput {
+  treeKillUnconfirmed: boolean;
   req: RunRequest;
   cfg: Config;
   outputFormat: "json" | "stream-json" | undefined;
@@ -74,6 +75,28 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
     : {};
 
+  if (outputFailure || input.treeKillUnconfirmed) {
+    const failure =
+      outputFailure ??
+      Object.assign(
+        new AgyFailure(
+          "agy_error",
+          "Child process termination unconfirmed. Inspect the workspace before retrying.",
+          req.model,
+        ),
+        { finishedReason: "interrupted" },
+      );
+    throw Object.assign(failure, {
+      ...(input.treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {}),
+      ...(spent ? { usage: spent } : {}),
+      ...(details ? { details } : {}),
+      usageKnown: envelope?.usageKnown ?? false,
+      ...partialMeta,
+      ...(outputFailure ? sessionMeta : conversationId ? { conversationId } : {}),
+      ...envelopeTurns,
+    });
+  }
+
   if (tokenBudgetExceeded) {
     const what =
       budgetHit === "cache_read"
@@ -97,13 +120,17 @@ export function settleRunResult(input: SettleRunInput): RunResult {
   }
   if (earlyAuthFailure) throw earlyAuthFailure;
 
+  // Cached reads are billed separately and may be nonzero even with a zero total.
+  const noSpend = !spent || Object.values(spent).every((count) => count === 0);
   const envelopeZeroTurn =
     envelope !== null &&
     envelope.numTurnsKnown === true &&
     envelope.numTurns === 0 &&
+    envelope.deniedActions.length === 0 &&
+    envelope.structuredOutput === undefined &&
     !anyNonUserStep &&
     !answer &&
-    (!spent || spent.totalTokens === 0);
+    noSpend;
   const earlyQuotaZeroTurn =
     envelope === null &&
     outputFormat === "stream-json" &&
@@ -111,7 +138,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     !anyNonUserStep &&
     modelSteps === 0 &&
     !answer &&
-    (!spent || spent.totalTokens === 0);
+    noSpend;
 
   // If idle_timeout_sec / AGY_IDLE_STALL_SEC fired before authStallMs or quotaStallMs,
   // resolve the underlying auth/quota failure so cooldowns, failover, and sign-in advice still trigger (`S9`).
@@ -140,7 +167,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
   }
   if (earlyQuotaFailure) {
     const zeroTurn = envelopeZeroTurn || earlyQuotaZeroTurn;
-    const zeroMeta = !envelope && zeroTurn ? { numTurns: 0 } : {};
+    const zeroMeta = { noExecution: zeroTurn, ...(!envelope && zeroTurn ? { numTurns: 0 } : {}) };
     throw Object.assign(earlyQuotaFailure, {
       ...(spent ? { usage: spent } : {}),
       usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
@@ -150,17 +177,6 @@ export function settleRunResult(input: SettleRunInput): RunResult {
       ...zeroMeta,
     });
   }
-  if (outputFailure) {
-    throw Object.assign(outputFailure, {
-      ...(spent ? { usage: spent } : {}),
-      ...(details ? { details } : {}),
-      usageKnown: envelope?.usageKnown ?? false,
-      ...partialMeta,
-      ...sessionMeta,
-      ...envelopeTurns,
-    });
-  }
-
   let finishedReason = envelope?.finishedReason;
   if (!finishedReason) {
     if (idleStalled) finishedReason = "idle_stall";
@@ -184,7 +200,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     }
     const resumable = failure.kind === "session_not_found" ? undefined : conversationId;
     const zeroTurn = envelopeZeroTurn || (idleStalled && earlyQuotaZeroTurn);
-    const zeroMeta = !envelope && zeroTurn ? { numTurns: 0 } : {};
+    const zeroMeta = { noExecution: zeroTurn, ...(!envelope && zeroTurn ? { numTurns: 0 } : {}) };
     throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
       ...(spent ? { usage: spent } : {}),
       ...(details ? { details } : {}),

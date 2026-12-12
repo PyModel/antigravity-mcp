@@ -161,13 +161,13 @@ const commonShape = {
   idempotency_key: flagValue()
     .optional()
     .describe(
-      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled runs and pre-spawn `not_started` failures), instead of spawning a duplicate. Reusing a key with different arguments is rejected; pass `retry_failed: true` to deliberately start the next numbered attempt after a failed, timed_out, or interrupted run.",
+      "Caller-chosen key for deduplicating retries: re-sending the same key attaches to the earlier run with that key (excluding cancelled reads, cancelled queued runs and pre-spawn `not_started` failures), instead of spawning a duplicate. A started write keeps its key even after cancellation. Inspect changes before retrying. Reusing a key with different execution or output choices is rejected; pass `retry_failed: true` to deliberately start the next numbered attempt after a failed, timed_out, interrupted, or a cancelled started write run.",
     ),
   retry_failed: z
     .boolean()
     .optional()
     .describe(
-      "When true with `idempotency_key`, starts the next numbered attempt (`attempt: #2`, `#3`, ...) if the latest run for this key ended in failed, timed_out, or interrupted. Active (queued/running) and completed runs are still reused and never duplicated.",
+      "When true with `idempotency_key`, starts the next numbered attempt (`attempt: #2`, `#3`, ...) if the latest run for this key ended in failed, timed_out, interrupted, or a cancelled started write. Active (queued/running) and completed runs are still reused and never duplicated.",
     ),
   allow_duplicate: z
     .boolean()
@@ -435,6 +435,7 @@ export const LIST_RUNS_SCHEMA = z.object({
     .enum([
       "all",
       "active",
+      "recovery",
       "queued",
       "running",
       "completed",
@@ -444,7 +445,9 @@ export const LIST_RUNS_SCHEMA = z.object({
       "interrupted",
     ])
     .optional()
-    .describe("Filter runs by state (default `all`)."),
+    .describe(
+      "Filter runs by state (default `all`). `recovery` lists interrupted, failed, timed-out and cancelled work for inspection without replay.",
+    ),
   limit: z.number().int().min(1).max(200).optional().describe("Max runs to return (default 30)."),
   cwd: safePath().optional().describe("Optional working directory filter."),
   failure_kind: z
@@ -888,8 +891,7 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "cancel_run",
     description:
-      "Deterministically cancel an in-flight run, dequeue a waiting run (confirming state " +
-      "transition, session_id, write summary, and whether any write side effects occurred), or " +
+      "Request cancellation of an in-flight run or dequeue a waiting run. Check the outcome for pending or unconfirmed stops. Inspect write effects before retrying. You can also " +
       "toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active " +
       "runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
     annotations: {

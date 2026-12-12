@@ -3,7 +3,7 @@
 // and changed files only from nonce-verified header lines; these tests
 // render real server output and parse it with the mod's own code, so a
 // change on either side fails here.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MOD_SCHEMA_VERSION,
   clipCols,
@@ -30,14 +30,14 @@ import {
   summarize,
   summaryText,
 } from "../hooks/store.js";
-import { scrubPreview } from "../src/live-runs.js";
+import { COMPLETED_RUN_SCHEMA, completedFromRunRecord, scrubPreview } from "../src/live-runs.js";
 import {
   renderDelegation,
   renderDetachedRun,
   renderFanout,
   renderRunRecord,
 } from "../src/render.js";
-import { testConfig } from "./support.js";
+import { fakeAgy, makeDelegator, testConfig, toolNamed } from "./support.js";
 import type { Delegation } from "../src/delegation-types.js";
 import type { RunRecord } from "../src/run-store.js";
 
@@ -478,6 +478,41 @@ describe("task store", () => {
     expect(attentionOf(tasks, 30_000)).toEqual([]);
   });
 
+  it("keeps the observed model after cancellation with only streamed text", async () => {
+    const model = "gemini-3.8-flash-high";
+    const step = { step_index: 7, step_type: "agent_response", text_delta: "partial" };
+    const agy = fakeAgy({
+      stdout: JSON.stringify({ event: "step_update", step_update: step }) + "\n",
+      neverExit: true,
+    });
+    const { delegator } = makeDelegator({ spawn: agy.spawn });
+    try {
+      const result = await delegator.dispatch(
+        {
+          tool: toolNamed("web_lookup"),
+          args: { query: "test" },
+          cwd: process.cwd(),
+          timeoutSec: 60,
+          model,
+        },
+        { background: true },
+      );
+      if (result.kind !== "detached") throw new Error("expected background run");
+      const { runId } = result.record;
+      await vi.waitFor(() => expect(delegator.activeRuns()[0]?.stepIndex).toBe(7));
+      await delegator.cancelRun({ runId });
+      const { record: saved } = await delegator.getRun(runId, { waitSec: 2 });
+      expect(saved).toMatchObject({ state: "cancelled", lastStep: 1 });
+      for (const recent of [delegator.recentRuns()[0], completedFromRunRecord(saved)]) {
+        const snapshot = { activeRuns: [], recentRuns: [COMPLETED_RUN_SCHEMA.parse(recent)] };
+        const tasks = buildTasks({ snapshot, activeCalls: {}, completedCalls: {} });
+        expect.soft(tasks.finished[0]?.actualModel).toBe(model);
+      }
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
   it("never shows unknown tokens as zero", () => {
     const tasks = buildTasks({
       snapshot: {
@@ -559,7 +594,7 @@ describe("task store", () => {
     expect(list.map((e) => e.at)).toEqual([300, 400, 500]);
   });
 
-  it("keeps refused pre-dispatch calls out of finished slots and attentionOf", () => {
+  it("shows unseen refusals in Attention without counting them as finished runs", () => {
     const tasks = buildTasks({
       snapshot: { activeRuns: [], recentRuns: [recentRun()] },
       snapshotAt: 10_000,
@@ -579,7 +614,8 @@ describe("task store", () => {
     expect(tasks.refused[0]?.state).toBe("not_started");
     expect(tasks.refused[0]?.durationMs).toBeUndefined();
     expect(tasks.refused[0]?.finishedAt).toBeUndefined();
-    expect(attentionOf(tasks, 0)).toHaveLength(0);
+    expect(attentionOf(tasks, 0)).toEqual(tasks.refused);
+    expect(attentionOf(tasks, 9_500)).toHaveLength(0);
   });
 
   it("keeps freshness apart from connection and reports timeouts and staleness", () => {

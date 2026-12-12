@@ -124,7 +124,7 @@ export class UpstreamBreaker {
   }
 
   /** Waits until a run may start. Throws a not-started failure when it may not. */
-  async admit(signal?: AbortSignal): Promise<UpstreamLease> {
+  async admit(signal?: AbortSignal, remainingMs?: number): Promise<UpstreamLease> {
     // The deadline runs on the wall clock: an injected clock that never moves
     // must not turn the wait into a hang.
     const startedWaiting = Date.now();
@@ -132,11 +132,17 @@ export class UpstreamBreaker {
     let waitedOnProbe = false;
     for (;;) {
       if (signal?.aborted) throw new Error("agy run cancelled by client.");
-      const left = this.opts.maxWaitMs - waited();
+      const elapsed = waited();
+      if (remainingMs !== undefined && elapsed >= remainingMs) {
+        throw markNotStarted(
+          new Error("Execution deadline reached while waiting for upstream recovery."),
+        );
+      }
+      const left = Math.min(this.opts.maxWaitMs, remainingMs ?? Infinity) - elapsed;
       const now = this.now();
       const hold = this.holdUntil();
       if (hold > now) {
-        if (left <= 0) throw this.unavailable(waited());
+        if (left <= 0) throw this.unavailable(waited(), remainingMs !== undefined);
         await sleep(Math.min(hold - now, left), signal, this.wake.promise);
         continue;
       }
@@ -145,12 +151,12 @@ export class UpstreamBreaker {
           new AgyFailure(
             "unauthenticated",
             `agy is not signed in: the last ${this.authFailures} runs failed authentication, ` +
-              `so this run was not started. ${SIGN_IN_ADVICE}`,
+              `so ${remainingMs !== undefined ? "this attempt" : "this run"} was not started. ${SIGN_IN_ADVICE}`,
           ),
         );
       }
       if (this.tripped && this.probe) {
-        if (left <= 0) throw this.unavailable(waited());
+        if (left <= 0) throw this.unavailable(waited(), remainingMs !== undefined);
         waitedOnProbe = true;
         await sleep(left, signal, Promise.race([this.probe.promise, this.wake.promise]));
         continue;
@@ -252,13 +258,14 @@ export class UpstreamBreaker {
     }
   }
 
-  private unavailable(waitedMs: number): AgyFailure {
+  private unavailable(waitedMs: number, continuing: boolean): AgyFailure {
     const waitedText = formatDuration(waitedMs / 1000);
+    const subject = continuing ? "this attempt" : "this run";
     if (this.outageFailures === 0 && this.authFailures > 0) {
       return markNotStarted(
         new AgyFailure(
           "unauthenticated",
-          `agy failed authentication on its last run, and this run waited ${waitedText} for ` +
+          `agy failed authentication on its last run, and ${subject} waited ${waitedText} for ` +
             `a sign-in check that did not finish, so it was not started. ${SIGN_IN_ADVICE}`,
         ),
       );
@@ -269,8 +276,11 @@ export class UpstreamBreaker {
     return markNotStarted(
       new AgyFailure(
         "network",
-        `agy's model service is unreachable: ${cause}, and this run waited ${waitedText} ` +
-          "for it to recover. The run was not started, so retrying it is safe.",
+        `agy's model service is unreachable: ${cause}, and ${subject} waited ${waitedText} ` +
+          "for it to recover. " +
+          (continuing
+            ? "This attempt did not start."
+            : "The run was not started, so retrying it is safe."),
       ),
     );
   }

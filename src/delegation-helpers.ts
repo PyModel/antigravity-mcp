@@ -75,14 +75,17 @@ export function extractFailureOutput(params: {
   const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted } = params;
   const cause = err instanceof NotRepeatedError ? err.cause : err;
   const causeObj = cause as { partialOutput?: unknown; finishedReason?: string } | undefined;
-  const errObj = err as { partialOutput?: unknown; finishedReason?: string } | undefined;
+  const errObj = err as
+    { steerTurnPartial?: string; partialOutput?: unknown; finishedReason?: string } | undefined;
   const finishedReason = causeObj?.finishedReason ?? errObj?.finishedReason;
   const neverStarted = acceptedTurns.length === 0 && finishedReason === "not_started";
   const currentPartial =
     pendingScrubbed ||
     lastStreamedText ||
-    (typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") ||
-    (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "");
+    // The run record combines turns. The output file already has the accepted turns.
+    (errObj?.steerTurnPartial ??
+      ((typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") ||
+        (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "")));
   const pieces = [...acceptedTurns, ...(currentPartial ? [currentPartial] : [])];
   const text = pieces.length > 1 ? joinSteerTurns(pieces) : (pieces[0] ?? "");
   const reason = aborted ? "cancelled" : (finishedReason ?? "failed");
@@ -103,7 +106,7 @@ export async function finalizeFailedDelegation(params: {
   readOnly: ReadOnlyState | undefined;
   beforeSnap: TreeSnapshot;
   fingerprint: () => Promise<TreeSnapshot>;
-  rollbackSteers: (reason: string) => void;
+  rollbackSteers: (reason: string, uncertain?: boolean) => void;
   collectSeatbeltDenials: (settleMs?: number) => Promise<SeatbeltDenial[] | undefined>;
   /** Stops the run's live Seatbelt log stream when nothing will be collected. */
   releaseSeatbeltStream?: () => void;
@@ -123,8 +126,16 @@ export async function finalizeFailedDelegation(params: {
     aborted,
   });
   const neverStarted = !turn1Completed && failed.neverStarted;
-  if (!turn1Completed && (neverStarted || !childSpawned || aborted)) {
-    params.rollbackSteers(aborted ? "the run was cancelled" : "the run failed before starting");
+  if (!turn1Completed) {
+    const uncertain = childSpawned && !neverStarted;
+    params.rollbackSteers(
+      uncertain
+        ? "the first turn ended without confirming delivery"
+        : aborted
+          ? "the run was cancelled"
+          : "the run failed before starting",
+      uncertain,
+    );
   }
   if (
     !neverStarted &&

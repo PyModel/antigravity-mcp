@@ -11,8 +11,9 @@
  * `$.ui.scroll` while a reader is paused, so a refresh cannot move them.
  */
 import { clipCols, displayWidth, sanitizeText } from "../parser.js";
+import { ACTIVE_STATES } from "../store.js";
 import { activeQueryFor, type Ctx } from "./context.ts";
-import { dim, hotkeyFor, line } from "./ui.ts";
+import { dim, hotkeyFor, line, matchExcerpt } from "./ui.ts";
 
 /** How many output rows the pane ever draws; the server's tail is bounded too. */
 const MAX_OUTPUT_ROWS = 200;
@@ -36,14 +37,18 @@ function searchRows(ctx: Ctx, lines: string[]): { rows: string[]; note: string |
   };
 }
 
-function readerRow(ctx: Ctx) {
+function readerRow(ctx: Ctx, active: boolean) {
   const { ui, cols, reading } = ctx;
   const following = !reading || reading.follow;
   const pending = reading?.pendingExact
     ? `${reading.pendingNew} new line${reading.pendingNew === 1 ? "" : "s"}`
     : "new output available";
   const text = following
-    ? "Following the newest lines"
+    ? active
+      ? "Following the newest lines"
+      : ctx.detail?.output?.partial
+        ? "Partial output"
+        : "Final output"
     : reading && (reading.pendingNew > 0 || !reading.pendingExact)
       ? `Paused · ${pending}`
       : "Paused";
@@ -52,6 +57,8 @@ function readerRow(ctx: Ctx) {
   const btnLabel = following ? "Pause" : compact ? "Resume" : "Resume follow";
   const hk = hotkeyFor(ctx.search.open, "v");
   const btnW = (hk ? 3 : 0) + displayWidth(btnLabel);
+  const labelWidth = cols - gap - btnW;
+  const label = text === "Partial output" && labelWidth < displayWidth(text) ? "Partial" : text;
   return ui.Box({
     flexDirection: "row",
     columnGap: gap,
@@ -60,7 +67,7 @@ function readerRow(ctx: Ctx) {
         ...(following ? { dimColor: true } : { color: "warning" }),
         tabular: true,
         wrap: "truncate-end",
-        children: [clipCols(text, Math.max(4, cols - gap - btnW))],
+        children: [clipCols(label, labelWidth)],
       }),
       ui.Button({
         key: "agy-follow",
@@ -86,86 +93,87 @@ export function outputBody(ctx: Ctx) {
   ) {
     return [dim(ui, "Loading output…", cols)];
   }
-  if (detail.status === "error") {
-    const message = `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`;
-    const note = "This is a bridge or transport error, not the worker's output.";
-    const frozen = Array.isArray(ctx.reading?.frozenLines) ? ctx.reading.frozenLines : [];
-    if (frozen.length === 0) {
-      const paused = ctx.reading?.follow === false;
-      const errRows = [line(ui, message, cols, { color: "error" }), dim(ui, note, cols)];
-      return paused ? [readerRow(ctx), ...errRows] : errRows;
-    }
-    // A paused reader keeps their lines (filtered and bounded just like normal output),
-    // with the bridge error shown separately above them and Resume available.
-    const lines = frozen.slice(-MAX_OUTPUT_ROWS);
-    const { rows, note: searchNote } = searchRows(ctx, lines);
-    const shown = ctx.scrollable ? rows : rows.slice(-ctx.bodyRows);
-    const body = shown.map((l) =>
-      ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] }),
-    );
-    const tail: ReturnType<typeof dim>[] = [];
-    if (rows.length === 0) tail.push(dim(ui, "No line matches the search.", cols));
-    if (!ctx.scrollable && rows.length > shown.length) {
-      tail.push(
-        dim(ui, `${rows.length - shown.length} earlier line(s) not shown in this pane`, cols),
-      );
-    }
-    return [
-      readerRow(ctx),
-      line(ui, message, cols, { color: "error" }),
-      dim(ui, note, cols),
-      ...(searchNote ? [dim(ui, searchNote, cols, { tabular: true })] : []),
-      ui.Box({
-        flexDirection: "column",
-        ...(ctx.scrollable ? { overflowY: "scroll" as const } : {}),
-        children: body,
-      }),
-      ...tail,
-    ];
-  }
+  const failed = detail.status === "error";
   const lines = outputLines(ctx).slice(-MAX_OUTPUT_ROWS);
-  if (lines.length === 0) {
-    const paused = ctx.reading?.follow === false;
-    const message = dim(ui, "The run has no output yet.", cols);
-    return paused ? [readerRow(ctx), message] : [message];
+  const active =
+    ACTIVE_STATES.has(selected.state) && (!detail.runState || ACTIVE_STATES.has(detail.runState));
+  const paused = ctx.reading?.follow === false;
+  const room = ctx.bodyRows;
+  const head: ReturnType<typeof dim>[] = [];
+  if (paused || lines.length) head.push(readerRow(ctx, active));
+  if (failed) {
+    head.push(
+      line(
+        ui,
+        cols < 24
+          ? "Load error"
+          : `Could not load output: ${sanitizeText(detail.error ?? "unknown error", 140)}`,
+        cols,
+        { color: "error" },
+      ),
+      dim(ui, "This is a bridge or transport error, not the worker's output.", cols),
+    );
+  }
+  // A paused reader still needs the reason it cannot refresh, even with only two rows.
+  if (failed && room <= 2) return head.slice(0, room);
+  if (!lines.length) {
+    if (!failed)
+      head.push(
+        dim(
+          ui,
+          paused
+            ? "No lines when paused. Resume to refresh."
+            : active
+              ? "The run has no output yet."
+              : "Run ended without captured output.",
+          cols,
+        ),
+      );
+    return head.slice(0, room);
   }
 
   const { rows, note } = searchRows(ctx, lines);
-  const head: ReturnType<typeof dim>[] = [readerRow(ctx)];
   if (note) head.push(dim(ui, note, cols, { tabular: true }));
-
-  // A host without nested scrolling draws the body whole: keep the newest
-  // lines that fit instead of a part that cannot be reached.
-  const shown = ctx.scrollable ? rows : rows.slice(-ctx.bodyRows);
-  const body = shown.map((l) =>
-    ui.Text({ wrap: "truncate-end", children: [clipCols(l || " ", cols)] }),
-  );
-  const tail: ReturnType<typeof dim>[] = [];
-  if (rows.length === 0) tail.push(dim(ui, "No line matches the search.", cols));
-  if (!ctx.scrollable && rows.length > shown.length) {
-    tail.push(
-      dim(ui, `${rows.length - shown.length} earlier line(s) not shown in this pane`, cols),
+  const output = detail.output;
+  // A frozen window can predate the current response. Only attach cut counts to their own text.
+  if (!paused && output) {
+    if (output.truncatedFrom) {
+      head.push(dim(ui, `Server returned part of ${output.truncatedFrom} characters.`, cols));
+    }
+    const cuts = [
+      output.cutLines ? `${output.cutLines} earlier lines` : "",
+      output.cutChars ? `${output.cutChars} earlier characters` : "",
+      output.clippedRows ? `${output.clippedRows} long lines` : "",
+    ].filter(Boolean);
+    if (cuts.length) head.push(dim(ui, `Monitor clipped ${cuts.join(", ")}.`, cols));
+    if (output.partial) {
+      head.push(
+        dim(ui, active ? "Live output · more may arrive" : "Partial output · run ended", cols),
+      );
+    }
+  }
+  if (rows.some((row) => displayWidth(row) > cols)) {
+    head.push(dim(ui, "Wide lines clipped here. Search to see a match.", cols));
+  }
+  const visible = head.slice(0, Math.max(0, room - 1));
+  if (rows.length === 0) return [...visible, dim(ui, "No line matches the search.", cols)];
+  let available = room - visible.length;
+  if (!ctx.scrollable && rows.length > available && available > 1) {
+    available -= 1;
+    visible.push(
+      dim(ui, `${rows.length - available} earlier line(s) not shown in this pane`, cols),
     );
   }
-  const output = detail.output;
-  if (output?.partial)
-    tail.push(dim(ui, "Partial output: the run stopped before it finished.", cols));
-  // Lines the server omitted and characters it clipped are different losses.
-  const cuts: string[] = [];
-  if ((output?.cutLines ?? 0) > 0) {
-    cuts.push(`${output?.cutLines} earlier line(s) omitted by the server`);
-  }
-  if ((output?.cutChars ?? 0) > 0) cuts.push(`${output?.cutChars} earlier character(s) clipped`);
-  if (cuts.length > 0) {
-    tail.push(dim(ui, `Showing the last ${lines.length} line(s); ${cuts.join("; ")}`, cols));
-  }
+  const shown = ctx.scrollable ? rows : rows.slice(-available);
+  const query = activeQueryFor(ctx, "output");
   return [
-    ...head,
+    ...visible,
     ui.Box({
       flexDirection: "column",
       ...(ctx.scrollable ? { overflowY: "scroll" as const } : {}),
-      children: body,
+      children: shown.map((row) =>
+        ui.Text({ wrap: "truncate-end", children: [matchExcerpt(row || " ", query, cols)] }),
+      ),
     }),
-    ...tail,
   ];
 }

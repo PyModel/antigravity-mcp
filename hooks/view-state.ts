@@ -16,7 +16,13 @@ import type { AgyOutputReading } from "../types/index";
 
 export type MonitorFilter = "active" | "attention" | "completed";
 export type MonitorView = "activity" | "output" | "files" | "details";
-export type MonitorSearch = { open: boolean; query: string };
+export type MonitorSearch = {
+  open: boolean;
+  query: string;
+  target?: "runs" | MonitorView;
+  page?: number;
+  helpPage?: number;
+};
 export type StopRequest = { runId: string; requestedAt: number; error?: string };
 
 const STORE_PREFS_KEY = "ui_prefs_v1";
@@ -97,6 +103,9 @@ export async function readSearch($: StateDollar): Promise<MonitorSearch> {
   const raw = (await read($, searchAtom)) as Partial<MonitorSearch> | null;
   return {
     open: Boolean(raw?.open),
+    target: raw?.target === "runs" ? "runs" : (normalizeView(raw?.target) ?? undefined),
+    page: Number.isSafeInteger(raw?.page) ? Math.max(0, raw?.page ?? 0) : 0,
+    helpPage: Number.isSafeInteger(raw?.helpPage) ? Math.max(0, raw?.helpPage ?? 0) : 0,
     query: typeof raw?.query === "string" ? raw.query : "",
   };
 }
@@ -106,6 +115,9 @@ export async function writeSearch($: StateDollar, patch: Partial<MonitorSearch>)
     const base = (prev ?? { open: false, query: "" }) as Partial<MonitorSearch>;
     return {
       open: patch.open ?? Boolean(base.open),
+      target: patch.target ?? base.target,
+      page: patch.page ?? (patch.query !== undefined ? 0 : (base.page ?? 0)),
+      helpPage: patch.helpPage ?? base.helpPage ?? 0,
       query: typeof patch.query === "string" ? patch.query : (base.query ?? ""),
     };
   });
@@ -203,16 +215,27 @@ export async function readStopRequest($: StateDollar): Promise<StopRequest | nul
   };
 }
 
-export async function writeStopRequest($: StateDollar, request: StopRequest | null): Promise<void> {
-  await update($, stopRequestAtom, () =>
-    request && typeof request.runId === "string" && request.runId
+export async function writeStopRequest(
+  $: StateDollar,
+  request: StopRequest | null,
+  expected?: StopRequest,
+): Promise<void> {
+  await update($, stopRequestAtom, (current) => {
+    if (
+      expected &&
+      (current?.runId !== expected.runId ||
+        current.requestedAt !== expected.requestedAt ||
+        current.error !== expected.error)
+    )
+      return current;
+    return request && typeof request.runId === "string" && request.runId
       ? {
           runId: request.runId,
           requestedAt: request.requestedAt,
           ...(request.error ? { error: request.error } : {}),
         }
-      : null,
-  );
+      : null;
+  });
 }
 
 export async function readHelpOpen($: StateDollar): Promise<boolean> {

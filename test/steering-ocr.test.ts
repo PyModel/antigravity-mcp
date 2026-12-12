@@ -88,16 +88,16 @@ async function startDelegate(delegator: Delegator) {
 }
 
 // ---------------------------------------------------------------- C9
-describe("C9: a cancel that lands after `delivered` but before agy spawns", () => {
+describe("C9: a cancel that lands after `sending` but before agy spawns", () => {
   it("does not leave the steer recorded as delivered", async () => {
     const { delegator, agy, release, started } = setup();
     const runId = await startDelegate(delegator);
     await started.opened;
-    // Cancel arrives in the window between delivered() and the steer turn's spawn.
+    // Cancel arrives in the window between sending() and the steer turn's spawn.
     const box = (delegator as unknown as { steers: SteerBox }).steers;
-    const orig = box.delivered.bind(box);
-    box.delivered = (batch, turn) => {
-      orig(batch, turn);
+    const orig = box.sending.bind(box);
+    box.sending = (batch) => {
+      orig(batch);
       void delegator.cancelRun({ runId });
     };
     delegator.steerRun(runId, "narrow it");
@@ -109,7 +109,7 @@ describe("C9: a cancel that lands after `delivered` but before agy spawns", () =
     expect(renderRunRecord(record, "n0nce1")).toContain("STEERING NOT APPLIED");
   });
 
-  it("drops a steer whose turn is cancelled while agy runs it", async () => {
+  it("cannot confirm a steer whose turn is cancelled while agy runs it", async () => {
     const hold2 = gate();
     const turn2 = gate();
     const { delegator, agy, release, started } = setup(() => {
@@ -131,14 +131,14 @@ describe("C9: a cancel that lands after `delivered` but before agy spawns", () =
     }).toEqual({
       state: "cancelled",
       agyRuns: 2,
-      status: "dropped",
+      status: "uncertain",
     });
     expect(record.steering?.[0]?.reason).toBe("the run was cancelled during the steering turn");
   });
 });
 
 // ---------------------------------------------------------------- C3
-describe("C3: a drop is persisted before the run settles", () => {
+describe("C3: uncertainty is persisted before the run settles", () => {
   it("the live record shows the steer's real status right after a failed steer turn", async () => {
     const { delegator, release, started } = setup({
       envelope: { status: "ERROR", error: "boom" },
@@ -152,17 +152,17 @@ describe("C3: a drop is persisted before the run settles", () => {
     const origSeal = box.seal.bind(box);
     box.seal = (id, reason) => {
       origSeal(id, reason);
-      // What get_run returns once the drop's synchronous step is over, while the
+      // What get_run returns once the status is saved, while the
       // run's post-turn work (write summary, fingerprint) is still pending.
       if (id === runId && !seen) queueMicrotask(() => (seen = runs.get(runId)));
     };
     delegator.steerRun(runId, "narrow it");
     release.open();
     const { record } = await delegator.getRun(runId, { waitSec: 5 });
-    expect(record.steering?.[0]?.status).toBe("dropped"); // final is right
+    expect(record.steering?.[0]?.status).toBe("uncertain");
     expect(seen).not.toBeNull();
     expect(seen!.state).toBe("running");
-    expect(seen!.steering?.[0]?.status).toBe("dropped");
+    expect(seen!.steering?.[0]?.status).toBe("uncertain");
   });
 });
 

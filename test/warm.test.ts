@@ -1,4 +1,5 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { LogTail } from "../src/logtail.js";
 import type { Config } from "../src/config.js";
 import { InvalidRequestError } from "../src/failure.js";
 import {
@@ -75,7 +76,7 @@ function fakeSession() {
       },
     })}\n`;
 
-  const step = (text: string) =>
+  const step = (text: string, usage?: Record<string, number>) =>
     `${JSON.stringify({
       event: "step_update",
       step_update: {
@@ -83,6 +84,7 @@ function fakeSession() {
         state: "ACTIVE",
         step_type: "agent_response",
         text_delta: text,
+        usage,
       },
     })}\n`;
 
@@ -134,6 +136,30 @@ describe("WarmSessions", () => {
     expect(s.written).toEqual([turnMessage("question one"), turnMessage("question two")]);
     expect(warm.stats()).toEqual({ resident: 1, keys: ["conv-1"] });
     warm.shutdown();
+  });
+
+  it("keeps a fork busy and its log available until the final read finishes", async () => {
+    const s = fakeSession();
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
+    let finish!: (chunk: string) => void;
+    const last = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.spyOn(LogTail.prototype, "read").mockReturnValueOnce(last);
+    try {
+      const turn = warm.turn("conv-1", "/repo", "q", TURN);
+      s.emit(s.result("fork", "conv-new"));
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      expect(s.kills).toEqual([]);
+      await expect(warm.turn("conv-1", "/repo", "again", TURN)).rejects.toThrow(/already running/);
+      finish("final log line\n");
+      expect(await turn).toMatchObject({ quotaLog: "final log line\n" });
+      expect(s.kills.length).toBeGreaterThan(0);
+      expect(warm.stats().resident).toBe(0);
+    } finally {
+      finish("");
+      read.mockRestore();
+    }
   });
 
   it("resumes the conversation it was given, in stream-json both ways", async () => {
@@ -222,17 +248,17 @@ describe("WarmSessions", () => {
     );
     for (const id of ["a", "b"]) {
       const p = warm.turn(id, "/repo", "q", TURN);
-      s.answer("ok");
+      s.emit(s.result("ok", id));
       await p;
     }
     // Re-touch "a" so "b" is strictly the least recently used resident.
     const touchA = warm.turn("a", "/repo", "q2", TURN);
-    s.answer("ok-a2");
+    s.emit(s.result("ok-a2", "a"));
     await touchA;
 
     expect(warm.stats().resident).toBe(2);
     const p = warm.turn("c", "/repo", "q", TURN);
-    s.answer("ok");
+    s.emit(s.result("ok", "c"));
     await p;
     expect(warm.stats().resident).toBe(2);
     expect(warm.stats().keys.sort()).toEqual(["a", "c"]);
@@ -264,6 +290,30 @@ describe("WarmSessions", () => {
     s.answer("b", 15709);
     expect((await second).usage.totalTokens).toBe(15709 - 7815);
     warm.shutdown();
+  });
+
+  it.each(["exit", "abort", "timeout"])("counts only the current warm turn on %s", async (end) => {
+    const s = fakeSession();
+    const warm = trackPool(new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession }));
+    const first = warm.turn("conv-1", "/repo", "one", TURN);
+    s.answer("a", 100);
+    await first;
+
+    const ac = new AbortController();
+    const seen: number[] = [];
+    const second = warm.turn("conv-1", "/repo", "two", {
+      timeoutMs: end === "timeout" ? 10 : TURN.timeoutMs,
+      signal: ac.signal,
+      onProgress: (_, meta) => seen.push(meta!.tokens),
+    });
+    s.emit(s.step("partial", { total_tokens: 130, input_tokens: 21, output_tokens: 11 }));
+    s.emit(s.step(" continued"));
+    if (end === "exit") s.die();
+    if (end === "abort") ac.abort();
+    await expect(second).rejects.toMatchObject({
+      usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
+    });
+    expect(seen).toEqual([30, 30]);
   });
 
   it("does not wipe usageSoFar when an intermediate turn lacks usage metadata", async () => {

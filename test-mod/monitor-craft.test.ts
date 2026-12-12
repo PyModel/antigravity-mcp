@@ -895,3 +895,53 @@ test("paused Output error path keeps Resume follow and v hotkey when frozen outp
   expect(followBtn?.text).toContain("Resume follow");
   await pane.unmount();
 });
+
+function minimumHeight(node: UiNode | string): number {
+  if (typeof node === "string" || node.type !== "Box") return 1;
+  if (node.props?.overflowY === "scroll") return 1;
+  const heights = (node.children ?? []).map(minimumHeight);
+  return node.props?.flexDirection === "column"
+    ? heights.reduce((a, b) => a + b, 0)
+    : Math.max(0, ...heights);
+}
+
+test("Output fits the available rows and columns on both surfaces, even after shrinking", async ($, on) => {
+  const { clock } = await openMonitor($, on, {
+    status: () => snapshot({ activeRuns: [liveRun({ title: "Checking 重い 🧭" })] }),
+    getRun: () => ({
+      text: recordText(RUN_A, {
+        output: Array.from({ length: 205 }, (_, i) => `line ${i}`).join("\n"),
+      }),
+    }),
+  });
+  const opened = await $.ui.mount(paneProps(64, 8));
+  await opened.press({ key: "agy-view-output" });
+  await clock.advance(150);
+  await opened.unmount();
+  for (const surface of ["terminal", "desktop"] as const) {
+    for (const [cols, rows] of [
+      [0, 0],
+      [12, 4],
+      [16, 8],
+      [24, 8],
+      [32, 12],
+      [64, 8],
+      [80, 14],
+      [120, 24],
+    ] as const) {
+      const pane = await $.ui.mount(paneProps(cols, rows, "dock", surface));
+      const root = (await pane.find({ type: "Box" })) as unknown as UiNode;
+      const label = `${surface} ${cols}×${rows}`;
+      expect(minimumHeight(root), label).toBeLessThanOrEqual(rows);
+      for (const row of renderedRows(root)) {
+        expect(row.width, label + " " + row.text).toBeLessThanOrEqual(cols - (cols >= 44 ? 2 : 0));
+      }
+      if (cols >= 16) {
+        expect(await pane.find({ key: "agy-follow" }), label).toBeDefined();
+        expect((await texts(pane)).join("|"), label).toContain("line 204");
+        if (cols === 16) expect(await pane.find({ key: "agy-view-more" })).toBeDefined();
+      }
+      await pane.unmount();
+    }
+  }
+});

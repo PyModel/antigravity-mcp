@@ -82,7 +82,11 @@ before/after hashes (including gitignored files) plus optional pre-run `backup: 
 Inspect any denied actions, changed-tree warning, write summary, or unknown coverage.
 An unchanged snapshot does not prove that external effects did not occur.
 
-For read-only runs with an unchanged tree and no partial output (or zero-turn/zero-token
+After a restart, inspect `list_runs({ state: "recovery" })` and `get_run` before resubmitting work.
+Review a cancelled write before using `retry_failed`. Check the workspace and any surviving processes
+if termination is unconfirmed. A requested session ID alone does not prove a successful resume.
+
+For read-only runs with an unchanged tree and no partial output (or confirmed zero-turn/zero-token
 failures before any model turn ran), the bridge automatically fails over on quota or
 `invalid_model` errors and retries a transient network error once. Writable turns that
 already executed or produced partial output are never automatically replayed; preserve

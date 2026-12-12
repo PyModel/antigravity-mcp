@@ -340,6 +340,20 @@ describe("runAgy", () => {
     expect(agy.kills).toContain("SIGTERM");
   });
 
+  it("reports an unconfirmed timeout kill even if a partial envelope was captured", async () => {
+    await expect(
+      runAgy({ prompt: "q", cwd: "/repo", timeoutSec: 0.05 }, cfg, fullCaps, {
+        spawn: () => ({
+          stdout: () => envelopeJson({ response: "partial" }),
+          stderr: () => "",
+          wait: () => new Promise(() => {}),
+          kill: () => false,
+        }),
+        timing: FAST_TIMING,
+      }),
+    ).rejects.toMatchObject({ treeKillUnconfirmed: true, partialOutput: "partial" });
+  });
+
   it("keeps the envelope a child prints while dying at the deadline", async () => {
     let out = "";
     let release!: () => void;
