@@ -172,13 +172,15 @@ describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
     });
     const [call, ...rest] = readCalls(capture);
     expect(rest).toHaveLength(0);
-    // CLI flags outrank an inherited prefer-offline (env or .npmrc). That setting made
-    // npm trust a packument cached before a release and fail with ETARGET.
+    // CLI flags outrank an inherited prefer-offline or offline (env or .npmrc). The first
+    // made npm trust a packument cached before a release (ETARGET); the second refuses
+    // the registry outright (ENOTCACHED).
     expect(call.args).toEqual(
       expect.arrayContaining([
         "install",
         "--prefer-online",
         "--prefer-offline=false",
+        "--offline=false",
         "--ignore-scripts",
         "--omit=dev",
       ]),

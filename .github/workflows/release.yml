@@ -218,24 +218,33 @@ jobs:
           exit 1
 
   # Claude Code installs the plugin from the `stable` branch
-  # (.claude-plugin/marketplace.json). main carries the next version before npm
-  # serves it, and the plugin launcher falls back to `npx <pkg>@<plugin version>`,
-  # so stable moves to a release tag only once npm serves that version. It runs
-  # even when the MCP Registry step above fails, because npm already has the release.
-  promote-stable:
+  # (.claude-plugin/marketplace.json) as a git checkout without dist/. stable moves only
+  # after npm serves the release, and only to a commit whose parents are the current
+  # stable and the release tag and whose tree is the tag's tree plus plugin-runtime/: the
+  # self-contained bundle, its licenses and its sha256 manifest. A cold start then needs
+  # no npm and no network, stable only fast-forwards, and main never carries generated
+  # files. These jobs run even when the MCP Registry step above fails, because npm
+  # already has the release.
+  #
+  # stable-bundle builds the bundle once and records its manifest hash. Every stable-gate
+  # cell rebuilds it and must reproduce that hash (the build is deterministic), then runs
+  # the plugin launch matrix on that tree. promote-stable rebuilds it again, checks the
+  # hash, and commits exactly those bytes.
+  stable-bundle:
     needs: [version, publish]
     if: >-
       !cancelled() && needs.publish.outputs.npm_published == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      manifest_sha256: ${{ steps.bundle.outputs.manifest_sha256 }}
     env:
       TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
       VERSION: ${{ needs.publish.outputs.version }}
       PACKAGE: "@pymodel/antigravity-mcp"
-      REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ github.token }}
+      HUSKY: "0"
     steps:
       - name: Wait until npm serves the release
         run: |
@@ -249,8 +258,6 @@ jobs:
           done
           echo "::error::npm still does not serve $PACKAGE@$VERSION after 10 minutes. Re-run: gh workflow run release.yml -f tag=$TAG"
           exit 1
-      # stable is what Claude Code installs. Move it only when the tagged plugin, installed
-      # from git (no dist/), starts the published release cold and warm-offline.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -258,15 +265,106 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-      - name: Smoke-test the Claude Code plugin launch from the tag
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build the prebuilt plugin runtime
+        id: bundle
         run: |
           set -euo pipefail
-          if [ -f scripts/smoke-plugin-launch.mjs ]; then
+          if [ ! -f scripts/build-plugin-runtime.mjs ]; then
+            echo "Tag $TAG predates scripts/build-plugin-runtime.mjs; stable gets the plain tag."
+            echo "manifest_sha256=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/build-plugin-runtime.mjs
+          echo "manifest_sha256=$(sha256sum plugin-runtime/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  # The full plugin launch matrix from the tag, on Linux and macOS, Node 20 and 24.
+  stable-gate:
+    needs: [version, publish, stable-bundle]
+    if: >-
+      !cancelled() && needs.stable-bundle.result == 'success'
+    name: stable gate (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
+      MANIFEST_SHA256: ${{ needs.stable-bundle.outputs.manifest_sha256 }}
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Rebuild the plugin runtime and require the gated hash
+        if: env.MANIFEST_SHA256 != ''
+        run: |
+          set -euo pipefail
+          node scripts/build-plugin-runtime.mjs
+          actual="$(shasum -a 256 plugin-runtime/manifest.json | cut -d' ' -f1)"
+          [ "$actual" = "$MANIFEST_SHA256" ] || { echo "::error::plugin runtime manifest hashes to $actual, not $MANIFEST_SHA256"; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.node != 24
+        with:
+          node-version: "${{ matrix.node }}"
+      - name: Run the plugin launch matrix from the tag
+        run: |
+          set -euo pipefail
+          if [ -n "$MANIFEST_SHA256" ]; then
+            node scripts/smoke-plugin-launch.mjs --bundle-dir plugin-runtime
+          elif [ -f scripts/smoke-plugin-launch.mjs ]; then
             node scripts/smoke-plugin-launch.mjs
           else
             echo "Tag $TAG predates scripts/smoke-plugin-launch.mjs; skipping."
           fi
+
+  promote-stable:
+    needs: [version, publish, stable-bundle, stable-gate]
+    if: >-
+      !cancelled() && needs.stable-gate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || needs.version.outputs.tag_name }}
+      MANIFEST_SHA256: ${{ needs.stable-bundle.outputs.manifest_sha256 }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+        if: env.MANIFEST_SHA256 != ''
+      - name: Move stable to the tag plus the gated plugin runtime
+        if: env.MANIFEST_SHA256 != ''
+        run: |
+          set -euo pipefail
+          node scripts/build-plugin-runtime.mjs
+          node scripts/promote-stable.mjs --repo "$REPO" --tag "$TAG" --expect-manifest-sha256 "$MANIFEST_SHA256"
+      # Tags that predate the prebuilt runtime: fast-forward stable to the tag itself.
       - name: Fast-forward stable to the release tag
+        if: env.MANIFEST_SHA256 == ''
         run: |
           set -euo pipefail
           sha="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
