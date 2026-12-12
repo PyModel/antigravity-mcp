@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.10.1](https://github.com/PyModel/antigravity-mcp/compare/v2.10.0...v2.10.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **launcher:** run a pinned managed runtime instead of npx ([#147](https://github.com/PyModel/antigravity-mcp/issues/147)) ([05bcaed](https://github.com/PyModel/antigravity-mcp/commit/05bcaed26e925e6d13944a1d549907bb30aad2ba)) by @elkaix
+
+### Contributors
+
+Thanks to @elkaix for contributing to this release!
+
 ## [2.10.0](https://github.com/PyModel/antigravity-mcp/compare/v2.9.0...v2.10.0) (2026-12-12)
 
 
