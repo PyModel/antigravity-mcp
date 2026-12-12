@@ -53,6 +53,7 @@ describe("native plugin launcher", () => {
       argv: ["--version"],
       platform: "darwin",
       hasLocal: () => false,
+      findManaged: () => undefined,
       probeGlobal: () => PKG.version,
     });
     expect(plan).toEqual({
@@ -62,19 +63,49 @@ describe("native plugin launcher", () => {
     });
   });
 
-  it("ignores a stale global binary and falls back to version-pinned npx", () => {
+  it("ignores a stale global binary and installs the pinned version into the managed runtime", () => {
     const plan = resolveLaunchPlan({
       pluginRoot: REPO_ROOT,
       argv: [],
       platform: "linux",
       hasLocal: () => false,
+      findManaged: () => undefined,
       probeGlobal: () => "1.1.0",
     });
-    expect(plan).toEqual({
-      kind: "spawn",
-      command: "npx",
-      args: ["-y", `${PKG.name}@${PKG.version}`],
+    expect(plan).toEqual({ kind: "install", meta: { name: PKG.name, version: PKG.version } });
+  });
+
+  it("runs an existing managed runtime without probing the global binary", () => {
+    const entry = path.join(tmpdir(), "runtime", PKG.version, "dist", "index.js");
+    const seen: unknown[] = [];
+    const plan = resolveLaunchPlan({
+      pluginRoot: REPO_ROOT,
+      hasLocal: () => false,
+      findManaged: (meta: unknown) => {
+        seen.push(meta);
+        return entry;
+      },
+      probeGlobal: () => {
+        throw new Error("should not probe global when the managed runtime exists");
+      },
     });
+    expect(plan).toEqual({ kind: "local", entry });
+    expect(seen).toEqual([{ name: PKG.name, version: PKG.version }]);
+  });
+
+  it("refuses a package name that is not a plain npm package name", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "agy-launch-bad-name-"));
+    try {
+      writeFileSync(
+        path.join(tmp, "package.json"),
+        JSON.stringify({ name: "@pymodel/../../escape", version: "1.0.0" }),
+      );
+      expect(() =>
+        resolveLaunchPlan({ pluginRoot: tmp, hasLocal: () => false, findManaged: () => undefined }),
+      ).toThrow(/invalid package name/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("uses Windows command shims on win32", () => {
@@ -83,6 +114,7 @@ describe("native plugin launcher", () => {
       argv: ["--help"],
       platform: "win32",
       hasLocal: () => false,
+      findManaged: () => undefined,
       probeGlobal: () => PKG.version,
     });
     expect(globalPlan).toEqual({
@@ -91,17 +123,17 @@ describe("native plugin launcher", () => {
       args: ["--help"],
     });
 
-    const npxPlan = resolveLaunchPlan({
+    const installPlan = resolveLaunchPlan({
       pluginRoot: REPO_ROOT,
       argv: [],
       platform: "win32",
       hasLocal: () => false,
+      findManaged: () => undefined,
       probeGlobal: () => undefined,
     });
-    expect(npxPlan).toEqual({
-      kind: "spawn",
-      command: "npx.cmd",
-      args: ["-y", `${PKG.name}@${PKG.version}`],
+    expect(installPlan).toEqual({
+      kind: "install",
+      meta: { name: PKG.name, version: PKG.version },
     });
   });
 
@@ -122,6 +154,22 @@ describe("native plugin launcher", () => {
         "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js",
         "-y",
         `${PKG.name}@${PKG.version}`,
+      ],
+    });
+
+    expect(
+      resolveSpawnInvocation("npm.cmd", ["install", "--prefix", "C:\\cache dir"], {
+        platform: "win32",
+        execPath: "C:\\Program Files\\nodejs\\node.exe",
+        exists: (p) => p === "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+      }),
+    ).toEqual({
+      command: "C:\\Program Files\\nodejs\\node.exe",
+      args: [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "install",
+        "--prefix",
+        "C:\\cache dir",
       ],
     });
 

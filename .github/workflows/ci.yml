@@ -65,6 +65,9 @@ jobs:
       - run: npm run test:package
         env:
           npm_config_engine_strict: "true"
+      # Starts the git-installed Claude Code plugin (no dist/) against the published
+      # release of this version; skipped on a release PR, before npm serves the version.
+      - run: npm run test:plugin-launch -- --skip-unpublished
       - run: docker build -t antigravity-mcp-smoke .
         if: matrix.node == 24
       - name: Smoke-test non-root Docker image MCP discovery
