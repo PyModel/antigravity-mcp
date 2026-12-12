@@ -205,6 +205,30 @@ export function pruneManagedRuntimes(root, keepVersion, now = Date.now()) {
   }
 }
 
+/**
+ * Renames a complete stage to `finalDir`. A `finalDir` that is not a runnable install of
+ * this release (for example, partly removed by a cache cleaner) is moved aside under the
+ * stage prefix for pruning, so it cannot block every later start. A runnable `finalDir`
+ * belongs to a concurrent launcher that won the rename and is left in place.
+ */
+function placeStage(stage, finalDir, meta) {
+  try {
+    renameSync(stage, finalDir);
+    return true;
+  } catch {
+    if (!existsSync(finalDir) || managedRuntimeEntry(finalDir, meta)) return false;
+  }
+  try {
+    const aside = `${path.join(path.dirname(finalDir), RUNTIME_STAGE_PREFIX)}${meta.version}-broken-${randomBytes(4).toString("hex")}`;
+    renameSync(finalDir, aside);
+    renameSync(stage, finalDir);
+    rmSync(aside, { recursive: true, force: true });
+    return true;
+  } catch {
+    return existsSync(path.join(finalDir, "package.json")) && !existsSync(stage);
+  }
+}
+
 function describeNpmFailure(result, spec) {
   if (result.error) {
     const code = result.error.code ?? "SPAWN_ERR";
@@ -249,6 +273,7 @@ export function installManagedRuntime(
     "--prefix",
     stage,
     "--prefer-online",
+    "--prefer-offline=false",
     "--ignore-scripts",
     "--omit=dev",
     "--global=false",
@@ -284,9 +309,7 @@ export function installManagedRuntime(
     rmSync(stage, { recursive: true, force: true });
     return failure;
   }
-  try {
-    renameSync(stage, finalDir);
-  } catch {
+  if (!placeStage(stage, finalDir, meta)) {
     rmSync(stage, { recursive: true, force: true });
     const winner = managedRuntimeEntry(finalDir, meta);
     if (winner) return { entry: winner };

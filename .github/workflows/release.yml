@@ -249,6 +249,23 @@ jobs:
           done
           echo "::error::npm still does not serve $PACKAGE@$VERSION after 10 minutes. Re-run: gh workflow run release.yml -f tag=$TAG"
           exit 1
+      # stable is what Claude Code installs. Move it only when the tagged plugin, installed
+      # from git (no dist/), starts the published release cold and warm-offline.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: Smoke-test the Claude Code plugin launch from the tag
+        run: |
+          set -euo pipefail
+          if [ -f scripts/smoke-plugin-launch.mjs ]; then
+            node scripts/smoke-plugin-launch.mjs
+          else
+            echo "Tag $TAG predates scripts/smoke-plugin-launch.mjs; skipping."
+          fi
       - name: Fast-forward stable to the release tag
         run: |
           set -euo pipefail

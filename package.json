@@ -41,6 +41,7 @@
     "check:guards": "node scripts/check-guards.mjs",
     "check:release": "node scripts/check-release.mjs",
     "test:package": "node scripts/smoke-package.mjs",
+    "test:plugin-launch": "node scripts/smoke-plugin-launch.mjs",
     "test:mod": "node scripts/test-claude-mod.mjs",
     "test:agy-contract": "node scripts/check-agy-contract.mjs",
     "sync:agy-changelog": "node scripts/sync-agy-changelog.mjs",

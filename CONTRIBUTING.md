@@ -16,6 +16,7 @@ npm test                 # Vitest unit, protocol, confinement, and relay suites
 npm run build            # esbuild bundle to dist/index.js
 npm run check:release    # metadata, docs, and template consistency check
 npm run test:package     # clean production tarball install + stdio smoke
+npm run test:plugin-launch # git-installed Claude Code plugin starts the published version (needs npm registry access)
 ```
 
 The mod's own type-check (`npm run typecheck:mod`) needs the declarations the engine writes into
@@ -94,7 +95,7 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 - Commits and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`), imperative mood, `<= 100` characters (`<= 72` recommended for PR titles). `commitlint` runs on `commit-msg` and CI ([`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 - Open PRs against `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
 - Link the Linear issue in the PR body using magic keywords (`Closes PYM-123`, `Fixes PYM-123`, or `Refs PYM-123`) so Linear transitions the issue to **In Review** on open and **Done** on squash merge.
-- Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `check:guards`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `pr-title`) must pass.
+- Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `check:guards`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `test:plugin-launch`, `pr-title`) must pass.
 - Keep `package.json`, `package-lock.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/*`, `.agents/plugins/marketplace.json`, `README.md`, and `docs/multi-client-support.md` synchronized when changing versions or public copy (`npm run check:release` and `npm run check:guards`).
 
 ### Release & Upstream Bot CI Setup (Maintainers)

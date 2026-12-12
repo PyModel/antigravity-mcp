@@ -152,10 +152,16 @@ describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
     });
     const [call, ...rest] = readCalls(capture);
     expect(rest).toHaveLength(0);
-    // `--prefer-online` overrides an inherited prefer-offline, the setting that
-    // made a packument cached before a release fail with ETARGET.
+    // CLI flags outrank an inherited prefer-offline (env or .npmrc). That setting made
+    // npm trust a packument cached before a release and fail with ETARGET.
     expect(call.args).toEqual(
-      expect.arrayContaining(["install", "--prefer-online", "--ignore-scripts", "--omit=dev"]),
+      expect.arrayContaining([
+        "install",
+        "--prefer-online",
+        "--prefer-offline=false",
+        "--ignore-scripts",
+        "--omit=dev",
+      ]),
     );
     expect(call.args[call.args.indexOf("--prefix") + 1]).toBe(call.cwd);
     expect(path.dirname(call.cwd)).toBe(runtimeRoot);
@@ -189,12 +195,48 @@ describe.skipIf(process.platform === "win32")("installManagedRuntime", () => {
     expect(readdirSync(runtimeRoot)).toEqual([VERSION]);
   });
 
+  it("replaces a broken runtime directory instead of failing every later start", () => {
+    const { capture, env, runtimeRoot } = fixture();
+    const broken = path.join(runtimeRoot, VERSION);
+    writeRelease(broken, VERSION);
+    rmSync(path.join(broken, "node_modules", "@modelcontextprotocol"), { recursive: true });
+    const result = installManagedRuntime(META, { env });
+    expect(result).toEqual({ entry: managedRuntimeEntry(broken, META) });
+    expect(result.entry).toBeDefined();
+    expect(readCalls(capture)).toHaveLength(1);
+    expect(readdirSync(runtimeRoot)).toEqual([VERSION]);
+  });
+
   it("reports npm that cannot start", () => {
     const { root } = fixture();
     const result = installManagedRuntime(META, {
       env: { PATH: path.join(root, "empty"), XDG_CACHE_HOME: path.join(root, "cache") },
     });
     expect(result).toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("installManagedRuntime on Windows", () => {
+  it("runs npm through its .cmd shim and keeps stdout off the MCP channel", () => {
+    const cache = tempDir("agy-runtime-win-");
+    const calls: { command: string; args: readonly string[]; options: Record<string, unknown> }[] =
+      [];
+    const result = installManagedRuntime(META, {
+      env: { XDG_CACHE_HOME: cache, SystemRoot: "C:\\Windows" },
+      platform: "win32",
+      run: (command, args, options) => {
+        calls.push({ command, args, options });
+        return { status: 1, signal: null };
+      },
+    });
+    expect(result).toMatchObject({ code: "EXIT_1" });
+    expect(calls).toHaveLength(1);
+    const [{ command, args, options }] = calls;
+    // npm-cli.js beside node.exe when present, otherwise cmd.exe running npm.cmd.
+    expect(command === process.execPath || command === "C:\\Windows\\System32\\cmd.exe").toBe(true);
+    expect(args.join(" ")).toMatch(/npm(?:\.cmd|-cli\.js).* install --prefix /);
+    expect(options.stdio).toEqual(["ignore", 2, 2]);
+    expect(readdirSync(runtimeCacheRoot({ XDG_CACHE_HOME: cache }))).toEqual([]);
   });
 });
 
