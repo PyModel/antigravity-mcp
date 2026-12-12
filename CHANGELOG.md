@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.11.0](https://github.com/PyModel/antigravity-mcp/compare/v2.10.1...v2.11.0) (2026-12-12)
+
+
+### Features
+
+* **plugin:** ship a prebuilt, sha256-checked runtime on stable ([#151](https://github.com/PyModel/antigravity-mcp/issues/151)) ([1e48caa](https://github.com/PyModel/antigravity-mcp/commit/1e48caadd76e207726b392e62c378321bb19b75f)) by @elkaix
+
+### Contributors
+
+Thanks to @elkaix for contributing to this release!
+
 ## [2.10.1](https://github.com/PyModel/antigravity-mcp/compare/v2.10.0...v2.10.1) (2026-12-12)
 
 
