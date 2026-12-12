@@ -2,14 +2,15 @@
 
 Synchronized automatically from [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) by [sync-agy-changelog.mjs](../../scripts/sync-agy-changelog.mjs) and [.github/workflows/sync-agy-upstream.yml](../../.github/workflows/sync-agy-upstream.yml).
 
-- **Latest upstream release:** [`1.5.29`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29) (2026-12-11)
-- **Upstream `CHANGELOG.md` SHA-256:** `5aee68c21522a6e0`
+- **Latest upstream release:** [`1.5.30`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) (2026-12-12)
+- **Upstream `CHANGELOG.md` SHA-256:** `67b439afe0a061f8`
 - **Official repository:** `https://github.com/google-antigravity/antigravity-cli.git`
 
 ## Tracked Official Releases
 
 | Upstream `agy` | Published  | Official Release                                                                            | MCP-Relevant Items |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------- | -----------------: |
+| `1.5.30`       | 2026-12-12 | [Release 1.5.30](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) |                 13 |
 | `1.5.29`       | 2026-12-11 | [Release 1.5.29](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29) |                 11 |
 | `1.5.28`       | 2026-12-10 | [Release 1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) |                 15 |
 | `1.5.27`       | 2026-12-09 | [Release 1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) |                  9 |
@@ -19,9 +20,24 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 | `1.5.23`       | 2026-12-03 | [Release 1.5.23](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.23) |                  6 |
 | `1.5.22`       | 2026-12-02 | [Release 1.5.22](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22) |                  5 |
 | `1.5.21`       | 2026-12-01 | [Release 1.5.21](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21) |                  3 |
-| `1.5.20`       | 2026-11-29 | [Release 1.5.20](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20) |                  4 |
 
 ## Recent MCP-Relevant Upstream Changes
+
+### [1.5.30](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) (2026-12-12)
+
+- Added automatic fallback to the CLI's bundled Python runtime on Linux, macOS, and Windows for local MCP servers in official first-party Marketplace plugins and organization-managed plugins when no usable `python3` or `python` interpreter is on `PATH` (skipping uninstalled Windows Store aliases and unconfigured macOS Command Line Tools shims without opening OS install prompts, while still preferring an installed Python on `PATH`).
+- Changed the default HTTP `User-Agent` header on outbound Streamable HTTP MCP and MCP OAuth requests from `Go-http-client` to `antigravity-client/<version>` while continuing to honor custom `User-Agent` headers configured for a server on same-origin requests.
+- Improved `Usage Indicators` in `/config` to preview `Context window`, `Model quota`, and `Quota reset time` live on the bottom prompt divider and built-in status line as you toggle them with `Space` (restoring the saved state on `Esc`), and to fetch account quota automatically when a quota indicator is enabled without a cached snapshot.
+- Improved browser MCP and enterprise URL-policy security by declaring `execute_url` permission targets on both eager and lazy calls across Chrome DevTools and browser-automation MCP servers (including Playwright, Puppeteer, Selenium, Browserbase, and `browser-use`), enforcing administrator browser-access (`browser_enabled`) and allowed-site (`actuation_allowed_urls`) policies directly across MCP tool calls, resource reads, tab switches, and post-navigation outputs (failing closed when policy cannot be verified), and preventing non-canonical or percent-encoded hostnames from widening URL grants past an organization's allowed sites.
+- Improved `agy install` shell-profile safety when writing `PATH` entries to POSIX and Fish startup files by escaping shell metacharacters and rejecting `--dir` paths containing newlines, NUL bytes, or `:`.
+- Fixed `agy acp` ignoring saved `permissions` rules (`allow`, `deny`, and `ask`) in `settings.json`, and isolated per-field decoding so an unrelated malformed setting no longer resets permission and sandbox settings to defaults.
+- Fixed `/resume` (in both local and `--remote-agent` sessions) and `--continue` listing or resuming archived conversations, surfaced local storage errors when deleting a conversation in `/resume` instead of silently succeeding, and rejected path separators and `.`/`..` segments in local `/resume` ID lookups.
+- Fixed `agy usage` and headless `-p "/usage"` printing empty text output on plans whose quota summary contains only informational groups without metered buckets (such as shared-pool Google Workspace plans).
+- Fixed `agy conversations compact` (and `--undo`) leaving files split across original and backup paths when removing the source `-shm` file fails mid-swap by rolling back both the renamed SQLite database and its `-wal` file.
+- Fixed `--remote-agent` model loading so signing out or switching accounts immediately clears cached remote models without caching transient auth errors, disjoint local and remote catalogs still list enabled remote models while honoring local and admin disables, and ineligible auth modes fail closed locally without contacting the consumer remote-agent endpoint.
+- Fixed `--remote-control` and `/remote-control` keeping a previous account's reverse tunnel or cached Remote Control feature flags active across `/logout`, account switches, or personal-to-business plan changes by immediately disconnecting the tunnel, rejecting in-flight requests from the replaced session, staying disconnected while plan selection is pending, and reconnecting cleanly on eligible new accounts.
+- Fixed `agy remote-control start` background daemon sessions omitting local cross-process conversation presence locks, so conversations open in both the Remote Control browser view and a local CLI instance now display the open-elsewhere warning on both sides and are recognized as active by `--continue` and `agy conversations` cleanup.
+- Fixed `agy remote-control start` on Linux writing unescaped `systemd` user-service `ExecStart=` entries when the binary path or arguments (such as `--name`) contain `%`, `$`, `;`, or newlines.
 
 ### [1.5.29](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29) (2026-12-11)
 
@@ -122,10 +138,3 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 - Fixed `conversation://` Markdown links and `<conversation://...>` autolinks in agent replies rendering as dead clickable terminal hyperlinks; they now display as plain text with the 8-character short conversation ID matching `/resume`, while keeping code blocks, `/copy`, print mode (`-p`), `agy acp`, and Remote Control unchanged.
 - Fixed switching accounts in place (or hitting a forced sign-out) leaving the previous user's saved credential scope and cached account metadata on disk, which could cause MCP server or plugin credential lookups to briefly fall back to the prior account.
 - Fixed `--remote-agent` conversations dropping trailing steps or prompt cards and corrupting history pagination when a live replay update from the server reports a smaller total step count than the history already loaded.
-
-### [1.5.20](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.20) (2026-11-29)
-
-- Added `agy conversations compact` to shrink idle saved conversations by deduplicating repeated turn metadata while keeping the original files as backups, with `--dry-run`, `--yes`, `--undo`, and `--delete-backups` to preview, restore, or free backup space; `agy conversations list` now reports backup disk usage and `agy conversations clean` removes backups alongside deleted conversations.
-- Improved custom models (`customModels` entries and model URLs such as `gemini-api://...`) to accept `xhigh` and `max` reasoning efforts via `--effort` and `thinkingLevel`, and mapped `max` in the Gemini Developer API request codec instead of rejecting it locally.
-- Fixed `agy acp` listing conversations saved by other apps (such as the Antigravity desktop app) in `session/list` and accepting them in `session/load` and `session/resume` only to fail with `trajectory not found` on the next prompt; `session/list` now hides other apps' sessions and `session/load` and `session/resume` reject them upfront with JSON-RPC error `-32002`.
-- Fixed headless sessions (`-p` and `--input-format stream-json`) silently starting a new conversation with exit code `0` when passed an unknown `--conversation` ID; they now exit immediately with a non-zero `conversation "<id>" not found` error before creating a session.
