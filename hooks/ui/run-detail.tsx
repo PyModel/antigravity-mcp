@@ -125,8 +125,9 @@ function stopRows(ctx: Ctx) {
 }
 
 /** Columns the title wraps in: a spinning title gives up the spinner's cells. */
-function titleCols(ctx: Pick<Ctx, "cols" | "animate">) {
-  return ctx.animate ? Math.max(4, ctx.cols - SPINNER_WIDTH) : ctx.cols;
+/** One width whether or not the title spins, so motion never re-wraps it. */
+function titleCols(ctx: Pick<Ctx, "cols">) {
+  return Math.max(4, ctx.cols - SPINNER_WIDTH);
 }
 
 /**

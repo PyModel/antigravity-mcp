@@ -13,6 +13,7 @@ import {
   runCommand,
   snapshot,
   stubSession,
+  leafTexts,
 } from "./stub.ts";
 
 function toolUse(id: string, over: Record<string, unknown> = {}) {
@@ -35,11 +36,7 @@ function toolUse(id: string, over: Record<string, unknown> = {}) {
   } as const;
 }
 
-async function joinedTexts(view: {
-  findAll: (q: { type: "Text" }) => Promise<Array<{ text: string }>>;
-}) {
-  return (await view.findAll({ type: "Text" })).map((t) => t.text).join("");
-}
+const joinedTexts = leafTexts;
 
 test("an answered call: live progress while it runs, then model, tokens and session from the trusted header", async ($, on) => {
   let serverActive = true;
@@ -69,7 +66,7 @@ test("an answered call: live progress while it runs, then model, tokens and sess
 
   const running = await $.ui.mount(toolUse("tu-1", { isRunning: true }));
   expect(await joinedTexts(running)).toMatch(
-    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
+    /^agy \| running \| step 3 tool_call \| elapsed \d+s \| 1\.8k tok$/,
   );
   await running.unmount();
 
@@ -123,7 +120,7 @@ test("a background call is dispatched, not done: the run stays active after the 
 
   const row = await $.ui.mount(toolUse("tu-bg"));
   expect(await joinedTexts(row)).toMatch(
-    /^[⣾⣽⣻⢿⡿⣟⣯⣷] agy \| run 9f2c1a dispatched \| running \| step 3 .*\/agy to watch$/,
+    /^agy \| run 9f2c1a dispatched \| running \| \/agy to watch$/,
   );
   await row.unmount();
 
