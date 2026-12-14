@@ -118,7 +118,14 @@ export function settleRunResult(input: SettleRunInput): RunResult {
       },
     );
   }
-  if (earlyAuthFailure) throw earlyAuthFailure;
+  // Same facts a background run records, so direct and saved results agree (#148).
+  if (earlyAuthFailure) {
+    throw Object.assign(earlyAuthFailure, {
+      ...(spent ? { usage: spent } : {}),
+      usageKnown: Boolean(envelope?.usageKnown),
+      ...sessionMeta,
+    });
+  }
 
   // Cached reads are billed separately and may be nonzero even with a zero total.
   const noSpend = !spent || Object.values(spent).every((count) => count === 0);

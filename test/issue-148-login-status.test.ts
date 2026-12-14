@@ -9,6 +9,7 @@ import { MemoryFaultLog } from "../src/fault-log.js";
 import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry, MemoryCooldownStore } from "../src/quota.js";
+import { renderRunRecord } from "../src/render.js";
 import { renderStatus } from "../src/render-status.js";
 import { runAgy, type AgyProcess, type SpawnAgy } from "../src/runner.js";
 import { MemoryRunStore } from "../src/run-store.js";
@@ -581,6 +582,71 @@ describe("issue #148: auth-stall scoping, progress disarming, and timing", () =>
     );
     expect(res.output).toBe("recovered");
     expect(kills).toEqual([]);
+  });
+
+  it("gives a direct early auth failure the session id and usage facts a background run records", async () => {
+    const out = `${JSON.stringify({ event: "init", init: { conversation_id: "conv-auth" } })}\n`;
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let logFile = "";
+    const spawn: SpawnAgy = (_file, args) => {
+      logFile = valueOf(args, "--log-file")!;
+      setTimeout(() => appendFileSync(logFile, "You are not logged into Antigravity.\n"), 5);
+      return {
+        stdout: () => out,
+        stderr: () => "",
+        wait: async () => {
+          await hold;
+          return { code: null };
+        },
+        kill: () => release(),
+      };
+    };
+    const err = await runAgy(
+      { prompt: "q", cwd: "/repo", timeoutSec: 30, onSessionId: () => {} },
+      testConfig,
+      fullCaps,
+      { spawn, timing: { ...FAST_TIMING, pollMs: 10, authStallMs: 30 } },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AgyFailure);
+    expect(err).toMatchObject({
+      kind: "unauthenticated",
+      conversationId: "conv-auth",
+      usageKnown: false,
+    });
+  });
+});
+
+describe("issue #148: saved records of runs that never ran a model turn", () => {
+  const base = {
+    runId: "run_auth148x",
+    pid: process.pid,
+    tool: "adversarial_review",
+    lane: "read" as const,
+    priority: "normal" as const,
+    cwd: "/w",
+    timeoutSec: 60,
+    enqueuedAt: 1,
+    state: "failed" as const,
+    sessionId: "conv-init-only",
+    failureKind: "unauthenticated" as const,
+    error: "agy reported an authentication failure before the run started",
+  };
+
+  it("does not offer follow_up for an auth failure that ran no model turn", () => {
+    const zeroTurn = renderRunRecord({ ...base, startedAt: 2, numTurns: 0 }, "n0nce");
+    expect(zeroTurn).not.toContain("resumable:");
+    const noTrace = renderRunRecord({ ...base, startedAt: 2 }, "n0nce");
+    expect(noTrace).not.toContain("resumable:");
+    const worked = renderRunRecord({ ...base, startedAt: 2, lastStep: 4 }, "n0nce");
+    expect(worked).toMatch(/resumable: .*session_id conv-init-only/);
+  });
+
+  it("reports a record with no start and no trace of work as not started", () => {
+    const shown = renderRunRecord({ ...base, state: "interrupted" }, "n0nce");
+    expect(shown).toContain("Nothing ran.");
+    const legacyWorked = renderRunRecord({ ...base, state: "interrupted", lastStep: 3 }, "n0nce");
+    expect(legacyWorked).not.toContain("Nothing ran.");
   });
 
   it("does not misclassify an idle stall as unauthenticated after a silent tool_call step", async () => {
