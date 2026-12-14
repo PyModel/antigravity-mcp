@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -451,6 +451,29 @@ describe("repository cleanup guards", () => {
       expectedCount: 250,
     });
     expect(exact).toHaveLength(250);
+  });
+
+  it("lints the current commit list when a retarget left the event's count stale", async () => {
+    const threeCommits: typeof fetch = async () =>
+      new Response(
+        JSON.stringify(
+          ["aaaaaaa1", "bbbbbbb2", "ccccccc3"].map((sha) => ({
+            sha,
+            commit: { message: "fix: a change" },
+          })),
+        ),
+        { status: 200 },
+      );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const commits = await fetchPrCommits({
+      repo: "PyModel/antigravity-mcp",
+      prNumber: 155,
+      fetchFn: threeCommits,
+      expectedCount: 6,
+    });
+    expect(commits).toHaveLength(3);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/reported 6 commits.*lists 3 now/));
+    warn.mockRestore();
   });
 
   it("rejects root, UID 0, and empty user components in Docker USER strings while allowing non-root user:group", () => {

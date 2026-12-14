@@ -79,9 +79,19 @@ export async function fetchPrCommits({
     }
     page++;
   }
-  const truncatedByCount = expectedCount !== undefined && commits.length < expectedCount;
-  const hitApiCapWithoutExactCount =
-    expectedCount === undefined && commits.length >= GITHUB_PR_COMMITS_CAP;
+  // The API truncates only at its cap. A shortfall below the cap means the
+  // event's count is stale (the PR was retargeted or pushed after the event),
+  // and the list fetched now is the PR's whole current range.
+  const atApiCap = commits.length >= GITHUB_PR_COMMITS_CAP;
+  const truncatedByCount =
+    atApiCap && expectedCount !== undefined && commits.length < expectedCount;
+  const hitApiCapWithoutExactCount = atApiCap && expectedCount === undefined;
+  if (!atApiCap && expectedCount !== undefined && commits.length !== expectedCount) {
+    console.warn(
+      `check-pr-commits: the event reported ${expectedCount} commits for ${repo}#${prNumber}; ` +
+        `the API lists ${commits.length} now (retargeted or pushed since). Linting the current list.`,
+    );
+  }
   if (reachedLoopCap || truncatedByCount || hitApiCapWithoutExactCount) {
     const detail =
       expectedCount !== undefined
