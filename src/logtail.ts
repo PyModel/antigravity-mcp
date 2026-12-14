@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { MAX_RAW_OUTPUT_BYTES, OutputLimitError } from "./failure.js";
 
@@ -17,6 +17,7 @@ const READ_BYTES = 1024 * 1024;
  */
 export class LogTail {
   private offset = 0;
+  private ino: number | undefined;
   private carry = "";
   private decoder = new StringDecoder("utf8");
   private bytesRead = 0;
@@ -29,6 +30,22 @@ export class LogTail {
 
   /** Reads a fixed-size block; the file's size never becomes an allocation size. */
   private async append(): Promise<boolean> {
+    let pre;
+    try {
+      pre = await stat(this.path);
+    } catch {
+      return false;
+    }
+    const preRotated = this.ino !== undefined && pre.ino !== this.ino;
+    if (!preRotated && pre.size === this.offset) return false;
+    // Truncated or rotated underneath us — start over rather than read garbage.
+    if (preRotated || pre.size < this.offset) {
+      this.offset = 0;
+      this.carry = "";
+      this.decoder = new StringDecoder("utf8");
+      this.ino = pre.ino;
+      if (pre.size === 0) return false;
+    }
     let handle;
     try {
       handle = await open(this.path, "r");
@@ -36,13 +53,16 @@ export class LogTail {
       return false;
     }
     try {
-      const { size } = await handle.stat();
-      // Truncated or rotated underneath us — start over rather than read garbage.
-      if (size < this.offset) {
+      const st = await handle.stat();
+      // Re-check against the opened descriptor in case the file shrank or rotated between stat and open.
+      const rotated = this.ino !== undefined && st.ino !== this.ino;
+      if (rotated || st.size < this.offset) {
         this.offset = 0;
         this.carry = "";
         this.decoder = new StringDecoder("utf8");
       }
+      this.ino = st.ino;
+      const { size } = st;
       if (size <= this.offset) return false;
       if (this.bytesRead + size - this.offset > this.maxBytes)
         throw new OutputLimitError("run log", this.maxBytes);

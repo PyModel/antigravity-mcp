@@ -36,15 +36,11 @@ export interface UpstreamState {
   shared?: boolean;
 }
 
-interface Deferred {
-  promise: Promise<void>;
-  resolve: () => void;
-}
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => (resolve = r));
-  return { promise, resolve };
+function notifyListeners(listeners: Set<() => void>): void {
+  if (listeners.size === 0) return;
+  const pending = [...listeners];
+  listeners.clear();
+  for (const fn of pending) fn();
 }
 
 /** The latest hold written after the latest healthy record, from a store snapshot. */
@@ -86,9 +82,9 @@ export class UpstreamBreaker {
   /** The raw kind of the last failure fed in, to tell an outage's tail from a real sign-out. */
   private lastKind: "network" | "unauthenticated" | undefined;
   private ownHoldUntil = 0;
-  private probe: Deferred | undefined;
-  /** Resolved on every recovery, so runs sleeping out a hold start at once. */
-  private wake = deferred();
+  private probe: Set<() => void> | undefined;
+  /** Notified on every recovery, so runs sleeping out a hold start at once. */
+  private readonly wakeListeners = new Set<() => void>();
   /** Last store stamp written, so this bridge's own records are strictly ordered. */
   private lastStamp = 0;
   private readonly now: () => number;
@@ -121,6 +117,11 @@ export class UpstreamBreaker {
     return undefined;
   }
 
+  /** Count of waiters currently subscribed to recovery or probe notifications. */
+  get waiterCount(): number {
+    return this.wakeListeners.size + (this.probe?.size ?? 0);
+  }
+
   private get tripped(): boolean {
     return this.outageFailures > 0 || this.authFailures > 0;
   }
@@ -145,7 +146,7 @@ export class UpstreamBreaker {
       const hold = this.holdUntil();
       if (hold > now) {
         if (left <= 0) throw this.unavailable(waited(), remainingMs !== undefined);
-        await sleep(Math.min(hold - now, left), signal, this.wake.promise);
+        await sleep(Math.min(hold - now, left), signal, this.wakeListeners);
         continue;
       }
       if (this.authFailures >= AUTH_FAIL_FAST_THRESHOLD && (this.probe || waitedOnProbe)) {
@@ -160,7 +161,7 @@ export class UpstreamBreaker {
       if (this.tripped && this.probe) {
         if (left <= 0) throw this.unavailable(waited(), remainingMs !== undefined);
         waitedOnProbe = true;
-        await sleep(left, signal, Promise.race([this.probe.promise, this.wake.promise]));
+        await sleep(left, signal, this.probe);
         continue;
       }
       if (this.tripped) return this.becomeProbe();
@@ -169,7 +170,7 @@ export class UpstreamBreaker {
   }
 
   private becomeProbe(): UpstreamLease {
-    const probe = deferred();
+    const probe = new Set<() => void>();
     this.probe = probe;
     let released = false;
     return {
@@ -178,7 +179,7 @@ export class UpstreamBreaker {
         if (released) return;
         released = true;
         if (this.probe === probe) this.probe = undefined;
-        probe.resolve();
+        notifyListeners(probe);
       },
     };
   }
@@ -199,14 +200,11 @@ export class UpstreamBreaker {
       now + (this.opts.maxHoldMs ?? MAX_HOLD_MS),
       now,
     );
-    // Clear it too: a resolved probe left installed would make every later
-    // waiter loop on an already-settled promise.
+    // Clear probe first so woken waiters do not re-attach to the finished probe.
     const probe = this.probe;
     this.probe = undefined;
-    probe?.resolve();
-    const wake = this.wake;
-    this.wake = deferred();
-    wake.resolve();
+    if (probe) notifyListeners(probe);
+    notifyListeners(this.wakeListeners);
   }
 
   /** Feeds a run's error to the breaker; errors that say nothing about the upstream are ignored. */
@@ -288,32 +286,36 @@ export class UpstreamBreaker {
   }
 }
 
-/** Resolves after `ms`, or as soon as `early` settles; rejects on abort. */
-function sleep(ms: number, signal?: AbortSignal, early?: Promise<void>): Promise<void> {
+/** Resolves after `ms`, or as soon as `listeners` is notified; rejects on abort. */
+function sleep(ms: number, signal?: AbortSignal, listeners?: Set<() => void>): Promise<void> {
   if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
   return new Promise((resolve, reject) => {
+    let settled = false;
     const settle = () => {
+      if (settled) return false;
+      settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
+      listeners?.delete(onWake);
+      return true;
     };
     const onAbort = () => {
-      settle();
+      if (!settle()) return;
       reject(new Error("agy run cancelled by client."));
+    };
+    const onWake = () => {
+      if (!settle()) return;
+      resolve();
     };
     const timer = setTimeout(
       () => {
-        settle();
+        if (!settle()) return;
         resolve();
       },
       Math.max(0, ms),
     );
+    timer.unref?.();
     signal?.addEventListener("abort", onAbort, { once: true });
-    early?.then(
-      () => {
-        settle();
-        resolve();
-      },
-      () => {},
-    );
+    listeners?.add(onWake);
   });
 }

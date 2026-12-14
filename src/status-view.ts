@@ -491,14 +491,15 @@ export async function handleStatusTool(input: {
     };
   }
   if (forceRefresh) await delegator.maybeReprobeCapabilities(true);
-  // Start accountQuota first so `forceRefresh` synchronously invalidates the
-  // model registry before availableModels/effectiveRoutes read it.
+  // Order matters: accountQuota(forceRefresh) invalidates the model registry
+  // synchronously, so it starts before the one shared model-list read.
   const accountPromise = delegator.accountQuota(forceRefresh);
+  const availableP = delegator.availableModels();
   const [available, account, agents, effective] = await Promise.all([
-    delegator.availableModels(),
+    availableP,
     accountPromise,
     delegator.availableAgents(forceRefresh),
-    delegator.effectiveRoutes(),
+    availableP.then((preloaded) => delegator.effectiveRoutes(preloaded)),
   ]);
   // Read status after accountQuota so reconciled cooldowns appear immediately.
   const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
