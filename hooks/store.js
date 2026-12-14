@@ -290,6 +290,8 @@ function fromCallRecord(call, snapshotAt) {
     model: call.model ?? call.requestedModel,
     actualModel: actualModelOf(call),
     ...completionMetadata(call),
+    // The tool result's `failover:` header is the call's attempt evidence.
+    ...(typeof call.failover === "string" && call.failover.trim() ? { failedOver: true } : {}),
     effort: call.effort ?? call.requestedEffort,
     state,
     write: call.write === true,

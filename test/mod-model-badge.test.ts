@@ -184,3 +184,29 @@ describe("store keeps leg models", () => {
     expect(tasks.finished[0]?.fanout?.legs?.[0]?.model).toBe("gemini-4-neon-high");
   });
 });
+
+describe("store keeps failover evidence", () => {
+  it("carries a call's failover header to the badge without a terminal record", () => {
+    const tasks = buildTasks({
+      snapshot: { activeRuns: [], recentRuns: [] },
+      activeCalls: {},
+      completedCalls: {
+        "tu-1": {
+          toolUseId: "tu-1",
+          tool: "delegate",
+          outcome: "answered",
+          runState: "completed",
+          startedAt: 9_000,
+          finishedAt: 9_500,
+          durationMs: 500,
+          requestedModel: "gemini-4-neon-high",
+          model: "gemini-4-flash-high",
+          failover: "gemini-4-neon-high quota",
+        },
+      },
+    });
+    const task = tasks.finished[0];
+    expect(task?.failedOver).toBe(true);
+    expect(modelBadge(task)?.failover).toBe("Neon High → Flash High");
+  });
+});
