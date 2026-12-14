@@ -23,6 +23,7 @@ import {
   readSnapshot,
 } from "../state.js";
 import { attentionOf, buildTasks, freshnessOf } from "../store.js";
+import { modelBadge } from "./model-badge.js";
 import { connectionWords } from "./look.js";
 import { openMonitor } from "./monitor.tsx";
 import { shimmerNodes, spinnerNode, SPINNER_WIDTH } from "./shimmer.js";
@@ -123,6 +124,12 @@ export async function renderAbovePrompt(
   if (active > 0) parts.push(`${active} active`);
   if (displayWidth(`AGY · ${parts.join(" · ")}`) <= budget) parts.reverse();
   else if (attention.length) parts.splice(1);
+  // One active run: say what it runs on, when the line has room; dropped first.
+  const solo = active === 1 ? modelBadge(tasks.active[0], snapshot?.models) : null;
+  const soloText = solo ? (solo.legs?.text ?? solo.short) : "";
+  if (soloText && displayWidth(`AGY · ${[...parts, soloText].join(" · ")}`) <= budget) {
+    parts.push(soloText);
+  }
   const summary = parts.length ? `AGY · ${parts.join(" · ")}` : "AGY";
   const children = problem
     ? [

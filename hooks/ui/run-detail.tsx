@@ -11,6 +11,7 @@ import { ACTIVE_STATES } from "../store.js";
 import type { MonitorView } from "../view-state.ts";
 import { activeQueryFor, type Ctx } from "./context.ts";
 import { activityLine, monitorState, runTitle, shortRunId, stateLine } from "./look.js";
+import { modelBadge, spokenBadge } from "./model-badge.js";
 import { detailsBody, bridgeRows, recoveryText } from "./run-facts.tsx";
 import { pageBody } from "./page-body.tsx";
 import { outputBody } from "./output-view.tsx";
@@ -166,6 +167,14 @@ export function runHeader(ctx: Ctx) {
   }
   if (ACTIVE_STATES.has(selected.state) && typeof selected.updatedAt === "number" && cols >= 44) {
     parts.push(`activity ${formatElapsed(Math.max(0, now - selected.updatedAt))} ago`);
+  }
+  // The model goes right after the state, only when the whole line still fits:
+  // it never pushes the state, id or activity out of view.
+  const badge = modelBadge(selected, ctx.snapshot?.models);
+  const shown = badge ? (badge.legs?.text ?? badge.failover ?? badge.short) : "";
+  const badgeText = badge && ctx.isScreenReader ? spokenBadge(badge) : shown;
+  if (badgeText && displayWidth([...parts, badgeText].join(" · ")) <= cols) {
+    parts.splice(1, 0, badgeText);
   }
   out.push(
     ui.Text({

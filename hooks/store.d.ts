@@ -53,7 +53,7 @@ export interface Task {
     done: number;
     total: number;
     kind?: "answered" | "settled";
-    legs?: { label: string; status: string; error?: string }[];
+    legs?: { label: string; status: string; model?: string; stepIndex?: number; error?: string }[];
   };
   sessionId?: string;
   error?: string;
