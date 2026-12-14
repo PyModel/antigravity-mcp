@@ -594,6 +594,14 @@ describe("task store", () => {
     expect(list.map((e) => e.at)).toEqual([300, 400, 500]);
   });
 
+  it("returns the same events object when a poll adds nothing, so no write follows", () => {
+    const once = foldEvents({}, { activeRuns: [liveRun({ stepIndex: 2, updatedAt: 200 })] });
+    const again = foldEvents(once, { activeRuns: [liveRun({ stepIndex: 2, updatedAt: 200 })] });
+    expect(again).toBe(once);
+    const moved = foldEvents(once, { activeRuns: [liveRun({ stepIndex: 3, updatedAt: 300 })] });
+    expect(moved).not.toBe(once);
+  });
+
   it("shows unseen refusals in Attention without counting them as finished runs", () => {
     const tasks = buildTasks({
       snapshot: { activeRuns: [], recentRuns: [recentRun()] },

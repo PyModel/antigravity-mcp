@@ -875,17 +875,14 @@ export async function fetchRunDetail($, runId, mode) {
     const stamp = detailStamp(snapshot, runId);
     const startedAt = await $.clock.now();
     if (myToken !== detailToken || myEpoch !== epoch) return false;
+    // Keep the fields the record already showed: dropping them for the request
+    // made Details rows vanish and return every poll.
     await writeRunDetail($, {
+      ...(prev && prev.runId === runId ? prev : {}),
       runId,
       mode,
       status: "loading",
       fetchedAt: startedAt,
-      ...(prev && prev.runId === runId
-        ? {
-            ...(prev.files === undefined ? {} : { files: prev.files }),
-            ...(prev.output === undefined ? {} : { output: prev.output }),
-          }
-        : {}),
     });
     // Wait for any active or timed-out raw get_run call to settle so only the
     // latest requested load (keeping record vs output distinct) runs next.

@@ -416,9 +416,12 @@ export function register(on, rawOptions) {
     return next(e);
   });
 
-  on("ui.render", { component: "Spinner" }, ($, e, next) => renderSpinner($, e, next, opts)).catch(
-    (_$, e, next) => next(e),
-  );
+  // Off by default. Registered only when on, so the host spinner never waits on this plugin.
+  if (opts.showSpinnerBadge) {
+    on("ui.render", { component: "Spinner" }, ($, e, next) =>
+      renderSpinner($, e, next, opts),
+    ).catch((_$, e, next) => next(e));
+  }
   on(
     "ui.render",
     {

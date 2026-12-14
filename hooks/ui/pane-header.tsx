@@ -67,10 +67,13 @@ export function headerLayout(ctx: Pick<Ctx, "cols" | "connection" | "freshLook" 
     { split: false, left: "AGY", conn: connText, fresh: freshShort },
     { split: false, left: "AGY", conn: connText, fresh: "" },
   );
+  // Measure the sync age at two digits, so the layout does not flip as it counts.
+  const freshW = (text: string) =>
+    Math.max(w(text), w(text.replace(/\b\d{1,2}s ago\b/, "99s ago")));
   const widthOf = (l: HeaderLayout) =>
     l.split
-      ? w(l.left) + 1 + w(l.conn) + (l.fresh ? w(SEP) + w(l.fresh) : 0)
-      : w(l.left) + w(SEP) + w(l.conn) + (l.fresh ? w(SEP) + w(l.fresh) : 0);
+      ? w(l.left) + 1 + w(l.conn) + (l.fresh ? w(SEP) + freshW(l.fresh) : 0)
+      : w(l.left) + w(SEP) + w(l.conn) + (l.fresh ? w(SEP) + freshW(l.fresh) : 0);
   const fit = candidates.find((l) => widthOf(l) <= cols);
   if (fit) return { layout: fit, connColor: conn.color, healthy };
   // Narrower than `AGY · ● <state>`: keep the dot and the state's leading whole words.
