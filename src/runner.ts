@@ -225,6 +225,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
       // Windows, signalAgyProcess is a no-op once exitCode is set to avoid
       // hitting a recycled PID.
       signalAgyProcess(child, "SIGKILL");
+      if (closeFallback) clearTimeout(closeFallback);
       closeFallback = setTimeout(() => {
         flush();
         resolve({ code: exitCode });
@@ -237,6 +238,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
       resolve({ code: code ?? exitCode });
     });
     child.on("error", (e) => {
+      if (closeFallback) clearTimeout(closeFallback);
       flush();
       resolve({ code: null, error: e as NodeJS.ErrnoException });
     });
@@ -328,7 +330,18 @@ function answerOf(
   return stdout.trim();
 }
 
-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
+function waitWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | void> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 
 function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-json" | undefined {
   if (!caps.has("--output-format")) return undefined;
@@ -400,11 +413,14 @@ export async function runAgy(
   let killStartedAt: number | undefined;
   let treeKillUnconfirmed = false;
   let streamedText = "";
+  let modelStreamedText = false;
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
   /** An auth failure agy logged before its conversation started; agy may sit on it for minutes. */
   let earlyAuthFailure: AgyFailure | undefined;
   let authLineSeen: string | undefined;
+  let authLineAt: number | undefined;
+  let authWatchDisarmed = false;
   const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
   /** A 429 agy logged and then sat on; on 2026-12-08 one run waited out its whole hour. */
   let earlyQuotaFailure: QuotaError | undefined;
@@ -463,11 +479,24 @@ export async function runAgy(
       let escalate: NodeJS.Timeout | undefined;
       const timers: NodeJS.Timeout[] = [];
 
+      const hasUpstreamProgress = () =>
+        upstreamAlive || anyNonUserStep || modelSteps > 0 || modelStreamedText;
+      const disarmAuthWatch = () => {
+        if (!authWatchDisarmed && hasUpstreamProgress()) {
+          authWatchDisarmed = true;
+          authLineSeen = undefined;
+          authLineAt = undefined;
+        }
+      };
+
       const killChild = () => {
+        if (exited) return true;
         killStartedAt ??= Date.now();
         const stopped = proc.kill("SIGTERM");
         if (stopped === false) treeKillUnconfirmed = true;
-        escalate ??= setTimeout(() => proc.kill("SIGKILL"), killGraceMs);
+        escalate ??= setTimeout(() => {
+          if (!exited) proc.kill("SIGKILL");
+        }, killGraceMs);
         escalate.unref?.();
         return stopped;
       };
@@ -525,7 +554,9 @@ export async function runAgy(
               // Advisory callback.
             }
           }
+          if (ev.stepType !== "user_input" && ev.textDelta) modelStreamedText = true;
           streamedText += ev.textDelta;
+          disarmAuthWatch();
           if (ev.usage) streamedUsage = ev.usage;
           report(req.onProgress, {
             text: streamedText,
@@ -583,6 +614,7 @@ export async function runAgy(
             lastActivityAt = Date.now();
           }
           drainProgress();
+          disarmAuthWatch();
           const appended = await tail.read();
           if (appended) {
             lastActivityAt = Date.now();
@@ -595,6 +627,7 @@ export async function runAgy(
           // reaching the auth server, so gate on model steps, not conversation_id.
           const noModelOutputYet =
             !upstreamAlive &&
+            !anyNonUserStep &&
             modelSteps === 0 &&
             !streamedText &&
             (outputFormat === "stream-json" || !proc.stdout().trim());
@@ -613,21 +646,27 @@ export async function runAgy(
             finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
             return;
           }
-          // agy can sit on a failed login for minutes before exiting. An auth error in
-          // its startup log, then no model step for authStallMs, fails the run as
-          // unauthenticated. A stray 401 from a helper in a healthy run streams model
-          // steps well inside that window, so it is never stopped by this.
-          if (!authLineSeen && appended && !upstreamAlive && modelSteps === 0) {
-            authLineSeen = appended
+          // agy can sit on a failed login for minutes before exiting. Under stream-json,
+          // an auth error in its startup log followed by no upstream progress for authStallMs
+          // fails the run as unauthenticated. Non-stream runs cannot observe step progress,
+          // and any upstream activity permanently disarms the watch.
+          const watchStream = outputFormat === "stream-json";
+          if (watchStream && !authWatchDisarmed && !authLineSeen && appended) {
+            const matched = appended
               .split(/\r?\n/)
               .find((l) => classifyMessage(l) === "unauthenticated");
+            if (matched) {
+              authLineSeen = matched;
+              authLineAt = Date.now();
+            }
           }
           if (
+            watchStream &&
+            !authWatchDisarmed &&
             authLineSeen &&
-            !upstreamAlive &&
-            modelSteps === 0 &&
+            authLineAt !== undefined &&
             !earlyAuthFailure &&
-            Date.now() - spawnedAt >= authStallMs
+            Date.now() - authLineAt >= authStallMs
           ) {
             const authLine = authLineSeen;
             const shown = (cfg.redact ? redact(authLine).text : authLine).trim().slice(0, 300);
@@ -646,7 +685,7 @@ export async function runAgy(
           // fail over; so does a logged reset later than the run's own deadline. A new
           // model step means agy's retry worked, and the watch starts over (QUO-1:
           // the reset is read with the same parser as every other quota error).
-          const watchQuota = outputFormat === "stream-json";
+          const watchQuota = watchStream;
           let resetPastDeadline = false;
           if (
             watchQuota &&
@@ -691,7 +730,7 @@ export async function runAgy(
       timers.push(
         setTimeout(
           () => {
-            killChild();
+            if (!exited) killChild();
             timedOut = true;
             timers.push(
               setTimeout(() => {
@@ -706,7 +745,7 @@ export async function runAgy(
       );
 
       const onAbort = () => {
-        const stopped = killChild();
+        const stopped = exited ? true : killChild();
         drainProgress(true);
         const envelope = outputFormat ? parseEnvelope(proc.stdout()) : null;
         const partial = answerOf(envelope, proc.stdout(), outputFormat, streamedText);
@@ -726,12 +765,6 @@ export async function runAgy(
           ),
         );
       };
-      if (req.signal?.aborted) {
-        onAbort();
-        return;
-      }
-      req.signal?.addEventListener("abort", onAbort, { once: true });
-
       void proc.wait().then(async ({ code, error }) => {
         exited = true;
         if (escalate) clearTimeout(escalate);
@@ -753,12 +786,17 @@ export async function runAgy(
         }
         finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code }));
       });
+      if (req.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      req.signal?.addEventListener("abort", onAbort, { once: true });
     },
   ).finally(async () => {
     if (child && !exited && !reapWaited) {
       const remaining =
         killStartedAt === undefined ? reapMs : Math.max(0, reapMs - (Date.now() - killStartedAt));
-      if (remaining > 0) await Promise.race([child.wait(), delay(remaining)]);
+      if (remaining > 0) await waitWithTimeout(child.wait(), remaining);
     }
     untrack?.();
     try {

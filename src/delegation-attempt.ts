@@ -353,7 +353,7 @@ async function runAttemptLoop(
   throw budget.exhausted(message) ?? markNotStarted(new Error(message));
 }
 
-/** Runs warm/candidate attempts and invalidates cached models on auth or retired-model failures. */
+/** Runs warm/candidate attempts and invalidates cached models/quota on auth or retired-model failures. */
 export async function executeAttemptWithRefresh(
   host: AttemptHost,
   input: AttemptInput,
@@ -363,11 +363,13 @@ export async function executeAttemptWithRefresh(
     return await runAttemptLoop(host, input, budget);
   } catch (err) {
     const cause = err instanceof NotRepeatedError ? err.cause : err;
-    if (
-      cause instanceof AgyFailure &&
-      (cause.kind === "invalid_model" || cause.kind === "unauthenticated")
-    ) {
-      host.models.invalidate();
+    if (cause instanceof AgyFailure) {
+      if (cause.kind === "invalid_model" || cause.kind === "unauthenticated") {
+        host.models.invalidate();
+      }
+      if (cause.kind === "unauthenticated") {
+        host.inventory.invalidateQuota();
+      }
     }
     throw budget.failure(err);
   }
