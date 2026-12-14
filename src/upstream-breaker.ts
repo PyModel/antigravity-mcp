@@ -8,6 +8,8 @@ import { formatDuration, QuotaError, type CooldownStore } from "./quota.js";
  */
 export const UPSTREAM_HOLD_PREFIX = "upstream:network@";
 export const UPSTREAM_HEALTHY_PREFIX = "upstream:healthy@";
+/** Consecutive authentication failures before waiting runs fail at once while one probes. */
+export const AUTH_FAIL_FAST_THRESHOLD = 2;
 const BASE_HOLD_MS = 5_000;
 const MAX_HOLD_MS = 120_000;
 
@@ -147,7 +149,7 @@ export class UpstreamBreaker {
         await sleep(Math.min(hold - now, left), signal, this.wakeListeners);
         continue;
       }
-      if (this.authFailures >= 2 && (this.probe || waitedOnProbe)) {
+      if (this.authFailures >= AUTH_FAIL_FAST_THRESHOLD && (this.probe || waitedOnProbe)) {
         throw markNotStarted(
           new AgyFailure(
             "unauthenticated",

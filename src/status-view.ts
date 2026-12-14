@@ -18,10 +18,17 @@ import type { ModelInfo, ModelListError } from "./models.js";
 import type { ModelPreference } from "./preferences.js";
 import { formatTokenCount } from "./progress.js";
 import { renderStatus } from "./render.js";
+import { loginStatusLine } from "./render-status.js";
 import { COUNCIL_SLOTS, type FanoutLeg } from "./routing.js";
 import { UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
 
 export type LoginStatus = NonNullable<AgyStatusStructured["login"]>;
+
+function authFailureRunsText(failures: number): string {
+  return failures === 1
+    ? "the last run failed authentication"
+    : `the last ${failures} runs failed authentication`;
+}
 
 /** Derives sign-in status from signals already gathered by status/delegation (zero extra spawns). */
 export function deriveLoginStatus(input: {
@@ -30,23 +37,67 @@ export function deriveLoginStatus(input: {
   modelsError?: ModelListError;
   quota?: AccountQuota | null;
 }): LoginStatus | undefined {
-  if ((input.models && input.models.length > 0) || input.quota?.available === true) {
-    return { status: "authenticated" };
-  }
-  if (input.modelsError?.kind === "unauthenticated") {
-    return { status: "unauthenticated", reason: input.modelsError.message };
-  }
-  if (
+  const hasModels = Boolean(input.models && input.models.length > 0);
+  const hasQuota = input.quota?.available === true;
+  const hasPositive = hasModels || hasQuota;
+
+  const modelsAuthReason =
+    input.modelsError?.kind === "unauthenticated" ? input.modelsError.message : undefined;
+  const quotaAuthReason =
     input.quota &&
     !input.quota.available &&
     classifyMessage(input.quota.reason) === "unauthenticated"
-  ) {
-    return { status: "unauthenticated", reason: input.quota.reason };
-  }
-  if (input.status.upstream?.kind === "unauthenticated") {
+      ? input.quota.reason
+      : undefined;
+  const upstreamAuthFailures =
+    input.status.upstream?.kind === "unauthenticated" ? input.status.upstream.failures : undefined;
+  const hasNegative =
+    modelsAuthReason !== undefined ||
+    quotaAuthReason !== undefined ||
+    upstreamAuthFailures !== undefined;
+
+  if (hasPositive && hasNegative) {
+    if (hasModels) {
+      if (upstreamAuthFailures !== undefined) {
+        return {
+          status: "unknown",
+          reason: `Models are available, but ${authFailureRunsText(upstreamAuthFailures)}.`,
+        };
+      }
+      if (quotaAuthReason !== undefined) {
+        return {
+          status: "unknown",
+          reason: "Models are available, but account quota failed authentication.",
+        };
+      }
+      return {
+        status: "unknown",
+        reason: "Models are available, but listing models failed authentication.",
+      };
+    }
+    if (upstreamAuthFailures !== undefined) {
+      return {
+        status: "unknown",
+        reason: `Account quota is available, but ${authFailureRunsText(upstreamAuthFailures)}.`,
+      };
+    }
     return {
-      status: "unauthenticated",
-      reason: `${input.status.upstream.failures} run(s) failed authentication`,
+      status: "unknown",
+      reason: "Account quota is available, but listing models failed authentication.",
+    };
+  }
+  if (hasPositive) return { status: "authenticated" };
+  if (modelsAuthReason !== undefined) {
+    return { status: "unauthenticated", reason: modelsAuthReason };
+  }
+  if (quotaAuthReason !== undefined) {
+    return { status: "unauthenticated", reason: quotaAuthReason };
+  }
+  if (upstreamAuthFailures !== undefined) {
+    const runs = authFailureRunsText(upstreamAuthFailures);
+    return {
+      status: "unknown",
+      reason: `${runs[0]!.toUpperCase()}${runs.slice(1)}.`,
     };
   }
   if (input.status.notInstalled) {
@@ -54,6 +105,9 @@ export function deriveLoginStatus(input: {
   }
   if (input.modelsError) {
     return { status: "unknown", reason: input.modelsError.message };
+  }
+  if (input.quota && !input.quota.available && /timed?\s*out|timeout/i.test(input.quota.reason)) {
+    return { status: "unknown", reason: input.quota.reason };
   }
   return undefined;
 }
@@ -102,7 +156,9 @@ export function renderLiveStatus(
   activeRuns: LiveRunSnapshot[],
   nonce: string,
   extraLines: readonly string[] = [],
+  login?: LoginStatus,
 ): string {
+  const loginLine = loginStatusLine(login);
   const lines = [
     `server: ${SERVER_NAME} ${version} | agy ${status.agyVersion}`,
     ...extraLines,
@@ -113,6 +169,7 @@ export function renderLiveStatus(
             : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`,
         ]
       : []),
+    ...(loginLine ? [loginLine] : []),
     `runs: ${status.inFlight} in flight, ${status.queued} queued | tokens: ${status.spent}${status.budget !== undefined ? `/${status.budget}` : ""} | warm: ${status.warm.resident}`,
   ];
   const now = Date.now();
@@ -425,16 +482,22 @@ export async function handleStatusTool(input: {
     });
     return {
       content: [
-        { type: "text", text: renderLiveStatus(version, status, activeRuns, nonce, identityLines) },
+        {
+          type: "text",
+          text: renderLiveStatus(version, status, activeRuns, nonce, identityLines, login),
+        },
       ],
       structuredContent: structured,
     };
   }
   if (forceRefresh) await delegator.maybeReprobeCapabilities(true);
+  // Order matters: accountQuota(forceRefresh) invalidates the model registry
+  // synchronously, so it starts before the one shared model-list read.
+  const accountPromise = delegator.accountQuota(forceRefresh);
   const availableP = delegator.availableModels();
   const [available, account, agents, effective] = await Promise.all([
     availableP,
-    delegator.accountQuota(forceRefresh),
+    accountPromise,
     delegator.availableAgents(forceRefresh),
     availableP.then((preloaded) => delegator.effectiveRoutes(preloaded)),
   ]);

@@ -15,6 +15,8 @@ import { MIN_COOLDOWN_SEC, type CooldownRegistry } from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
+/** Short TTL for failed probes so a transient timeout does not stick for 60s. */
+const ACCOUNT_QUOTA_ERROR_TTL_MS = 5_000;
 const AGENTS_TTL_MS = 60_000;
 const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
 
@@ -25,7 +27,8 @@ const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
  */
 export class QuotaInventory {
   private quotaCache?: { value: AccountQuota; freshUntil: number };
-  private quotaPending?: Promise<AccountQuota>;
+  private quotaPending?: { generation: number; promise: Promise<AccountQuota> };
+  private quotaGeneration = 0;
   private agentsCache?: { value: string[]; freshUntil: number };
 
   constructor(
@@ -44,29 +47,58 @@ export class QuotaInventory {
     return this.deps.now?.() ?? Date.now();
   }
 
+  /** Discards cached and in-flight quota snapshots so late probes cannot overwrite newer state. */
+  invalidateQuota(): void {
+    this.quotaCache = undefined;
+    this.quotaPending = undefined;
+    this.quotaGeneration++;
+  }
+
   /**
    * The account-wide quota `agy usage` reports, for the status tool. Costs no
    * model quota, and never throws: an unavailable quota carries its reason.
-   * Reuses a 60s TTL cache unless `forceRefresh` is set or an injected fake is used.
+   * Reuses a 60s TTL cache (5s on unavailable probes) and shares in-flight reads
+   * unless `forceRefresh` is set; `forceRefresh` also invalidates cached models.
    */
-  async accountQuota(forceRefresh = false): Promise<AccountQuota> {
-    if (this.deps.accountQuota) {
-      const value = await this.deps.accountQuota();
-      this.quotaCache = { value, freshUntil: this.now() + ACCOUNT_QUOTA_TTL_MS };
-      await this.reconcileWithQuota(value);
-      return value;
-    }
-    if (this.caps.notInstalled) {
-      return { available: false, reason: "agy is not installed" };
+  accountQuota(forceRefresh = false): Promise<AccountQuota> {
+    if (forceRefresh) this.models.invalidate();
+    return this.fetchAccountQuota(forceRefresh);
+  }
+
+  private fetchAccountQuota(forceRefresh: boolean): Promise<AccountQuota> {
+    if (!this.deps.accountQuota && this.caps.notInstalled) {
+      return Promise.resolve({ available: false, reason: "agy is not installed" });
     }
     const now = this.now();
     if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
-      return this.quotaCache.value;
+      return Promise.resolve(this.quotaCache.value);
     }
-    const value = await readAccountQuota(this.cfg.agyPath, this.caps.version);
-    this.quotaCache = { value, freshUntil: this.now() + ACCOUNT_QUOTA_TTL_MS };
-    await this.reconcileWithQuota(value);
-    return value;
+    if (!forceRefresh && this.quotaPending) {
+      return this.quotaPending.promise;
+    }
+    const generation = ++this.quotaGeneration;
+    let settled = false;
+    const promise = (async (): Promise<AccountQuota> => {
+      try {
+        const value = this.deps.accountQuota
+          ? await this.deps.accountQuota()
+          : await readAccountQuota(this.cfg.agyPath, this.caps.version);
+        if (this.quotaGeneration !== generation) {
+          return this.lastAccountQuota() ?? value;
+        }
+        const ttlMs = value.available ? ACCOUNT_QUOTA_TTL_MS : ACCOUNT_QUOTA_ERROR_TTL_MS;
+        this.quotaCache = { value, freshUntil: this.now() + ttlMs };
+        await this.reconcileWithQuota(value);
+        return value;
+      } finally {
+        settled = true;
+        if (this.quotaPending?.generation === generation) {
+          this.quotaPending = undefined;
+        }
+      }
+    })();
+    if (!settled) this.quotaPending = { generation, promise };
+    return promise;
   }
 
   /**
@@ -94,32 +126,19 @@ export class QuotaInventory {
     this.cooldowns.clear([model]);
   }
 
-  /** Zero-spawn read of the last cached account quota snapshot (for live UI polling). */
+  /** Zero-spawn read of the last fresh cached account quota snapshot (for live UI polling). */
   lastAccountQuota(): AccountQuota | null {
-    return this.quotaCache?.value ?? null;
+    return this.quotaCache && this.now() < this.quotaCache.freshUntil
+      ? this.quotaCache.value
+      : null;
   }
 
   private async cachedAccountQuota(forceRefresh = false): Promise<AccountQuota | undefined> {
     if (!this.deps.accountQuota && !versionAtLeast(this.caps.version, USAGE_MIN_VERSION)) {
       return undefined;
     }
-    const now = this.now();
-    if (!forceRefresh && this.quotaCache && now < this.quotaCache.freshUntil) {
-      return this.quotaCache.value;
-    }
-    if (!this.quotaPending || forceRefresh) {
-      // SAFETY: a failed probe must read as "no quota" rather than throw; the
-      // cache below then holds that answer until the next refresh.
-      const pending = this.accountQuota(forceRefresh).catch(
-        () => undefined as unknown as AccountQuota,
-      );
-      this.quotaPending = pending;
-      void pending.finally(() => {
-        if (this.quotaPending === pending) this.quotaPending = undefined;
-      });
-    }
     try {
-      return await this.quotaPending;
+      return await this.fetchAccountQuota(forceRefresh);
     } catch {
       return undefined;
     }

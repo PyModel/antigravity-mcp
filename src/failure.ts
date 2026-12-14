@@ -116,8 +116,12 @@ export interface AgyErrorDetails {
 }
 
 export function parseAgyError(stderr: string): AgyErrorDetails | undefined {
-  for (const line of stderr.split("\n").reverse()) {
-    const diagnostic = line.trimStart();
+  if (!stderr.includes("AGY_ERROR:")) return undefined;
+  let end = stderr.length;
+  while (end > 0) {
+    const nl = stderr.lastIndexOf("\n", end - 1);
+    const diagnostic = stderr.slice(nl + 1, end).trimStart();
+    end = nl;
     if (!diagnostic.startsWith("AGY_ERROR:")) continue;
     try {
       const value: unknown = JSON.parse(diagnostic.slice("AGY_ERROR:".length).trim());
@@ -335,8 +339,19 @@ export class AgyFailure extends Error {
   }
 }
 
+/**
+ * Recovery guidance for authentication failures. Use `"signed_out"` only when a
+ * probe or OAuth prompt confirmed the account is signed out; use `"ambiguous"`
+ * when runs failed authentication without unambiguous sign-out.
+ */
+export function authRecoveryAdvice(mode: "signed_out" | "ambiguous" = "ambiguous"): string {
+  return mode === "signed_out"
+    ? "Run agy in a terminal to sign in, then retry."
+    : "Check sign-in in the same host. If already signed in, compare the CLI version and connectivity in the host and terminal.";
+}
+
 /** What a signed-out caller should do, in one sentence. */
-export const SIGN_IN_ADVICE = "Run agy in a terminal to sign in, then retry.";
+export const SIGN_IN_ADVICE = authRecoveryAdvice("signed_out");
 
 /**
  * Marks a failure raised before agy was spawned: no turn ran, so nothing in the
@@ -377,7 +392,11 @@ function adviceFor(
   if (!started) {
     switch (kind) {
       case "unauthenticated":
-        return { retryable: false, started, next: `Nothing ran. ${SIGN_IN_ADVICE}` };
+        return {
+          retryable: false,
+          started,
+          next: `Nothing ran. ${authRecoveryAdvice("ambiguous")}`,
+        };
       case "network":
         return { retryable: true, started, next: "Nothing ran; retry the same call." };
       case "not_installed":
@@ -418,7 +437,7 @@ function adviceFor(
     case "not_installed":
       return { retryable: false, started, next: "Install agy (or set AGY_PATH), then retry." };
     case "unauthenticated":
-      return { retryable: false, started, next: SIGN_IN_ADVICE };
+      return { retryable: false, started, next: authRecoveryAdvice("ambiguous") };
     case "session_not_found":
       return { retryable: false, started, next: "Start a new delegation; the session is gone." };
     default:

@@ -254,16 +254,34 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
 export const unconfirmedStopAdvice =
   "A child process may still be running. Confirm it stopped and inspect the workspace before retrying.";
 
+/** Any trace that agy did work, for records saved before `startedAt` was kept. */
+function showsWork(rec: RunRecord): boolean {
+  return Boolean(
+    (rec.lastStep ?? 0) > 0 ||
+    (rec.numTurns ?? 0) > 0 ||
+    (rec.usage?.totalTokens ?? 0) > 0 ||
+    rec.output ||
+    rec.partialOutput,
+  );
+}
+
+/** A conversation that never ran a model turn has nothing to resume (#148). */
+function ranModelTurn(rec: RunRecord): boolean {
+  if (showsWork(rec)) return true;
+  return rec.numTurns !== 0 && rec.failureKind !== "unauthenticated";
+}
+
 function recoveryOf(rec: RunRecord) {
   if (!isTerminalState(rec.state) || rec.state === "completed") return;
-  const started = rec.startedAt !== undefined && rec.finishedReason !== "not_started";
+  const started =
+    rec.finishedReason !== "not_started" && (rec.startedAt !== undefined || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
   if (rec.failureKind)
     return recoveryFor(rec.failureKind, {
       ...(rec.failureKind !== "session_not_found" && rec.sessionId
         ? { sessionId: rec.sessionId }
         : {}),
-      finishedReason: rec.finishedReason,
+      finishedReason: started ? rec.finishedReason : "not_started",
       replayRefused: rec.replayRefused,
     });
   const resume =
@@ -648,6 +666,7 @@ export function renderRunRecord(
     rec.sessionId &&
     rec.failureKind !== "session_not_found" &&
     !rec.treeKillUnconfirmed &&
+    ranModelTurn(rec) &&
     (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
   ) {
     // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
