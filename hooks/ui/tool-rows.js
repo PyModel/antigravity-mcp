@@ -7,6 +7,13 @@
  * - An answered call shows model, tokens (or `tokens ?`), time and warnings.
  * - Status, history and cancel tools keep their native rows.
  * Telemetry comes from the mod's state and nonce-verified header lines only.
+ *
+ * Rows are static and exactly one line tall. They belong to the host's
+ * transcript, so a row that changed every animation frame, or wrapped to a new
+ * height as its time grew, made the host repaint and shift the whole screen.
+ * Motion lives in the band and the pane only. A dispatched row that has
+ * scrolled away shows no step, time or tokens, so it changes only when its run
+ * changes state.
  */
 import {
   TASK_TOOLS,
@@ -17,27 +24,18 @@ import {
   parseNonceHeader,
   sanitizeText,
 } from "../parser.js";
-import { scheduleAnimFrame } from "../poller.js";
-import {
-  readActiveCalls,
-  readCompletedCalls,
-  readFreshness,
-  readPaneOpen,
-  readSnapshot,
-} from "../state.js";
+import { readActiveCalls, readCompletedCalls, readFreshness, readSnapshot } from "../state.js";
 import { buildTasks, elapsedOf, lookOf } from "../store.js";
 import { progressParts, shortRunId } from "./look.js";
-import { shimmerLineNodes } from "./shimmer.js";
 
 const SEP = " | ";
 
 async function loadTasks($) {
-  const [activeCalls, completedCalls, snapshot, fresh, paneOpen, now, info] = await Promise.all([
+  const [activeCalls, completedCalls, snapshot, fresh, now, info] = await Promise.all([
     readActiveCalls($),
     readCompletedCalls($),
     readSnapshot($),
     readFreshness($),
-    readPaneOpen($),
     $.clock.now(),
     $.session.info().catch(() => ({ isScreenReader: false })),
   ]);
@@ -45,7 +43,6 @@ async function loadTasks($) {
   return {
     activeCalls,
     completedCalls,
-    paneOpen,
     now,
     isScreenReader,
     sep: isScreenReader ? ", " : SEP,
@@ -63,34 +60,19 @@ function findTaskForCall(tasks, toolUseId) {
   return null;
 }
 
-function joinColoredParts(Box, Text, parts, sep, anim = null) {
-  if (anim) {
-    const items = [];
-    for (let i = 0; i < parts.length; i += 1) {
-      if (i > 0) items.push({ text: sep, dimColor: true });
-      items.push(parts[i]);
-    }
-    return Box({
-      flexDirection: "row",
-      paddingLeft: 2,
-      children: shimmerLineNodes(Text, items, anim.now, { spinner: anim.spinner ?? " " }),
-    });
-  }
-  const children = [];
+/** One line: styled spans inside a single truncating Text, so it never wraps. */
+function footerLine(Box, Text, parts, sep) {
+  const spans = [];
   for (let i = 0; i < parts.length; i += 1) {
-    if (i > 0) children.push(Text({ dimColor: true, children: [sep] }));
-    const { text, shimmer: _s, ...style } = parts[i];
-    children.push(Text({ ...style, children: [text] }));
+    if (i > 0) spans.push(Text({ dimColor: true, children: [sep] }));
+    const { text, ...style } = parts[i];
+    spans.push(Text({ ...style, children: [text] }));
   }
-  return Box({ flexDirection: "row", paddingLeft: 2, children });
-}
-
-function shimmerProgressParts(parts) {
-  return parts.map((p) =>
-    p.color === "success" || p.dimColor
-      ? p
-      : { text: p.text, ...(p.bold ? { bold: true } : {}), shimmer: true },
-  );
+  return Box({
+    flexDirection: "row",
+    paddingLeft: 2,
+    children: [Text({ wrap: "truncate-end", children: spans })],
+  });
 }
 
 function completedTelemetryParts(record, fallbackHeader) {
@@ -147,44 +129,38 @@ function completedTelemetryParts(record, fallbackHeader) {
   return parts;
 }
 
-function dispatchedParts(record, task, now, allowAnim) {
+function dispatchedParts(record, task) {
   const id = shortRunId(record.runId);
+  const head = [
+    { text: "agy", dimColor: true },
+    { text: `run ${id} dispatched`, color: "planMode" },
+  ];
   if (task && task.runId === record.runId) {
     const look = lookOf(task.state);
     if (task.state === "running" || task.state === "queued") {
-      const head = [
-        { text: "agy", ...(allowAnim ? { shimmer: true } : { dimColor: true }) },
-        { text: `run ${id} dispatched`, color: "planMode" },
+      // Leg counts change only when a leg settles, so they may stay.
+      const fan = task.fanout;
+      const legs = fan?.total
+        ? [{ text: `${fan.done}/${fan.total} legs ${fan.kind ?? "answered"}` }]
+        : [];
+      return [
+        ...head,
+        { text: look.word, color: look.color, bold: true },
+        ...legs,
+        { text: "/agy to watch", dimColor: true },
       ];
-      const progress = progressParts(task, now);
-      return {
-        active: true,
-        parts: [
-          ...head,
-          ...(allowAnim ? shimmerProgressParts(progress) : progress),
-          { text: "/agy to watch", dimColor: true },
-        ],
-      };
     }
-    return {
-      active: false,
-      parts: [
-        { text: "agy", dimColor: true },
-        { text: `run ${id} dispatched`, color: "planMode" },
-        { text: `now ${look.word}`, color: look.color },
-        { text: "/agy for output", dimColor: true },
-      ],
-    };
+    return [
+      ...head,
+      { text: `now ${look.word}`, color: look.color },
+      { text: "/agy for output", dimColor: true },
+    ];
   }
-  return {
-    active: false,
-    parts: [
-      { text: "agy", dimColor: true },
-      { text: `run ${id} dispatched`, color: "planMode" },
-      { text: record.runState ?? "state unknown", dimColor: true },
-      { text: "/agy to watch", dimColor: true },
-    ],
-  };
+  return [
+    ...head,
+    { text: record.runState ?? "state unknown", dimColor: true },
+    { text: "/agy to watch", dimColor: true },
+  ];
 }
 
 export async function renderToolUse($, e, next, opts) {
@@ -193,23 +169,12 @@ export async function renderToolUse($, e, next, opts) {
   if (!parsedTool || !TASK_TOOLS.has(parsedTool.tool)) return next(e);
 
   const theirs = await next(e);
-  const { tasks, activeCalls, completedCalls, paneOpen, now, sep, isScreenReader } =
-    await loadTasks($);
-  // Pause 10 FPS shimmer when motion is off, while the monitor pane is open (the
-  // pane is the focal point then), on graphical surfaces, and in screen-reader mode.
-  const allowAnim =
-    opts.motion !== false && !isScreenReader && !paneOpen && e.surface === "terminal";
+  const { tasks, activeCalls, completedCalls, now, sep } = await loadTasks($);
   let parts = null;
-  let animated = false;
   if (e.props.isRunning) {
-    animated = allowAnim;
     const task = findTaskForCall(tasks, e.props.tool_use_id);
     if (task) {
-      const progress = progressParts(task, now);
-      parts = [
-        { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
-        ...(animated ? shimmerProgressParts(progress) : progress),
-      ];
+      parts = [{ text: "agy", dimColor: true }, ...progressParts(task, now)];
     } else {
       const activeCall = activeCalls[e.props.tool_use_id];
       const sameToolLive = activeCall
@@ -225,15 +190,10 @@ export async function renderToolUse($, e, next, opts) {
       if (sameToolLive.length > 0 && states.size > 1) {
         const elapsed = elapsedOf({ state: "running", startedAt: activeCall.startedAt }, now);
         parts = [
-          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
-          { text: "in progress", ...(animated ? { shimmer: true } : { dimColor: true }) },
+          { text: "agy", dimColor: true },
+          { text: "in progress", dimColor: true },
           ...(elapsed !== undefined
-            ? [
-                {
-                  text: `elapsed ${formatElapsed(elapsed)}`,
-                  ...(animated ? { shimmer: true } : { dimColor: true }),
-                },
-              ]
+            ? [{ text: `elapsed ${formatElapsed(elapsed)}`, dimColor: true }]
             : []),
         ];
       } else if (sameToolLive.length > 0) {
@@ -241,12 +201,8 @@ export async function renderToolUse($, e, next, opts) {
         const look = lookOf(state);
         const elapsed = elapsedOf({ state, startedAt: activeCall.startedAt }, now);
         parts = [
-          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
-          {
-            text: look.word,
-            ...(animated ? { shimmer: true } : { color: look.color }),
-            bold: true,
-          },
+          { text: "agy", dimColor: true },
+          { text: look.word, color: look.color, bold: true },
           ...(elapsed !== undefined
             ? [
                 {
@@ -254,39 +210,31 @@ export async function renderToolUse($, e, next, opts) {
                     state === "queued"
                       ? `waiting ${formatElapsed(elapsed)}`
                       : `elapsed ${formatElapsed(elapsed)}`,
-                  ...(animated ? { shimmer: true } : { color: look.color }),
+                  color: look.color,
                 },
               ]
             : []),
         ];
       } else {
         parts = [
-          { text: "agy", ...(animated ? { shimmer: true } : { dimColor: true }) },
-          { text: "starting", ...(animated ? { shimmer: true } : { color: "warning" }) },
+          { text: "agy", dimColor: true },
+          { text: "starting", color: "warning" },
         ];
       }
     }
   } else {
     const record = completedCalls[e.props.tool_use_id] ?? null;
     if (record?.outcome === "dispatched" && record.runId) {
-      const dispatched = dispatchedParts(
-        record,
-        tasks.byId.get(record.runId) ?? null,
-        now,
-        allowAnim,
-      );
-      parts = dispatched.parts;
-      animated = dispatched.active && allowAnim;
+      parts = dispatchedParts(record, tasks.byId.get(record.runId) ?? null);
     } else {
       const fallback = parseNonceHeader(extractTextFromResult(e.props.output));
       if (record || fallback) parts = completedTelemetryParts(record, fallback);
     }
   }
   if (!parts) return theirs;
-  if (animated) scheduleAnimFrame($);
   const { Box, Text } = $.ui.resolve(e);
   return Box({
     flexDirection: "column",
-    children: [theirs, joinColoredParts(Box, Text, parts, sep, animated ? { now } : null)],
+    children: [theirs, footerLine(Box, Text, parts, sep)],
   });
 }
