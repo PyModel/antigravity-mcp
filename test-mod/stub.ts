@@ -372,3 +372,20 @@ export function stubSession(on: On, opts: StubOpts = {}) {
 
   return { clock, saved, statusLines, toasts, opens, closes, copies, copyEvents, mcpCalls };
 }
+
+type TextNode = { text: string; children?: unknown[] };
+
+/**
+ * The visible text of a view, read from leaf Text nodes only. A Text that holds
+ * styled Text spans reports their text too, so joining every Text would count
+ * it twice.
+ */
+export async function leafTexts(view: { findAll: (q: { type: "Text" }) => Promise<TextNode[]> }) {
+  const nodes = await view.findAll({ type: "Text" });
+  const isText = (c: unknown) =>
+    typeof c === "object" && c !== null && (c as { type?: unknown }).type === "Text";
+  return nodes
+    .filter((t) => !(t.children ?? []).some(isText))
+    .map((t) => t.text)
+    .join("");
+}

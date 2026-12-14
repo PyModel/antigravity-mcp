@@ -285,16 +285,20 @@ jobs:
           echo "manifest_sha256=$hash" >> "$GITHUB_OUTPUT"
 
   # The full plugin launch matrix from the tag, on Linux and macOS, Node 20 and 24.
+  # macOS runs both Node versions in one job, so the gate needs one macOS runner;
+  # ci-retry.yml reruns a cell that no runner ever picked up.
   stable-gate:
     needs: [version, publish, stable-bundle]
     if: >-
       !cancelled() && needs.stable-bundle.result == 'success'
-    name: stable gate (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: stable gate (${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.then_node && format(' then {0}', matrix.then_node) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 24]
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: macos-latest, node: 24, then_node: 20 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -326,6 +330,21 @@ jobs:
         with:
           node-version: "${{ matrix.node }}"
       - name: Run the plugin launch matrix from the tag
+        run: |
+          set -euo pipefail
+          if [ -n "$MANIFEST_SHA256" ]; then
+            node scripts/smoke-plugin-launch.mjs --bundle-dir plugin-runtime
+          elif [ -f scripts/smoke-plugin-launch.mjs ]; then
+            node scripts/smoke-plugin-launch.mjs
+          else
+            echo "Tag $TAG predates scripts/smoke-plugin-launch.mjs; skipping."
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.then_node
+        with:
+          node-version: "${{ matrix.then_node }}"
+      - name: Run the plugin launch matrix from the tag (second Node)
+        if: matrix.then_node
         run: |
           set -euo pipefail
           if [ -n "$MANIFEST_SHA256" ]; then

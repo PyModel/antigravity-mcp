@@ -546,9 +546,9 @@ describe("egress, failure accounting and replay safety", () => {
       reason: "unauthenticated",
       retryable: false,
       started: true,
-      next_action: expect.stringMatching(/sign in/i),
+      next_action: expect.stringMatching(/sign-in/i),
     });
-    expect(JSON.stringify(result.content)).toMatch(/\] next: Run agy in a terminal to sign in/);
+    expect(JSON.stringify(result.content)).toMatch(/\] next: Check sign-in in the same host\./);
   });
 
   it("keeps quota partial context while redacting every response field", async () => {

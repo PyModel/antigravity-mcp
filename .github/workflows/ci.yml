@@ -9,12 +9,15 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # macOS also runs the plugin launch matrix here, on Node 24 then Node 20, so
+  # a CI run needs one macOS runner instead of three: the plan has few, and
+  # jobs that never get one fail the required gate (see ci-retry.yml).
   suite:
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest] }
-    timeout-minutes: 15
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -38,6 +41,15 @@ jobs:
           AGY_E2E_SKIP_BUILD: "1"
         run: node scripts/run-ci-tests.mjs --timeout-ms 300000
       - run: npm run check:release
+      - name: Plugin launch (Node 24)
+        if: matrix.os == 'macos-latest'
+        run: npm run test:plugin-launch -- --skip-unpublished
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: matrix.os == 'macos-latest'
+        with: { node-version: 20 }
+      - name: Plugin launch (Node 20)
+        if: matrix.os == 'macos-latest'
+        run: npm run test:plugin-launch -- --skip-unpublished
       - name: Lint PR commits
         if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request'
         env:
@@ -74,16 +86,15 @@ jobs:
   # The plugin launch fault-injection matrix (scripts/smoke-plugin-launch.mjs) over the
   # git-installed Claude Code plugin shape. Cells that need npm to serve this version
   # are listed as skipped on a release PR; the release workflow runs them all from the
-  # tag before it moves stable.
+  # tag before it moves stable. The macOS cells run inside the macOS suite job.
   plugin-launch:
-    name: plugin launch (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: plugin launch (ubuntu-latest, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         node: [20, 24]
     timeout-minutes: 30
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }

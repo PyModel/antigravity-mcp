@@ -142,7 +142,15 @@ export function settleRunResult(input: SettleRunInput): RunResult {
 
   // If idle_timeout_sec / AGY_IDLE_STALL_SEC fired before authStallMs or quotaStallMs,
   // resolve the underlying auth/quota failure so cooldowns, failover, and sign-in advice still trigger (`S9`).
-  if (idleStalled && authLineSeen && !upstreamAlive && modelSteps === 0) {
+  if (
+    idleStalled &&
+    outputFormat === "stream-json" &&
+    authLineSeen &&
+    !upstreamAlive &&
+    !anyNonUserStep &&
+    modelSteps === 0 &&
+    !answer
+  ) {
     const shown = (cfg.redact ? redact(authLineSeen).text : authLineSeen).trim().slice(0, 300);
     throw Object.assign(
       new AgyFailure(
@@ -220,7 +228,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     const stallCause = classifyTimedOutCause({
       envelope,
       stderr: finished.stderr,
-      ...(upstreamAlive ? {} : { trailingLog }),
+      ...(upstreamAlive || anyNonUserStep ? {} : { trailingLog }),
     });
     if (stallCause) throwClassified(stallCause);
     const label =
@@ -252,7 +260,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     const timeoutCause = classifyTimedOutCause({
       envelope,
       stderr: finished.stderr,
-      ...(upstreamAlive ? {} : { trailingLog }),
+      ...(upstreamAlive || anyNonUserStep ? {} : { trailingLog }),
     });
     if (timeoutCause) throwClassified(timeoutCause);
   } else {

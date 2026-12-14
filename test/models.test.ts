@@ -342,4 +342,22 @@ describe("inventory refresh", () => {
     expect(await registry.available()).toEqual(fresh);
     expect(calls).toBe(2);
   });
+
+  it("gives an older in-flight caller the newer fetch's failure instead of fetching a third time", async () => {
+    let releaseOld!: (listing: string) => void;
+    let calls = 0;
+    const registry = new ModelRegistry(() => {
+      if (++calls === 1)
+        return new Promise((resolve) => {
+          releaseOld = resolve;
+        });
+      return Promise.reject(new Error("agy models timed out"));
+    });
+    const old = registry.available();
+    registry.invalidate();
+    expect(await registry.available()).toBeNull();
+    releaseOld(LISTING);
+    expect(await old).toBeNull();
+    expect(calls).toBe(2);
+  });
 });

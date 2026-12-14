@@ -503,6 +503,7 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
       kind: z.enum(["network", "unauthenticated"]),
       failures: z.number(),
       holdSec: z.number(),
+      shared: z.boolean().optional(),
     })
     .optional(),
   /** Present while drain mode is active for graceful upgrade/restart (`AG-21`). */

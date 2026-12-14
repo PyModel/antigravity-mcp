@@ -174,6 +174,7 @@ function fromActiveRun(run) {
             done: num(run.fanout.completed) ?? 0,
             total: num(run.fanout.total) ?? 0,
             kind: "settled",
+            ...legsOf(run.fanout),
           },
         }
       : {}),
@@ -183,21 +184,37 @@ function fromActiveRun(run) {
   };
 }
 
+/** At most this many legs are kept: the `delegate_many` limit, MAX_FANOUT in src/tools.ts. */
+const MAX_LEGS = 8;
+
+/**
+ * A fan-out's legs as the monitor keeps them. A live leg reports `state`, a
+ * finished one `status`; either becomes `status`. The model stays so the
+ * monitor can say what each leg runs on.
+ */
+function legsOf(fanout) {
+  if (!Array.isArray(fanout?.legs)) return {};
+  const legs = fanout.legs
+    .filter((leg) => leg && typeof (leg.status ?? leg.state) === "string")
+    .slice(0, MAX_LEGS)
+    .map((leg) => ({
+      label: sanitizeText(leg.label, 80),
+      status: sanitizeText(leg.status ?? leg.state, 32),
+      ...(typeof leg.model === "string" && leg.model ? { model: sanitizeText(leg.model, 80) } : {}),
+      ...(num(leg.stepIndex) !== undefined ? { stepIndex: num(leg.stepIndex) } : {}),
+      ...(leg.error ? { error: sanitizeText(leg.error, 160) } : {}),
+    }));
+  return legs.length ? { legs } : {};
+}
+
 function completionMetadata(rec) {
-  const legs = Array.isArray(rec.fanout?.legs)
-    ? rec.fanout.legs
-        .filter((leg) => leg && typeof leg.status === "string")
-        .map((leg) => ({
-          label: sanitizeText(leg.label, 80),
-          status: sanitizeText(leg.status, 32),
-          ...(leg.error ? { error: sanitizeText(leg.error, 160) } : {}),
-        }))
-    : undefined;
+  const { legs } = legsOf(rec.fanout);
   const resumed = rec.resumed ?? rec.continuation?.resumed;
   return {
     ...(typeof resumed === "boolean" ? { resumed } : {}),
     ...(rec.requestedSession ? { requestedSession: sanitizeText(rec.requestedSession, 160) } : {}),
     ...(rec.requestedModel ? { requestedModel: sanitizeText(rec.requestedModel, 80) } : {}),
+    ...(Array.isArray(rec.attempts) && rec.attempts.length > 0 ? { failedOver: true } : {}),
     ...(rec.warning ? { warning: sanitizeText(rec.warning, 400) } : {}),
     ...(rec.fanout
       ? {
@@ -273,6 +290,8 @@ function fromCallRecord(call, snapshotAt) {
     model: call.model ?? call.requestedModel,
     actualModel: actualModelOf(call),
     ...completionMetadata(call),
+    // The tool result's `failover:` header is the call's attempt evidence.
+    ...(typeof call.failover === "string" && call.failover.trim() ? { failedOver: true } : {}),
     effort: call.effort ?? call.requestedEffort,
     state,
     write: call.write === true,
@@ -599,6 +618,7 @@ export function summaryText(summary) {
  */
 export function foldEvents(prev, snapshot) {
   const next = { ...(prev ?? {}) };
+  let changed = !prev;
   const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
   for (const run of runs) {
     if (!run || typeof run.runId !== "string") continue;
@@ -608,6 +628,7 @@ export function foldEvents(prev, snapshot) {
     const text = typeof run.preview === "string" ? run.preview.slice(0, 200) : "";
     if (last && last.step === step && last.text === text) continue;
     if (!text && step === 0) continue;
+    changed = true;
     next[run.runId] = [
       ...list,
       {
@@ -628,8 +649,10 @@ export function foldEvents(prev, snapshot) {
         .map(([id]) => id),
     );
     for (const id of ids) if (!keep.has(id)) delete next[id];
+    changed = true;
   }
-  return next;
+  // The same object when nothing changed, so the caller can skip the write.
+  return changed ? next : prev;
 }
 
 /** Freshness of the snapshot for the connection line. */
