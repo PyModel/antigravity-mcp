@@ -17,6 +17,7 @@ import { degradedCapabilities } from "../src/capabilities.js";
 import { Delegator } from "../src/delegation.js";
 import { AgyFailure, classifyMessage } from "../src/failure.js";
 import { FileFaultLog, MemoryFaultLog } from "../src/fault-log.js";
+import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { ModelRegistry } from "../src/models.js";
 import {
   currentProcessStartToken,
@@ -762,4 +763,54 @@ describe("AG-09 (RUN-4): recycled server PID heals stale running records via pro
       expect(lookups).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("issue #148: exact report fixture", () => {
+  // The maintainer triage on #148 asked for the issue's own evidence here;
+  // the rest of the #148 cases live in test/issue-148-login-status.test.ts.
+  it("reports unknown login with conditional guidance on the exact issue fixture (models listed, quota timed out, upstream unauthenticated x2)", async () => {
+    const agy = fakeAgy({ stdout: "", stderr: "error: authentication failed", exitCode: 1 });
+    const { cfg, delegator } = makeDelegator({
+      spawn: agy.spawn,
+      listing: async () => LISTING,
+      accountQuota: async () => ({
+        available: false,
+        reason: "Command timed out after 15000ms: agy usage",
+      }),
+    });
+    liveDelegators.push(delegator);
+
+    const delegateHandler = createToolHandler(toolNamed("delegate"), cfg, delegator);
+    const statusHandler = createToolHandler(toolNamed("agy_status"), cfg, delegator);
+
+    // Two consecutive run authentication failures trip the upstream breaker to failures=2.
+    expect(asCall(await delegateHandler({ prompt: "run 1" })).isError).toBe(true);
+    expect(asCall(await delegateHandler({ prompt: "run 2" })).isError).toBe(true);
+    expect(delegator.status().upstream).toMatchObject({ kind: "unauthenticated", failures: 2 });
+
+    const res = asCall(await statusHandler({ detail: "full" }));
+    const structured = AGY_STATUS_OUTPUT_SCHEMA.parse(res.structuredContent);
+    const text = textOf(res);
+
+    expect(structured.models?.length).toBeGreaterThan(0);
+    expect(structured.quota).toEqual({
+      available: false,
+      reason: "Command timed out after 15000ms: agy usage",
+    });
+    expect(structured.upstream).toMatchObject({ kind: "unauthenticated", failures: 2 });
+    expect(structured.login).toEqual({
+      status: "unknown",
+      reason: "Models are available, but the last 2 runs failed authentication.",
+    });
+
+    expect(text).toContain(
+      "login: unknown (Models are available, but the last 2 runs failed authentication.)",
+    );
+    expect(text).toContain("Check sign-in in the same host.");
+    expect(text).toContain(
+      "If already signed in, compare the CLI version and connectivity in the host and terminal.",
+    );
+    expect(text).not.toContain("(run agy to sign in)");
+    expect(text).not.toContain("login: not signed in");
+  });
 });

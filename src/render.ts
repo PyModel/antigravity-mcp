@@ -267,8 +267,8 @@ function showsWork(rec: RunRecord): boolean {
 
 /** A conversation that never ran a model turn has nothing to resume (#148). */
 function ranModelTurn(rec: RunRecord): boolean {
-  if (rec.numTurns === 0) return false;
-  return rec.failureKind !== "unauthenticated" || showsWork(rec);
+  if (showsWork(rec)) return true;
+  return rec.numTurns !== 0 && rec.failureKind !== "unauthenticated";
 }
 
 function recoveryOf(rec: RunRecord) {

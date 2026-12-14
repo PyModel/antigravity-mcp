@@ -58,52 +58,6 @@ afterEach(() => {
 });
 
 describe("issue #148: login status reconciliation and conditional recovery guidance", () => {
-  it("reports unknown login with conditional guidance on the exact issue fixture (models listed, quota timed out, upstream unauthenticated x2)", async () => {
-    const agy = fakeAgy({ stdout: "", stderr: "error: authentication failed", exitCode: 1 });
-    const { cfg, delegator } = makeDelegator({
-      spawn: agy.spawn,
-      listing: async () => LISTING,
-      accountQuota: async () => ({
-        available: false,
-        reason: "Command timed out after 15000ms: agy usage",
-      }),
-    });
-    liveDelegators.push(delegator);
-
-    const delegateHandler = createToolHandler(toolNamed("delegate"), cfg, delegator);
-    const statusHandler = createToolHandler(toolNamed("agy_status"), cfg, delegator);
-
-    // Two consecutive run authentication failures trip the upstream breaker to failures=2.
-    expect(asCall(await delegateHandler({ prompt: "run 1" })).isError).toBe(true);
-    expect(asCall(await delegateHandler({ prompt: "run 2" })).isError).toBe(true);
-    expect(delegator.status().upstream).toMatchObject({ kind: "unauthenticated", failures: 2 });
-
-    const res = asCall(await statusHandler({ detail: "full" }));
-    const structured = AGY_STATUS_OUTPUT_SCHEMA.parse(res.structuredContent);
-    const text = textOf(res);
-
-    expect(structured.models?.length).toBeGreaterThan(0);
-    expect(structured.quota).toEqual({
-      available: false,
-      reason: "Command timed out after 15000ms: agy usage",
-    });
-    expect(structured.upstream).toMatchObject({ kind: "unauthenticated", failures: 2 });
-    expect(structured.login).toEqual({
-      status: "unknown",
-      reason: "Models are available, but the last 2 runs failed authentication.",
-    });
-
-    expect(text).toContain(
-      "login: unknown (Models are available, but the last 2 runs failed authentication.)",
-    );
-    expect(text).toContain("Check sign-in in the same host.");
-    expect(text).toContain(
-      "If already signed in, compare the CLI version and connectivity in the host and terminal.",
-    );
-    expect(text).not.toContain("(run agy to sign in)");
-    expect(text).not.toContain("login: not signed in");
-  });
-
   it("reports conflict unknown when cached quota is available while recent runs failed authentication", () => {
     const { delegator } = makeDelegator();
     liveDelegators.push(delegator);
@@ -584,13 +538,12 @@ describe("issue #148: auth-stall scoping, progress disarming, and timing", () =>
     expect(kills).toEqual([]);
   });
 
-  it("gives a direct early auth failure the session id and usage facts a background run records", async () => {
+  it("reports a direct early auth failure as usage unknown with no session to resume", async () => {
     const out = `${JSON.stringify({ event: "init", init: { conversation_id: "conv-auth" } })}\n`;
-    let release!: () => void;
-    const hold = new Promise<void>((r) => (release = r));
-    let logFile = "";
     const spawn: SpawnAgy = (_file, args) => {
-      logFile = valueOf(args, "--log-file")!;
+      let release!: () => void;
+      const hold = new Promise<void>((r) => (release = r));
+      const logFile = valueOf(args, "--log-file")!;
       setTimeout(() => appendFileSync(logFile, "You are not logged into Antigravity.\n"), 5);
       return {
         stdout: () => out,
@@ -602,18 +555,21 @@ describe("issue #148: auth-stall scoping, progress disarming, and timing", () =>
         kill: () => release(),
       };
     };
-    const err = await runAgy(
-      { prompt: "q", cwd: "/repo", timeoutSec: 30, onSessionId: () => {} },
-      testConfig,
-      fullCaps,
-      { spawn, timing: { ...FAST_TIMING, pollMs: 10, authStallMs: 30 } },
-    ).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(AgyFailure);
-    expect(err).toMatchObject({
-      kind: "unauthenticated",
-      conversationId: "conv-auth",
-      usageKnown: false,
+    const { cfg, delegator } = makeDelegator({
+      spawn,
+      timing: { pollMs: 10, authStallMs: 30 },
     });
+    liveDelegators.push(delegator);
+    const res = asCall(
+      await createToolHandler(toolNamed("delegate"), cfg, delegator)({ prompt: "q" }),
+    );
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({
+      reason: "unauthenticated",
+      usage_known: false,
+    });
+    expect(res.structuredContent).not.toHaveProperty("session_id");
+    expect(textOf(res)).not.toMatch(/session: conv-auth|follow_up|partial output begins/);
   });
 });
 
@@ -640,6 +596,15 @@ describe("issue #148: saved records of runs that never ran a model turn", () => 
     expect(noTrace).not.toContain("resumable:");
     const worked = renderRunRecord({ ...base, startedAt: 2, lastStep: 4 }, "n0nce");
     expect(worked).toMatch(/resumable: .*session_id conv-init-only/);
+  });
+
+  it("keeps follow_up for other failures that show work, even with a zero turn count", () => {
+    const network = { ...base, failureKind: "network" as const, startedAt: 2 };
+    expect(renderRunRecord({ ...network, numTurns: 0, lastStep: 4 }, "n0nce")).toMatch(
+      /resumable: .*session_id conv-init-only/,
+    );
+    expect(renderRunRecord(network, "n0nce")).toMatch(/resumable:/);
+    expect(renderRunRecord({ ...network, numTurns: 0 }, "n0nce")).not.toContain("resumable:");
   });
 
   it("reports a record with no start and no trace of work as not started", () => {
