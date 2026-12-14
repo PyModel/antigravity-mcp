@@ -184,7 +184,7 @@ function fromActiveRun(run) {
   };
 }
 
-/** At most this many legs are kept: the `delegate_many` limit. */
+/** At most this many legs are kept: the `delegate_many` limit, MAX_FANOUT in src/tools.ts. */
 const MAX_LEGS = 8;
 
 /**
