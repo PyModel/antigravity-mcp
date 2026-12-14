@@ -431,11 +431,12 @@ export async function handleStatusTool(input: {
     };
   }
   if (forceRefresh) await delegator.maybeReprobeCapabilities(true);
+  const availableP = delegator.availableModels();
   const [available, account, agents, effective] = await Promise.all([
-    delegator.availableModels(),
+    availableP,
     delegator.accountQuota(forceRefresh),
     delegator.availableAgents(forceRefresh),
-    delegator.effectiveRoutes(),
+    availableP.then((preloaded) => delegator.effectiveRoutes(preloaded)),
   ]);
   // Read status after accountQuota so reconciled cooldowns appear immediately.
   const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });

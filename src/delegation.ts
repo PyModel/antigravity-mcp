@@ -1,19 +1,9 @@
-import { ExecutionDeadline } from "./attempt-budget.js";
-import type { Capabilities } from "./capabilities.js";
-import { AbortError, Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
+import { CapabilityReprober, type Capabilities } from "./capabilities.js";
+import { Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
-import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { PreAdmissionGates } from "./admission-gates.js";
-import {
-  seatbeltDenialCollector,
-  finalizeFailedDelegation,
-  joinSteerTurns,
-  writeDelegationOutputFile,
-  type OutputFileMeta,
-} from "./delegation-helpers.js";
-import { makeDenialTag } from "./sandbox-denials.js";
-import { combineSnapshots, snapshotTree, treeChanged } from "./worktree.js";
+import { combineSnapshots, snapshotTree } from "./worktree.js";
 import { InvalidRequestError, type FailureKind } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
 import type { Effort, ModelInfo, ModelListError, ModelRegistry } from "./models.js";
@@ -28,20 +18,18 @@ import {
   type AttemptHost,
   type AttemptInput,
 } from "./delegation-attempt.js";
+import { executeManagedRun, type ManagedRunHost } from "./delegation-execution.js";
 import { QuotaInventory } from "./delegation-quota.js";
 import { CooldownRegistry } from "./quota.js";
 import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "./routing.js";
-import { executeFanout, wrapTrackedProgress } from "./delegation-fanout.js";
+import { executeFanout } from "./delegation-fanout.js";
 import type { AgyProcess } from "./runner.js";
-import { applyBriefPrecedence, assertJsonSchemaIsSendable } from "./runner-args.js";
+import { assertJsonSchemaIsSendable } from "./runner-args.js";
 import { RunManager, type CancelResult } from "./run-manager.js";
 import { MemoryRunStore, type RunRecord } from "./run-store.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import {
-  addUsage,
-  continueWithSteers,
-  foldQueuedSteersForStart,
   SteerBox,
   steerRecord,
   steerRecords,
@@ -49,13 +37,7 @@ import {
   type SteerMode,
   type SteerOutcome,
 } from "./steering.js";
-import {
-  completedFromDelegation,
-  completedFromError,
-  LiveRunTracker,
-  type CompletedRunRecord,
-  type LiveRunSnapshot,
-} from "./live-runs.js";
+import { LiveRunTracker, type CompletedRunRecord, type LiveRunSnapshot } from "./live-runs.js";
 import {
   assertDelegationAllowed,
   assertDepthAllowed,
@@ -67,8 +49,6 @@ import {
   normalizeDelegationRequest,
   prepareDispatchPlan,
   rememberSessionModel,
-  startWriteTracking,
-  tryReprobeCapabilities,
   type DispatchOutcome,
   type SetPreferenceOptions,
 } from "./delegation-policy.js";
@@ -102,8 +82,8 @@ export class Delegator {
   private readonly upstream: UpstreamBreaker;
   private readonly steers: SteerBox;
   private readonly preGates: PreAdmissionGates;
+  private readonly reprober: CapabilityReprober;
   private drainingSince: number | undefined;
-  private lastReprobeAt = 0;
   readonly liveRuns: LiveRunTracker;
 
   constructor(
@@ -142,6 +122,16 @@ export class Delegator {
     });
     this.steers = new SteerBox(deps.now ?? Date.now, cfg.redact);
     this.preGates = new PreAdmissionGates(deps.readLoadAvg, deps.gatePollMs, deps.now);
+    this.reprober = new CapabilityReprober({
+      reprobe: deps.reprobeCapabilities,
+      now: deps.now,
+      onUpdate: (next, improved) => {
+        this.caps = next;
+        this.warm.updateCapabilities(next);
+        this.inventory.updateCapabilities(next);
+        if (improved) this.models.invalidate();
+      },
+    });
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
@@ -165,22 +155,9 @@ export class Delegator {
     });
   }
 
-  /** Re-probes agy capabilities when currently degraded/notInstalled (bounded cooldown). */
-  async maybeReprobeCapabilities(force = false): Promise<boolean> {
-    const res = await tryReprobeCapabilities(
-      this.caps,
-      this.deps.reprobeCapabilities,
-      this.lastReprobeAt,
-      this.deps.now?.() ?? Date.now(),
-      force,
-    );
-    this.lastReprobeAt = res.probedAt;
-    if (!res.next) return false;
-    this.caps = res.next;
-    this.warm.updateCapabilities(res.next);
-    this.inventory.updateCapabilities(res.next);
-    if (res.improved) this.models.invalidate();
-    return res.improved;
+  /** Re-probes agy capabilities when currently degraded/notInstalled (bounded cooldown, coalesced). */
+  maybeReprobeCapabilities(force = false): Promise<boolean> {
+    return this.reprober.maybeReprobe(this.caps, force);
   }
 
   private decorateRunRecord(record: RunRecord) {
@@ -346,8 +323,8 @@ export class Delegator {
     return this.inventory.availableAgents(forceRefresh);
   }
 
-  defaultChoice(): Promise<ModelPreference | null> {
-    return resolveDefaultChoice(this.cfg, this.models);
+  defaultChoice(preloaded?: ModelInfo[] | null): Promise<ModelPreference | null> {
+    return resolveDefaultChoice(this.cfg, this.models, preloaded);
   }
 
   async setPreference(
@@ -417,30 +394,25 @@ export class Delegator {
     await this.maybeReprobeCapabilities();
     assertDelegationAllowed(req, this.cfg, this.depth, this.ledger);
 
+    const prepared = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
     const {
       plan,
       roots,
       briefPrecedence,
-      prompt,
       loadedPrompt,
-      outputTarget,
-      outputScope,
-      readOnly,
       writePlan,
-      mode,
       lane,
       priority,
       maxTokens,
       maxCacheReadTokens,
-      idleStallSec,
-      queueWaitSec,
       fingerprint,
-    } = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
+    } = prepared;
     const depsList = this.preGates.validateDependencies(req.after, this.runs);
 
     const pref = this.prefs.load();
     if (this.cfg.askModel && !pref && !req.model && !req.conversationId) {
-      throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
+      const available = await this.models.available();
+      throw new ModelNotChosenError(await this.defaultChoice(available), available);
     }
     const excludeFamilies = [...(req.excludeModelFamilies ?? [])];
     if (req.differentFamilyFromSession) {
@@ -550,356 +522,23 @@ export class Delegator {
           : {}),
         ...(req.title ? { title: req.title } : {}),
       },
-      async (ctx) => {
-        if (!parent) {
-          this.liveRuns.start({
-            runId: ctx.runId,
-            tool: req.tool.name,
-            ...(initialModel ? { model: initialModel } : {}),
-            ...(initialEffort ? { effort: initialEffort } : {}),
-            mode,
-            ...(readOnly ? { readOnly } : {}),
-            ...(req.conversationId ? { conversationId: req.conversationId } : {}),
-            ...(req.title ? { title: req.title } : {}),
-            clientRef: req.clientRef,
-          });
-        }
-        const liveRunId = parent ? parent.runId : ctx.runId;
-        const trackedProgress = wrapTrackedProgress(req, this.liveRuns, liveRunId);
-        const onSessionId = (id: string) => {
-          ctx.onSessionId(id);
-          if (!parent) this.liveRuns.update(ctx.runId, { conversationId: id });
-        };
-        // Opened before the first await, so before anyone can learn the run id.
-        this.steers.open(ctx.runId);
-        try {
-          if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
-          const needsPreGate = this.preGates.needsGateWait(
+      (ctx) =>
+        executeManagedRun(
+          this.managedRunHost(),
+          {
+            req,
+            prepared,
             depsList,
-            this.runs,
-            this.cfg.maxHostLoad,
-          );
-          let remainingQueueWaitMs = queueWaitSec === undefined ? undefined : queueWaitSec * 1000;
-          if (needsPreGate) {
-            remainingQueueWaitMs = await this.preGates.awaitGates({
-              runId: ctx.runId,
-              deps: depsList,
-              runs: this.runs,
-              maxHostLoad: this.cfg.maxHostLoad,
-              signal: ctx.signal,
-              queueWaitSec,
-              admissionLoad: () => ({
-                inFlight: this.admission.inFlight,
-                queued: this.admission.queued,
-              }),
-            });
-          }
-          const finished = await this.admission.run(
-            req.conversationId,
-            async () => {
-              // A fan-out leg is dispatched detached: its parent's cancel reaches the
-              // child's controller only after dispatch returns. Check it here too.
-              if (parent && req.signal?.aborted) throw new AbortError();
-              this.ledger.assertWithinBudget();
-              ctx.markRunning(initialModel);
-              const turnStartedAt = this.deps.now?.() ?? Date.now();
-              if (parent) {
-                this.liveRuns.updateFanoutLeg(parent.runId, parent.legIndex, { state: "running" });
-              } else {
-                this.liveRuns.update(ctx.runId, { state: "running", stepType: "starting" });
-              }
-              const beforeSnap = plan ? await fingerprintTree() : { method: "none" as const };
-              const collectWriteSummary = plan
-                ? undefined
-                : await startWriteTracking({
-                    runId: ctx.runId,
-                    roots,
-                    cwd: req.cwd,
-                    writePaths: req.writePaths,
-                    writableDirs: req.writableDirs,
-                    backup: req.backup ?? this.cfg.writeBackup,
-                    scopeLabel: writePlan.label,
-                    allowedPaths: writePlan.allowedPaths,
-                    scopeOnly: writePlan.spec?.scope === "paths",
-                    onSummary: (summary) => ctx.onWriteSummary(summary),
-                  });
-              const acceptedTurns: string[] = [];
-              let pendingScrubbed = "";
-              let lastStreamedText = "";
-              let priorUsage: AgyUsage = EMPTY_USAGE;
-              let priorSteps = 0;
-              let lastTurnSteps = 0;
-              const onScrubbedOutput = outputTarget
-                ? (text: string) => {
-                    pendingScrubbed = text;
-                  }
-                : undefined;
-              const denialTag =
-                writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
-              const writeConfinementSpec =
-                writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
-              const seatbelt = seatbeltDenialCollector(
-                this.deps,
-                denialTag,
-                turnStartedAt,
-                req.timeoutSec * 1000 + 60_000,
-              );
-              const collectSeatbeltDenials = seatbelt.collect;
-              const managedReq: DelegationRequest = {
-                ...req,
-                signal: ctx.signal,
-                maxTokens,
-                ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
-                ...(idleStallSec !== undefined ? { idleTimeoutSec: idleStallSec } : {}),
-                ...(denialTag ? { denialTag } : {}),
-                onProgress: (p) => {
-                  if (outputTarget && p.text) lastStreamedText = p.text;
-                  const turnSteps = p.modelSteps ?? 0;
-                  if (turnSteps > lastTurnSteps) lastTurnSteps = turnSteps;
-                  const totalSteps = priorSteps + lastTurnSteps;
-                  const hasPriorUsage =
-                    priorUsage.totalTokens > 0 || priorUsage.cacheReadTokens > 0;
-                  const combinedUsage = p.usage
-                    ? addUsage(priorUsage, p.usage)
-                    : hasPriorUsage
-                      ? priorUsage
-                      : undefined;
-                  if (combinedUsage !== undefined || totalSteps > 0) {
-                    ctx.onLiveUsage(combinedUsage, totalSteps);
-                  }
-                  ctx.onPartialText(p.text);
-                  trackedProgress({
-                    ...p,
-                    tokens: combinedUsage?.totalTokens ?? p.tokens,
-                    ...(combinedUsage ? { usage: combinedUsage } : {}),
-                    modelSteps: totalSteps,
-                  });
-                },
-              };
-              const folded = foldQueuedSteersForStart({
-                runId: ctx.runId,
-                box: this.steers,
-                prompt,
-                allowLeadingDash: this.caps.has("--print"),
-                ...(briefPrecedence ? { transformReplacement: applyBriefPrecedence } : {}),
-                onSteering: (log) => ctx.onSteering(log),
-              });
-              const deadline = new ExecutionDeadline(
-                req.timeoutSec,
-                this.deps.now ?? Date.now,
-                ctx.onDeadline,
-              );
-              const networkRetry = { used: false };
-              let childSpawned = false;
-              const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
-                seatbelt.start();
-                childSpawned = true;
-                ctx.onChildSpawn(info);
-              };
-              const writeOutputFile = (text: string, endedEarly?: string): OutputFileMeta =>
-                writeDelegationOutputFile(
-                  outputTarget,
-                  outputScope,
-                  this.cfg.redact,
-                  text,
-                  endedEarly,
-                );
-              const joinTurns = joinSteerTurns;
-              let result: Delegation;
-              let turn1Completed = false;
-              try {
-                result = await this.attemptWithInventoryRefresh(managedReq, {
-                  prompt: folded.prompt,
-                  deadline,
-                  networkRetry,
-                  onModelChange: ctx.markRunning,
-                  route,
-                  runId: ctx.runId,
-                  onSessionId,
-                  readOnlyPlan: plan,
-                  readOnlyEnforced: Boolean(readOnly?.enforced),
-                  before: beforeSnap,
-                  fingerprint: fingerprintTree,
-                  writeConfinement: writeConfinementSpec,
-                  onChildSpawn: onTurnSpawn,
-                  onScrubbedOutput,
-                });
-                turn1Completed = true;
-                if (result.timedOut) folded.rollback("the first turn timed out", true);
-                else folded.commit();
-                if (outputTarget) {
-                  acceptedTurns.push(
-                    pendingScrubbed ||
-                      (result.timedOut && lastStreamedText ? lastStreamedText : result.output),
-                  );
-                  pendingScrubbed = "";
-                  lastStreamedText = "";
-                }
-                // Steers sent while the turn ran: further turns of the same conversation,
-                // still under this slot, lock and tracking. Like follow_up, a steer turn
-                // names no model: the conversation keeps its own.
-                const { model: _model, effort: _effort, ...steerBase } = managedReq;
-                result = await continueWithSteers({
-                  runId: ctx.runId,
-                  box: this.steers,
-                  first: result,
-                  signal: ctx.signal,
-                  ...(maxTokens !== undefined ? { maxTokens } : {}),
-                  ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
-                  maxOutputChars: this.cfg.maxOutputChars,
-                  secondsLeft: () => deadline.remainingMs() / 1000,
-                  onSteering: (log) => ctx.onSteering(log),
-                  onTurnMerged: outputTarget
-                    ? (_turn, next) => {
-                        acceptedTurns.push(
-                          pendingScrubbed ||
-                            (next.timedOut && lastStreamedText ? lastStreamedText : next.output),
-                        );
-                        pendingScrubbed = "";
-                        lastStreamedText = "";
-                      }
-                    : undefined,
-                  runTurn: (steerText, sessionId, budget) => {
-                    pendingScrubbed = "";
-                    lastStreamedText = "";
-                    priorUsage = budget.spent;
-                    priorSteps += lastTurnSteps;
-                    lastTurnSteps = 0;
-                    return this.attemptWithInventoryRefresh(
-                      {
-                        ...steerBase,
-                        conversationId: sessionId,
-                        timeoutSec: budget.timeoutSec,
-                        ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
-                        ...(budget.maxCacheReadTokens !== undefined
-                          ? { maxCacheReadTokens: budget.maxCacheReadTokens }
-                          : {}),
-                      },
-                      {
-                        prompt: steerText,
-                        deadline,
-                        networkRetry,
-                        route: { candidates: [{}] },
-                        runId: ctx.runId,
-                        // Only the run's own conversation may name the run's session.
-                        onSessionId: (id) => {
-                          if (id === sessionId) onSessionId(id);
-                        },
-                        readOnlyPlan: plan,
-                        readOnlyEnforced: Boolean(readOnly?.enforced),
-                        before: beforeSnap,
-                        fingerprint: fingerprintTree,
-                        writeConfinement: writeConfinementSpec,
-                        onChildSpawn: ctx.onChildSpawn,
-                        onScrubbedOutput,
-                      },
-                    );
-                  },
-                });
-              } catch (err) {
-                await finalizeFailedDelegation({
-                  err,
-                  turn1Completed,
-                  childSpawned,
-                  aborted: ctx.signal.aborted,
-                  plan,
-                  readOnly,
-                  beforeSnap,
-                  fingerprint: fingerprintTree,
-                  rollbackSteers: folded.rollback,
-                  collectSeatbeltDenials,
-                  releaseSeatbeltStream: seatbelt.release,
-                  collectWriteSummary,
-                  outputTarget,
-                  writeOutputFile,
-                  acceptedTurns,
-                  pendingScrubbed,
-                  lastStreamedText,
-                });
-                throw err;
-              }
-              const durationMs = Math.max(0, (this.deps.now?.() ?? Date.now()) - turnStartedAt);
-              const [wrote, writeSummary, seatbeltDenials] = await Promise.all([
-                plan
-                  ? fingerprintTree().then((after) => treeChanged(beforeSnap, after))
-                  : undefined,
-                plan ? undefined : collectWriteSummary?.(),
-                collectSeatbeltDenials(),
-              ]);
-              if (writeSummary && seatbeltDenials?.length) {
-                writeSummary.seatbeltDenials = seatbeltDenials;
-              }
-              let outputFileMeta: OutputFileMeta = {};
-              if (outputTarget && outputScope) {
-                const fullOutput =
-                  acceptedTurns.length > 1
-                    ? joinTurns(acceptedTurns)
-                    : (acceptedTurns[0] ?? result.output);
-                outputFileMeta = writeOutputFile(
-                  fullOutput,
-                  result.timedOut ? (result.finishedReason ?? "timed out") : undefined,
-                );
-              }
-              return {
-                ...result,
-                runId: ctx.runId,
-                durationMs,
-                ...(loadedPrompt
-                  ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 }
-                  : {}),
-                ...outputFileMeta,
-                ...(plan && readOnly ? { readOnly } : {}),
-                ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
-                ...(writeSummary ? { writeSummary } : {}),
-                ...(seatbeltDenials?.length ? { seatbeltDenials } : {}),
-                ...(briefPrecedence ? { briefPrecedence: true } : {}),
-                ...(plan && wrote !== undefined ? { wroteInReadOnlyMode: wrote } : {}),
-              };
-            },
-            {
-              lane,
-              priority,
-              signal: ctx.signal,
-              id: ctx.runId,
-              ...(writeLockKeys.keys?.length ? { writeLockKeys: writeLockKeys.keys } : {}),
-              ...(refuseOnWriteConflict ? { refuseOnWriteConflict: true } : {}),
-              ...(remainingQueueWaitMs !== undefined
-                ? { queueWaitTimeoutMs: remainingQueueWaitMs }
-                : {}),
-            },
-          );
-          this.steers.close(ctx.runId, "the run finished");
-          if (!parent) {
-            this.liveRuns.finish(ctx.runId, {
-              ...completedFromDelegation(req.tool.name, mode, finished),
-              lastStep: this.runs.get(ctx.runId)?.lastStep,
-              startedAt,
-            });
-          }
-          return finished;
-        } catch (err) {
-          const dropped = this.steers.close(
-            ctx.runId,
-            ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended",
-          );
-          if (dropped) {
-            ctx.onSteering(dropped);
-            if (err instanceof Error) Object.assign(err, { steering: dropped });
-          }
-          if (!parent) {
-            this.liveRuns.finish(ctx.runId, {
-              ...completedFromError(req.tool.name, mode, err, {
-                model: initialModel,
-                effort: initialEffort,
-                readOnly,
-              }),
-              lastStep: this.runs.get(ctx.runId)?.lastStep,
-              startedAt,
-            });
-          }
-          throw err;
-        }
-      },
+            route,
+            writeLockKeys,
+            refuseOnWriteConflict,
+            fingerprintTree,
+            startedAt,
+            initialModel,
+            initialEffort,
+          },
+          ctx,
+        ),
     );
 
     return awaitDispatchHandle({
@@ -936,8 +575,25 @@ export class Delegator {
     );
   }
 
-  effectiveRoutes(): Promise<{ tool: string; models: string[]; error?: string }[]> {
-    return computeEffectiveRoutes(this.cfg, this.models, this.prefs.load());
+  effectiveRoutes(
+    preloaded?: ModelInfo[] | null,
+  ): Promise<{ tool: string; models: string[]; error?: string }[]> {
+    return computeEffectiveRoutes(this.cfg, this.models, this.prefs.load(), preloaded);
+  }
+
+  private managedRunHost(): ManagedRunHost {
+    return {
+      cfg: this.cfg,
+      deps: this.deps,
+      admission: this.admission,
+      ledger: this.ledger,
+      runs: this.runs,
+      liveRuns: this.liveRuns,
+      steers: this.steers,
+      preGates: this.preGates,
+      caps: () => this.caps,
+      attemptWithInventoryRefresh: (req, input) => this.attemptWithInventoryRefresh(req, input),
+    };
   }
 
   private attemptHost(): AttemptHost {
@@ -972,7 +628,8 @@ export class Delegator {
   ) {
     const chosen = req.model !== undefined || opts.modelsChosen === true;
     if (this.cfg.askModel && !this.prefs.load() && !chosen && !req.conversationId) {
-      throw new ModelNotChosenError(await this.defaultChoice(), await this.models.available());
+      const available = await this.models.available();
+      throw new ModelNotChosenError(await this.defaultChoice(available), available);
     }
     return executeFanout({
       req,

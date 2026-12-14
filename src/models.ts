@@ -330,9 +330,10 @@ export class ModelRegistry {
   async forEffort(
     name: string | undefined,
     effort: Effort | undefined,
+    preloaded?: ModelInfo[] | null,
   ): Promise<TierPick | undefined> {
     if (!name) return undefined;
-    const available = await this.available();
+    const available = preloaded !== undefined ? preloaded : await this.available();
     if (available === null) {
       if (effort) {
         const why = this.lastListError ? ` (${this.lastListError.message})` : "";
@@ -355,8 +356,11 @@ export class ModelRegistry {
    * before spawning a headless `agy -p` turn that would otherwise stall on an
    * interactive OAuth prompt.
    */
-  async resolveChain(opts: ResolveOptions): Promise<ChainResolution> {
-    const available = await this.available();
+  async resolveChain(
+    opts: ResolveOptions,
+    preloaded?: ModelInfo[] | null,
+  ): Promise<ChainResolution> {
+    const available = preloaded !== undefined ? preloaded : await this.available();
 
     if (available === null && this.lastListError?.kind === "unauthenticated") {
       throw markNotStarted(

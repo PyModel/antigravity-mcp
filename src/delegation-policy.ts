@@ -275,7 +275,7 @@ export async function buildUpdatedPreference(
     baseModel = existing.model;
     baseEffort = existing.effort;
   } else if (!model && !effort) {
-    const fallback = await resolveDefaultChoice(cfg, models);
+    const fallback = await resolveDefaultChoice(cfg, models, available);
     if (!fallback) {
       throw new Error(
         "set_model needs a `model`: the default could not be resolved against agy's model list.",
@@ -320,7 +320,7 @@ export async function buildUpdatedPreference(
         `Reviewer model "${targetReviewer}" is not available. Run agy models and select a listed model ID.`,
       );
     }
-    const rPick = (await models.forEffort(resolvedId, opts.reviewerEffort)) ?? {
+    const rPick = (await models.forEffort(resolvedId, opts.reviewerEffort, available)) ?? {
       model: resolvedId,
     };
     const rTier = available.find((m) => m.id === rPick.model)?.effort;
@@ -896,7 +896,9 @@ export async function computeEffectiveRoutes(
   cfg: Config,
   models: ModelRegistry,
   preference: ModelPreference | null,
+  preloaded?: ModelInfo[] | null,
 ): Promise<{ tool: string; models: string[]; error?: string }[]> {
+  const available = preloaded !== undefined ? preloaded : await models.available();
   const rows: { tool: string; models: string[]; error?: string }[] = [];
   for (const tool of TOOLS) {
     if (!tool.chain) continue;
@@ -906,6 +908,7 @@ export async function computeEffectiveRoutes(
         preference,
         cfg,
         models,
+        available,
       );
       rows.push({
         tool: tool.name,

@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -76,6 +77,23 @@ function parse(raw: string): Record<string, number> {
   );
 }
 
+const RECORD_FILE_RE = /^([a-f0-9]{64})\.([\d.e+-]+)\.json$/;
+
+function parseRecordUntil(file: string): number | undefined {
+  const match = RECORD_FILE_RE.exec(file);
+  if (!match) return undefined;
+  const until = Number(match[2]);
+  return Number.isFinite(until) ? until : undefined;
+}
+
+interface CachedCooldownFile {
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  entries: Record<string, number>;
+}
+
 /** Both sets of cooldowns, keeping the later expiry where they disagree. */
 function merge(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
   const out = { ...a };
@@ -107,6 +125,8 @@ export class FileCooldownStore implements CooldownStore {
   private readonly readDirs: string[];
   private readonly recordsDir: string;
   private own: Record<string, number> = {};
+  private readonly fileCache = new Map<string, CachedCooldownFile>();
+  private cachedDisk: Record<string, number> | undefined;
 
   constructor(
     dir?: string,
@@ -127,22 +147,96 @@ export class FileCooldownStore implements CooldownStore {
     }
   }
 
+  private readCached(
+    file: string,
+  ):
+    | { exists: false; changed: boolean }
+    | { exists: true; entries: Record<string, number>; changed: boolean } {
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      return { exists: false, changed: this.fileCache.delete(file) };
+    }
+    const hit = this.fileCache.get(file);
+    if (
+      hit &&
+      hit.ino === st.ino &&
+      hit.size === st.size &&
+      hit.mtimeMs === st.mtimeMs &&
+      hit.ctimeMs === st.ctimeMs
+    ) {
+      return { exists: true, entries: hit.entries, changed: false };
+    }
+    let raw: string;
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch {
+      this.fileCache.delete(file);
+      return { exists: false, changed: true };
+    }
+    let entries: Record<string, number>;
+    try {
+      entries = parse(raw);
+    } catch {
+      entries = {};
+    }
+    this.fileCache.set(file, {
+      ino: st.ino,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      entries,
+    });
+    return { exists: true, entries, changed: true };
+  }
+
   private records(dir: string = this.recordsDir): string[] {
     try {
-      return readdirSync(dir).filter((file) => /^[a-f0-9]{64}\.[\d.e+-]+\.json$/.test(file));
+      return readdirSync(dir).filter((file) => RECORD_FILE_RE.test(file));
     } catch {
       return [];
     }
   }
 
   private fromDisk(): Record<string, number> {
-    let entries: Record<string, number> = {};
+    const present = new Set<string>();
+    const chunks: Record<string, number>[] = [];
+    let changed = this.cachedDisk === undefined;
+
     for (const dir of this.readDirs) {
-      entries = merge(entries, this.read(path.join(dir, "cooldowns.json")));
+      const snapshot = path.join(dir, "cooldowns.json");
+      const snapRes = this.readCached(snapshot);
+      if (snapRes.exists) {
+        present.add(snapshot);
+        chunks.push(snapRes.entries);
+      }
+      if (snapRes.changed) changed = true;
+
       const recordsDir = path.join(dir, "cooldowns.d");
-      for (const file of this.records(recordsDir))
-        entries = merge(entries, this.read(path.join(recordsDir, file)));
+      for (const file of this.records(recordsDir)) {
+        const full = path.join(recordsDir, file);
+        const recRes = this.readCached(full);
+        if (recRes.exists) {
+          present.add(full);
+          chunks.push(recRes.entries);
+        }
+        if (recRes.changed) changed = true;
+      }
     }
+
+    for (const cachedPath of this.fileCache.keys()) {
+      if (!present.has(cachedPath)) {
+        this.fileCache.delete(cachedPath);
+        changed = true;
+      }
+    }
+
+    if (!changed && this.cachedDisk !== undefined) return this.cachedDisk;
+
+    let entries: Record<string, number> = {};
+    for (const chunk of chunks) entries = merge(entries, chunk);
+    this.cachedDisk = entries;
     return entries;
   }
 
@@ -163,10 +257,19 @@ export class FileCooldownStore implements CooldownStore {
     for (const [model, until] of Object.entries(this.own)) this.write(model, until);
     for (const file of this.records()) {
       const fullPath = path.join(this.recordsDir, file);
-      const stored = Object.values(this.read(fullPath));
-      if (stored.length && stored.every((until) => until <= now)) {
+      const parsedUntil = parseRecordUntil(file);
+      const expired =
+        parsedUntil !== undefined
+          ? parsedUntil <= now
+          : (() => {
+              const stored = Object.values(this.read(fullPath));
+              return stored.length > 0 && stored.every((until) => until <= now);
+            })();
+      if (expired) {
         try {
           rmSync(fullPath, { force: true });
+          this.fileCache.delete(fullPath);
+          this.cachedDisk = undefined;
         } catch {
           /* Best-effort expiration only. */
         }
@@ -187,11 +290,18 @@ export class FileCooldownStore implements CooldownStore {
       if (!hashes.has(prefix)) continue;
       const fullPath = path.join(this.recordsDir, file);
       if (min !== undefined) {
-        const stored = Object.values(this.read(fullPath));
-        if (stored.length > 0 && !stored.some((until) => until > min)) continue;
+        const parsedUntil = parseRecordUntil(file);
+        if (parsedUntil !== undefined) {
+          if (!(parsedUntil > min)) continue;
+        } else {
+          const stored = Object.values(this.read(fullPath));
+          if (stored.length > 0 && !stored.some((until) => until > min)) continue;
+        }
       }
       try {
         rmSync(fullPath, { force: true });
+        this.fileCache.delete(fullPath);
+        this.cachedDisk = undefined;
       } catch {
         /* Best-effort cleanup only. */
       }
@@ -210,6 +320,7 @@ export class FileCooldownStore implements CooldownStore {
         flag: "wx",
       });
       renameAtomicSync(tmp, file, this.renameOpts);
+      this.cachedDisk = undefined;
     } catch {
       try {
         rmSync(tmp, { force: true });
