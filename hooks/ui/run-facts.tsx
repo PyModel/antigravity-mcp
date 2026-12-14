@@ -3,7 +3,11 @@ import type { RenderNode } from "claude-code";
 import { formatClock, formatElapsed, sanitizeText } from "../parser.js";
 import { activeQueryFor, type Ctx } from "./context.ts";
 import { identityLine, connectionWords } from "./look.js";
+import { legModel, modelBadge } from "./model-badge.js";
 import { dim, line, matchExcerpt, sectionLabel, wrapLines } from "./ui.ts";
+
+/** Leg states that are not a problem: settled well, or still under way. */
+const LEG_FINE = new Set(["answered", "completed", "done", "ok", "success", "running", "queued"]);
 
 export function bridgeStatus(
   snapshot: Ctx["snapshot"],
@@ -71,7 +75,7 @@ export function recoveryText(ctx: Ctx): string[] {
   if (selected.deniedActions)
     rows.push(`${selected.deniedActions} blocked actions. Review the result.`);
   for (const leg of selected.fanout?.legs ?? []) {
-    if (leg.error || !["answered", "completed", "ok", "success"].includes(leg.status)) {
+    if (leg.error || !LEG_FINE.has(leg.status)) {
       rows.push(`${leg.label} · ${leg.status}${leg.error ? " · " + leg.error : ""}`);
     }
   }
@@ -183,7 +187,14 @@ function runFacts(ctx: Ctx): Fact[] {
   if (selected.fanout) {
     const { done, total, kind } = selected.fanout;
     add("fan-out", `${done}/${total} legs ${kind ?? "answered"}`);
+    for (const leg of selected.fanout.legs ?? []) {
+      const model = legModel(leg);
+      if (model) add(`${leg.label} model`, model);
+    }
   }
+  const badge = modelBadge(selected, ctx.snapshot?.models);
+  if (badge?.failover) add("failover", badge.failover);
+  if (badge?.conflict) add("effort conflict", badge.conflict);
   facts.push(...bridgeFacts(ctx));
   const prompt = selected.prompt ?? selected.label ?? "";
   facts.push(

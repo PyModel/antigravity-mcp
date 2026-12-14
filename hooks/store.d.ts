@@ -34,6 +34,8 @@ export interface Task {
   model?: string;
   actualModel?: string;
   requestedModel?: string;
+  /** The bridge reported earlier attempts for this run. */
+  failedOver?: boolean;
   resumed?: boolean;
   requestedSession?: string;
   warning?: string;
@@ -53,7 +55,7 @@ export interface Task {
     done: number;
     total: number;
     kind?: "answered" | "settled";
-    legs?: { label: string; status: string; error?: string }[];
+    legs?: { label: string; status: string; model?: string; stepIndex?: number; error?: string }[];
   };
   sessionId?: string;
   error?: string;

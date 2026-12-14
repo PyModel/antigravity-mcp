@@ -11,10 +11,14 @@ import type { MonitorFilter } from "../view-state.ts";
 import { activeQueryFor, type Ctx } from "./context.ts";
 import { connectionWords, elapsedText, monitorState, runTitle } from "./look.js";
 import { clipCols, displayWidth, sanitizeText } from "../parser.js";
+import { modelBadge } from "./model-badge.js";
 import { spinnerNode } from "./shimmer.js";
 import { cycleControl, dim, hotkeyFor, matchExcerpt, padStartTo, padTo } from "./ui.ts";
 
 const TIME_COLUMNS = 7;
+/** The model column shows from this pane width, so names keep their room below it. */
+const MODEL_MIN_COLS = 60;
+const MODEL_COLUMNS = 13;
 const MARKER = "▌";
 
 const FILTERS: ReadonlyArray<{ id: MonitorFilter; label: string; tight: string; hotkey: string }> =
@@ -122,7 +126,13 @@ export function runRow(ctx: Ctx, task: Task) {
       ? "warning"
       : look.word;
   const stateW = showState ? Math.min(Math.max(11, displayWidth(status)), available) : 0;
-  const nameW = Math.max(4, cols - 2 - stateW - timeW - (stateW ? 1 : 0) - (timeW ? 1 : 0));
+  const badge = cols >= MODEL_MIN_COLS ? modelBadge(task, ctx.snapshot?.models) : null;
+  const modelText = badge ? (badge.legs?.text ?? badge.short) : "";
+  const modelW = modelText ? MODEL_COLUMNS : 0;
+  const nameW = Math.max(
+    4,
+    cols - 2 - stateW - timeW - modelW - (stateW ? 1 : 0) - (timeW ? 1 : 0) - (modelW ? 1 : 0),
+  );
   const children = [
     gutterNode(ctx, task, selected),
     ui.Text({
@@ -131,6 +141,16 @@ export function runRow(ctx: Ctx, task: Task) {
       children: [padTo(matchExcerpt(name, activeQueryFor(ctx, "runs"), nameW), nameW)],
     }),
   ];
+  if (modelW) {
+    // A planned model is dim: nothing has run on it yet.
+    children.push(
+      ui.Text({
+        ...(badge?.basis === "actual" ? {} : { dimColor: true }),
+        wrap: "truncate-end",
+        children: [` ${padTo(clipCols(modelText, modelW), modelW)}`],
+      }),
+    );
+  }
   if (showState) {
     children.push(
       ui.Text({
