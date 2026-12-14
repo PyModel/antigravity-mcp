@@ -1,0 +1,36 @@
+name: CI retry
+# Reruns a CI or Release run whose only failures are hosted runners that never
+# picked a job up ("not acquired by Runner"). The plan's few macOS runners run
+# out when release PRs, bot PRs and pushes queue jobs together; a rerun later
+# usually gets one. Any other failure stays red. The decision lives in
+# scripts/retry-starved-runs.mjs. This runs the default branch's code only,
+# never the PR's, so the write token never meets untrusted code.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: ci-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with: { node-version: 24 }
+      - name: Rerun runner-starved jobs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AGGREGATE_JOBS: test
+          MAX_ATTEMPTS: "3"
+        run: node scripts/retry-starved-runs.mjs

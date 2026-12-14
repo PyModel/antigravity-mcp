@@ -108,8 +108,9 @@ export async function githubRequest(
         signal: AbortSignal.timeout(15_000),
       });
       if (res.ok) {
-        if (res.status === 204) return null;
-        return await res.json();
+        // 204 and some 201s (rerun-failed-jobs) answer with no body.
+        const text = await res.text();
+        return text.trim() ? JSON.parse(text) : null;
       }
       if (!TRANSIENT_STATUSES.has(res.status) || attempt === 2) {
         const detail = await res.text().catch(() => "");
