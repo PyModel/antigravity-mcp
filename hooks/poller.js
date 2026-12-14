@@ -876,9 +876,11 @@ export async function fetchRunDetail($, runId, mode) {
     const startedAt = await $.clock.now();
     if (myToken !== detailToken || myEpoch !== epoch) return false;
     // Keep the fields the record already showed: dropping them for the request
-    // made Details rows vanish and return every poll.
+    // made Details rows vanish and return every poll. Not the error: while
+    // loading no row shows it, so it left an empty RECOVERY heading.
+    const { error: _staleError, ...shown } = prev && prev.runId === runId ? prev : {};
     await writeRunDetail($, {
-      ...(prev && prev.runId === runId ? prev : {}),
+      ...shown,
       runId,
       mode,
       status: "loading",
