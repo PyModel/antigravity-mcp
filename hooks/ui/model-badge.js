@@ -131,7 +131,8 @@ export function spokenBadge(badge) {
   if (badge.effort) parts.push(`effort ${badge.effort}`);
   parts.push(badge.basis === "actual" ? "ran" : badge.basis);
   if (badge.failover) {
-    const from = badge.failover.split(" → ")[0];
+    // "→ Flash High" (no requested model) has no "from" part to speak.
+    const from = badge.failover.startsWith("→") ? "" : badge.failover.split(" → ")[0];
     parts.push(from ? `failed over from ${from}` : "failed over");
   }
   return parts.join(", ");

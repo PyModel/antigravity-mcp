@@ -42,7 +42,7 @@ describe("modelBadge", () => {
     expect(resolved?.failover).toBeUndefined();
     const noRequest = modelBadge({ actualModel: "gemini-4-flash-high", failedOver: true });
     expect(noRequest?.failover).toBe("→ Flash High");
-    expect(spokenBadge(noRequest)).toContain("failed over");
+    expect(spokenBadge(noRequest)).toBe("model gemini-4-flash-high, effort High, ran, failed over");
   });
 
   it("marks a model nothing has run on yet as planned", () => {
