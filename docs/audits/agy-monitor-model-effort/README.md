@@ -47,8 +47,11 @@ Rules, in order:
    vocabulary as `src/models.ts:12` (`low medium high xhigh max`). Print `Low Medium High XHigh
 Max`. If the explicit effort and the ID suffix disagree, print the ID's suffix (that is what
    ran) and add the conflict to Details.
-4. **Failover.** When `requestedModel` differs from `actualModel`, `failover` is
-   `"<requested short> → <actual short>"`. Lists show only the actual short label plus a `↪`
+4. **Failover.** Only attempt evidence marks a failover: the record's `attempts` list or
+   its `failover:` header line. A requested selector or label that resolves to a
+   different ID (`gemini-neon@latest` → `gemini-4-neon-xhigh`) is normal resolution, not
+   a failover. With evidence, `failover` is `"<requested short> → <actual short>"`, or
+   `"→ <actual short>"` when no model was requested. Lists show only the actual short label plus a `↪`
    mark; the header and Details show the full arrow.
 5. **Fan-out.** A parent with legs: all legs on one model → `3× Neon XHigh`. Mixed → `3 models`.
    No leg models yet → omit.
