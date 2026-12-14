@@ -615,6 +615,7 @@ export function summaryText(summary) {
  */
 export function foldEvents(prev, snapshot) {
   const next = { ...(prev ?? {}) };
+  let changed = !prev;
   const runs = Array.isArray(snapshot?.activeRuns) ? snapshot.activeRuns : [];
   for (const run of runs) {
     if (!run || typeof run.runId !== "string") continue;
@@ -624,6 +625,7 @@ export function foldEvents(prev, snapshot) {
     const text = typeof run.preview === "string" ? run.preview.slice(0, 200) : "";
     if (last && last.step === step && last.text === text) continue;
     if (!text && step === 0) continue;
+    changed = true;
     next[run.runId] = [
       ...list,
       {
@@ -644,8 +646,10 @@ export function foldEvents(prev, snapshot) {
         .map(([id]) => id),
     );
     for (const id of ids) if (!keep.has(id)) delete next[id];
+    changed = true;
   }
-  return next;
+  // The same object when nothing changed, so the caller can skip the write.
+  return changed ? next : prev;
 }
 
 /** Freshness of the snapshot for the connection line. */

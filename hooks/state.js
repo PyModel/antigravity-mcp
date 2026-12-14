@@ -71,6 +71,9 @@ export async function readCompletedCalls($) {
 }
 
 export async function stampUnknownCalls($, snapshot, observedAt) {
+  // Every write redraws each view that reads the atom: skip one that changes nothing.
+  const current = await read($, completedCallsAtom);
+  if (!stampMissingDispatchedCalls(current, snapshot, observedAt)) return;
   await update(
     $,
     completedCallsAtom,
@@ -123,6 +126,8 @@ export async function readEvents($) {
 }
 
 export async function updateEvents($, fn) {
+  const current = (await read($, eventsAtom)) ?? {};
+  if (fn(current) === current) return;
   await update($, eventsAtom, (prev) => fn(prev ?? {}));
 }
 
