@@ -142,7 +142,7 @@ export async function resolveSelection(
         `conflicts with that selection. Select the desired listed ID or use a family selector.`,
     );
   }
-  return (await models.forEffort(id, effort)) ?? { model: id };
+  return (await models.forEffort(id, effort, available)) ?? { model: id };
 }
 
 /**
@@ -156,8 +156,9 @@ export async function resolveSelection(
 export async function resolveDefaultChoice(
   cfg: Config,
   models: ModelRegistry,
+  preloaded?: ModelInfo[] | null,
 ): Promise<ModelPreference | null> {
-  const available = await models.available();
+  const available = preloaded !== undefined ? preloaded : await models.available();
   if (!available || available.length === 0) return null;
 
   if (cfg.defaultModel) {
@@ -248,6 +249,7 @@ export async function resolveRoute(
   pref: ModelPreference | null,
   cfg: Config,
   models: ModelRegistry,
+  preloaded?: ModelInfo[] | null,
 ): Promise<Route> {
   if (req.conversationId && !req.model) {
     if (req.effort) {
@@ -260,7 +262,7 @@ export async function resolveRoute(
     return { candidates: [{}] };
   }
 
-  const available = await models.available();
+  const available = preloaded !== undefined ? preloaded : await models.available();
   if (req.model) {
     // A call-local model selection never inherits the saved model's effort.
     if (available) {
@@ -272,8 +274,8 @@ export async function resolveRoute(
           "converted to a CLI ID. Check agy models or provide an exact CLI model ID; nothing was dispatched.",
       );
     }
-    const resolution = await models.resolveChain({ explicit: req.model, chain: [] });
-    const pick = await models.forEffort(resolution.models[0], req.effort);
+    const resolution = await models.resolveChain({ explicit: req.model, chain: [] }, available);
+    const pick = await models.forEffort(resolution.models[0], req.effort, available);
     return { candidates: [pick ?? { model: resolution.models[0] }], note: resolution.note };
   }
 
@@ -357,10 +359,13 @@ export async function resolveRoute(
     .map((f) => familyOfModel(f, available))
     .filter(Boolean);
 
-  const resolution = await models.resolveChain({
-    chain: [...(leadModel ? [leadModel] : []), ...(req.chain ?? [])],
-    defaultModel: cfg.defaultModel,
-  });
+  const resolution = await models.resolveChain(
+    {
+      chain: [...(leadModel ? [leadModel] : []), ...(req.chain ?? [])],
+      defaultModel: cfg.defaultModel,
+    },
+    available,
+  );
 
   const filteredModels =
     excludeList.length > 0 && available
@@ -414,10 +419,10 @@ export async function resolveRoute(
     let pick: Candidate | undefined;
     if (i === 0) {
       if (explicitEffort) {
-        pick = await models.forEffort(model, explicitEffort);
+        pick = await models.forEffort(model, explicitEffort, available);
       } else if (primaryEffort) {
         try {
-          pick = await models.forEffort(model, primaryEffort);
+          pick = await models.forEffort(model, primaryEffort, available);
         } catch {
           // A per-tool or env default effort that a model does not offer falls
           // back to the model's own tier rather than breaking automatic routing.
@@ -427,7 +432,7 @@ export async function resolveRoute(
         pick = { model };
       }
     } else {
-      pick = tierOf(model) ? { model } : await models.forEffort(model, undefined);
+      pick = tierOf(model) ? { model } : await models.forEffort(model, undefined, available);
     }
     const candidate: Candidate = pick ?? { model };
     // The effort re-tier can land on a sibling ID the family filter would have
@@ -457,11 +462,12 @@ export async function prepareFanoutLegs(
   legs: FanoutLeg[],
   effort: Effort | undefined,
   models: ModelRegistry,
+  preloaded?: ModelInfo[] | null,
 ): Promise<FanoutLeg[]> {
   if (!legs.some((leg) => leg.model !== undefined || leg.selectors !== undefined)) {
     return legs;
   }
-  const available = await models.available();
+  const available = preloaded !== undefined ? preloaded : await models.available();
   if (!available) {
     throw new InvalidRequestError(
       "Cannot verify council membership because agy models could not be read. " +

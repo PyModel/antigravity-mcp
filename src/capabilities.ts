@@ -109,6 +109,61 @@ export function degradedCapabilities(reason: string, notInstalled = false): Capa
   };
 }
 
+/** True when capabilities came from a missing binary or failed probe. */
+export function isDegradedCapabilities(caps: Capabilities): boolean {
+  return Boolean(caps.notInstalled || caps.version.startsWith("unknown"));
+}
+
+export interface CapabilityReproberOptions {
+  reprobe?: () => Promise<Capabilities>;
+  now?: () => number;
+  cooldownMs?: number;
+  onUpdate: (next: Capabilities, improved: boolean) => void;
+}
+
+/**
+ * Coalesces concurrent degraded-capability re-probes onto one in-flight promise
+ * and stamps cooldown at probe start so concurrent dispatches never amplify spawns.
+ */
+export class CapabilityReprober {
+  private lastAttemptAt: number | undefined;
+  private inFlight: Promise<boolean> | null = null;
+  private readonly now: () => number;
+  private readonly cooldownMs: number;
+
+  constructor(private readonly opts: CapabilityReproberOptions) {
+    this.now = opts.now ?? Date.now;
+    this.cooldownMs = opts.cooldownMs ?? 30_000;
+  }
+
+  maybeReprobe(current: Capabilities, force = false): Promise<boolean> {
+    if (!this.opts.reprobe || !isDegradedCapabilities(current)) {
+      return Promise.resolve(false);
+    }
+    if (this.inFlight) return this.inFlight;
+    const now = this.now();
+    if (!force && this.lastAttemptAt !== undefined && now - this.lastAttemptAt < this.cooldownMs) {
+      return Promise.resolve(false);
+    }
+    this.lastAttemptAt = now;
+    let run: Promise<boolean> | undefined;
+    run = (async () => {
+      try {
+        const next = await this.opts.reprobe!();
+        const improved = !isDegradedCapabilities(next);
+        this.opts.onUpdate(next, improved);
+        return improved;
+      } catch {
+        return false;
+      } finally {
+        if (this.inFlight === run) this.inFlight = null;
+      }
+    })();
+    this.inFlight = run;
+    return run;
+  }
+}
+
 export async function probeCapabilities(
   agyPath: string,
   exec: ProbeExec = realExec(agyPath),

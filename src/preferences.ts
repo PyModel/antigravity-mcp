@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -45,6 +45,45 @@ function parseToolEfforts(raw: unknown): Record<string, Effort> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+interface CachedPreference {
+  file: string;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  value: ModelPreference | null;
+}
+
+function clonePreference(pref: ModelPreference | null): ModelPreference | null {
+  if (!pref) return null;
+  return {
+    ...pref,
+    ...(pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {}),
+  };
+}
+
+function parsePreference(contents: string): ModelPreference | null {
+  try {
+    const raw: unknown = JSON.parse(contents);
+    if (typeof raw !== "object" || raw === null) return null;
+    const o = raw as Record<string, unknown>;
+    if (typeof o.model !== "string" || !o.model.trim()) return null;
+    const reviewerModel =
+      typeof o.reviewerModel === "string" && o.reviewerModel.trim() ? o.reviewerModel : undefined;
+    const toolEfforts = parseToolEfforts(o.toolEfforts);
+    return {
+      model: o.model,
+      ...(isEffort(o.effort) ? { effort: o.effort } : {}),
+      ...(reviewerModel ? { reviewerModel } : {}),
+      ...(isEffort(o.reviewerEffort) ? { reviewerEffort: o.reviewerEffort } : {}),
+      ...(toolEfforts ? { toolEfforts } : {}),
+      setAt: typeof o.setAt === "string" ? o.setAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The preference on disk, shared by every MCP client on the machine.
  *
@@ -61,6 +100,7 @@ function parseToolEfforts(raw: unknown): Record<string, Effort> | undefined {
 export class FilePreferenceStore implements PreferenceStore {
   private readonly file: string;
   private readonly legacyFile?: string;
+  private cached: CachedPreference | undefined;
 
   constructor(
     dir?: string,
@@ -72,37 +112,62 @@ export class FilePreferenceStore implements PreferenceStore {
     if (previousDir !== undefined) this.legacyFile = path.join(previousDir, "preferences.json");
   }
 
-  load(): ModelPreference | null {
+  private loadFile(
+    file: string,
+  ): { ok: true; value: ModelPreference | null } | { ok: false; code?: string } {
+    let st;
+    try {
+      st = statSync(file);
+    } catch (err) {
+      return { ok: false, code: (err as NodeJS.ErrnoException).code };
+    }
+    if (!st.isFile()) {
+      this.cached = undefined;
+      return { ok: true, value: null };
+    }
+    const hit = this.cached;
+    if (
+      hit &&
+      hit.file === file &&
+      hit.ino === st.ino &&
+      hit.size === st.size &&
+      hit.mtimeMs === st.mtimeMs &&
+      hit.ctimeMs === st.ctimeMs
+    ) {
+      return { ok: true, value: clonePreference(hit.value) };
+    }
     let contents: string;
     try {
-      contents = readFileSync(this.file, "utf8");
+      contents = readFileSync(file, "utf8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || !this.legacyFile) return null;
-      try {
-        contents = readFileSync(this.legacyFile, "utf8");
-      } catch {
-        return null;
-      }
+      this.cached = undefined;
+      return { ok: false, code: (err as NodeJS.ErrnoException).code };
     }
-    try {
-      const raw: unknown = JSON.parse(contents);
-      if (typeof raw !== "object" || raw === null) return null;
-      const o = raw as Record<string, unknown>;
-      if (typeof o.model !== "string" || !o.model.trim()) return null;
-      const reviewerModel =
-        typeof o.reviewerModel === "string" && o.reviewerModel.trim() ? o.reviewerModel : undefined;
-      const toolEfforts = parseToolEfforts(o.toolEfforts);
-      return {
-        model: o.model,
-        ...(isEffort(o.effort) ? { effort: o.effort } : {}),
-        ...(reviewerModel ? { reviewerModel } : {}),
-        ...(isEffort(o.reviewerEffort) ? { reviewerEffort: o.reviewerEffort } : {}),
-        ...(toolEfforts ? { toolEfforts } : {}),
-        setAt: typeof o.setAt === "string" ? o.setAt : "",
-      };
-    } catch {
+    const value = parsePreference(contents);
+    this.cached = {
+      file,
+      ino: st.ino,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      value,
+    };
+    return { ok: true, value: clonePreference(value) };
+  }
+
+  load(): ModelPreference | null {
+    const primary = this.loadFile(this.file);
+    if (primary.ok) return primary.value;
+    if (primary.code !== "ENOENT" || !this.legacyFile) {
+      this.cached = undefined;
       return null;
     }
+    const legacy = this.loadFile(this.legacyFile);
+    if (!legacy.ok) {
+      this.cached = undefined;
+      return null;
+    }
+    return legacy.value;
   }
 
   save(pref: ModelPreference | null): void {
@@ -113,6 +178,7 @@ export class FilePreferenceStore implements PreferenceStore {
     try {
       writeFileSync(tmp, JSON.stringify(pref ?? {}, null, 2), "utf8");
       renameAtomicSync(tmp, this.file, this.renameOpts);
+      this.cached = undefined;
     } catch (err) {
       rmSync(tmp, { force: true });
       throw err;
