@@ -34,6 +34,8 @@ export interface Task {
   model?: string;
   actualModel?: string;
   requestedModel?: string;
+  /** The bridge reported earlier attempts for this run. */
+  failedOver?: boolean;
   resumed?: boolean;
   requestedSession?: string;
   warning?: string;

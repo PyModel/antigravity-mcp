@@ -214,6 +214,7 @@ function completionMetadata(rec) {
     ...(typeof resumed === "boolean" ? { resumed } : {}),
     ...(rec.requestedSession ? { requestedSession: sanitizeText(rec.requestedSession, 160) } : {}),
     ...(rec.requestedModel ? { requestedModel: sanitizeText(rec.requestedModel, 80) } : {}),
+    ...(Array.isArray(rec.attempts) && rec.attempts.length > 0 ? { failedOver: true } : {}),
     ...(rec.warning ? { warning: sanitizeText(rec.warning, 400) } : {}),
     ...(rec.fanout
       ? {

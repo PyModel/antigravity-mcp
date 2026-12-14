@@ -59,6 +59,13 @@ function shortOf(id) {
   return effort ? `${name} ${effort}` : name;
 }
 
+/** The bridge reported earlier attempts: a `failover:` header or an attempts list. */
+function failedOver(task) {
+  return (
+    task.failedOver === true || (typeof task.failover === "string" && task.failover.trim() !== "")
+  );
+}
+
 /**
  * What a task ran on, or will run on.
  *
@@ -85,8 +92,11 @@ export function modelBadge(task, inventory) {
   const listed = listedName(id, inventory);
   const full = listed || (effort && !parsed.effort ? `${clean(id)} (${effort})` : clean(id));
   const badge = { short, full, effort, basis };
-  if (requested && actual && requested !== actual) {
-    badge.failover = `${shortOf(requested)} → ${short}`;
+  // Only attempt evidence proves a failover: a requested selector or label that
+  // resolved to another ID (gemini-neon@latest -> gemini-4-neon-xhigh) is normal.
+  if (failedOver(task) && actual) {
+    badge.failover =
+      requested && requested !== actual ? `${shortOf(requested)} → ${short}` : `→ ${short}`;
   }
   if (conflict) badge.conflict = `requested ${stated}, ran ${parsed.effort}`;
   if (legs) badge.legs = legs;
@@ -120,6 +130,9 @@ export function spokenBadge(badge) {
   const parts = [`model ${badge.full}`];
   if (badge.effort) parts.push(`effort ${badge.effort}`);
   parts.push(badge.basis === "actual" ? "ran" : badge.basis);
-  if (badge.failover) parts.push(`failed over from ${badge.failover.split(" → ")[0]}`);
+  if (badge.failover) {
+    const from = badge.failover.split(" → ")[0];
+    parts.push(from ? `failed over from ${from}` : "failed over");
+  }
   return parts.join(", ");
 }

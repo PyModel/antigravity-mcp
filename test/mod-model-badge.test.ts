@@ -28,9 +28,21 @@ describe("modelBadge", () => {
       actualModel: "gemini-4-flash-high",
       model: "gemini-4-neon-high",
       requestedModel: "gemini-4-neon-high",
+      failover: "gemini-4-neon-high quota",
     });
     expect(badge).toMatchObject({ short: "Flash High", basis: "actual" });
     expect(badge?.failover).toBe("Neon High → Flash High");
+  });
+
+  it("does not call a resolved selector a failover without attempt evidence", () => {
+    const resolved = modelBadge({
+      actualModel: "gemini-4-neon-xhigh",
+      requestedModel: "gemini-neon@latest-xhigh",
+    });
+    expect(resolved?.failover).toBeUndefined();
+    const noRequest = modelBadge({ actualModel: "gemini-4-flash-high", failedOver: true });
+    expect(noRequest?.failover).toBe("→ Flash High");
+    expect(spokenBadge(noRequest)).toContain("failed over");
   });
 
   it("marks a model nothing has run on yet as planned", () => {
@@ -103,7 +115,11 @@ describe("fan-out legs", () => {
 describe("spokenBadge", () => {
   it("speaks words, never glyphs", () => {
     const text = spokenBadge(
-      modelBadge({ actualModel: "gemini-4-flash", requestedModel: "gemini-4-neon-high" }),
+      modelBadge({
+        actualModel: "gemini-4-flash",
+        requestedModel: "gemini-4-neon-high",
+        failedOver: true,
+      }),
     );
     expect(text).toBe("model gemini-4-flash, ran, failed over from Neon High");
     expect(text).not.toMatch(/[→×]/);
