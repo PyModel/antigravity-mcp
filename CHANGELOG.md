@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.12.0](https://github.com/PyModel/antigravity-mcp/compare/v2.11.0...v2.12.0) (2026-12-14)
+
+
+### Features
+
+* **mod:** show each run's model and effort in the monitor ([#154](https://github.com/PyModel/antigravity-mcp/issues/154)) ([f7a87c4](https://github.com/PyModel/antigravity-mcp/commit/f7a87c43efdf62634e749e02852e752312ae4172)) by @elkaix
+
+
+### Bug Fixes
+
+* **ci:** lint the current commit list when the PR event count is stale ([#157](https://github.com/PyModel/antigravity-mcp/issues/157)) ([9387fab](https://github.com/PyModel/antigravity-mcp/commit/9387fab79f39b0bc110b78740e635964504e472d)) by @elkaix
+* **ci:** survive macOS runner shortages without weakening the gate ([#159](https://github.com/PyModel/antigravity-mcp/issues/159)) ([b2fb89a](https://github.com/PyModel/antigravity-mcp/commit/b2fb89a5acbfcd79965daf0b5379c235847553c4)) by @elkaix
+* **login:** stop reporting signed out when evidence conflicts ([#148](https://github.com/PyModel/antigravity-mcp/issues/148)) ([#156](https://github.com/PyModel/antigravity-mcp/issues/156)) ([8ab82de](https://github.com/PyModel/antigravity-mcp/commit/8ab82dec55c4e7f2885cf068ae3c8bc501f84567)) by @elkaix
+* **mod:** keep transcript rows static so AGY runs stop repainting the screen ([#153](https://github.com/PyModel/antigravity-mcp/issues/153)) ([d2db2c8](https://github.com/PyModel/antigravity-mcp/commit/d2db2c88ae0dfe31addfe01bf7994ac8fb7418cc)) by @elkaix
+* **mod:** speak a failover without a requested model in words ([#160](https://github.com/PyModel/antigravity-mcp/issues/160)) ([15bf25b](https://github.com/PyModel/antigravity-mcp/commit/15bf25bee2b428e06e67bae4fc76e0540a797e17)) by @elkaix
+
+
+### Performance Improvements
+
+* **bridge:** coalesce probes and stop breaker, store and log-tail waste ([#155](https://github.com/PyModel/antigravity-mcp/issues/155)) ([e228029](https://github.com/PyModel/antigravity-mcp/commit/e2280292e9f3e71ccce611aea2d6d87459388546)) by @elkaix
+
+### Contributors
+
+Thanks to @elkaix for contributing to this release!
+
 ## [2.11.0](https://github.com/PyModel/antigravity-mcp/compare/v2.10.1...v2.11.0) (2026-12-12)
 
 
