@@ -2,6 +2,7 @@ import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-qu
 import { renderBridgeSpend, renderBurnRate } from "./bridge-spend.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator } from "./delegation.js";
+import { authRecoveryAdvice } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import { formatTokenCount } from "./progress.js";
@@ -10,22 +11,36 @@ import type { LoginStatus } from "./status-view.js";
 import { headerSafe } from "./steering.js";
 import { TOOLS } from "./tools.js";
 import { UPSTREAM_AGY_RELEASE_URL, UPSTREAM_AGY_VERSION } from "./upstream-agy.js";
-import type { UpstreamState } from "./upstream-breaker.js";
+import { AUTH_FAIL_FAST_THRESHOLD, type UpstreamState } from "./upstream-breaker.js";
 
 export function formatAgeSec(from: number, to = Date.now()): string {
   const s = Math.max(0, Math.round((to - from) / 1000));
   return `${s}s`;
 }
 
+/** Renders the `login:` status line with conditional recovery advice. */
+export function loginStatusLine(login?: LoginStatus): string | undefined {
+  if (!login || login.status === "authenticated") return undefined;
+  const reason = login.reason ? ` (${headerSafe(login.reason, 200)})` : "";
+  if (login.status === "unauthenticated") {
+    return `login: not signed in${reason} - ${authRecoveryAdvice("signed_out")}`;
+  }
+  if (!login.reason) return "login: unknown";
+  const advice = /authentication/i.test(login.reason)
+    ? ` - ${authRecoveryAdvice("ambiguous")}`
+    : "";
+  return `login: unknown${reason}${advice}`;
+}
+
 /** The breaker's state in one line, worded for what it does at this failure count. */
-function upstreamLine(u: UpstreamState): string {
+function upstreamLine(u: UpstreamState, login?: LoginStatus): string {
   if (u.kind === "unauthenticated") {
     const head = `upstream: ${u.failures} run(s) in a row failed authentication; `;
     // The breaker fails waiting runs at once only from the second sign-in failure.
-    if (u.failures >= 2)
-      return (
-        head + "one run at a time checks the login, the rest fail at once (run agy to sign in)"
-      );
+    if (u.failures >= AUTH_FAIL_FAST_THRESHOLD) {
+      const mode = login?.status === "unauthenticated" ? "signed_out" : "ambiguous";
+      return `${head}one run at a time checks the login, the rest fail at once (${authRecoveryAdvice(mode)})`;
+    }
     return head + "the next run checks the login while the rest wait for it";
   }
   const head = u.shared
@@ -42,6 +57,13 @@ function preflightLine(
   const blockers: string[] = [];
   if (status.notInstalled) blockers.push("agy not installed");
   if (diagnostics?.login?.status === "unauthenticated") blockers.push("not signed in");
+  else if (
+    diagnostics?.login?.status === "unknown" &&
+    !status.upstream &&
+    /authentication/i.test(diagnostics.login.reason ?? "")
+  ) {
+    blockers.push("login status unknown");
+  }
   if (status.drain?.draining) blockers.push("draining");
   if (status.upstream) {
     blockers.push(
@@ -74,6 +96,7 @@ export function renderStatus(
   diagnostics?: { modelsError?: string; login?: LoginStatus; faults?: FaultEntry[] },
 ): string {
   const now = Date.now();
+  const loginLine = loginStatusLine(diagnostics?.login);
   const lines: string[] = [
     `server: ${SERVER_NAME} ${version} (${protocolLabel})`,
     ...extraLines,
@@ -138,14 +161,8 @@ export function renderStatus(
             : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`,
         ]
       : []),
-    ...(status.upstream ? [upstreamLine(status.upstream)] : []),
-    ...(diagnostics?.login?.status === "unauthenticated"
-      ? [
-          `login: not signed in${diagnostics.login.reason ? ` (${headerSafe(diagnostics.login.reason, 200)})` : ""} - run agy in a terminal to sign in`,
-        ]
-      : diagnostics?.login?.status === "unknown" && diagnostics.login.reason
-        ? [`login: unknown (${headerSafe(diagnostics.login.reason, 200)})`]
-        : []),
+    ...(status.upstream ? [upstreamLine(status.upstream, diagnostics?.login)] : []),
+    ...(loginLine ? [loginLine] : []),
     ...(status.runStore && status.runStore.failedWrites > 0
       ? [
           `run store: degraded (${status.runStore.failedWrites} failed write(s)${status.runStore.lastError ? `, last error: ${headerSafe(status.runStore.lastError, 200)}` : ""}) - finished runs are held in memory fallback until disk writes recover`,
