@@ -261,6 +261,8 @@ export class ModelRegistry {
   > | null = null;
   private lastListError: ModelListError | undefined;
   private generation = 0;
+  /** The generation whose fetch last settled, so a stale caller can take its answer. */
+  private settledGeneration = -1;
   private freshUntil = 0;
 
   constructor(
@@ -313,8 +315,14 @@ export class ModelRegistry {
     const generation = this.generation;
     const outcome = await pending;
     // A listing requested before invalidation must not overwrite the fresh one.
-    if (generation !== this.generation) return this.available();
+    // When the newer fetch already settled, take its answer, even a failure:
+    // fetching again would spawn a third `agy models` for one call.
+    if (generation !== this.generation) {
+      if (!this.pending && this.settledGeneration === this.generation) return this.listing;
+      return this.available();
+    }
     if (this.pending === pending) this.pending = null;
+    this.settledGeneration = generation;
     if (outcome.ok) {
       this.listing = outcome.models;
       this.lastListError = undefined;
