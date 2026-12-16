@@ -54,7 +54,9 @@ function fakeSession() {
         procExit = cb;
         activeExit = cb;
       },
-      kill: (signal) => kills.push(signal),
+      kill: (signal) => {
+        kills.push(signal);
+      },
     };
   };
 

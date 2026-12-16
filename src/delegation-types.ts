@@ -88,6 +88,8 @@ export interface DelegationRequest {
   briefPrecedence?: boolean;
   sandbox?: boolean;
   timeoutSec: number;
+  /** Opt-in soft-deadline wrap-up reserve in seconds (`0` disables; `AG-11`). */
+  wrapUpSec?: number;
   /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
   maxTokens?: number;
   /** Per-call cached-read ceiling; agy counts cache reads apart from `maxTokens` (`AG-19`). */
@@ -149,6 +151,8 @@ export interface Delegation {
   note?: string;
   sessionId?: string;
   timedOut: boolean;
+  /** True when a soft-deadline read-only wrap-up turn summarized partial work (`AG-11`). */
+  wrappedUp?: boolean;
   finishedReason?: string;
   /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
   deniedActions: DeniedAction[];

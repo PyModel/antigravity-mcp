@@ -246,6 +246,7 @@ export const testConfig: Config = {
   authStallSec: 60,
   quotaStallSec: 180,
   idleStallSec: undefined,
+  wrapUpSec: 0,
   upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",

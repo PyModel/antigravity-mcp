@@ -62,7 +62,7 @@ export interface SessionProcess {
   onData(cb: (chunk: string) => void): void;
   /** Fires once the process is gone and its stdout is fully delivered. */
   onExit(cb: (info?: SessionExitInfo) => void): void;
-  kill(signal: NodeJS.Signals): void;
+  kill(signal: NodeJS.Signals): boolean | void;
   /** Bounded stderr tail captured since the last `clearStderr()` call. */
   stderr?(): string;
   clearStderr?(): void;
@@ -875,7 +875,7 @@ export class WarmSessions {
     if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
   }
 
-  private uncertain(session: Session, why: string): WarmTurnUncertain {
+  private uncertain(session: Session, why: string, treeKillUnconfirmed = false): WarmTurnUncertain {
     const stderr = session.proc.stderr?.().trim() ?? "";
     const details = stderr ? parseAgyError(stderr) : undefined;
     const excerpt = stderr ? stderr.split("\n").slice(-5).join("\n").slice(-500) : "";
@@ -885,6 +885,7 @@ export class WarmSessions {
       usageKnown: false,
       conversationId: session.key,
       finishedReason: "interrupted",
+      ...(treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {}),
       ...(details ? { details } : {}),
       ...(session.pending?.text
         ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) }
@@ -903,40 +904,45 @@ export class WarmSessions {
     this.forget(session);
     if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
     if (!session.exited) this.terminating.add(session);
-    session.pending?.reject(
-      session.pending.sent
-        ? this.uncertain(session, why)
-        : new WarmUnavailable(`resident session dropped: ${why}`),
-    );
-    if (session.exited) return;
-    const signal = (sig: NodeJS.Signals) => {
+    const pending = session.pending;
+    let treeKillUnconfirmed = false;
+    const signal = (sig: NodeJS.Signals): boolean | void => {
       try {
-        session.proc.kill(sig);
+        return session.proc.kill(sig);
       } catch {
         // already gone
+        return true;
       }
     };
-    if (hard) {
-      // On the way out there is no one left to escalate later, and a deferred
-      // timer would be unref'd or simply never reached. These children are
-      // detached and run with permissions skipped, so leaving one behind means
-      // leaving it behind forever: kill it outright rather than politely.
-      signal("SIGTERM");
-      signal("SIGKILL");
-      if (!session.proc.wait) this.terminating.delete(session);
-      return;
+    if (!session.exited) {
+      if (hard) {
+        // On the way out there is no one left to escalate later, and a deferred
+        // timer would be unref'd or simply never reached. These children are
+        // detached and run with permissions skipped, so leaving one behind means
+        // leaving it behind forever: kill it outright rather than politely.
+        const s1 = signal("SIGTERM");
+        const s2 = signal("SIGKILL");
+        if (s1 === false && s2 === false) treeKillUnconfirmed = true;
+        if (!session.proc.wait) this.terminating.delete(session);
+      } else {
+        if (signal("SIGTERM") === false) treeKillUnconfirmed = true;
+        // Escalate like the cold path does, for a drop while the bridge keeps running.
+        const escalate = setTimeout(() => {
+          this.pendingKills.delete(escalate);
+          delete session.killTimer;
+          if (!session.exited) signal("SIGKILL");
+          if (!session.proc.wait) this.terminating.delete(session);
+        }, this.killGraceMs);
+        escalate.unref?.();
+        session.killTimer = escalate;
+        this.pendingKills.add(escalate);
+      }
     }
-    signal("SIGTERM");
-    // Escalate like the cold path does, for a drop while the bridge keeps running.
-    const escalate = setTimeout(() => {
-      this.pendingKills.delete(escalate);
-      delete session.killTimer;
-      if (!session.exited) signal("SIGKILL");
-      if (!session.proc.wait) this.terminating.delete(session);
-    }, this.killGraceMs);
-    escalate.unref?.();
-    session.killTimer = escalate;
-    this.pendingKills.add(escalate);
+    pending?.reject(
+      pending.sent
+        ? this.uncertain(session, why, treeKillUnconfirmed)
+        : new WarmUnavailable(`resident session dropped: ${why}`),
+    );
   }
 
   /** Stops every resident session. Safe to call more than once. */

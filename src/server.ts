@@ -478,6 +478,7 @@ export function createToolHandler(
         ...(routing.idle_timeout_sec !== undefined
           ? { idleTimeoutSec: routing.idle_timeout_sec }
           : {}),
+        ...(routing.wrap_up_sec !== undefined ? { wrapUpSec: routing.wrap_up_sec } : {}),
         ...(routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {}),
         ...(routing.retry_failed !== undefined ? { retryFailed: routing.retry_failed } : {}),
         ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),

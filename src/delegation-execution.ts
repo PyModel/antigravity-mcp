@@ -22,6 +22,15 @@ import type { RunManager } from "./run-manager.js";
 import { applyBriefPrecedence } from "./runner-args.js";
 import { makeDenialTag } from "./sandbox-denials.js";
 import {
+  computeSoftDeadlinePlan,
+  extractInterruptedTurn,
+  makeReadOnlyWrapUpTool,
+  mergeSoftDeadlineWrapUp,
+  MIN_WRAP_UP_BUDGET_SEC,
+  SOFT_DEADLINE_WRAP_UP_PROMPT,
+  STEER_INTERRUPT_REASON,
+} from "./soft-deadline.js";
+import {
   addUsage,
   continueWithSteers,
   foldQueuedSteersForStart,
@@ -118,7 +127,9 @@ export async function executeManagedRun(
   }
   const liveRunId = parent ? parent.runId : ctx.runId;
   const trackedProgress = wrapTrackedProgress(req, host.liveRuns, liveRunId);
+  let capturedSessionId: string | undefined = req.conversationId;
   const onSessionId = (id: string) => {
+    capturedSessionId = id;
     ctx.onSessionId(id);
     if (!parent) host.liveRuns.update(ctx.runId, { conversationId: id });
   };
@@ -236,6 +247,37 @@ export async function executeManagedRun(
           host.deps.now ?? Date.now,
           ctx.onDeadline,
         );
+        const softPlan = computeSoftDeadlinePlan(
+          req.timeoutSec,
+          req.wrapUpSec ?? host.cfg.wrapUpSec,
+        );
+        const turn1Deadline = softPlan.enabled
+          ? new ExecutionDeadline(softPlan.workSec, host.deps.now ?? Date.now, () => {
+              deadline.begin();
+            })
+          : deadline;
+        const bindTurnSignal = () => {
+          const turnController = new AbortController();
+          const onOuterAbort = () => turnController.abort(ctx.signal.reason);
+          if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
+          else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
+          host.steers.setInterruptHook(ctx.runId, () => {
+            if (turnController.signal.aborted) return false;
+            turnController.abort(STEER_INTERRUPT_REASON);
+            return true;
+          });
+          return {
+            signal: turnController.signal,
+            wasSteerInterrupted: () =>
+              turnController.signal.aborted &&
+              turnController.signal.reason === STEER_INTERRUPT_REASON &&
+              !ctx.signal.aborted,
+            cleanup: () => {
+              host.steers.setInterruptHook(ctx.runId, undefined);
+              ctx.signal.removeEventListener("abort", onOuterAbort);
+            },
+          };
+        };
         const networkRetry = { used: false };
         let childSpawned = false;
         const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
@@ -249,22 +291,49 @@ export async function executeManagedRun(
         let result: Delegation;
         let turn1Completed = false;
         try {
-          result = await host.attemptWithInventoryRefresh(managedReq, {
-            prompt: folded.prompt,
-            deadline,
-            networkRetry,
-            onModelChange: ctx.markRunning,
-            route,
-            runId: ctx.runId,
-            onSessionId,
-            readOnlyPlan: plan,
-            readOnlyEnforced: Boolean(readOnly?.enforced),
-            before: beforeSnap,
-            fingerprint: fingerprintTree,
-            writeConfinement: writeConfinementSpec,
-            onChildSpawn: onTurnSpawn,
-            onScrubbedOutput,
-          });
+          const turn1 = bindTurnSignal();
+          try {
+            result = await host.attemptWithInventoryRefresh(
+              {
+                ...managedReq,
+                timeoutSec: softPlan.enabled ? softPlan.workSec : req.timeoutSec,
+                signal: turn1.signal,
+              },
+              {
+                prompt: folded.prompt,
+                deadline: turn1Deadline,
+                networkRetry,
+                onModelChange: ctx.markRunning,
+                route,
+                runId: ctx.runId,
+                onSessionId,
+                readOnlyPlan: plan,
+                readOnlyEnforced: Boolean(readOnly?.enforced),
+                before: beforeSnap,
+                fingerprint: fingerprintTree,
+                writeConfinement: writeConfinementSpec,
+                onChildSpawn: onTurnSpawn,
+                onScrubbedOutput,
+              },
+            );
+          } catch (err) {
+            if (!turn1.wasSteerInterrupted()) throw err;
+            const extracted = extractInterruptedTurn(err, {
+              sessionId: capturedSessionId,
+              model: initialModel,
+              effort: initialEffort,
+              partialText: lastStreamedText,
+            });
+            if (!extracted.ok) {
+              if (!extracted.unconfirmed) {
+                host.steers.seal(ctx.runId, extracted.reason);
+              }
+              throw err;
+            }
+            result = extracted.delegation;
+          } finally {
+            turn1.cleanup();
+          }
           turn1Completed = true;
           if (result.timedOut) folded.rollback("the first turn timed out", true);
           else folded.commit();
@@ -275,6 +344,96 @@ export async function executeManagedRun(
             );
             pendingScrubbed = "";
             lastStreamedText = "";
+          }
+          // Soft-deadline Phase 2 (`AG-11` / E3 / OP10): when the work phase timed out
+          // with a live session and reserved wrap-up time remains, run a strictly
+          // read-only (`plan`) summary turn before settling the run as timed out.
+          if (
+            softPlan.enabled &&
+            result.timedOut &&
+            !ctx.signal.aborted &&
+            result.sessionId &&
+            deadline.remainingMs() / 1000 >= MIN_WRAP_UP_BUDGET_SEC &&
+            (maxTokens === undefined ||
+              (result.usageKnown !== false && result.usage.totalTokens < maxTokens)) &&
+            (maxCacheReadTokens === undefined ||
+              (result.usageKnown !== false && result.usage.cacheReadTokens < maxCacheReadTokens))
+          ) {
+            const { model: _m, effort: _e, ...wrapBase } = managedReq;
+            const wrapTool = makeReadOnlyWrapUpTool(req.tool);
+            const wrapBudgetSec = Math.floor(deadline.remainingMs() / 1000);
+            const wrapEnforced = Boolean(
+              host.deps.confinement?.available && host.cfg.readOnlyEnforcement !== "off",
+            );
+            priorUsage = result.usage;
+            priorSteps += lastTurnSteps;
+            lastTurnSteps = 0;
+            pendingScrubbed = "";
+            lastStreamedText = "";
+            try {
+              const wrap = await host.attemptWithInventoryRefresh(
+                {
+                  ...wrapBase,
+                  tool: wrapTool,
+                  write: false,
+                  conversationId: result.sessionId,
+                  timeoutSec: wrapBudgetSec,
+                  ...(maxTokens !== undefined
+                    ? { maxTokens: maxTokens - result.usage.totalTokens }
+                    : {}),
+                  ...(maxCacheReadTokens !== undefined
+                    ? { maxCacheReadTokens: maxCacheReadTokens - result.usage.cacheReadTokens }
+                    : {}),
+                },
+                {
+                  prompt: SOFT_DEADLINE_WRAP_UP_PROMPT,
+                  deadline,
+                  networkRetry,
+                  route: { candidates: [{}] },
+                  runId: ctx.runId,
+                  onSessionId: (id) => {
+                    if (id === result.sessionId) onSessionId(id);
+                  },
+                  readOnlyPlan: true,
+                  readOnlyEnforced: wrapEnforced,
+                  before: beforeSnap,
+                  fingerprint: fingerprintTree,
+                  writeConfinement: undefined,
+                  onChildSpawn: ctx.onChildSpawn,
+                  onScrubbedOutput,
+                },
+              );
+              if (wrap.sessionId === result.sessionId) {
+                result = mergeSoftDeadlineWrapUp(result, wrap, host.cfg.maxOutputChars);
+                if (outputTarget) {
+                  acceptedTurns.push(
+                    pendingScrubbed ||
+                      (wrap.timedOut && lastStreamedText ? lastStreamedText : wrap.output),
+                  );
+                  pendingScrubbed = "";
+                  lastStreamedText = "";
+                }
+              } else {
+                result = {
+                  ...result,
+                  note: [
+                    result.note,
+                    "Soft-deadline wrap-up skipped: agy answered from a different session.",
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                };
+              }
+            } catch (wrapErr) {
+              if (ctx.signal.aborted) throw wrapErr;
+              const msg = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
+              result = {
+                ...result,
+                note: [result.note, `Soft-deadline wrap-up failed: ${msg.slice(0, 160)}.`]
+                  .filter(Boolean)
+                  .join(" "),
+              };
+            }
           }
           // Steers sent while the turn ran: further turns of the same conversation,
           // still under this slot, lock and tracking. Like follow_up, a steer turn
@@ -300,41 +459,55 @@ export async function executeManagedRun(
                   lastStreamedText = "";
                 }
               : undefined,
-            runTurn: (steerText, sessionId, budget) => {
+            runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
               priorUsage = budget.spent;
               priorSteps += lastTurnSteps;
               lastTurnSteps = 0;
-              return host.attemptWithInventoryRefresh(
-                {
-                  ...steerBase,
-                  conversationId: sessionId,
-                  timeoutSec: budget.timeoutSec,
-                  ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
-                  ...(budget.maxCacheReadTokens !== undefined
-                    ? { maxCacheReadTokens: budget.maxCacheReadTokens }
-                    : {}),
-                },
-                {
-                  prompt: steerText,
-                  deadline,
-                  networkRetry,
-                  route: { candidates: [{}] },
-                  runId: ctx.runId,
-                  // Only the run's own conversation may name the run's session.
-                  onSessionId: (id) => {
-                    if (id === sessionId) onSessionId(id);
+              const turnN = bindTurnSignal();
+              try {
+                return await host.attemptWithInventoryRefresh(
+                  {
+                    ...steerBase,
+                    conversationId: sessionId,
+                    timeoutSec: budget.timeoutSec,
+                    signal: turnN.signal,
+                    ...(budget.maxTokens !== undefined ? { maxTokens: budget.maxTokens } : {}),
+                    ...(budget.maxCacheReadTokens !== undefined
+                      ? { maxCacheReadTokens: budget.maxCacheReadTokens }
+                      : {}),
                   },
-                  readOnlyPlan: plan,
-                  readOnlyEnforced: Boolean(readOnly?.enforced),
-                  before: beforeSnap,
-                  fingerprint: fingerprintTree,
-                  writeConfinement: writeConfinementSpec,
-                  onChildSpawn: ctx.onChildSpawn,
-                  onScrubbedOutput,
-                },
-              );
+                  {
+                    prompt: steerText,
+                    deadline,
+                    networkRetry,
+                    route: { candidates: [{}] },
+                    runId: ctx.runId,
+                    // Only the run's own conversation may name the run's session.
+                    onSessionId: (id) => {
+                      if (id === sessionId) onSessionId(id);
+                    },
+                    readOnlyPlan: plan,
+                    readOnlyEnforced: Boolean(readOnly?.enforced),
+                    before: beforeSnap,
+                    fingerprint: fingerprintTree,
+                    writeConfinement: writeConfinementSpec,
+                    onChildSpawn: ctx.onChildSpawn,
+                    onScrubbedOutput,
+                  },
+                );
+              } catch (turnErr) {
+                if (!turnN.wasSteerInterrupted()) throw turnErr;
+                const extracted = extractInterruptedTurn(turnErr, {
+                  sessionId,
+                  partialText: lastStreamedText,
+                });
+                if (!extracted.ok) throw turnErr;
+                return extracted.delegation;
+              } finally {
+                turnN.cleanup();
+              }
             },
           });
         } catch (err) {

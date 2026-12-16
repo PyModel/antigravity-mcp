@@ -88,6 +88,8 @@ export interface Config {
   quotaStallSec: number;
   /** Optional mid-run idle/stall watchdog in seconds with zero stdout/stderr/log activity (`AGY_IDLE_STALL_SEC`). */
   idleStallSec: number | undefined;
+  /** Opt-in soft-deadline wrap-up reserve in seconds (`AGY_WRAP_UP_SEC`, 0 disables). */
+  wrapUpSec: number;
   /** Longest a run waits for agy's upstream to recover after network failures. */
   upstreamWaitSec: number;
   /**
@@ -441,6 +443,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_IDLE_STALL_SEC,
       MAX_DURATION_SEC,
     ),
+    wrapUpSec: nonNegativeInt("AGY_WRAP_UP_SEC", env.AGY_WRAP_UP_SEC, 0, 600),
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),

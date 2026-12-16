@@ -169,6 +169,7 @@ export function renderSteerResult(
   res: {
     accepted: boolean;
     mode?: SteerMode;
+    interrupted?: boolean;
     reason?: string;
     position?: number;
     record: RunRecord;
@@ -177,12 +178,19 @@ export function renderSteerResult(
 ): string {
   const rec = res.record;
   const mode = res.mode ?? "append";
-  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode === "replace" ? " | mode: replace" : ""}`;
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode !== "append" ? ` | mode: ${mode}` : ""}`;
   if (res.accepted) {
     if (mode === "replace") {
       return (
         `${head}\n[${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run ` +
         `the new prompt when this run starts. get_run shows whether it was delivered.`
+      );
+    }
+    if (mode === "interrupt" && res.interrupted) {
+      return (
+        `${head}\n[${SERVER_NAME} ${nonce}] interrupting active turn and queueing steer #${res.position}: ` +
+        `partial output is preserved and the steered turn will start immediately inside the same run, slot, and write lock. ` +
+        `get_run shows whether it was delivered.`
       );
     }
     if (rec.state === "queued") {
@@ -218,6 +226,7 @@ export function structuredSteerBroadcast(res: SteerBroadcastResult): Record<stri
       run_id: r.runId,
       accepted: r.accepted,
       mode: r.mode,
+      ...(r.interrupted ? { interrupted: true } : {}),
       ...(r.state ? { state: r.state } : {}),
       ...(r.position !== undefined ? { position: r.position } : {}),
       ...(r.reason ? { reason: r.reason } : {}),
@@ -238,7 +247,9 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
     const detail = r.accepted
       ? r.mode === "replace"
         ? "queued prompt replaced in place"
-        : `queued as steer #${r.position}`
+        : r.interrupted
+          ? `interrupting active turn (steer #${r.position})`
+          : `queued as steer #${r.position}`
       : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
     lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
   }
