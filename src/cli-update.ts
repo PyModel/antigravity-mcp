@@ -576,6 +576,7 @@ export function formatCliHelp(version: string): string {
     "",
     "Usage:",
     `  ${SERVER_NAME}                              Start the MCP stdio server (MCP 2026-07-28 & 2025-11-25)`,
+    `  ${SERVER_NAME} daemon <command>             Manage the persistent local daemon (status|start|stop|run)`,
     `  ${SERVER_NAME} update [options]             Check for or install a verified npm update`,
     `  ${SERVER_NAME} --version                    Print the installed version`,
     `  ${SERVER_NAME} --help                       Show this help message`,

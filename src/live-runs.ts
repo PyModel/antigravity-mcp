@@ -516,6 +516,18 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
       safeToUpdate: z.boolean(),
     })
     .optional(),
+  /** Present when serving through the persistent local MCP daemon (`AG-21`). */
+  daemon: z
+    .object({
+      mode: z.enum(["daemon", "direct"]),
+      pid: z.number(),
+      bootId: z.string(),
+      clients: z.number().int().nonnegative(),
+      idleSec: z.number().int().nonnegative(),
+      startedAt: z.number(),
+      pendingRestart: z.boolean().optional(),
+    })
+    .optional(),
   spend: z.object({
     totalTokens: z.number(),
     budgetTokens: z.number().nullable(),

@@ -257,13 +257,13 @@ export class Delegator {
 
   /** Resumes one paused, interrupted, timed-out, or failed run from its checkpoint (`AG-22`). */
   resumeRun(req: ResumeSingleRequest): Promise<DispatchOutcome> {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
     return resumeSingleRun(this.resumeHost(), req);
   }
 
   /** Bulk-recovers paused/interrupted runs into the admission queue (`AG-22`). */
   resumeRuns(req: BulkResumeRequest): Promise<BulkResumeResult> {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
     return resumeBulkRuns(this.resumeHost(), req);
   }
 
@@ -275,8 +275,14 @@ export class Delegator {
       cooldowns: this.cooldowns,
       allowLeadingDash: () => this.caps.has("--print"),
       now: () => this.deps.now?.() ?? Date.now(),
-      dispatch: (req: DelegationRequest, opts?: { background?: boolean; waitSec?: number }) =>
-        this.dispatch(req, opts),
+      dispatch: (
+        req: DelegationRequest,
+        opts?: {
+          background?: boolean;
+          waitSec?: number;
+          keepAliveOnDisconnect?: () => boolean;
+        },
+      ) => this.dispatch(req, opts),
     };
   }
 
@@ -313,8 +319,9 @@ export class Delegator {
     runId: string,
     message: string,
     mode: SteerMode = "append",
+    depthOverride?: number,
   ): SteerOutcome & { record: RunRecord } {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
     return steerRecord(this.steers, this.runs, runId, message, {
       mode,
       allowLeadingDash: this.caps.has("--print"),
@@ -326,8 +333,9 @@ export class Delegator {
     targets: { runIds?: readonly string[]; allActive?: boolean },
     message: string,
     mode: SteerMode = "append",
+    depthOverride?: number,
   ): SteerBroadcastResult {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
     const ids = targets.allActive
       ? this.runs
           .list({ state: "active", limit: 200 })
@@ -417,8 +425,12 @@ export class Delegator {
     this.live.clear();
   }
 
-  private childEnv(): Record<string, string> {
-    return { AGY_DELEGATION_DEPTH: String(this.depth + 1) };
+  private effectiveDepth(override?: number): number {
+    return Math.max(this.depth, override ?? 0);
+  }
+
+  private childEnv(depthOverride?: number): Record<string, string> {
+    return { AGY_DELEGATION_DEPTH: String(this.effectiveDepth(depthOverride) + 1) };
   }
 
   private rememberConversationModel(
@@ -441,12 +453,16 @@ export class Delegator {
    */
   async dispatch(
     rawReq: DelegationRequest,
-    opts: { background?: boolean; waitSec?: number } = {},
+    opts: {
+      background?: boolean;
+      waitSec?: number;
+      keepAliveOnDisconnect?: () => boolean;
+    } = {},
   ): Promise<DispatchOutcome> {
     const req = normalizeDelegationRequest(rawReq);
     assertJsonSchemaIsSendable(req.jsonSchema);
     await this.maybeReprobeCapabilities();
-    assertDelegationAllowed(req, this.cfg, this.depth, this.ledger);
+    assertDelegationAllowed(req, this.cfg, this.effectiveDepth(req.depthOverride), this.ledger);
 
     const prepared = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
     const {
@@ -653,7 +669,7 @@ export class Delegator {
     };
   }
 
-  private attemptHost(): AttemptHost {
+  private attemptHost(depthOverride?: number): AttemptHost {
     return {
       cfg: this.cfg,
       caps: this.caps,
@@ -665,7 +681,7 @@ export class Delegator {
       liveRuns: this.liveRuns,
       inventory: this.inventory,
       upstream: this.upstream,
-      childEnv: () => this.childEnv(),
+      childEnv: () => this.childEnv(depthOverride),
       lookupConversationModel: (id) => this.lookupConversationModel(id),
       rememberConversationModel: (id, m) => this.rememberConversationModel(id, m),
     };
@@ -675,14 +691,20 @@ export class Delegator {
     req: DelegationRequest,
     input: Omit<AttemptInput, "req">,
   ): Promise<Delegation> {
-    return executeAttemptWithRefresh(this.attemptHost(), { ...input, req });
+    return executeAttemptWithRefresh(this.attemptHost(req.depthOverride), { ...input, req });
   }
 
   async runMany(
     req: DelegationRequest,
     legs: FanoutLeg[],
-    opts: { modelsChosen?: boolean; background?: boolean; waitSec?: number } = {},
+    opts: {
+      modelsChosen?: boolean;
+      background?: boolean;
+      waitSec?: number;
+      keepAliveOnDisconnect?: () => boolean;
+    } = {},
   ) {
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
     const chosen = req.model !== undefined || opts.modelsChosen === true;
     if (this.cfg.askModel && !this.prefs.load() && !chosen && !req.conversationId) {
       const available = await this.models.available();
@@ -703,6 +725,7 @@ export class Delegator {
       redact: this.cfg.redact,
       background: opts.background,
       waitSec: opts.waitSec,
+      keepAliveOnDisconnect: opts.keepAliveOnDisconnect,
     });
   }
 }

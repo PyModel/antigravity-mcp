@@ -259,6 +259,8 @@ export const testConfig: Config = {
   runRetentionHours: 168,
   updateCheck: "off",
   updateCooldownHours: 24,
+  daemon: "auto",
+  daemonIdleSec: 1800,
 };
 
 /** The model listing tests resolve chains against, in agy's real tab-separated shape. */

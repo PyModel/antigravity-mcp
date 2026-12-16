@@ -45,6 +45,7 @@ describe("loadConfig", () => {
       authStallSec: 60,
       quotaStallSec: 180,
       idleStallSec: undefined,
+      wrapUpSec: 0,
       upstreamWaitSec: 600,
       readOnlyEnforcement: "auto",
       writeConfinement: "off",
@@ -56,6 +57,8 @@ describe("loadConfig", () => {
       runRetentionHours: 168,
       updateCheck: "notify",
       updateCooldownHours: 24,
+      daemon: "auto",
+      daemonIdleSec: 1800,
     });
   });
 
@@ -181,6 +184,17 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ AGY_PROJECT: "-flag" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_REMOTE_AGENT: "sometimes" })).toThrow(ConfigError);
     expect(() => loadConfig({ AGY_SETTINGS: "--bad" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_DAEMON: "always" })).toThrow(ConfigError);
+    expect(() => loadConfig({ AGY_DAEMON_IDLE_SEC: "-5" })).toThrow(ConfigError);
+  });
+
+  it("reads AGY_DAEMON and AGY_DAEMON_IDLE_SEC including zero idle timeout", () => {
+    expect(loadConfig({}).daemon).toBe("auto");
+    expect(loadConfig({}).daemonIdleSec).toBe(1800);
+    expect(loadConfig({ AGY_DAEMON: "ON" }).daemon).toBe("on");
+    expect(loadConfig({ AGY_DAEMON: "Off" }).daemon).toBe("off");
+    expect(loadConfig({ AGY_DAEMON_IDLE_SEC: "0" }).daemonIdleSec).toBe(0);
+    expect(loadConfig({ AGY_DAEMON_IDLE_SEC: "60" }).daemonIdleSec).toBe(60);
   });
 
   it("reads AGY_UPDATE_CHECK and AGY_UPDATE_COOLDOWN_HOURS including zero cooldown", () => {

@@ -5,6 +5,7 @@ import {
   type InputRequiredResult,
 } from "@modelcontextprotocol/server";
 import { timeoutFor, type Config } from "./config.js";
+import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import type { Delegator } from "./delegation.js";
 import { ModelNotChosenError } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
@@ -140,10 +141,18 @@ export interface ToolHandlerOptions {
   updateMonitor?: UpdateMonitor;
   /** Announces a different bridge version installed on disk (`AG-20`). */
   versionDrift?: VersionDriftMonitor;
+  /** Optional per-connection notice consumer for multiplexed daemon clients (`AG-21`). */
+  consumeHeaderNotice?: () => string | undefined;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   heartbeatMs?: number;
   faultLog?: FaultLog;
+  /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
+  clientDepth?: number;
+  /** Returns true when a daemon client disconnected without sending notifications/cancelled (`AG-21`). */
+  keepAliveOnDisconnect?: () => boolean;
+  /** Live daemon summary surfaced in `agy_status` (`AG-21`). */
+  daemonInfo?: () => DaemonRuntimeSummary;
 }
 
 export function createToolHandler(
@@ -160,9 +169,11 @@ export function createToolHandler(
     makeFailedToolResult(cfg, text, delegationFailed);
   /** One-time header notices: a different version on disk first, then an npm update. */
   const headerNotice = (): string | undefined =>
-    [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
-      .filter(Boolean)
-      .join("; ") || undefined;
+    options.consumeHeaderNotice
+      ? options.consumeHeaderNotice()
+      : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
+          .filter(Boolean)
+          .join("; ") || undefined;
 
   const handle = async (
     args: Record<string, unknown>,
@@ -210,6 +221,7 @@ export function createToolHandler(
             ? { skillsLine: options.inspectSkills() }
             : {}),
           ...(options.faultLog ? { faultLog: options.faultLog } : {}),
+          ...(options.daemonInfo ? { daemon: options.daemonInfo() } : {}),
         });
       }
       if (tool.kind === "configure") {
@@ -348,7 +360,12 @@ export function createToolHandler(
         const parsed = STEER_RUN_SCHEMA.parse(args);
         const mode = parsed.mode ?? "append";
         if (parsed.run_id) {
-          const result = delegator.steerRun(parsed.run_id, parsed.message, mode);
+          const result = delegator.steerRun(
+            parsed.run_id,
+            parsed.message,
+            mode,
+            options.clientDepth,
+          );
           return {
             content: [{ type: "text", text: renderSteerResult(result, nonce) }],
             ...(result.accepted ? {} : { isError: true }),
@@ -361,6 +378,7 @@ export function createToolHandler(
           },
           parsed.message,
           mode,
+          options.clientDepth,
         );
         return {
           content: [{ type: "text", text: renderSteerBroadcast(broadcast, nonce) }],
@@ -476,6 +494,7 @@ export function createToolHandler(
         ...(routing.allow_duplicate !== undefined
           ? { allowDuplicate: routing.allow_duplicate }
           : {}),
+        ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
         timeoutSec,
         ...(signal ? { signal } : {}),
         ...(progress ? { onProgress: progress.onProgress } : {}),
@@ -516,6 +535,7 @@ export function createToolHandler(
               ...(routing.timeout_sec !== undefined ? { timeoutSec: routing.timeout_sec } : {}),
               ...(routing.priority ? { priority: routing.priority } : {}),
               ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
+              ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
             });
             return {
               content: [{ type: "text", text: renderBulkResumeResult(bulk, nonce, cfg.redact) }],
@@ -559,6 +579,10 @@ export function createToolHandler(
                 : {}),
               ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
               ...(routing.title ? { title: routing.title } : {}),
+              ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
+              ...(options.keepAliveOnDisconnect
+                ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect }
+                : {}),
               ...(signal ? { signal } : {}),
               ...(progress ? { onProgress: progress.onProgress } : {}),
             }),
@@ -641,6 +665,9 @@ export function createToolHandler(
               modelsChosen,
               background: routing.background,
               waitSec: routing.wait_sec,
+              ...(options.keepAliveOnDisconnect
+                ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect }
+                : {}),
             }),
           );
           if (outcome.kind === "input") return outcome.result;
@@ -711,6 +738,9 @@ export function createToolHandler(
           delegator.dispatch(base, {
             background: routing.background,
             waitSec: routing.wait_sec,
+            ...(options.keepAliveOnDisconnect
+              ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect }
+              : {}),
           }),
         );
         if (outcome.kind === "input") return outcome.result;

@@ -1,0 +1,158 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { loadConfig } from "../src/config.js";
+import {
+  DAEMON_PROTO_VERSION,
+  daemonConfigDigest,
+  daemonPaths,
+  ensureSafeOwnerDir,
+  entryFileHash,
+  readDaemonMeta,
+  readOneNdjsonLine,
+  verifyDaemonToken,
+  writeDaemonMeta,
+  writeNdjsonLine,
+  type DaemonMeta,
+} from "../src/daemon-protocol.js";
+
+describe("daemon-protocol", () => {
+  const dirs: string[] = [];
+  const makeTmp = () => {
+    const d = mkdtempSync(path.join(tmpdir(), "agy-dp-"));
+    dirs.push(d);
+    return d;
+  };
+
+  afterEach(() => {
+    while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+  });
+
+  it("partitions daemonConfigDigest by security/storage settings but excludes per-client depth and daemon mode", () => {
+    const baseEnv = {
+      HOME: "/tmp/home-a",
+      PATH: "/usr/bin",
+      XDG_CACHE_HOME: "/tmp/cache-a",
+      XDG_CONFIG_HOME: "/tmp/cfg-a",
+    };
+    const baseCfg = loadConfig(baseEnv);
+    const d0 = daemonConfigDigest(baseCfg, baseEnv);
+
+    // Per-client depth and AGY_DAEMON mode must NOT split the daemon partition.
+    const dDepth = daemonConfigDigest(loadConfig({ ...baseEnv, AGY_DELEGATION_DEPTH: "2" }), {
+      ...baseEnv,
+      AGY_DELEGATION_DEPTH: "2",
+    });
+    const dMode = daemonConfigDigest(loadConfig({ ...baseEnv, AGY_DAEMON: "on" }), {
+      ...baseEnv,
+      AGY_DAEMON: "on",
+    });
+    expect(dDepth).toBe(d0);
+    expect(dMode).toBe(d0);
+
+    // Security/storage settings MUST partition into separate daemons.
+    const dRoots = daemonConfigDigest(loadConfig({ ...baseEnv, AGY_ALLOWED_ROOTS: "/tmp/repo" }), {
+      ...baseEnv,
+      AGY_ALLOWED_ROOTS: "/tmp/repo",
+    });
+    const dAgy = daemonConfigDigest(loadConfig({ ...baseEnv, AGY_PATH: "/opt/agy" }), {
+      ...baseEnv,
+      AGY_PATH: "/opt/agy",
+    });
+    const dCache = daemonConfigDigest(loadConfig({ ...baseEnv, XDG_CACHE_HOME: "/tmp/cache-b" }), {
+      ...baseEnv,
+      XDG_CACHE_HOME: "/tmp/cache-b",
+    });
+    expect(dRoots).not.toBe(d0);
+    expect(dAgy).not.toBe(d0);
+    expect(dCache).not.toBe(d0);
+  });
+
+  it("keeps POSIX sun_path under 96 bytes and builds Windows named pipes cleanly", () => {
+    const digest = "abcdef0123456789".repeat(4);
+    const posixLong = daemonPaths(
+      digest,
+      {
+        XDG_CACHE_HOME: "/tmp/c",
+        TMPDIR:
+          "/var/folders/very/deep/nested/path/that/would/definitely/overflow/mac/sun_path/limit",
+      },
+      "darwin",
+    );
+    expect(Buffer.byteLength(posixLong.socketPath, "utf8")).toBeLessThanOrEqual(96);
+    expect(posixLong.socketPath.startsWith("/tmp/agy-")).toBe(true);
+
+    const win = daemonPaths(digest, { XDG_CACHE_HOME: "C:\\cache", USERNAME: "alice" }, "win32");
+    expect(win.socketPath).toMatch(/^\\\\\.\\pipe\\antigravity-mcp-[0-9a-f]{8}-[0-9a-f]{16}$/);
+    expect(win.socketDir).toBeUndefined();
+  });
+
+  it("rejects symlinks in ensureSafeOwnerDir", () => {
+    const dir = makeTmp();
+    const real = path.join(dir, "real");
+    const link = path.join(dir, "link");
+    mkdirSync(real);
+    symlinkSync(real, link);
+    expect(() => ensureSafeOwnerDir(link)).toThrow(/unsafe daemon directory/i);
+  });
+
+  it("verifies tokens in constant time and round-trips 0600 atomic DaemonMeta", () => {
+    const token = "a".repeat(64);
+    expect(verifyDaemonToken(token, token)).toBe(true);
+    expect(verifyDaemonToken(token, "b".repeat(64))).toBe(false);
+    expect(verifyDaemonToken(token, "short")).toBe(false);
+    expect(verifyDaemonToken(token, 123)).toBe(false);
+
+    const dir = makeTmp();
+    const metaFile = path.join(dir, "daemon", "abc.json");
+    const meta: DaemonMeta = {
+      proto: DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      bootId: "boot-1",
+      version: "2.12.0",
+      entryHash: entryFileHash(path.join(dir, "missing.js"), "2.12.0"),
+      configDigest: "0".repeat(64),
+      socketPath: path.join(dir, "s.sock"),
+      token,
+      startedAt: Date.now(),
+    };
+    writeDaemonMeta(metaFile, meta);
+    expect(readDaemonMeta(metaFile)).toEqual(meta);
+    if (process.platform !== "win32") {
+      expect(statSync(metaFile).mode & 0o777).toBe(0o600);
+    }
+
+    writeFileSync(metaFile, '{"proto":999}');
+    expect(readDaemonMeta(metaFile)).toBeNull();
+  });
+
+  it("reads one bounded NDJSON line while preserving leftover bytes on the socket", async () => {
+    const dir = makeTmp();
+    const sockPath = path.join(dir, "ndjson.sock");
+    let serverReceived: { line: string; leftover: string } | undefined;
+    const srv = net.createServer((sock) => {
+      void readOneNdjsonLine(sock, { maxBytes: 1024, timeoutMs: 2000 }).then(async (res) => {
+        serverReceived = { line: res.line, leftover: res.leftover.toString("utf8") };
+        await writeNdjsonLine(sock, { ok: true });
+        sock.end();
+      });
+    });
+    await new Promise<void>((r) => srv.listen(sockPath, r));
+    try {
+      const client = net.createConnection(sockPath);
+      await new Promise<void>((r) => client.once("connect", r));
+      client.write('{"hello":1}\n{"jsonrpc":"2.0"}\n');
+      const reply = await readOneNdjsonLine(client, { timeoutMs: 2000 });
+      expect(JSON.parse(reply.line)).toEqual({ ok: true });
+      expect(serverReceived).toEqual({
+        line: '{"hello":1}',
+        leftover: '{"jsonrpc":"2.0"}\n',
+      });
+      client.destroy();
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+});

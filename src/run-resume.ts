@@ -46,6 +46,8 @@ export interface ResumeSingleRequest {
   allowDuplicate?: boolean;
   clientRef?: string;
   title?: string;
+  depthOverride?: number;
+  keepAliveOnDisconnect?: () => boolean;
   signal?: AbortSignal;
   onProgress?: (p: ProgressNotificationUpdate) => void;
 }
@@ -65,6 +67,7 @@ export interface BulkResumeRequest {
   timeoutSec?: number;
   priority?: Priority;
   clientRef?: string;
+  depthOverride?: number;
 }
 
 export interface BulkResumeItem {
@@ -100,7 +103,11 @@ export interface ResumeHost {
   now(): number;
   dispatch(
     req: DelegationRequest,
-    opts?: { background?: boolean; waitSec?: number },
+    opts?: {
+      background?: boolean;
+      waitSec?: number;
+      keepAliveOnDisconnect?: () => boolean;
+    },
   ): Promise<DispatchOutcome>;
 }
 
@@ -257,6 +264,7 @@ export async function resumeSingleRun(
         ? { title: req.title ?? spec?.title ?? prior.title }
         : {}),
       resumedFromRunId: prior.runId,
+      ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
       ...(req.signal ? { signal: req.signal } : {}),
       ...(req.onProgress ? { onProgress: req.onProgress } : {}),
     };
@@ -340,6 +348,7 @@ export async function resumeSingleRun(
         ? { title: req.title ?? spec?.title ?? prior.title }
         : {}),
       resumedFromRunId: prior.runId,
+      ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
       ...(req.signal ? { signal: req.signal } : {}),
       ...(req.onProgress ? { onProgress: req.onProgress } : {}),
     };
@@ -348,6 +357,7 @@ export async function resumeSingleRun(
   const outcome = await host.dispatch(nextReq, {
     background: req.background,
     waitSec: req.waitSec,
+    keepAliveOnDisconnect: req.keepAliveOnDisconnect,
   });
   const newRunId = extractDispatchedRunId(outcome);
   if (newRunId) host.runs.markResumed(prior.runId, newRunId);
@@ -477,6 +487,7 @@ export async function resumeBulkRuns(
         priority: req.priority,
         background: true,
         clientRef: req.clientRef,
+        ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
       });
       const newRunId = extractDispatchedRunId(outcome);
       resumed++;

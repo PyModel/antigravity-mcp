@@ -9,6 +9,7 @@ import { probeCapabilities, type Capabilities } from "./capabilities.js";
 import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
 import { loadConfig, type Config } from "./config.js";
 import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js";
+import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.js";
 import { Delegator } from "./delegation.js";
 import { FileFaultLog, faultsFile, type FaultLog } from "./fault-log.js";
@@ -54,7 +55,8 @@ export {
  * On stateless MCP 2026-07-28 connections, push `roots/list` is unsupported and
  * omitted `cwd` falls back to `process.cwd()`.
  */
-function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
+function makeDefaultCwdResolver(server: McpServer, fallbackCwd?: string): () => Promise<string> {
+  const defaultDir = () => fallbackCwd ?? process.cwd();
   let cached: string | null | undefined;
   try {
     server.server.setNotificationHandler("notifications/roots/list_changed", () => {
@@ -64,28 +66,40 @@ function makeDefaultCwdResolver(server: McpServer): () => Promise<string> {
     // Older/custom server shims may not wire notification handlers.
   }
   return async () => {
-    if (cached !== undefined) return cached ?? process.cwd();
+    if (cached !== undefined) return cached ?? defaultDir();
     const caps = server.server.getClientCapabilities();
-    if (!caps?.roots) return process.cwd();
+    if (!caps?.roots) return defaultDir();
     try {
       const result = await server.server.listRoots(undefined, { timeout: 2_000 });
       const firstFile = result.roots.find((r) => r.uri.startsWith("file://"));
       cached = firstFile ? fileURLToPath(firstFile.uri) : null;
-      return cached ?? process.cwd();
+      return cached ?? defaultDir();
     } catch {
-      return process.cwd();
+      return defaultDir();
     }
   };
 }
 
+/** Per-connection context supplied when multiplexing clients over the local daemon (`AG-21`). */
+export interface McpClientContext {
+  clientCwd?: string;
+  clientDepth?: number;
+  keepAliveOnDisconnect?: boolean;
+  isDisconnected?: () => boolean;
+  daemonInfo?: () => DaemonRuntimeSummary;
+}
+
 export interface ServerRuntime {
-  createMcpServer(era?: "modern" | "legacy"): McpServer;
+  createMcpServer(era?: "modern" | "legacy", clientCtx?: McpClientContext): McpServer;
   shutdown(): void;
   readonly updateMonitor: UpdateMonitor;
+  readonly ready: Promise<Delegator>;
+  delegator(): Delegator | undefined;
 }
 
 export function createServerRuntime(
   env: Record<string, string | undefined> = process.env,
+  runtimeOpts: { installSignalHandlers?: boolean } = {},
 ): ServerRuntime {
   const cfg = loadConfig(env);
   const faultLog = new FileFaultLog(faultsFile(env));
@@ -178,7 +192,8 @@ export function createServerRuntime(
     activeDelegator?.shutdown();
     removeLogDir();
   };
-  unregisterShutdown = installShutdown(shutdown);
+  unregisterShutdown =
+    runtimeOpts.installSignalHandlers === false ? () => {} : installShutdown(shutdown);
 
   const versionDrift = new VersionDriftMonitor();
   const inspectSkills = () =>
@@ -187,13 +202,16 @@ export function createServerRuntime(
   return {
     shutdown,
     updateMonitor,
-    createMcpServer: (era?: "modern" | "legacy") => {
+    ready,
+    delegator: () => activeDelegator,
+    createMcpServer: (era?: "modern" | "legacy", clientCtx?: McpClientContext) => {
       const server = createMcpServerWithTools(cfg, ready, {
         era,
         updateMonitor,
         versionDrift,
         inspectSkills,
         faultLog,
+        clientCtx,
       });
       if (era === "modern") {
         setImmediate(() => {
@@ -258,6 +276,7 @@ export interface BuildServerOptions {
   inspectSkills?: () => string | undefined;
   env?: Record<string, string | undefined>;
   faultLog?: FaultLog;
+  clientCtx?: McpClientContext;
 }
 
 function makeDelegatorInstance(
@@ -317,14 +336,48 @@ function createMcpServerWithTools(
   });
   const canElicit = (ctx?: HandlerContext): boolean =>
     Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);
-  const defaultCwd = makeDefaultCwdResolver(server);
+  const clientCtx = options.clientCtx;
+  const defaultCwd = makeDefaultCwdResolver(server, clientCtx?.clientCwd);
+  // In daemon mode multiple clients share UpdateMonitor/VersionDriftMonitor:
+  // track announced notices per connection so each client gets its own one-time banner.
+  const perConnectionNotices = Boolean(clientCtx?.keepAliveOnDisconnect);
+  const seenNotices = new Set<string>();
+  const consumeHeaderNotice = perConnectionNotices
+    ? () => {
+        const parts: string[] = [];
+        const drift = options.versionDrift?.statusLine();
+        if (drift && !seenNotices.has(`drift:${drift}`)) {
+          seenNotices.add(`drift:${drift}`);
+          parts.push(drift);
+        }
+        const upd = options.updateMonitor?.status;
+        if (upd?.state === "available") {
+          const key = `update:${upd.latest}`;
+          if (!seenNotices.has(key)) {
+            seenNotices.add(key);
+            const notice = options.updateMonitor?.consumeHeaderNotice();
+            parts.push(
+              notice ??
+                `update available: v${upd.latest} (running v${VERSION}; run \`${SERVER_NAME} update\`)`,
+            );
+          }
+        }
+        return parts.join("; ") || undefined;
+      }
+    : undefined;
   const handlerOpts: ToolHandlerOptions = {
     canElicit,
     updateMonitor: options.updateMonitor,
     ...(options.versionDrift ? { versionDrift: options.versionDrift } : {}),
+    ...(consumeHeaderNotice ? { consumeHeaderNotice } : {}),
     inspectSkills: options.inspectSkills,
     defaultCwd,
     faultLog: options.faultLog,
+    ...(clientCtx?.clientDepth !== undefined ? { clientDepth: clientCtx.clientDepth } : {}),
+    ...(clientCtx?.keepAliveOnDisconnect && clientCtx.isDisconnected
+      ? { keepAliveOnDisconnect: clientCtx.isDisconnected }
+      : {}),
+    ...(clientCtx?.daemonInfo ? { daemonInfo: clientCtx.daemonInfo } : {}),
   };
   for (const tool of TOOLS) {
     const meta = {

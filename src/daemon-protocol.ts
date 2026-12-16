@@ -1,0 +1,369 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import type { Config } from "./config.js";
+import { cacheDir, renameAtomicSync } from "./cooldown-store.js";
+import { configDir } from "./preferences.js";
+import { runsDir } from "./run-store.js";
+
+export const DAEMON_PROTO_VERSION = 1;
+export const MAX_HANDSHAKE_BYTES = 16 * 1024;
+export const HANDSHAKE_TIMEOUT_MS = 5_000;
+export const MAX_DAEMON_CLIENTS = 64;
+export const MAX_DAEMON_LOG_BYTES = 256 * 1024;
+/** macOS/BSD `sockaddr_un.sun_path` limit is 104 bytes; keep a safety margin. */
+const MAX_POSIX_SOCKET_BYTES = 96;
+
+export interface DaemonPaths {
+  key12: string;
+  key16: string;
+  metaDir: string;
+  metaFile: string;
+  lockDir: string;
+  logFile: string;
+  socketDir?: string;
+  socketPath: string;
+}
+
+export interface DaemonMeta {
+  proto: 1;
+  pid: number;
+  pidStart?: string;
+  bootId: string;
+  version: string;
+  entryHash: string;
+  configDigest: string;
+  socketPath: string;
+  token: string;
+  startedAt: number;
+}
+
+export interface DaemonRuntimeSummary {
+  mode: "daemon" | "direct";
+  pid: number;
+  bootId: string;
+  clients: number;
+  idleSec: number;
+  startedAt: number;
+  socketPath?: string;
+  pendingRestart?: boolean;
+}
+
+export interface DaemonStatusPayload extends DaemonRuntimeSummary {
+  version: string;
+  entryHash: string;
+  inFlight: number;
+  queued: number;
+  draining: boolean;
+  safeToUpdate: boolean;
+}
+
+export type DaemonClientHello =
+  | {
+      type: "attach";
+      proto: 1;
+      token: string;
+      version: string;
+      entryHash: string;
+      configDigest: string;
+      clientCwd: string;
+      clientDepth: number;
+    }
+  | { type: "status"; proto: 1; token: string }
+  | { type: "ping"; proto: 1; token: string }
+  | { type: "stop"; proto: 1; token: string; mode: "drain" | "force" };
+
+export type DaemonErrorCode =
+  | "bad_token"
+  | "bad_proto"
+  | "config_mismatch"
+  | "version_mismatch_idle"
+  | "busy_limit"
+  | "draining_closing"
+  | "bad_request";
+
+export type DaemonServerReply =
+  | {
+      ok: true;
+      kind: "attached";
+      pid: number;
+      bootId: string;
+      version: string;
+      entryHash: string;
+      draining: boolean;
+      mismatchedVersion?: boolean;
+    }
+  | { ok: true; kind: "status"; status: DaemonStatusPayload }
+  | { ok: true; kind: "pong"; pid: number; version: string }
+  | { ok: true; kind: "stopping"; mode: "drain" | "force"; inFlight: number; queued: number }
+  | { ok: false; code: DaemonErrorCode; message: string };
+
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      out[k] = sortKeysDeep((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Canonical digest partitioning daemons by effective security/runtime config and
+ * storage roots. Excludes per-client `AGY_DELEGATION_DEPTH` and `AGY_DAEMON` so
+ * nested children share the matching daemon while enforcing per-connection depth.
+ */
+export function daemonConfigDigest(
+  cfg: Config,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const { daemon: _d, ...cfgWithoutMode } = cfg;
+  const canonical = sortKeysDeep({
+    cfg: cfgWithoutMode,
+    cacheDir: path.resolve(cacheDir(env)),
+    configDir: path.resolve(configDir(env)),
+    runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
+    home: env.HOME ?? env.USERPROFILE ?? "",
+    pathEnv: env.PATH ?? "",
+    agyBin: env.AGY_BIN ?? "",
+  });
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+/** Short SHA-256 digest of the loaded entrypoint file bytes + version for drift detection. */
+export function entryFileHash(entryPath: string, version: string): string {
+  const hash = createHash("sha256").update(version).update("\0");
+  try {
+    hash.update(readFileSync(entryPath));
+  } catch {
+    hash.update(entryPath);
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+/**
+ * Resolves IPC socket/pipe and atomic metadata paths for a daemon partition.
+ * Keeps POSIX Unix socket paths well below macOS's 104-byte `sun_path` limit.
+ */
+export function daemonPaths(
+  configDigest: string,
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): DaemonPaths {
+  const key12 = configDigest.slice(0, 12);
+  const key16 = configDigest.slice(0, 16);
+  const metaDir = path.join(cacheDir(env), "daemon");
+  const metaFile = path.join(metaDir, `${key16}.json`);
+  const lockDir = path.join(metaDir, `${key16}.lock`);
+  const logFile = path.join(metaDir, `${key16}.log`);
+
+  if (platform === "win32") {
+    const userTag = createHash("sha256")
+      .update(env.USERNAME ?? env.USER ?? os.userInfo().username ?? "user")
+      .digest("hex")
+      .slice(0, 8);
+    return {
+      key12,
+      key16,
+      metaDir,
+      metaFile,
+      lockDir,
+      logFile,
+      socketPath: `\\\\.\\pipe\\antigravity-mcp-${userTag}-${key16}`,
+    };
+  }
+
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const rawTmp = env.TMPDIR || env.TMP || env.TEMP || os.tmpdir();
+  const baseTmp = rawTmp.replace(/\/+$/, "") || "/tmp";
+  const primaryDir = path.join(baseTmp, `agy-${uid}`);
+  const primarySock = path.join(primaryDir, `${key12}.sock`);
+  if (Buffer.byteLength(primarySock, "utf8") <= MAX_POSIX_SOCKET_BYTES) {
+    return {
+      key12,
+      key16,
+      metaDir,
+      metaFile,
+      lockDir,
+      logFile,
+      socketDir: primaryDir,
+      socketPath: primarySock,
+    };
+  }
+  const shortDir = path.join("/tmp", `agy-${uid}`);
+  return {
+    key12,
+    key16,
+    metaDir,
+    metaFile,
+    lockDir,
+    logFile,
+    socketDir: shortDir,
+    socketPath: path.join(shortDir, `${key12}.sock`),
+  };
+}
+
+/**
+ * Ensures `dir` is an owner-only (`0700`) real directory (never a symlink) owned
+ * by the current UID on POSIX. Fails closed on symlink or foreign ownership.
+ */
+export function ensureSafeOwnerDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing unsafe daemon directory (not a real directory): ${dir}`);
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    if (st.uid !== process.getuid()) {
+      throw new Error(`Refusing daemon directory owned by uid ${st.uid}: ${dir}`);
+    }
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // best effort on non-POSIX filesystems
+    }
+  }
+}
+
+/** Constant-time verification of the 256-bit daemon attach token. */
+export function verifyDaemonToken(expected: string, actual: unknown): boolean {
+  if (typeof actual !== "string" || !expected) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/** Writes `DaemonMeta` atomically with `0600` permissions inside a `0700` dir. */
+export function writeDaemonMeta(metaFile: string, meta: DaemonMeta): void {
+  const dir = path.dirname(metaFile);
+  ensureSafeOwnerDir(dir);
+  const tmp = `${metaFile}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(meta), { encoding: "utf8", mode: 0o600 });
+    renameAtomicSync(tmp, metaFile);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+/** Reads and validates `DaemonMeta`, returning null if missing or malformed. */
+export function readDaemonMeta(metaFile: string): DaemonMeta | null {
+  try {
+    const raw = JSON.parse(readFileSync(metaFile, "utf8")) as Record<string, unknown>;
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      raw.proto !== DAEMON_PROTO_VERSION ||
+      typeof raw.pid !== "number" ||
+      !Number.isInteger(raw.pid) ||
+      raw.pid <= 0 ||
+      typeof raw.bootId !== "string" ||
+      typeof raw.version !== "string" ||
+      typeof raw.entryHash !== "string" ||
+      typeof raw.configDigest !== "string" ||
+      typeof raw.socketPath !== "string" ||
+      typeof raw.token !== "string" ||
+      raw.token.length < 32 ||
+      typeof raw.startedAt !== "number"
+    ) {
+      return null;
+    }
+    return raw as unknown as DaemonMeta;
+  } catch {
+    return null;
+  }
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Reads exactly one NDJSON line (`<= maxBytes`) from `socket` with a bounded
+ * timeout, returning the line and any buffered leftover bytes so the caller can
+ * `socket.unshift(leftover)` before handing the stream to `StdioServerTransport`.
+ */
+export function readOneNdjsonLine(
+  socket: net.Socket,
+  opts: { maxBytes?: number; timeoutMs?: number } = {},
+): Promise<{ line: string; leftover: Buffer }> {
+  const maxBytes = opts.maxBytes ?? MAX_HANDSHAKE_BYTES;
+  const timeoutMs = opts.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("data", onData);
+      socket.off("error", onError);
+      socket.off("end", onEnd);
+      socket.off("close", onEnd);
+    };
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onError = (err: Error) => fail(err);
+    const onEnd = () => fail(new Error("Socket closed before completing daemon handshake."));
+    const onData = (chunk: Buffer) => {
+      if (settled) return;
+      const nl = chunk.indexOf(0x0a);
+      if (nl === -1) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          fail(new Error(`Daemon handshake line exceeded ${maxBytes} bytes.`));
+          return;
+        }
+        chunks.push(chunk);
+        return;
+      }
+      const linePart = chunk.subarray(0, nl);
+      if (total + linePart.length > maxBytes) {
+        fail(new Error(`Daemon handshake line exceeded ${maxBytes} bytes.`));
+        return;
+      }
+      chunks.push(linePart);
+      const leftover = chunk.subarray(nl + 1);
+      const line = Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+      settled = true;
+      cleanup();
+      socket.pause();
+      resolve({ line, leftover });
+    };
+
+    const timer = setTimeout(() => {
+      fail(new Error(`Daemon handshake timed out after ${timeoutMs}ms.`));
+    }, timeoutMs);
+    timer.unref?.();
+
+    socket.on("data", onData);
+    socket.once("error", onError);
+    socket.once("end", onEnd);
+    socket.once("close", onEnd);
+  });
+}
+
+export function writeNdjsonLine(socket: net.Socket, payload: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.write(`${JSON.stringify(payload)}\n`, (err) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}

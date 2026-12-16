@@ -106,7 +106,7 @@ const commonShape = {
     .boolean()
     .optional()
     .describe(
-      "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (finished run records persist across restarts; in-flight runs stop if this MCP server exits).",
+      "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (in-flight runs survive client disconnects and restarts when the local daemon is enabled via `AGY_DAEMON=auto`, and finished records persist on disk).",
     ),
   wait_sec: z
     .number()
