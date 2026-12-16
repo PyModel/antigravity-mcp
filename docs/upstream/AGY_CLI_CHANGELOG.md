@@ -2,14 +2,15 @@
 
 Synchronized automatically from [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) by [sync-agy-changelog.mjs](../../scripts/sync-agy-changelog.mjs) and [.github/workflows/sync-agy-upstream.yml](../../.github/workflows/sync-agy-upstream.yml).
 
-- **Latest upstream release:** [`1.5.30`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) (2026-12-12)
-- **Upstream `CHANGELOG.md` SHA-256:** `67b439afe0a061f8`
+- **Latest upstream release:** [`1.5.31`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) (2026-12-15)
+- **Upstream `CHANGELOG.md` SHA-256:** `e544b3cab64f40f0`
 - **Official repository:** `https://github.com/google-antigravity/antigravity-cli.git`
 
 ## Tracked Official Releases
 
 | Upstream `agy` | Published  | Official Release                                                                            | MCP-Relevant Items |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------- | -----------------: |
+| `1.5.31`       | 2026-12-15 | [Release 1.5.31](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) |                 15 |
 | `1.5.30`       | 2026-12-12 | [Release 1.5.30](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) |                 13 |
 | `1.5.29`       | 2026-12-11 | [Release 1.5.29](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29) |                 11 |
 | `1.5.28`       | 2026-12-10 | [Release 1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) |                 15 |
@@ -19,9 +20,26 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 | `1.5.24`       | 2026-12-04 | [Release 1.5.24](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.24) |                  8 |
 | `1.5.23`       | 2026-12-03 | [Release 1.5.23](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.23) |                  6 |
 | `1.5.22`       | 2026-12-02 | [Release 1.5.22](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22) |                  5 |
-| `1.5.21`       | 2026-12-01 | [Release 1.5.21](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21) |                  3 |
 
 ## Recent MCP-Relevant Upstream Changes
+
+### [1.5.31](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31) (2026-12-15)
+
+- Added `/usage` command support to `agy acp` (advertised in `available_commands_update`), returning live session context usage, cumulative token counts (including resumed and forked history), and refreshed account quota without making a model call.
+- Changed model selection in `/model`, `--model <model>`, and `agy acp` to honor each model family's server-configured default reasoning effort when selecting a non-default model family (previously always fell back to `medium`), while keeping explicit `--effort` overrides and saved per-family choices intact.
+- Improved `/projects` to list the active session's project (`current`) directly below `+ New project...` across both local and `--remote-agent` sessions (including when it matches a search filter), while keeping remaining projects in their existing order.
+- Improved terminal-output and browser-launch security by stripping ANSI escape sequences, control characters, and Unicode format characters from headless text reports (`agy models`, `agy usage`, and `-p` commands such as `-p "/usage"`, `-p "/model"`, and `-p "/credits"`), enforcing valid `https://` upgrade links in `-p "/credits"`, and validating `/plugin` and `/projects` OAuth sign-in URLs in `--remote-agent` sessions before opening a browser.
+- Fixed the interactive `/usage` (and `/quota`) panel staying stuck on `"Loading quota summary..."` when the initial quota fetch fails; it now displays the account eligibility message (with any verification or appeal link) or the load error, keeps previously loaded quota visible on transient refresh failures, and clears stale errors on `/logout` and account switches.
+- Fixed active MCP server connections, cached server states, and in-flight MCP reloads or OAuth sign-ins persisting across `/logout`, account switches, and billing plan or license changes by resetting and reloading MCP servers for the active session.
+- Fixed workspace-scoped plugin MCP servers being stopped and removed when an organization's remote-agent admin policy refreshes or changes.
+- Fixed `agy plugin import` dropping custom HTTP `headers` on remote MCP servers when importing Gemini CLI extensions, and wrote staged plugin `mcp_config.json` files atomically with owner-only `0600` permissions (previously `0644`).
+- Fixed `agy acp` leaving active or steered `session/prompt` turns hung and pending permission or `ask_question` prompts orphaned across authentication rebinds or server shutdown (while keeping sessions usable for subsequent turns), and kept interaction contexts canceled after `session/close`.
+- Fixed `--remote-agent` failing to block unsupported Gemini Enterprise Classic licenses and Application Default Credentials sessions locally before querying admin controls, and replaced the generic unavailability message with specific errors for administrator disablement and unsupported license or authentication modes.
+- Fixed `--remote-agent` conversation file reads (such as `/artifact`) and `@` file searches falling back to local host files instead of failing when the cloud conversation route is unavailable.
+- Fixed mid-stream connection resets on streamed model and `--remote-agent` responses raising a spurious decode error on the truncated trailing frame (or dropping the error on remote terminal streams) instead of delivering completed frames and reporting the transport error.
+- Fixed `read_file` and `agy acp` prompt attachments accepting empty zero-duration MP4 and MOV videos (such as single-frame screen-recording rollover files) that then failed subsequent model turns with invalid-media errors, rejecting them up front while still allowing fragmented recordings.
+- Fixed `/swarm` low-quota checks skipping chained execution handoffs (such as Orchestrator coordinator model handoffs) or checking a stale roster model instead of the currently active model.
+- Fixed waiting MCP tool elicitation prompts in the Remote Control browser view hiding the pending tool call's inputs by adding a collapsible `"Show tool arguments"` section above `Submit` and `Decline`.
 
 ### [1.5.30](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30) (2026-12-12)
 
@@ -132,9 +150,3 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 - Fixed `agy mcp add` rejecting server commands starting with `-` after a `--` separator and stripping any later `--` intended for the server command's own arguments.
 - Fixed print mode (`-p` with `--output-format json` or `stream-json`) overwriting terminal run errors such as `--print-timeout` with an earlier error from the conversation in `result.error`.
 - Fixed live HTTP 403 account-suspension responses during model requests not opening the full-screen appeal page in the Remote Control browser view, while keeping non-ban 403 action-link errors (such as billing alerts) as inline notification cards instead of locking the account out.
-
-### [1.5.21](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21) (2026-12-01)
-
-- Fixed `conversation://` Markdown links and `<conversation://...>` autolinks in agent replies rendering as dead clickable terminal hyperlinks; they now display as plain text with the 8-character short conversation ID matching `/resume`, while keeping code blocks, `/copy`, print mode (`-p`), `agy acp`, and Remote Control unchanged.
-- Fixed switching accounts in place (or hitting a forced sign-out) leaving the previous user's saved credential scope and cached account metadata on disk, which could cause MCP server or plugin credential lookups to briefly fall back to the prior account.
-- Fixed `--remote-agent` conversations dropping trailing steps or prompt cards and corrupting history pagination when a live replay update from the server reports a smaller total step count than the history already loaded.
