@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { lintCommitWithCli } from "./support.js";
 import {
   buildReleaseCommitMessage,
   collectContributors,
@@ -55,7 +54,7 @@ describe("scripts/credit-release-contributors.mjs", () => {
     expect(extractCoAuthorLogins(msg)).toEqual(["AliceDev", "bob-user"]);
   });
 
-  it("formats thank-you lines and wraps release commit messages within commitlint limits", () => {
+  it("formats thank-you lines and wraps release commit messages within commitlint limits", async () => {
     expect(formatThankYouLine([])).toBe("");
     expect(formatThankYouLine(["alice"])).toBe(
       "Thanks to @alice for contributing to this release!",
@@ -78,18 +77,8 @@ describe("scripts/credit-release-contributors.mjs", () => {
     expect(wrapLine("short line", 40)).toBe("short line");
 
     // Passes the repository's actual commitlint configuration.
-    const require = createRequire(import.meta.url);
-    const commitlintBin = require.resolve("@commitlint/cli/cli.js");
-    expect(() =>
-      execFileSync(process.execPath, [commitlintBin], {
-        cwd: REPO_ROOT,
-        input: commitMsg,
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 15_000,
-        windowsHide: true,
-      }),
-    ).not.toThrow();
-  });
+    await expect(lintCommitWithCli(commitMsg, REPO_ROOT)).resolves.toBeUndefined();
+  }, 20_000);
 
   it("enriches release notes, PR body, and top CHANGELOG section idempotently", () => {
     const authors = new Map<string, string[]>([

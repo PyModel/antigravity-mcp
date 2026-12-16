@@ -418,6 +418,7 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(cfg).toContain("hanging-process");
     expect(cfg).toContain("github-actions");
     expect(cfg).toContain("GITHUB_ACTIONS");
+    expect(cfg).toContain("testTimeout:");
   });
   it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");

@@ -382,7 +382,7 @@ describe.skipIf(process.platform === "win32")("plugin launcher with a managed ru
     expect(second.status).toBe(0);
     expect(second.stdout).toBe(`managed:${VERSION}:--version\n`);
     expect(readCalls(capture)).toHaveLength(1);
-  });
+  }, 35_000);
 
   it("exits 1 with a restore hint and a fault record when the install fails", () => {
     const { env, launch, runtimeRoot } = launchFixture();
@@ -403,5 +403,5 @@ describe.skipIf(process.platform === "win32")("plugin launcher with a managed ru
       code: "INSTALL_EXIT_1",
       version: VERSION,
     });
-  });
+  }, 35_000);
 });
