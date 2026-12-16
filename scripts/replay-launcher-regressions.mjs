@@ -122,6 +122,12 @@ export const CASES = [
     before: "927a102",
     bug: "Prebuilt bundle (new): a bundle whose sha256 does not match must never run and must leave a fault.",
   },
+  {
+    id: "R18",
+    fix: HERE,
+    before: "895979d",
+    bug: "With core.autocrlf=true or core.eol=crlf (Windows default), Git checked out plugin-runtime/ as CRLF and PREBUILT_SHA rejected it (#161).",
+  },
 ];
 
 function runCase(id, subjectRoot, outFile) {

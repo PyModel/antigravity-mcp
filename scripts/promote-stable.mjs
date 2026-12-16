@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "./build-plugin-runtime.mjs";
+import { checkGitAttributes } from "./check-guards.mjs";
 import { isMain } from "./is-main.mjs";
 import { PREBUILT_DIR, PREBUILT_MANIFEST, verifyPrebuiltRuntime } from "./launch-mcp.mjs";
 
@@ -78,6 +79,10 @@ export async function promoteStable({
   if (`v${pkg.version}` !== tag)
     throw new Error(`${tag} does not match package.json ${pkg.version}`);
   const bundle = readVerifiedBundle(pluginRoot, { name: pkg.name, version: pkg.version });
+  const gitAttrErrors = checkGitAttributes(pluginRoot);
+  if (gitAttrErrors.length > 0) {
+    throw new Error(gitAttrErrors.join("; "));
+  }
   if (expectManifestSha256 && bundle.manifestSha256 !== expectManifestSha256) {
     throw new Error(
       `the plugin runtime manifest hashes to ${bundle.manifestSha256}, not the gated ${expectManifestSha256}`,
@@ -91,6 +96,11 @@ export async function promoteStable({
   if (topLevel.some((entry) => entry.path === PREBUILT_DIR)) {
     throw new Error(
       `${tag} already tracks ${PREBUILT_DIR}/; main must stay free of generated files`,
+    );
+  }
+  if (!topLevel.some((entry) => entry.path === ".gitattributes")) {
+    throw new Error(
+      `${tag} does not track .gitattributes; ${PREBUILT_DIR}/ must be protected with -text`,
     );
   }
 

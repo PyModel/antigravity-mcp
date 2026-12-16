@@ -13,13 +13,16 @@
  *   6. Native Claude Code & Codex plugin/marketplace manifest and Claude mod
  *      sandbox hygiene integrity.
  *   7. `CLAUDE.md` and `GEMINI.md` stay symlinks to `AGENTS.md`, the one shared rule file.
+ *   8. Root `.gitattributes` disables Git text conversion for `plugin-runtime/**`.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGitAttributes } from "./check-gitattributes.mjs";
 import { isMain } from "./is-main.mjs";
+export { checkGitAttributes };
 
 const REPO_ROOT = path.dirname(fileURLToPath(new URL("../package.json", import.meta.url)));
 const NODE_BARE_BUILTINS = new Set(
@@ -809,6 +812,7 @@ export function runAllGuards(root = REPO_ROOT) {
     ...checkWorkflows(root),
     ...checkPluginManifests(root),
     ...checkAgentRuleFiles(root),
+    ...checkGitAttributes(root),
   ];
 }
 
@@ -819,6 +823,6 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   console.log(
-    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins, agent rules).",
+    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins, agent rules, gitattributes).",
   );
 }

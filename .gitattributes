@@ -1,0 +1,3 @@
+# Keep the prebuilt plugin runtime byte-exact across Git checkout filters
+# (e.g. Windows core.autocrlf=true or core.eol=crlf) so manifest.json hashes match.
+plugin-runtime/** -text

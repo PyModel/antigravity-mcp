@@ -162,7 +162,48 @@ async function prepareBundle(opts, temp) {
   return outDir;
 }
 
-/** The four trees the cells start from: tag, stable, and stable with a corrupt bundle. */
+/**
+ * Checks out `stableDir` through Git with Windows CRLF filters (`core.autocrlf=true`,
+ * `core.eol=crlf`) so the launch matrix exercises `.gitattributes` on real checkout
+ * bytes rather than plain file copies.
+ */
+function checkoutStableWithCrlfFilters(stableDir, workDir, destDir) {
+  const repo = path.join(workDir, "origin");
+  const gitHome = path.join(workDir, "git-home");
+  mkdirSync(gitHome, { recursive: true });
+  cpSync(stableDir, repo, { recursive: true });
+  const gitEnv = {
+    ...process.env,
+    HOME: gitHome,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "smoke-plugin-launch",
+    GIT_AUTHOR_EMAIL: "smoke@example.invalid",
+    GIT_COMMITTER_NAME: "smoke-plugin-launch",
+    GIT_COMMITTER_EMAIL: "smoke@example.invalid",
+  };
+  const git = (cwd, args) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], {
+      cwd,
+      env: gitEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  git(repo, ["init", "-q"]);
+  git(repo, ["config", "core.autocrlf", "false"]);
+  git(repo, ["config", "core.eol", "lf"]);
+  git(repo, ["add", "-A"]);
+  // plugin-runtime/ is gitignored on main; force-add mirrors release.yml promoting it to stable.
+  git(repo, ["add", "-f", "plugin-runtime"]);
+  git(repo, ["commit", "-q", "-m", "stable snapshot"]);
+  git(workDir, ["clone", "-q", "--no-checkout", repo, destDir]);
+  git(destDir, ["config", "core.autocrlf", "true"]);
+  git(destDir, ["config", "core.eol", "crlf"]);
+  git(destDir, ["config", "core.attributesfile", ""]);
+  git(destDir, ["checkout", "-q", "HEAD"]);
+  rmSync(path.join(destDir, ".git"), { recursive: true, force: true });
+}
+
+/** The trees the cells start from: tag, stable, stable checked out with CRLF filters, and corrupt bundles. */
 function prepareTrees(treeRoot, bundleDir, temp, pkg) {
   const trees = { tag: path.join(temp, "trees", "tag") };
   copyTrackedTree(treeRoot, trees.tag);
@@ -171,6 +212,12 @@ function prepareTrees(treeRoot, bundleDir, temp, pkg) {
   cpSync(bundleDir, path.join(trees.stable, "plugin-runtime"), { recursive: true });
   const verified = verifyPrebuiltRuntime(trees.stable, pkg);
   const bundleIssue = verified?.entry ? undefined : (verified?.error ?? "no prebuilt runtime");
+  trees["stable-autocrlf"] = path.join(temp, "trees", "stable-autocrlf");
+  checkoutStableWithCrlfFilters(
+    trees.stable,
+    path.join(temp, "trees", "autocrlf-git"),
+    trees["stable-autocrlf"],
+  );
   trees["stable-bad-sha"] = path.join(temp, "trees", "stable-bad-sha");
   cpSync(trees.stable, trees["stable-bad-sha"], { recursive: true });
   appendFileSync(
