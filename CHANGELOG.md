@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.13.0](https://github.com/PyModel/antigravity-mcp/compare/v2.12.0...v2.13.0) (2026-12-16)
+
+
+### Features
+
+* resolve ledger issues AG-11, AG-21, AG-22, and AG-25 ([#164](https://github.com/PyModel/antigravity-mcp/issues/164)) ([d4f8b85](https://github.com/PyModel/antigravity-mcp/commit/d4f8b855b9a2988fa275266fcbb52d591348d213)) by @elkaix
+
+
+### Bug Fixes
+
+* **ci:** eliminate macOS Vitest timeout flakes in concurrency proofs and subprocess tests ([#166](https://github.com/PyModel/antigravity-mcp/issues/166)) ([6b708c4](https://github.com/PyModel/antigravity-mcp/commit/6b708c4efb99c568dfa167571bc2ab76989c09c5)) by @elkaix
+* **plugin:** keep plugin-runtime byte-exact across Git EOL filters ([#163](https://github.com/PyModel/antigravity-mcp/issues/163)) ([b4a6a62](https://github.com/PyModel/antigravity-mcp/commit/b4a6a62b0e37de80d17aea7366dea3f0e7277aff)) by @elkaix
+
+### Contributors
+
+Thanks to @elkaix for contributing to this release!
+Special thanks to @H15teve for reporting issues addressed in this release.
+
 ## [2.12.0](https://github.com/PyModel/antigravity-mcp/compare/v2.11.0...v2.12.0) (2026-12-14)
 
 
