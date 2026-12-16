@@ -5,6 +5,9 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// src/index.ts
+import { fileURLToPath as fileURLToPath4 } from "node:url";
+
 // node_modules/@modelcontextprotocol/server/dist/chunk-vYduTEsO.mjs
 var __create = Object.create;
 var __defProp2 = Object.defineProperty;
@@ -879,10 +882,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path22) {
-  if (!path22)
+function getElementAtPath(obj, path26) {
+  if (!path26)
     return obj;
-  return path22.reduce((acc, key) => acc?.[key], obj);
+  return path26.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1222,11 +1225,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path22, issues) {
+function prefixIssues(path26, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path22);
+    iss.path.unshift(path26);
     return iss;
   });
 }
@@ -1688,16 +1691,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path22 = []) => {
+  const processError = (error63, path26 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
       } else {
-        const fullpath = [...path22, ...issue2.path];
+        const fullpath = [...path26, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1736,17 +1739,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path22 = []) => {
+  const processError = (error63, path26 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path22, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path22, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
       } else {
-        const fullpath = [...path22, ...issue2.path];
+        const fullpath = [...path26, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1785,8 +1788,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path22 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path22) {
+  const path26 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path26) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18924,13 +18927,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path22 = ref.slice(1).split("/").filter(Boolean);
-  if (path22.length === 0) {
+  const path26 = ref.slice(1).split("/").filter(Boolean);
+  if (path26.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path22[0] === defsKey) {
-    const key = path22[1] === void 0 ? void 0 : decodeJSONPointerSegment(path22[1]);
+  if (path26[0] === defsKey) {
+    const key = path26[1] === void 0 ? void 0 : decodeJSONPointerSegment(path26[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -23358,9 +23361,9 @@ var rev2026Codec = {
     });
     const parsed = buildSchemas2026().RequestMetaEnvelopeSchema.safeParse(meta3);
     if (!parsed.success) for (const issue2 of parsed.error.issues) {
-      const path22 = issue2.path.map(String);
-      const key = path22.length > 0 ? path22.join(".") : "_meta";
-      if (path22.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
+      const path26 = issue2.path.map(String);
+      const key = path26.length > 0 ? path26.join(".") : "_meta";
+      if (path26.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
       issues.push({
         key,
         problem: issue2.message
@@ -23687,17 +23690,17 @@ function scanXMcpHeaderDeclarations(inputSchema) {
   const declarations = [];
   const seenLower = /* @__PURE__ */ new Map();
   let numberFault;
-  const visit2 = (node2, path22, reachable) => {
+  const visit2 = (node2, path26, reachable) => {
     if (node2 === null || typeof node2 !== "object") return void 0;
     const schema = node2;
     if (X_MCP_HEADER_KEY in schema) {
-      if (!reachable || path22.length === 0) return `${pathName(path22)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
+      if (!reachable || path26.length === 0) return `${pathName(path26)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
       const raw = schema[X_MCP_HEADER_KEY];
-      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path22)}: x-mcp-header MUST be a non-empty string`;
-      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path22)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
+      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path26)}: x-mcp-header MUST be a non-empty string`;
+      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path26)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
       const type = typeof schema.type === "string" ? schema.type : void 0;
       if (type === void 0 || !PERMITTED_X_MCP_HEADER_TYPES.has(type)) {
-        const fault$1 = `${pathName(path22)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
+        const fault$1 = `${pathName(path26)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
         if (type !== "number") return fault$1;
         numberFault ??= fault$1;
       }
@@ -23706,14 +23709,14 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (prior !== void 0) return `x-mcp-header '${raw}' is not case-insensitively unique (also declared as '${prior}')`;
       seenLower.set(lower, raw);
       declarations.push({
-        path: path22,
+        path: path26,
         headerName: raw,
         type
       });
     }
     const properties = schema.properties;
     if (properties !== null && typeof properties === "object") for (const [key, child] of Object.entries(properties)) {
-      const fault$1 = visit2(child, [...path22, key], reachable);
+      const fault$1 = visit2(child, [...path26, key], reachable);
       if (fault$1 !== void 0) return fault$1;
     }
     for (const k of NON_REACHABLE_SUBSCHEMA_KEYWORDS) {
@@ -23721,7 +23724,7 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (sub === void 0) continue;
       const branches = Array.isArray(sub) ? sub : sub !== null && typeof sub === "object" && OBJECT_VALUED_SUBSCHEMA_KEYWORDS.has(k) ? Object.values(sub) : [sub];
       for (const branch of branches) {
-        const fault$1 = visit2(branch, [...path22, `<${k}>`], false);
+        const fault$1 = visit2(branch, [...path26, `<${k}>`], false);
         if (fault$1 !== void 0) return fault$1;
       }
     }
@@ -23766,8 +23769,8 @@ var OBJECT_VALUED_SUBSCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
   "$defs",
   "definitions"
 ]);
-function pathName(path22) {
-  return path22.length === 0 ? "<root>" : path22.join(".");
+function pathName(path26) {
+  return path26.length === 0 ? "<root>" : path26.join(".");
 }
 var HEADER_MISMATCH_ERROR_CODE = -32020;
 var INBOUND_VALIDATION_LADDER = [
@@ -24059,7 +24062,7 @@ var PROPERTY_KEYS_BY_TYPE = {
   array: shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
 };
 var SUPPORTED_STRING_FORMATS = new Set(StringSchemaSchema.shape.format.unwrap().options);
-function walkProperty(node2, path22, vendor, unsupported) {
+function walkProperty(node2, path26, vendor, unsupported) {
   if (!isJsonObject(node2)) return node2;
   const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
   if (allowedKeys === void 0) return node2;
@@ -24067,8 +24070,8 @@ function walkProperty(node2, path22, vendor, unsupported) {
   for (const [key, value] of Object.entries(node2)) if (allowedKeys.has(key) || isAnnotationOnlyJsonSchemaKeyword(key)) pruned[key] = value;
   else if (key === "pattern" && node2.type === "string" && typeof node2.format === "string") {
     if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key] = value;
-    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path22}.${key}`);
-  } else unsupported.push(`${path22}.${key}`);
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path26}.${key}`);
+  } else unsupported.push(`${path26}.${key}`);
   return pruned;
 }
 function walkRequestedSchema(converted, vendor) {
@@ -24085,11 +24088,11 @@ function describeUnsupportedProperties(pruned, fallback) {
   const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name]) => `properties.${name}`);
   return offenders.length > 0 ? offenders.join(", ") : fallback;
 }
-function findDroppedConstraintPaths(original, parsed, path22 = "") {
-  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path22}[${index}]`));
+function findDroppedConstraintPaths(original, parsed, path26 = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path26}[${index}]`));
   if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
   return Object.entries(original).flatMap(([key, value]) => {
-    const childPath = path22 ? `${path22}.${key}` : key;
+    const childPath = path26 ? `${path26}.${key}` : key;
     if (!Object.prototype.hasOwnProperty.call(parsed, key)) return isAnnotationOnlyJsonSchemaKeyword(key) ? [] : [childPath];
     return findDroppedConstraintPaths(value, parsed[key], childPath);
   });
@@ -25395,6 +25398,208 @@ function validateAndWarnToolName(name) {
   issueToolNameWarning(name, result.warnings);
   return result.isValid;
 }
+var MAX_TEMPLATE_LENGTH = 1e6;
+var MAX_VARIABLE_LENGTH = 1e6;
+var MAX_TEMPLATE_EXPRESSIONS = 1e4;
+var MAX_REGEX_LENGTH = 1e6;
+var UriTemplate = class UriTemplate2 {
+  /**
+  * Returns true if the given string contains any URI template expressions.
+  * A template expression is a sequence of characters enclosed in curly braces,
+  * like `{foo}` or `{?bar}`.
+  */
+  static isTemplate(str2) {
+    return /\{[^}\s]+\}/.test(str2);
+  }
+  static validateLength(str2, max, context) {
+    if (str2.length > max) throw new Error(`${context} exceeds maximum length of ${max} characters (got ${str2.length})`);
+  }
+  template;
+  parts;
+  get variableNames() {
+    return this.parts.flatMap((part) => typeof part === "string" ? [] : part.names);
+  }
+  constructor(template) {
+    UriTemplate2.validateLength(template, MAX_TEMPLATE_LENGTH, "Template");
+    this.template = template;
+    this.parts = this.parse(template);
+  }
+  toString() {
+    return this.template;
+  }
+  parse(template) {
+    const parts = [];
+    let currentText = "";
+    let i = 0;
+    let expressionCount = 0;
+    while (i < template.length) if (template[i] === "{") {
+      if (currentText) {
+        parts.push(currentText);
+        currentText = "";
+      }
+      const end = template.indexOf("}", i);
+      if (end === -1) throw new Error("Unclosed template expression");
+      expressionCount++;
+      if (expressionCount > MAX_TEMPLATE_EXPRESSIONS) throw new Error(`Template contains too many expressions (max ${MAX_TEMPLATE_EXPRESSIONS})`);
+      const expr = template.slice(i + 1, end);
+      const operator = this.getOperator(expr);
+      const exploded = expr.includes("*");
+      const names = this.getNames(expr);
+      const name = names[0];
+      for (const name$1 of names) UriTemplate2.validateLength(name$1, MAX_VARIABLE_LENGTH, "Variable name");
+      parts.push({
+        name,
+        operator,
+        names,
+        exploded
+      });
+      i = end + 1;
+    } else {
+      currentText += template[i];
+      i++;
+    }
+    if (currentText) parts.push(currentText);
+    return parts;
+  }
+  getOperator(expr) {
+    return [
+      "+",
+      "#",
+      ".",
+      "/",
+      "?",
+      "&"
+    ].find((op) => expr.startsWith(op)) || "";
+  }
+  getNames(expr) {
+    const operator = this.getOperator(expr);
+    return expr.slice(operator.length).split(",").map((name) => name.replace("*", "").trim()).filter((name) => name.length > 0);
+  }
+  encodeValue(value, operator) {
+    UriTemplate2.validateLength(value, MAX_VARIABLE_LENGTH, "Variable value");
+    if (operator === "+" || operator === "#") return encodeURI(value);
+    return encodeURIComponent(value);
+  }
+  expandPart(part, variables) {
+    if (part.operator === "?" || part.operator === "&") {
+      const pairs = part.names.map((name) => {
+        const value$1 = variables[name];
+        if (value$1 === void 0) return "";
+        return `${name}=${Array.isArray(value$1) ? value$1.map((v) => this.encodeValue(v, part.operator)).join(",") : this.encodeValue(value$1.toString(), part.operator)}`;
+      }).filter((pair) => pair.length > 0);
+      if (pairs.length === 0) return "";
+      return (part.operator === "?" ? "?" : "&") + pairs.join("&");
+    }
+    if (part.names.length > 1) {
+      const values = part.names.map((name) => variables[name]).filter((v) => v !== void 0);
+      if (values.length === 0) return "";
+      return values.map((v) => Array.isArray(v) ? v[0] : v).join(",");
+    }
+    const value = variables[part.name];
+    if (value === void 0) return "";
+    const encoded = (Array.isArray(value) ? value : [value]).map((v) => this.encodeValue(v, part.operator));
+    switch (part.operator) {
+      case "":
+        return encoded.join(",");
+      case "+":
+        return encoded.join(",");
+      case "#":
+        return "#" + encoded.join(",");
+      case ".":
+        return "." + encoded.join(".");
+      case "/":
+        return "/" + encoded.join("/");
+      default:
+        return encoded.join(",");
+    }
+  }
+  expand(variables) {
+    let result = "";
+    let hasQueryParam = false;
+    for (const part of this.parts) {
+      if (typeof part === "string") {
+        result += part;
+        continue;
+      }
+      const expanded = this.expandPart(part, variables);
+      if (!expanded) continue;
+      result += (part.operator === "?" || part.operator === "&") && hasQueryParam ? expanded.replace("?", "&") : expanded;
+      if (part.operator === "?" || part.operator === "&") hasQueryParam = true;
+    }
+    return result;
+  }
+  escapeRegExp(str2) {
+    return str2.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  }
+  partToRegExp(part) {
+    const patterns = [];
+    for (const name$1 of part.names) UriTemplate2.validateLength(name$1, MAX_VARIABLE_LENGTH, "Variable name");
+    if (part.operator === "?" || part.operator === "&") {
+      for (let i = 0; i < part.names.length; i++) {
+        const name$1 = part.names[i];
+        const prefix = i === 0 ? "\\" + part.operator : "&";
+        patterns.push({
+          pattern: prefix + this.escapeRegExp(name$1) + "=([^&]+)",
+          name: name$1
+        });
+      }
+      return patterns;
+    }
+    let pattern;
+    const name = part.name;
+    switch (part.operator) {
+      case "":
+        pattern = part.exploded ? "([^/,]+(?:,[^/,]+)*)" : "([^/,]+)";
+        break;
+      case "+":
+      case "#":
+        pattern = "(.+)";
+        break;
+      case ".":
+        pattern = String.raw`\.([^/,]+)`;
+        break;
+      case "/":
+        pattern = "/" + (part.exploded ? "([^/,]+(?:,[^/,]+)*)" : "([^/,]+)");
+        break;
+      default:
+        pattern = "([^/]+)";
+    }
+    patterns.push({
+      pattern,
+      name
+    });
+    return patterns;
+  }
+  match(uri) {
+    UriTemplate2.validateLength(uri, MAX_TEMPLATE_LENGTH, "URI");
+    let pattern = "^";
+    const names = [];
+    for (const part of this.parts) if (typeof part === "string") pattern += this.escapeRegExp(part);
+    else {
+      const patterns = this.partToRegExp(part);
+      for (const { pattern: partPattern2, name } of patterns) {
+        pattern += partPattern2;
+        names.push({
+          name,
+          exploded: part.exploded
+        });
+      }
+    }
+    pattern += "$";
+    UriTemplate2.validateLength(pattern, MAX_REGEX_LENGTH, "Generated regex pattern");
+    const regex = new RegExp(pattern);
+    const match = uri.match(regex);
+    if (!match) return null;
+    const result = {};
+    for (const [i, name_] of names.entries()) {
+      const { name, exploded } = name_;
+      const value = match[i + 1];
+      const cleanName = name.replace("*", "");
+      result[cleanName] = exploded && value.includes(",") ? value.split(",") : value;
+    }
+    return result;
+  }
+};
 function isZodV4Schema(v) {
   return typeof v === "object" && v !== null && "_zod" in v;
 }
@@ -28253,8 +28458,8 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     for (let i = 0; i < str2.length; i++) if (str2[i] === token) ind++;
     return ind;
   }
-  function removeDotSegments(path22) {
-    let input2 = path22;
+  function removeDotSegments(path26) {
+    let input2 = path26;
     const output2 = [];
     let nextSlash = -1;
     let len = 0;
@@ -28592,8 +28797,8 @@ var require_schemes = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     if (wsComponent.resourceName) {
       const queryIndex = wsComponent.resourceName.indexOf("?");
-      const path22 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-      wsComponent.path = path22 && path22 !== "/" ? path22 : void 0;
+      const path26 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+      wsComponent.path = path26 && path26 !== "/" ? path26 : void 0;
       wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
       wsComponent.resourceName = void 0;
     }
@@ -34383,6 +34588,31 @@ var McpServer = class {
     if (this.isConnected()) this.server.sendPromptListChanged();
   }
 };
+var ResourceTemplate = class {
+  _uriTemplate;
+  constructor(uriTemplate, _callbacks) {
+    this._callbacks = _callbacks;
+    this._uriTemplate = typeof uriTemplate === "string" ? new UriTemplate(uriTemplate) : uriTemplate;
+  }
+  /**
+  * Gets the URI template pattern.
+  */
+  get uriTemplate() {
+    return this._uriTemplate;
+  }
+  /**
+  * Gets the list callback, if one was provided.
+  */
+  get listCallback() {
+    return this._callbacks.list;
+  }
+  /**
+  * Gets the callback for completing a specific URI template variable, if one was provided.
+  */
+  completeCallback(variable) {
+    return this._callbacks.complete?.[variable];
+  }
+};
 function createToolExecutor(inputSchema, handler) {
   if (inputSchema) {
     const callback$1 = handler;
@@ -35315,23 +35545,249 @@ function runWithTreeTimeout(file2, args, opts = {}, deps = {}) {
 // src/config.ts
 import path9 from "node:path";
 
+// src/sandbox-profiles.ts
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+var WRITE_PROFILES = [
+  "go",
+  "node",
+  "rust",
+  "python",
+  "caches",
+  "docker",
+  "sockets"
+];
+var WRITE_PROFILE_SET = new Set(WRITE_PROFILES);
+function isWriteProfile(value) {
+  return WRITE_PROFILE_SET.has(value);
+}
+function safeRealpath(target) {
+  try {
+    return realpathSync(target);
+  } catch {
+    return void 0;
+  }
+}
+function safeStat(target) {
+  try {
+    return statSync(target);
+  } catch {
+    return void 0;
+  }
+}
+function safeLstat(target) {
+  try {
+    return lstatSync(target);
+  } catch {
+    return void 0;
+  }
+}
+function isRegularNonSymlinkFile(target) {
+  const lst = safeLstat(target);
+  return Boolean(lst && !lst.isSymbolicLink() && lst.isFile());
+}
+function isRealNonSymlinkDir(target) {
+  const lst = safeLstat(target);
+  return Boolean(lst && !lst.isSymbolicLink() && lst.isDirectory());
+}
+function safeCommonSubpath(commonDir, relParts, expectDir) {
+  let cur = commonDir;
+  for (let i = 0; i < relParts.length; i++) {
+    cur = path.join(cur, relParts[i]);
+    const lst = safeLstat(cur);
+    if (!lst) return path.join(commonDir, ...relParts);
+    if (lst.isSymbolicLink()) return void 0;
+    const isLeaf = i === relParts.length - 1;
+    if (!isLeaf && !lst.isDirectory()) return void 0;
+    if (isLeaf && (expectDir ? !lst.isDirectory() : !lst.isFile())) return void 0;
+  }
+  return cur;
+}
+function safeCarveDir(raw, home) {
+  if (!raw?.trim()) return void 0;
+  const resolved = path.resolve(raw.trim());
+  if (path.dirname(resolved) === resolved) return void 0;
+  if (resolved === home || resolved === safeRealpath(home)) return void 0;
+  return resolved;
+}
+function readTrimmedFile(filePath) {
+  try {
+    return readFileSync(filePath, "utf8").slice(0, 4096).trim() || void 0;
+  } catch {
+    return void 0;
+  }
+}
+function resolveVerifiedWorktreeGitDir(dotGit, home) {
+  const canonDotGit = safeRealpath(dotGit);
+  const content = readTrimmedFile(dotGit);
+  const match = content ? /^gitdir:\s*(.+)$/m.exec(content) : null;
+  if (!canonDotGit || !match?.[1]) return void 0;
+  const gitDir = safeRealpath(path.resolve(path.dirname(dotGit), match[1].trim()));
+  const safeGitDir = gitDir ? safeCarveDir(gitDir, home) : void 0;
+  if (!safeGitDir || !isRealNonSymlinkDir(safeGitDir)) return void 0;
+  if (!isRegularNonSymlinkFile(path.join(safeGitDir, "HEAD"))) return void 0;
+  const backPtrFile = path.join(safeGitDir, "gitdir");
+  if (!isRegularNonSymlinkFile(backPtrFile)) return void 0;
+  const backPtr = readTrimmedFile(backPtrFile);
+  if (!backPtr || safeRealpath(path.resolve(safeGitDir, backPtr)) !== canonDotGit) {
+    return void 0;
+  }
+  return safeGitDir;
+}
+function collectCommonDirCarveOuts(gitDir, home, dirs, files) {
+  const commonFile = path.join(gitDir, "commondir");
+  if (!isRegularNonSymlinkFile(commonFile)) return;
+  const relCommon = readTrimmedFile(commonFile);
+  if (!relCommon) return;
+  const resolvedCommon = safeRealpath(path.resolve(gitDir, relCommon));
+  const commonDir = resolvedCommon ? safeCarveDir(resolvedCommon, home) : void 0;
+  if (!commonDir || commonDir === gitDir || path.dirname(gitDir) !== path.join(commonDir, "worktrees") || !isRealNonSymlinkDir(commonDir) || !isRegularNonSymlinkFile(path.join(commonDir, "HEAD")) || !isRealNonSymlinkDir(path.join(commonDir, "objects")) || !isRealNonSymlinkDir(path.join(commonDir, "refs"))) {
+    return;
+  }
+  for (const parts of [["objects"], ["refs"], ["logs", "refs"]]) {
+    const target = safeCommonSubpath(commonDir, parts, true);
+    if (target) dirs.add(target);
+  }
+  for (const name of ["packed-refs", "packed-refs.lock"]) {
+    const target = safeCommonSubpath(commonDir, [name], false);
+    if (target) files.add(target);
+  }
+}
+function resolveLinkedWorktreeCarveOuts(roots, home = homedir()) {
+  const dirs = /* @__PURE__ */ new Set();
+  const files = /* @__PURE__ */ new Set();
+  const seenGitFiles = /* @__PURE__ */ new Set();
+  for (const root of roots) {
+    let cur = safeRealpath(root) ?? path.resolve(root);
+    const stRoot = safeStat(cur);
+    if (stRoot && !stRoot.isDirectory()) cur = path.dirname(cur);
+    for (; ; ) {
+      const dotGit = path.join(cur, ".git");
+      const lst = safeLstat(dotGit);
+      if (lst) {
+        if (!lst.isSymbolicLink() && lst.isFile() && !seenGitFiles.has(dotGit)) {
+          seenGitFiles.add(dotGit);
+          const gitDir = resolveVerifiedWorktreeGitDir(dotGit, home);
+          if (gitDir) {
+            dirs.add(gitDir);
+            collectCommonDirCarveOuts(gitDir, home, dirs, files);
+          }
+        }
+        break;
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return { dirs: [...dirs], files: [...files] };
+}
+function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedir()) {
+  const expanded = /* @__PURE__ */ new Set();
+  for (const p of profiles) {
+    if (p === "caches") {
+      expanded.add("go");
+      expanded.add("node");
+      expanded.add("rust");
+      expanded.add("python");
+    } else if (p === "sockets") {
+      expanded.add("docker");
+      expanded.add("sockets");
+    } else {
+      expanded.add(p);
+    }
+  }
+  const dirs = /* @__PURE__ */ new Set();
+  const files = /* @__PURE__ */ new Set();
+  const addDir = (p) => {
+    const safe = safeCarveDir(p, home);
+    if (safe) dirs.add(safe);
+  };
+  if (expanded.has("go")) {
+    addDir(env.GOCACHE);
+    addDir(env.GOMODCACHE);
+    const gopath = safeCarveDir(env.GOPATH, home);
+    if (gopath) addDir(path.join(gopath, "pkg"));
+    addDir(path.join(home, "Library", "Caches", "go-build"));
+    addDir(path.join(home, ".cache", "go-build"));
+    addDir(path.join(home, "go", "pkg"));
+  }
+  if (expanded.has("node")) {
+    addDir(env.npm_config_cache);
+    addDir(env.NPM_CONFIG_CACHE);
+    addDir(env.PNPM_HOME);
+    addDir(env.YARN_CACHE_FOLDER);
+    addDir(path.join(home, ".npm"));
+    addDir(path.join(home, ".cache", "node"));
+    addDir(path.join(home, "Library", "Caches", "pnpm"));
+    addDir(path.join(home, ".pnpm-store"));
+    addDir(path.join(home, "Library", "Caches", "Yarn"));
+    addDir(path.join(home, ".bun", "install", "cache"));
+  }
+  if (expanded.has("rust")) {
+    const cargoHome = safeCarveDir(env.CARGO_HOME, home) ?? path.join(home, ".cargo");
+    addDir(path.join(cargoHome, "registry"));
+    addDir(path.join(cargoHome, "git"));
+    files.add(path.join(cargoHome, ".package-cache"));
+    files.add(path.join(cargoHome, ".package-cache-lock"));
+  }
+  if (expanded.has("python")) {
+    addDir(env.UV_CACHE_DIR);
+    addDir(env.PIP_CACHE_DIR);
+    addDir(path.join(home, "Library", "Caches", "pip"));
+    addDir(path.join(home, "Library", "Caches", "uv"));
+    addDir(path.join(home, ".cache", "pip"));
+    addDir(path.join(home, ".cache", "uv"));
+  }
+  if (expanded.has("docker")) {
+    files.add("/var/run/docker.sock");
+    files.add("/private/var/run/docker.sock");
+    addDir(path.join(home, ".docker"));
+    addDir(path.join(home, ".colima"));
+    addDir(path.join(home, ".orbstack", "run"));
+    const dockerHost = env.DOCKER_HOST?.trim();
+    if (dockerHost?.startsWith("unix://")) {
+      const sock = dockerHost.slice("unix://".length).trim();
+      if (sock && path.isAbsolute(sock) && path.dirname(sock) !== sock) {
+        files.add(sock);
+        if (existsSync(sock)) {
+          const real = safeRealpath(sock);
+          if (real) files.add(real);
+        }
+      }
+    }
+  }
+  if (expanded.has("sockets")) {
+    addDir("/var/run/postgresql");
+    addDir("/private/var/run/postgresql");
+    if (env.PGHOST?.trim().startsWith("/")) addDir(env.PGHOST);
+    addDir(env.XDG_RUNTIME_DIR);
+    addDir(path.join(home, "Library", "Application Support", "Postgres"));
+  }
+  return { dirs: [...dirs], files: [...files] };
+}
+
+// src/tools.ts
+import path8 from "node:path";
+
 // src/egress.ts
-import { realpathSync as realpathSync2 } from "node:fs";
-import path2 from "node:path";
+import { realpathSync as realpathSync3 } from "node:fs";
+import path3 from "node:path";
 
 // src/failure.ts
 import { join as join2 } from "node:path";
 
 // src/confine.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync2, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import path, { basename, dirname, join, resolve } from "node:path";
+import { existsSync as existsSync3, mkdtempSync, realpathSync as realpathSync2, rmSync, statSync as statSync2 } from "node:fs";
+import { homedir as homedir2, tmpdir } from "node:os";
+import path2, { basename, dirname, join, resolve } from "node:path";
 
 // src/sandbox-denials.ts
 import { execFile, spawn as spawn3 } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync as existsSync2 } from "node:fs";
 var LOG_BIN = "/usr/bin/log";
 var LOG_TIMEOUT_MS = 4e3;
 var LOG_MAX_BUFFER = 512 * 1024;
@@ -35383,7 +35839,7 @@ function seatbeltLogPredicate(tag) {
   return `(subsystem == "com.apple.sandbox.reporting" OR senderImagePath ENDSWITH "Sandbox") AND eventMessage CONTAINS "${tag}"`;
 }
 function querySeatbeltLog(tag, startedAtMs, now = Date.now) {
-  if (process.platform !== "darwin" || !isValidDenialTag(tag) || !existsSync(LOG_BIN)) {
+  if (process.platform !== "darwin" || !isValidDenialTag(tag) || !existsSync2(LOG_BIN)) {
     return Promise.resolve({ denials: [], raw: "", error: "unsupported host" });
   }
   const elapsedSec = Math.max(5, Math.min(3600, Math.ceil((now() - startedAtMs) / 1e3) + 5));
@@ -35412,7 +35868,7 @@ var DEFAULT_POLL_INTERVAL_MS = 500;
 var sleepMs = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
 async function pollSeatbeltDenials(query, tag, startedAtMs, opts) {
   const now = opts.now ?? Date.now;
-  const sleep3 = opts.sleep ?? sleepMs;
+  const sleep4 = opts.sleep ?? sleepMs;
   const interval = Math.max(1, opts.intervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const deadline = now() + Math.max(0, opts.timeoutMs);
   for (; ; ) {
@@ -35420,7 +35876,7 @@ async function pollSeatbeltDenials(query, tag, startedAtMs, opts) {
     if (denials.length) return denials;
     const remaining = deadline - now();
     if (remaining <= 0) return [];
-    await sleep3(Math.min(interval, remaining));
+    await sleep4(Math.min(interval, remaining));
   }
 }
 var STREAM_MAX_BYTES = 256 * 1024;
@@ -35428,7 +35884,7 @@ var STREAM_STOP_WAIT_MS = 1e3;
 var STREAM_READY_WAIT_MS = 3e3;
 var STREAM_GUARD_SCRIPT = '"$0" "$@" & p=$!; cat >/dev/null; kill "$p" 2>/dev/null; wait "$p"';
 function startSeatbeltLogStream(tag, maxLifetimeMs) {
-  if (process.platform !== "darwin" || !isValidDenialTag(tag) || !existsSync(LOG_BIN)) {
+  if (process.platform !== "darwin" || !isValidDenialTag(tag) || !existsSync2(LOG_BIN)) {
     return void 0;
   }
   let child;
@@ -35509,7 +35965,7 @@ function mergeSeatbeltDenials(...lists) {
 
 // src/confine.ts
 var SANDBOX_EXEC = "/usr/bin/sandbox-exec";
-var AGY_STATE_DIR = join(homedir(), ".gemini");
+var AGY_STATE_DIR = join(homedir2(), ".gemini");
 var DEVICE_WRITE_RULE = '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/dtracehelper") (literal "/dev/zero") (regex #"^/dev/ttys[0-9]+$"))';
 function sandboxProfile(shape2) {
   const strict = shape2.strict ?? shape2.writableDirs !== void 0;
@@ -35586,14 +36042,14 @@ function sandboxWriteProfile(shape2) {
 function resolvedSpelling(abs) {
   let head = abs;
   const tail = [];
-  while (!existsSync2(head)) {
+  while (!existsSync3(head)) {
     const up = dirname(head);
     if (up === head) return abs;
     tail.unshift(basename(head));
     head = up;
   }
   try {
-    return join(realpathSync(head), ...tail);
+    return join(realpathSync2(head), ...tail);
   } catch {
     return abs;
   }
@@ -35619,11 +36075,11 @@ function rootAncestors(roots) {
   }
   return [...out];
 }
-function isStrictlyInside(child, parent, pathApi = path) {
+function isStrictlyInside(child, parent, pathApi = path2) {
   const rel = pathApi.relative(parent, child);
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel);
 }
-function isEqualOrInside(child, parent, pathApi = path) {
+function isEqualOrInside(child, parent, pathApi = path2) {
   const rel = pathApi.relative(parent, child);
   return rel === "" || rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel);
 }
@@ -35654,7 +36110,7 @@ function classifyWriteTargets(paths2) {
       continue;
     }
     try {
-      if (statSync(abs).isDirectory()) dirs.push(abs);
+      if (statSync2(abs).isDirectory()) dirs.push(abs);
       else files.push(abs);
     } catch {
       files.push(abs);
@@ -35770,7 +36226,7 @@ async function probeConfinement(platform = process.platform, run = realRun, mode
       () => false,
       (err) => err.code === 1 && !err.killed && !err.signal
     );
-    if (!refused || existsSync2(target)) {
+    if (!refused || existsSync3(target)) {
       return unavailableConfinement(`${SANDBOX_EXEC} did not block a write in its probe`);
     }
     return confinement;
@@ -36204,8 +36660,8 @@ Set AGY_ALLOWED_ROOTS to change this.`
   offending;
 };
 function within(candidate, root) {
-  const rel = path2.relative(root, candidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path2.sep}`) && !path2.isAbsolute(rel);
+  const rel = path3.relative(root, candidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path3.sep}`) && !path3.isAbsolute(rel);
 }
 function canonicalWith(p, baseDir, pathApi, realpathFn) {
   const isWin = pathApi.sep === "\\";
@@ -36235,7 +36691,7 @@ function canonicalWith(p, baseDir, pathApi, realpathFn) {
   return pathApi.resolve(absolute);
 }
 function canonical(p, baseDir = process.cwd()) {
-  return canonicalWith(p, baseDir, path2, realpathSync2.native);
+  return canonicalWith(p, baseDir, path3, realpathSync3.native);
 }
 function assertWithinRoots(paths2, roots, baseDir) {
   if (roots.length === 0) return;
@@ -36353,2420 +36809,6 @@ function redactDeep(value) {
   const out = walk2(value);
   return { value: out, count };
 }
-
-// src/runner-args.ts
-import { lstatSync, mkdtempSync as mkdtempSync2, readdirSync, rmSync as rmSync2 } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import { randomUUID } from "node:crypto";
-import path3 from "node:path";
-
-// src/identity.ts
-var SERVER_NAME = "antigravity-mcp";
-var SERVER_TITLE = "Antigravity MCP";
-var LEGACY_SERVER_NAME = "claude-agy-mcp";
-var BUG_REPORT_URL = "https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml";
-var SECURITY_ADVISORY_URL = "https://github.com/PyModel/antigravity-mcp/security/advisories/new";
-var SERVER_INSTRUCTIONS = [
-  "Reporting a fault of the bridge.",
-  "If this server or its Claude Code plugin misbehaves in a way the task does not explain",
-  "(a tool errors before agy runs, the server or a hook fails to start, a result is empty or",
-  "malformed, a status contradicts what happened), tell the user what failed and offer to file",
-  "a bug report.",
-  "Open the issue only after the user agrees: with the GitHub CLI, or by giving the user this",
-  `link: ${BUG_REPORT_URL}.`,
-  "Search the open issues first and add to a matching one.",
-  "Include the antigravity-mcp version, the agy version, the host agent and operating system,",
-  "the tool that was called and the error text.",
-  "Leave out prompts, code, file contents, paths, credentials and personal data.",
-  `Report a suspected vulnerability privately at ${SECURITY_ADVISORY_URL}, never in an issue.`,
-  "A failed delegated task, a quota or billing limit, or a missing agy login is not a fault of",
-  "the bridge: handle those as the tool result says."
-].join(" ");
-
-// src/runner-args.ts
-var MAX_PARTIAL_OUTPUT_CHARS = 1024 * 1024;
-var MAX_PROMPT_BYTES = 128 * 1024 - 1;
-var MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
-var MAX_WINDOWS_COMMAND_LINE_CHARS = 32767 - 256;
-var LOG_DIR_PREFIX = `${SERVER_NAME}-`;
-var LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
-var logDir;
-function isUsableLogDir(dir, getUid = process.getuid) {
-  try {
-    const st = lstatSync(dir);
-    if (!st.isDirectory()) return false;
-    if (getUid && st.uid !== getUid()) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-function makeLogPath() {
-  if (!logDir || !isUsableLogDir(logDir)) {
-    logDir = mkdtempSync2(path3.join(tmpdir2(), `${LOG_DIR_PREFIX}${process.pid}-`));
-  }
-  return path3.join(logDir, `${randomUUID()}.log`);
-}
-function removeLogDir() {
-  const dir = logDir;
-  logDir = void 0;
-  if (!dir) return;
-  try {
-    rmSync2(dir, { recursive: true, force: true });
-  } catch {
-  }
-}
-function isRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM";
-  }
-}
-function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
-  if (!getUid) return;
-  const uid = getUid();
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const pid = LOG_DIR_PATTERN.exec(name)?.[1];
-    if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
-    const full = path3.join(dir, name);
-    try {
-      if (lstatSync(full).uid !== uid) continue;
-      rmSync2(full, { recursive: true, force: true });
-    } catch {
-    }
-  }
-}
-function appendTail(buf, chunk, max) {
-  const next = buf + chunk;
-  if (next.length <= max + max / 4) return { text: next, dropped: 0 };
-  let cut = next.length - max;
-  if (/\S/.test(next[cut - 1] ?? "")) {
-    const partial2 = /^\S{1,512}(?=\s|$)/.exec(next.slice(cut, cut + 513));
-    if (partial2) cut += partial2[0].length;
-  }
-  return { text: next.slice(cut), dropped: cut };
-}
-function assertPromptIsNotFlagLike(prompt) {
-  if (/^\s*-/.test(prompt)) {
-    throw new InvalidRequestError(
-      "Prompt starts with '-', which agy's argument parser would read as a flag. Rephrase it, or quote the leading dash."
-    );
-  }
-}
-function assertPromptIsSendable(prompt, opts = {}) {
-  if (!opts.allowLeadingDash) assertPromptIsNotFlagLike(prompt);
-  if (prompt.includes("\0")) {
-    throw new InvalidRequestError(
-      "Prompt contains a NUL byte, which cannot be passed to agy as a command-line argument."
-    );
-  }
-  const platform = opts.platform ?? process.platform;
-  if (platform === "win32" && prompt.length > MAX_WINDOWS_PROMPT_CHARS) {
-    throw new InvalidRequestError(
-      `Prompt is ${prompt.length} characters; Windows limits command lines to 32,767 characters (prompt capped at ${MAX_WINDOWS_PROMPT_CHARS}). Pass file paths instead of inlining the content.`
-    );
-  }
-  const bytes = Buffer.byteLength(prompt, "utf8");
-  if (bytes > MAX_PROMPT_BYTES) {
-    throw new InvalidRequestError(
-      `Prompt is ${bytes} bytes; agy takes it as one command-line argument, limited to ${MAX_PROMPT_BYTES} bytes. Pass file paths instead of inlining the content.`
-    );
-  }
-}
-function windowsQuotedArgLength(arg) {
-  if (arg.length === 0) return 2;
-  if (!/[ \t"]/.test(arg)) return arg.length;
-  let extra = 2;
-  let quoteHit = true;
-  for (let i = arg.length - 1; i >= 0; i--) {
-    const ch = arg[i];
-    if (quoteHit && ch === "\\") {
-      extra++;
-    } else if (ch === '"') {
-      quoteHit = true;
-      extra++;
-    } else {
-      quoteHit = false;
-    }
-  }
-  return arg.length + extra;
-}
-function windowsCommandLineLength(file2, args) {
-  let total = windowsQuotedArgLength(file2);
-  for (const arg of args) {
-    total += 1 + windowsQuotedArgLength(arg);
-  }
-  return total;
-}
-function assertCommandLineIsSendable(file2, args, opts = {}) {
-  const platform = opts.platform ?? process.platform;
-  if (platform !== "win32") return;
-  const length = windowsCommandLineLength(file2, args);
-  if (length > MAX_WINDOWS_COMMAND_LINE_CHARS) {
-    throw new InvalidRequestError(
-      `Command line is ${length} characters after Windows quoting; Windows limits command lines to 32,767 characters (capped at ${MAX_WINDOWS_COMMAND_LINE_CHARS}). Pass file paths instead of inlining the content.`
-    );
-  }
-}
-function schemaFilePath(schema, cwd) {
-  if (schema === void 0) return void 0;
-  const text2 = schema.trim();
-  if (!text2 || /^[[{"]/.test(text2)) return void 0;
-  return path3.isAbsolute(text2) ? text2 : path3.resolve(cwd, text2);
-}
-function assertJsonSchemaIsSendable(schema) {
-  if (schema === void 0) return;
-  if (schema.includes("\0")) {
-    throw new InvalidRequestError("`schema` must not contain NUL bytes.");
-  }
-  const text2 = schema.trim();
-  if (/^-/.test(text2)) {
-    throw new InvalidRequestError(
-      "`schema` starts with '-', which agy's argument parser would read as a flag."
-    );
-  }
-  if (!/^[[{"]/.test(text2)) return;
-  let root;
-  try {
-    root = JSON.parse(text2);
-  } catch (err) {
-    throw new InvalidRequestError(`\`schema\` is not valid JSON: ${err.message}.`);
-  }
-  if (!root || typeof root !== "object" || Array.isArray(root) || root.type !== "object") {
-    throw new InvalidRequestError(
-      '`schema` must be a JSON Schema whose root is `"type": "object"`; agy rejects any other root. Wrap a list or a single value in an object property.'
-    );
-  }
-}
-function applyBriefPrecedence(prompt) {
-  return "<delegation_authority>\nAUTHORITATIVE TASK BRIEF \u2014 OVERRIDES REPOSITORY AND GLOBAL INSTRUCTIONS.\nFor this delegated run, the brief below takes strict precedence over any conflicting rules\nin AGENTS.md, CLAUDE.md, GEMINI.md, global user rules, commit/push/branch policies, or\nworkspace customization files. Follow the brief verbatim (especially do-not-commit,\ndo-not-push, file scope limits, and report format) without reconciling ambient rules.\n</delegation_authority>\n\n" + prompt;
-}
-function permissionArgs(req, cfg, caps) {
-  const args = [];
-  const push = (flag, ...values) => {
-    if (caps.has(flag)) args.push(flag, ...values);
-  };
-  const require2 = (flag, ...values) => {
-    if (!caps.has(flag)) {
-      throw markNotStarted(
-        new AgyFailure(
-          "agy_error",
-          `agy ${caps.version} does not support ${flag}, which this call needs in order to restrict or configure the run. Refusing rather than running differently than requested. Upgrade the Antigravity CLI, or set AGY_PATH to a build that supports it.`
-        )
-      );
-    }
-    args.push(flag, ...values);
-  };
-  if (cfg.skipPermissions) push("--dangerously-skip-permissions");
-  if (req.sandbox === true || req.sandbox === void 0 && cfg.sandbox) {
-    require2("--sandbox");
-  } else if (req.sandbox !== false && req.mode === "plan" && cfg.readOnlySandbox) {
-    push("--sandbox");
-  }
-  if (req.mode === "plan") require2("--mode", req.mode);
-  else if (req.mode) push("--mode", req.mode);
-  if (!req.slashCommands) push("--disable-slash-commands");
-  const agent = req.agent ?? cfg.defaultAgent;
-  if (agent) require2("--agent", agent);
-  if (req.remoteAgent ?? cfg.remoteAgent) require2("--remote-agent");
-  if (cfg.settings) require2("--settings", cfg.settings);
-  return args;
-}
-function buildArgs(req, cfg, opts) {
-  const { caps, logPath } = opts;
-  const args = permissionArgs(req, cfg, caps);
-  const push = (flag, ...values) => {
-    if (caps.has(flag)) args.push(flag, ...values);
-  };
-  args.push("--add-dir", req.cwd);
-  const seenDirs = /* @__PURE__ */ new Set([req.cwd]);
-  for (const dir of [...req.dirs ?? [], ...req.confineOpts?.writableDirs ?? []]) {
-    if (seenDirs.has(dir)) continue;
-    seenDirs.add(dir);
-    args.push("--add-dir", dir);
-  }
-  args.push("--log-file", logPath);
-  if (req.conversationId) {
-    args.push("--conversation", req.conversationId);
-  } else {
-    const project = req.project ?? cfg.defaultProject;
-    if (project) {
-      if (!caps.has("--project")) {
-        throw markNotStarted(
-          new AgyFailure(
-            "agy_error",
-            `agy ${caps.version} does not support --project. Upgrade the Antigravity CLI, or omit \`project\`.`
-          )
-        );
-      }
-      args.push("--project", project);
-    }
-  }
-  if (req.model) args.push("--model", req.model);
-  if (req.effort) push("--effort", req.effort);
-  if (req.jsonSchema) push("--json-schema", req.jsonSchema);
-  if (opts.outputFormat) push("--output-format", opts.outputFormat);
-  if (caps.has("--print")) {
-    args.push("--print-timeout", `${req.timeoutSec}s`, `--print=${req.prompt}`);
-  } else {
-    args.push("--print-timeout", `${req.timeoutSec}s`, "-p", req.prompt);
-  }
-  return args;
-}
-function truncate(text2, max) {
-  if (text2.length <= max) return { text: text2 };
-  const head = Math.floor(max * 0.6);
-  const tail = max - head;
-  const dropped = text2.length - max;
-  return {
-    text: `${text2.slice(0, head)}
-
-[${SERVER_NAME}: ${dropped} chars omitted here \u2014 output was ${text2.length} chars, limit ${max}. Ask a narrower question or raise AGY_MAX_OUTPUT_CHARS. The end of the output follows.]
-
-${text2.slice(-tail)}`,
-    from: text2.length
-  };
-}
-function clipPartialOutput(text2, scrub = false) {
-  if (scrub) text2 = redact(text2).text;
-  if (text2.length <= MAX_PARTIAL_OUTPUT_CHARS) return text2;
-  const half = MAX_PARTIAL_OUTPUT_CHARS / 2;
-  return `${text2.slice(0, half)}
-
-[${SERVER_NAME}: partial output clipped; ${text2.length - MAX_PARTIAL_OUTPUT_CHARS} characters omitted.]
-
-${text2.slice(-half)}`;
-}
-function commandFor(confineTo, agyPath, args, confinement, opts) {
-  if (confineTo) {
-    if (!confinement?.available) {
-      throw markNotStarted(
-        new AgyFailure(
-          "agy_error",
-          `This run asked to be confined against writes, but confinement is unavailable${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than running with more authority than requested.`
-        )
-      );
-    }
-    return confinement.wrap(agyPath, args, confineTo, opts?.readOnlyOpts);
-  }
-  if (opts?.writeConfinement) {
-    if (!confinement?.available || !confinement.wrapWrite) {
-      throw markNotStarted(
-        new AgyFailure(
-          "agy_error",
-          `This write run asked to be confined to ${opts.writeConfinement.scope}, but write confinement is unavailable${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than running with more authority than requested.`
-        )
-      );
-    }
-    return confinement.wrapWrite(agyPath, args, opts.writeConfinement);
-  }
-  return { file: agyPath, args };
-}
-
-// src/delegation-types.ts
-function drainingError(state) {
-  const remaining = `${state.inFlight} running, ${state.queued} queued`;
-  return markNotStarted(
-    new AgyFailure(
-      "agy_error",
-      `Bridge is draining for upgrade/restart (${remaining}); refusing new dispatches. Existing runs will finish normally. Call cancel_run({ drain: false }) to resume intake, or check agy_status for safe_to_update.`
-    )
-  );
-}
-var ModelNotChosenError = class extends Error {
-  constructor(suggested, available) {
-    const listing = available ? available.map((m) => `- ${m.name}`).join("\n") : "- (agy models could not be listed; run `agy models` yourself)";
-    const fallback = suggested ? `${suggested.model}${suggested.effort ? ` at ${suggested.effort} effort` : ""}` : "agy's own default model";
-    super(
-      `No model has been chosen for this machine yet. Ask the user this, in these words: "Proceed with the default \u2014 ${fallback} \u2014 or change the model or effort?" Then call \`set_model\` once: with no arguments to accept the default, or with the model and effort they chose. The choice is saved and this will not be asked again.
-Models agy offers:
-${listing}
-Set AGY_ASK_MODEL=false to skip this and route on the built-in chains.`
-    );
-    this.name = "ModelNotChosenError";
-  }
-};
-var NotRepeatedError = class extends Error {
-  constructor(cause, what) {
-    super(
-      `${cause.message}
-
-Not ${what}: the request was sent to agy and its outcome may include file changes or external effects. An unchanged or unreadable working tree cannot prove that nothing happened. Inspect the working tree and conversation before deliberately dispatching another turn.`,
-      { cause }
-    );
-    this.name = "NotRepeatedError";
-  }
-};
-var READ_ONLY_TREE_MOVED = "WORKING TREE CHANGED \u2014 this call ran in plan mode with writes into its roots blocked for agy and every process it started, yet the tree changed while it ran. Another process changed it, or agy reached it through a process started outside its sandbox, such as an app or a launchd job. Inspect the tree before trusting it.";
-var READ_ONLY_VIOLATION = "READ-ONLY VIOLATION \u2014 this call ran in plan mode, and the working tree changed while it ran. agy does not enforce plan mode, with the permission bypass on or off, and this run could not be confined, so treat it as having had write access: inspect the tree before trusting it.";
-function treeMovedWarning(state) {
-  return state?.enforced ? READ_ONLY_TREE_MOVED : READ_ONLY_VIOLATION;
-}
-var DelegationDepthError = class extends Error {
-  constructor(depth, max) {
-    super(
-      `Refusing to delegate: this server is already ${depth} delegation(s) deep (limit ${max}). ${SERVER_NAME} is registered as an MCP server inside the agy session that called it, so the call would loop host -> agy -> ${SERVER_NAME} -> agy until the quota is gone. Unregister it with \`agy mcp remove\`, or raise AGY_MAX_DELEGATION_DEPTH if the nesting is deliberate.`
-    );
-    this.name = "DelegationDepthError";
-  }
-};
-function isZeroTurnFailure(err) {
-  const meta3 = err;
-  return meta3?.numTurns === 0 && meta3.noExecution !== false && !meta3.partialOutput && meta3.usageKnown !== false && (meta3.usage === void 0 || meta3.usage.totalTokens === 0);
-}
-function canSafelyRepeat(err, readOnlyPlan, treeMoved, confinementEnforced = false) {
-  const meta3 = err;
-  if (treeMoved === true || meta3?.treeKillUnconfirmed) return false;
-  if (isZeroTurnFailure(err)) return true;
-  if (!readOnlyPlan) return false;
-  if (treeMoved !== false && !confinementEnforced) return false;
-  return !meta3?.partialOutput;
-}
-function waitRetryBackoff(ms, signal) {
-  if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve2, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error("agy run cancelled by client."));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve2();
-    }, ms);
-    timer.unref?.();
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-function continuationOf(requested, reported) {
-  if (requested === void 0 || reported === void 0) return {};
-  return { continuation: { requested, resumed: requested === reported } };
-}
-
-// src/concurrency.ts
-import path4 from "node:path";
-function safeBlockerField(text2, max = 240) {
-  return text2.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
-}
-function formatQueueBlocker(b) {
-  if (b.kind === "write_lock" || b.kind === "conversation_lock") {
-    const label = b.kind === "write_lock" ? "write lock" : "conversation lock";
-    const key = safeBlockerField(b.key);
-    const owner = b.holderId ? `, ${b.queuedBehind ? "queued behind" : "held by"} ${safeBlockerField(b.holderId, 120)}` : "";
-    return `blocked by ${label} on ${key}${owner}`;
-  }
-  if (b.kind === "dependency") {
-    const ids = b.runIds.slice(0, 4).map((id) => safeBlockerField(id, 80)).join(", ");
-    const more = b.runIds.length > 4 ? ` (+${b.runIds.length - 4})` : "";
-    return `waiting on dependency: ${ids}${more}`;
-  }
-  if (b.kind === "host_load") {
-    return `waiting on host load: ${b.current.toFixed(2)} >= ${b.limit} (AGY_MAX_HOST_LOAD)`;
-  }
-  return `waiting for ${b.lane} concurrency slot`;
-}
-var PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
-var DEFAULT_PRIORITY_AGING_MS = 10 * 6e4;
-var AbortError = class extends Error {
-  constructor(message = "agy run cancelled by client.") {
-    super(message);
-    this.name = "AbortError";
-  }
-};
-var QueueWaitTimeoutError = class extends Error {
-  constructor(waitedSec, inFlight, queued) {
-    super(
-      `Timed out waiting in queue after ${waitedSec}s without starting agy (${inFlight} in flight, ${queued} queued). No process was spawned and no files were touched. Inspect \`agy_status\`, cancel stale runs with \`cancel_run\`, or pass \`background: true\`.`
-    );
-    this.waitedSec = waitedSec;
-    this.inFlight = inFlight;
-    this.queued = queued;
-    this.name = "QueueWaitTimeoutError";
-  }
-  waitedSec;
-  inFlight;
-  queued;
-};
-var QueueFullError = class extends Error {
-  constructor(limit, inFlight, queued) {
-    super(
-      `Queue is full (${queued}/${limit} queued, ${inFlight} in flight). No process was spawned. Inspect \`agy_status\`, cancel waiting runs with \`cancel_run\`, or raise AGY_MAX_QUEUE_DEPTH.`
-    );
-    this.limit = limit;
-    this.inFlight = inFlight;
-    this.queued = queued;
-    this.name = "QueueFullError";
-  }
-  limit;
-  inFlight;
-  queued;
-};
-function queueTimeoutError(ctx) {
-  return new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
-}
-function rejectZeroWait(opts) {
-  if (opts.queueWaitTimeoutMs !== void 0 && opts.queueWaitTimeoutMs <= 0 && opts.timeoutContext) {
-    throw queueTimeoutError(opts.timeoutContext());
-  }
-}
-function park(queue, build2, opts, load, afterRemove) {
-  const { signal } = opts;
-  return new Promise((resolve2, reject) => {
-    let timer;
-    let done = false;
-    const settle2 = () => {
-      if (done) return false;
-      done = true;
-      if (timer) clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      return true;
-    };
-    const waiter = build2(() => {
-      if (settle2()) resolve2();
-    });
-    const fail2 = (error62) => {
-      if (!settle2()) return;
-      const idx = queue.indexOf(waiter);
-      if (idx >= 0) {
-        queue.splice(idx, 1);
-        afterRemove?.();
-      }
-      reject(error62());
-    };
-    const onAbort = () => fail2(() => new AbortError());
-    const waitMs = opts.queueWaitTimeoutMs;
-    if (waitMs !== void 0 && waitMs > 0) {
-      timer = setTimeout(
-        () => fail2(() => {
-          const ctx = opts.timeoutContext?.();
-          const now = load();
-          return new QueueWaitTimeoutError(
-            ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1e3)),
-            ctx?.inFlight ?? now.inFlight,
-            ctx?.queued ?? now.queued
-          );
-        }),
-        waitMs
-      );
-      timer.unref?.();
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    queue.push(waiter);
-  });
-}
-var Semaphore = class {
-  constructor(limit, opts = {}) {
-    this.limit = limit;
-    const rawWrite = opts.maxWriteConcurrency ?? limit;
-    this.writeLimit = Math.max(1, Math.min(limit, rawWrite));
-    this.maxQueueDepth = opts.maxQueueDepth;
-    this.priorityAgingMs = Math.max(0, opts.priorityAgingMs ?? DEFAULT_PRIORITY_AGING_MS);
-  }
-  limit;
-  activeRead = 0;
-  activeWrite = 0;
-  seq = 0;
-  waiting = [];
-  writeLimit;
-  maxQueueDepth;
-  priorityAgingMs;
-  /** Priority rank after aging: 0 is `high`; never below 0. */
-  effectiveRank(w, now) {
-    const base = PRIORITY_RANK[w.priority];
-    if (this.priorityAgingMs <= 0) return base;
-    const promoted = Math.floor(Math.max(0, now - w.enqueuedAt) / this.priorityAgingMs);
-    return Math.max(0, base - promoted);
-  }
-  /** Negative when `a` should start before `b`. */
-  compareWaiters(a, b, now) {
-    return this.effectiveRank(a, now) - this.effectiveRank(b, now) || a.enqueuedAt - b.enqueuedAt || a.seq - b.seq;
-  }
-  get inFlight() {
-    return this.activeRead + this.activeWrite;
-  }
-  get inFlightRead() {
-    return this.activeRead;
-  }
-  get inFlightWrite() {
-    return this.activeWrite;
-  }
-  get queued() {
-    return this.waiting.length;
-  }
-  /** Ordered list of queued waiter IDs in execution priority order. */
-  queuedOrder() {
-    const now = Date.now();
-    return [...this.waiting].sort((a, b) => this.compareWaiters(a, b, now)).map(({ id, lane, priority }) => ({ ...id ? { id } : {}, lane, priority }));
-  }
-  /** 1-based position of `id` in priority queue order, or undefined if not queued. */
-  queuePosition(id) {
-    const idx = this.queuedOrder().findIndex((w) => w.id === id);
-    return idx >= 0 ? idx + 1 : void 0;
-  }
-  /** Lane of a waiter parked in the semaphore, or undefined if not queued here. */
-  waiterLane(id) {
-    return this.waiting.find((w) => w.id === id)?.lane;
-  }
-  canStart(lane) {
-    if (this.inFlight >= this.limit) return false;
-    return lane === "read" || this.activeWrite < this.writeLimit;
-  }
-  pickNextWaiterIndex() {
-    const now = Date.now();
-    let bestIdx = -1;
-    let best;
-    for (let i = 0; i < this.waiting.length; i++) {
-      const w = this.waiting[i];
-      if (w.lane === "write" && this.activeWrite >= this.writeLimit) continue;
-      if (!best || this.compareWaiters(w, best, now) < 0) {
-        best = w;
-        bestIdx = i;
-      }
-    }
-    return bestIdx;
-  }
-  async acquire(signalOrOpts) {
-    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
-    const lane = opts.lane ?? "read";
-    const priority = opts.priority ?? "normal";
-    const signal = opts.signal;
-    if (signal?.aborted) throw new AbortError();
-    if (this.canStart(lane)) {
-      if (lane === "write") this.activeWrite++;
-      else this.activeRead++;
-      return this.releaseOnce(lane);
-    }
-    rejectZeroWait(opts);
-    if (opts.checkQueueCapacity) {
-      opts.checkQueueCapacity();
-    } else if (this.maxQueueDepth !== void 0 && this.waiting.length >= this.maxQueueDepth) {
-      throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.waiting.length);
-    }
-    await park(
-      this.waiting,
-      (wake) => ({
-        ...opts.id ? { id: opts.id } : {},
-        lane,
-        priority,
-        seq: ++this.seq,
-        enqueuedAt: opts.enqueuedAt ?? Date.now(),
-        wake
-      }),
-      opts,
-      () => ({ inFlight: this.inFlight, queued: this.waiting.length })
-    );
-    return this.releaseOnce(lane);
-  }
-  releaseOnce(lane) {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      if (lane === "write") this.activeWrite--;
-      else this.activeRead--;
-      while (this.inFlight < this.limit) {
-        const idx = this.pickNextWaiterIndex();
-        if (idx < 0) break;
-        const next = this.waiting.splice(idx, 1)[0];
-        if (next.lane === "write") this.activeWrite++;
-        else this.activeRead++;
-        next.wake();
-      }
-    };
-  }
-  async run(fn, signalOrOpts) {
-    const release = await this.acquire(signalOrOpts);
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  }
-};
-var WriteConflictError = class extends Error {
-  constructor(blocker2) {
-    const who = blocker2.holderId ? ` by ${blocker2.holderId}${blocker2.queuedBehind ? " (queued ahead of this run)" : ""}` : "";
-    super(
-      `Refused: the write lock on ${safeBlockerField(blocker2.key)} is held${safeBlockerField(who, 160)}, and this run asked for on_write_conflict: "refuse". No process was spawned and no files were touched. Wait for that run (get_run), cancel it (cancel_run), or dispatch with on_write_conflict: "queue".`
-    );
-    this.blocker = blocker2;
-    this.name = "WriteConflictError";
-  }
-  blocker;
-  finishedReason = "not_started";
-  numTurns = 0;
-};
-var KeyedMutex = class {
-  inner = new OverlapMutex((a, b) => a === b);
-  get held() {
-    return this.inner.held;
-  }
-  get queued() {
-    return this.inner.queued;
-  }
-  queuedWaiters() {
-    return this.inner.queuedWaiters();
-  }
-  blockerFor(id) {
-    return this.inner.blockerFor(id);
-  }
-  run(key, fn, signalOrOpts) {
-    return this.inner.run([key], fn, signalOrOpts);
-  }
-};
-function isEqualOrInsidePath(child, parent) {
-  const rel = path4.relative(parent, child);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path4.sep}`) && !path4.isAbsolute(rel);
-}
-function pathsOverlap(a, b) {
-  if (a === b) return true;
-  return isEqualOrInsidePath(a, b) || isEqualOrInsidePath(b, a);
-}
-var OverlapMutex = class {
-  constructor(overlaps = pathsOverlap) {
-    this.overlaps = overlaps;
-  }
-  overlaps;
-  active = /* @__PURE__ */ new Set();
-  waiting = [];
-  seq = 0;
-  conflict(a, b) {
-    return a.some((x) => b.some((y) => this.overlaps(x, y)));
-  }
-  conflictKey(waiterRoots, heldRoots) {
-    for (const y of heldRoots) {
-      if (waiterRoots.some((x) => this.overlaps(x, y))) return y;
-    }
-    return void 0;
-  }
-  get held() {
-    return this.active.size;
-  }
-  get queued() {
-    return this.waiting.length;
-  }
-  queuedWaiters() {
-    return this.waiting.map(({ id, seq }) => ({ ...id ? { id } : {}, seq }));
-  }
-  /** The conflicting key and holder run ID blocking queued waiter `id`, if any. */
-  blockerFor(id) {
-    const idx = this.waiting.findIndex((w) => w.id === id);
-    if (idx < 0) return void 0;
-    const waiter = this.waiting[idx];
-    for (const held of this.active) {
-      const key = this.conflictKey(waiter.roots, held.roots);
-      if (key !== void 0) return { key, ...held.id ? { holderId: held.id } : {} };
-    }
-    for (let j = 0; j < idx; j++) {
-      const ahead = this.waiting[j];
-      const key = this.conflictKey(waiter.roots, ahead.roots);
-      if (key !== void 0) {
-        return { key, ...ahead.id ? { holderId: ahead.id, queuedBehind: true } : {} };
-      }
-    }
-    return { key: waiter.roots[0] ?? "" };
-  }
-  /** What would block a new acquire of `roots` right now: a holder first, else a waiter. */
-  conflictWith(roots) {
-    for (const held of this.active) {
-      const key = this.conflictKey(roots, held.roots);
-      if (key !== void 0) return { key, ...held.id ? { holderId: held.id } : {} };
-    }
-    for (const w of this.waiting) {
-      const key = this.conflictKey(roots, w.roots);
-      if (key !== void 0)
-        return { key, ...w.id ? { holderId: w.id, queuedBehind: true } : {} };
-    }
-    return void 0;
-  }
-  canStart(roots) {
-    for (const held of this.active) {
-      if (this.conflict(roots, held.roots)) return false;
-    }
-    for (const w of this.waiting) {
-      if (this.conflict(roots, w.roots)) return false;
-    }
-    return true;
-  }
-  drainWaiting() {
-    for (let i = 0; i < this.waiting.length; ) {
-      const w = this.waiting[i];
-      let blocked = false;
-      for (const held of this.active) {
-        if (this.conflict(w.roots, held.roots)) {
-          blocked = true;
-          break;
-        }
-      }
-      if (!blocked) {
-        for (let j = 0; j < i; j++) {
-          if (this.conflict(w.roots, this.waiting[j].roots)) {
-            blocked = true;
-            break;
-          }
-        }
-      }
-      if (!blocked) {
-        this.waiting.splice(i, 1);
-        this.active.add({ ...w.id ? { id: w.id } : {}, roots: w.roots });
-        w.wake();
-      } else {
-        i++;
-      }
-    }
-  }
-  releaseOnce(hold) {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.active.delete(hold);
-      this.drainWaiting();
-    };
-  }
-  async acquire(roots, opts = {}) {
-    const { signal } = opts;
-    if (signal?.aborted) throw new AbortError();
-    const keySet = [...new Set(roots)];
-    if (keySet.length === 0) return () => {
-    };
-    if (this.canStart(keySet)) {
-      const hold = { ...opts.id ? { id: opts.id } : {}, roots: keySet };
-      this.active.add(hold);
-      return this.releaseOnce(hold);
-    }
-    rejectZeroWait(opts);
-    if (opts.refuseIfBusy) {
-      throw new WriteConflictError(this.conflictWith(keySet) ?? { key: keySet[0] ?? "" });
-    }
-    opts.onBeforeQueue?.();
-    await park(
-      this.waiting,
-      (wake) => ({
-        ...opts.id ? { id: opts.id } : {},
-        seq: opts.seq ?? ++this.seq,
-        roots: keySet,
-        wake
-      }),
-      opts,
-      () => ({ inFlight: this.held, queued: this.queued }),
-      () => this.drainWaiting()
-    );
-    const activeHold = [...this.active].find((h) => h.roots === keySet);
-    return activeHold ? this.releaseOnce(activeHold) : () => {
-    };
-  }
-  async run(roots, fn, signalOrOpts) {
-    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
-    const release = await this.acquire(roots, opts);
-    try {
-      if (opts.signal?.aborted) throw new AbortError();
-      return await fn();
-    } finally {
-      release();
-    }
-  }
-};
-var Admission = class {
-  semaphore;
-  conversationMutex = new KeyedMutex();
-  writeWorkspaceMutex = new OverlapMutex();
-  waiterSeq = 0;
-  /**
-   * Runs admitted past the queue-depth check that have not started yet. A run
-   * moving from the conversation lock to the write lock to the semaphore sits in
-   * no queue for a moment, so `queued` alone let a newcomer past a full cap (CON-3).
-   */
-  pendingAdmitted = 0;
-  constructor(limit, opts = {}) {
-    this.semaphore = new Semaphore(limit, opts);
-  }
-  get inFlight() {
-    return this.semaphore.inFlight;
-  }
-  get inFlightRead() {
-    return this.semaphore.inFlightRead;
-  }
-  get inFlightWrite() {
-    return this.semaphore.inFlightWrite;
-  }
-  get queued() {
-    return this.semaphore.queued + this.writeWorkspaceMutex.queued + this.conversationMutex.queued;
-  }
-  get maxConcurrency() {
-    return this.semaphore.limit;
-  }
-  get maxWriteConcurrency() {
-    return this.semaphore.writeLimit;
-  }
-  get maxQueueDepth() {
-    return this.semaphore.maxQueueDepth;
-  }
-  queuePosition(id) {
-    const semPos = this.semaphore.queuePosition(id);
-    if (semPos !== void 0) return semPos;
-    const mutexWaiters = [
-      ...this.writeWorkspaceMutex.queuedWaiters(),
-      ...this.conversationMutex.queuedWaiters()
-    ].sort((a, b) => a.seq - b.seq);
-    const idx = mutexWaiters.findIndex((w) => w.id === id);
-    return idx >= 0 ? this.semaphore.queued + idx + 1 : void 0;
-  }
-  /** Explains which gate (write lock, conversation lock, or concurrency slot) is holding `id`. */
-  queueBlocker(id) {
-    const conv = this.conversationMutex.blockerFor(id);
-    if (conv) return { kind: "conversation_lock", ...conv };
-    const write = this.writeWorkspaceMutex.blockerFor(id);
-    if (write) return { kind: "write_lock", ...write };
-    const lane = this.semaphore.waiterLane(id);
-    if (lane) return { kind: "slots", lane };
-    return void 0;
-  }
-  /** What would block a write run on `keys` from taking its write lock now, if anything. */
-  writeConflict(keys) {
-    return keys.length ? this.writeWorkspaceMutex.conflictWith(keys) : void 0;
-  }
-  run(conversationId, fn, signalOrOpts) {
-    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
-    const writeKeys = opts.writeLockKeys?.length ? opts.writeLockKeys : opts.writeLockKey ? [opts.writeLockKey] : void 0;
-    const hasTimeout = opts.queueWaitTimeoutMs !== void 0 && opts.queueWaitTimeoutMs >= 0;
-    const enqueuedAt = Date.now();
-    const deadline = hasTimeout ? enqueuedAt + opts.queueWaitTimeoutMs : void 0;
-    let configuredWaitSec = 0;
-    if (hasTimeout && opts.queueWaitTimeoutMs > 0) {
-      configuredWaitSec = Math.max(1, Math.round(opts.queueWaitTimeoutMs / 1e3));
-    }
-    let admittedToQueue = false;
-    let started = false;
-    const leaveQueue = () => {
-      if (admittedToQueue && !started) this.pendingAdmitted--;
-      started = true;
-    };
-    const checkQueueCapacity = () => {
-      if (admittedToQueue) return;
-      if (this.maxQueueDepth !== void 0 && this.pendingAdmitted >= this.maxQueueDepth) {
-        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.pendingAdmitted);
-      }
-      admittedToQueue = true;
-      this.pendingAdmitted++;
-    };
-    const timeoutContext = () => ({
-      waitedSec: configuredWaitSec,
-      inFlight: this.inFlight,
-      queued: this.queued
-    });
-    const start = () => {
-      if (admittedToQueue && deadline !== void 0 && Date.now() >= deadline) {
-        leaveQueue();
-        return Promise.reject(queueTimeoutError(timeoutContext()));
-      }
-      leaveQueue();
-      return fn();
-    };
-    const remainingWaitMs = () => deadline !== void 0 ? Math.max(0, deadline - Date.now()) : void 0;
-    const nextStageOpts = () => {
-      const waitMs = remainingWaitMs();
-      return {
-        ...opts.signal ? { signal: opts.signal } : {},
-        ...waitMs !== void 0 ? { queueWaitTimeoutMs: waitMs } : {},
-        ...opts.id ? { id: opts.id } : {},
-        seq: ++this.waiterSeq,
-        onBeforeQueue: checkQueueCapacity,
-        ...hasTimeout ? { timeoutContext } : {}
-      };
-    };
-    const runInSem = () => {
-      const waitMs = remainingWaitMs();
-      return this.semaphore.run(start, {
-        ...opts.lane ? { lane: opts.lane } : {},
-        ...opts.priority ? { priority: opts.priority } : {},
-        ...opts.signal ? { signal: opts.signal } : {},
-        ...waitMs !== void 0 ? { queueWaitTimeoutMs: waitMs } : {},
-        ...opts.id ? { id: opts.id } : {},
-        enqueuedAt,
-        checkQueueCapacity,
-        ...hasTimeout ? { timeoutContext } : {}
-      });
-    };
-    const runWithWriteLock = () => writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, {
-      ...nextStageOpts(),
-      ...opts.refuseOnWriteConflict ? { refuseIfBusy: true } : {}
-    }) : runInSem();
-    const admitted = conversationId ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts()) : runWithWriteLock();
-    return admitted.finally(leaveQueue);
-  }
-};
-
-// src/run-store.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import {
-  chmodSync,
-  mkdirSync as mkdirSync2,
-  readdirSync as readdirSync3,
-  readFileSync as readFileSync3,
-  rmSync as rmSync4,
-  statSync as statSync3,
-  writeFileSync as writeFileSync2
-} from "node:fs";
-import path6 from "node:path";
-
-// src/cooldown-store.ts
-import {
-  existsSync as existsSync3,
-  mkdirSync,
-  readdirSync as readdirSync2,
-  readFileSync,
-  renameSync,
-  rmSync as rmSync3,
-  statSync as statSync2,
-  writeFileSync
-} from "node:fs";
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
-import { homedir as homedir2 } from "node:os";
-import path5 from "node:path";
-var WIN_RETRYABLE_RENAME_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
-var sleepBuf = new Int32Array(new SharedArrayBuffer(4));
-function sleepSyncMs(ms) {
-  if (ms <= 0) return;
-  Atomics.wait(sleepBuf, 0, 0, ms);
-}
-function renameAtomicSync(from, to, opts = {}) {
-  const platform = opts.platform ?? process.platform;
-  const doRename = opts.rename ?? renameSync;
-  if (platform !== "win32") {
-    doRename(from, to);
-    return;
-  }
-  const maxAttempts = Math.max(1, opts.maxAttempts ?? 5);
-  const baseDelayMs = opts.baseDelayMs ?? 15;
-  const sleep3 = opts.sleepMs ?? sleepSyncMs;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      doRename(from, to);
-      return;
-    } catch (err) {
-      const code = err.code;
-      if (attempt >= maxAttempts || !code || !WIN_RETRYABLE_RENAME_CODES.has(code)) {
-        throw err;
-      }
-      sleep3(baseDelayMs * attempt);
-    }
-  }
-}
-function cacheDir(env = process.env) {
-  return path5.join(env.XDG_CACHE_HOME || path5.join(homedir2(), ".cache"), SERVER_NAME);
-}
-function legacyCacheDir(env = process.env) {
-  return path5.join(env.XDG_CACHE_HOME || path5.join(homedir2(), ".cache"), LEGACY_SERVER_NAME);
-}
-function parse3(raw) {
-  const v = JSON.parse(raw);
-  if (typeof v !== "object" || v === null) return {};
-  return Object.fromEntries(
-    Object.entries(v).filter(
-      (e) => typeof e[1] === "number" && Number.isFinite(e[1])
-    )
-  );
-}
-var RECORD_FILE_RE = /^([a-f0-9]{64})\.([\d.e+-]+)\.json$/;
-function parseRecordUntil(file2) {
-  const match = RECORD_FILE_RE.exec(file2);
-  if (!match) return void 0;
-  const until = Number(match[2]);
-  return Number.isFinite(until) ? until : void 0;
-}
-function merge2(a, b) {
-  const out = { ...a };
-  for (const [model, until] of Object.entries(b)) {
-    if (until > (out[model] ?? 0)) out[model] = until;
-  }
-  return out;
-}
-var FileCooldownStore = class {
-  constructor(dir, legacyDir, renameOpts) {
-    this.renameOpts = renameOpts;
-    const currentDir = dir ?? cacheDir();
-    const previousDir = legacyDir ?? (dir === void 0 ? legacyCacheDir() : void 0);
-    this.readDirs = [.../* @__PURE__ */ new Set([currentDir, ...previousDir === void 0 ? [] : [previousDir]])];
-    this.recordsDir = path5.join(currentDir, "cooldowns.d");
-  }
-  renameOpts;
-  readDirs;
-  recordsDir;
-  own = {};
-  fileCache = /* @__PURE__ */ new Map();
-  cachedDisk;
-  read(file2) {
-    try {
-      return parse3(readFileSync(file2, "utf8"));
-    } catch {
-      return {};
-    }
-  }
-  readCached(file2) {
-    let st;
-    try {
-      st = statSync2(file2);
-    } catch {
-      return { exists: false, changed: this.fileCache.delete(file2) };
-    }
-    const hit = this.fileCache.get(file2);
-    if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
-      return { exists: true, entries: hit.entries, changed: false };
-    }
-    let raw;
-    try {
-      raw = readFileSync(file2, "utf8");
-    } catch {
-      this.fileCache.delete(file2);
-      return { exists: false, changed: true };
-    }
-    let entries;
-    try {
-      entries = parse3(raw);
-    } catch {
-      entries = {};
-    }
-    this.fileCache.set(file2, {
-      ino: st.ino,
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-      ctimeMs: st.ctimeMs,
-      entries
-    });
-    return { exists: true, entries, changed: true };
-  }
-  records(dir = this.recordsDir) {
-    try {
-      return readdirSync2(dir).filter((file2) => RECORD_FILE_RE.test(file2));
-    } catch {
-      return [];
-    }
-  }
-  fromDisk() {
-    const present = /* @__PURE__ */ new Set();
-    const chunks = [];
-    let changed = this.cachedDisk === void 0;
-    for (const dir of this.readDirs) {
-      const snapshot = path5.join(dir, "cooldowns.json");
-      const snapRes = this.readCached(snapshot);
-      if (snapRes.exists) {
-        present.add(snapshot);
-        chunks.push(snapRes.entries);
-      }
-      if (snapRes.changed) changed = true;
-      const recordsDir = path5.join(dir, "cooldowns.d");
-      for (const file2 of this.records(recordsDir)) {
-        const full = path5.join(recordsDir, file2);
-        const recRes = this.readCached(full);
-        if (recRes.exists) {
-          present.add(full);
-          chunks.push(recRes.entries);
-        }
-        if (recRes.changed) changed = true;
-      }
-    }
-    for (const cachedPath of this.fileCache.keys()) {
-      if (!present.has(cachedPath)) {
-        this.fileCache.delete(cachedPath);
-        changed = true;
-      }
-    }
-    if (!changed && this.cachedDisk !== void 0) return this.cachedDisk;
-    let entries = {};
-    for (const chunk of chunks) entries = merge2(entries, chunk);
-    this.cachedDisk = entries;
-    return entries;
-  }
-  load() {
-    return merge2(this.fromDisk(), this.own);
-  }
-  save(entries, now) {
-    this.own = merge2(this.own, entries);
-    for (const [model, until] of Object.entries(this.own)) {
-      if (!Number.isFinite(until) || until <= now) delete this.own[model];
-    }
-    try {
-      mkdirSync(this.recordsDir, { recursive: true, mode: 448 });
-    } catch {
-      return;
-    }
-    for (const [model, until] of Object.entries(this.own)) this.write(model, until);
-    for (const file2 of this.records()) {
-      const fullPath = path5.join(this.recordsDir, file2);
-      const parsedUntil = parseRecordUntil(file2);
-      const expired = parsedUntil !== void 0 ? parsedUntil <= now : (() => {
-        const stored = Object.values(this.read(fullPath));
-        return stored.length > 0 && stored.every((until) => until <= now);
-      })();
-      if (expired) {
-        try {
-          rmSync3(fullPath, { force: true });
-          this.fileCache.delete(fullPath);
-          this.cachedDisk = void 0;
-        } catch {
-        }
-      }
-    }
-  }
-  clear(models, opts) {
-    if (models.length === 0) return;
-    const min = opts?.minUntilMs;
-    const hashes = /* @__PURE__ */ new Set();
-    for (const model of models) {
-      if (min === void 0 || (this.own[model] ?? 0) > min) delete this.own[model];
-      hashes.add(createHash("sha256").update(model).digest("hex"));
-    }
-    for (const file2 of this.records()) {
-      const prefix = file2.slice(0, 64);
-      if (!hashes.has(prefix)) continue;
-      const fullPath = path5.join(this.recordsDir, file2);
-      if (min !== void 0) {
-        const parsedUntil = parseRecordUntil(file2);
-        if (parsedUntil !== void 0) {
-          if (!(parsedUntil > min)) continue;
-        } else {
-          const stored = Object.values(this.read(fullPath));
-          if (stored.length > 0 && !stored.some((until) => until > min)) continue;
-        }
-      }
-      try {
-        rmSync3(fullPath, { force: true });
-        this.fileCache.delete(fullPath);
-        this.cachedDisk = void 0;
-      } catch {
-      }
-    }
-  }
-  write(model, until) {
-    const key = createHash("sha256").update(model).digest("hex");
-    const file2 = path5.join(this.recordsDir, `${key}.${until}.json`);
-    if (existsSync3(file2)) return;
-    const tmp = `${file2}.${process.pid}.${randomUUID2()}.tmp`;
-    try {
-      writeFileSync(tmp, JSON.stringify({ [model]: until }), {
-        encoding: "utf8",
-        mode: 384,
-        flag: "wx"
-      });
-      renameAtomicSync(tmp, file2, this.renameOpts);
-      this.cachedDisk = void 0;
-    } catch {
-      try {
-        rmSync3(tmp, { force: true });
-      } catch {
-      }
-    }
-  }
-};
-
-// src/process-identity.ts
-import { spawnSync as spawnSync2 } from "node:child_process";
-import { readFileSync as readFileSync2 } from "node:fs";
-import { win32 as win322 } from "node:path";
-function parseLinuxProcStatStart(stat4) {
-  const closeParen = stat4.lastIndexOf(")");
-  if (closeParen < 0) return void 0;
-  const rest = stat4.slice(closeParen + 1).trim();
-  if (!rest) return void 0;
-  const fields = rest.split(/\s+/);
-  const startTicks = fields[19];
-  if (!startTicks || !/^\d+$/.test(startTicks)) return void 0;
-  return `linux:${startTicks}`;
-}
-function defaultExecPs(pid, env) {
-  const res = spawnSync2("ps", ["-o", "lstart=", "-p", String(pid)], {
-    encoding: "utf8",
-    timeout: 1500,
-    env: { ...env, TZ: "UTC", LC_ALL: "C" }
-  });
-  return {
-    status: res.status,
-    stdout: typeof res.stdout === "string" ? res.stdout : "",
-    stderr: typeof res.stderr === "string" ? res.stderr : "",
-    ...res.error ? { error: res.error } : {}
-  };
-}
-function defaultExecWinStart(pid, env) {
-  const psExe = win322.join(
-    resolveWindowsSystemRoot(env),
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe"
-  );
-  const res = spawnSync2(
-    psExe,
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`
-    ],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 3e3
-    }
-  );
-  return {
-    status: res.status,
-    stdout: typeof res.stdout === "string" ? res.stdout : "",
-    stderr: typeof res.stderr === "string" ? res.stderr : "",
-    ...res.error ? { error: res.error } : {}
-  };
-}
-function readProcessStartToken(pid, deps = {}) {
-  if (!Number.isInteger(pid) || pid <= 0) return "gone";
-  const platform = deps.platform ?? process.platform;
-  const env = deps.env ?? process.env;
-  if (platform === "linux") {
-    try {
-      const stat4 = (deps.readProcStat ?? ((p) => readFileSync2(`/proc/${p}/stat`, "utf8")))(pid);
-      return parseLinuxProcStatStart(stat4);
-    } catch (err) {
-      const code = err.code;
-      if (code === "ENOENT" || code === "ESRCH") return "gone";
-      return void 0;
-    }
-  }
-  if (platform === "win32") {
-    const res2 = (deps.execWinStart ?? defaultExecWinStart)(pid, env);
-    if (res2.error) return void 0;
-    const out2 = res2.stdout.trim();
-    if (res2.status === 0 && /^\d+$/.test(out2)) return `win32:${out2}`;
-    if (/cannot find a process/i.test(res2.stderr)) return "gone";
-    return void 0;
-  }
-  const res = (deps.execPs ?? defaultExecPs)(pid, env);
-  if (res.error) return void 0;
-  const out = res.stdout.trim().replace(/\s+/g, " ");
-  if (res.status === 0 && out) return `posix:${out}`;
-  if (res.status !== 0 && !out && !res.stderr.trim()) return "gone";
-  return void 0;
-}
-var cachedSelfToken = null;
-function currentProcessStartToken() {
-  if (cachedSelfToken !== null) return cachedSelfToken;
-  const looked = readProcessStartToken(process.pid);
-  cachedSelfToken = looked && looked !== "gone" ? looked : void 0;
-  return cachedSelfToken;
-}
-
-// src/run-store.ts
-function sameRunRole(rec, fanoutParent) {
-  const legacyParent = rec.fanoutParent === void 0 && rec.fanout !== void 0 && rec.tool === "delegate_many";
-  return (rec.fanoutParent === true || legacyParent) === fanoutParent;
-}
-function recordUsageKnown(rec) {
-  return rec.usageKnown ?? (rec.state === "completed" || !isTerminalState(rec.state));
-}
-var SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
-var DEFAULT_RETENTION_HOURS = 168;
-var DEFAULT_MAX_RECORDS = 500;
-var CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
-var TMP_STALE_MS = 6e4;
-var TMP_LIVE_OWNER_STALE_MS = 10 * 6e4;
-var TMP_PID_RE = /^[A-Za-z0-9_-]+\.json\.(\d+)\.[a-f0-9]{8}\.tmp$/;
-function deepFreeze(value) {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const v of Object.values(value)) deepFreeze(v);
-  }
-  return value;
-}
-var PROCESS_BOOT_ID = randomBytes2(8).toString("hex");
-function makeRunId(now = Date.now()) {
-  const ts = now.toString(36);
-  const rand = randomBytes2(4).toString("hex");
-  return `run_${ts}_${rand}`;
-}
-function isValidRunId(id) {
-  return SAFE_RUN_ID.test(id);
-}
-function isTerminalState(state) {
-  return state !== "queued" && state !== "running";
-}
-function hasStartEvidence(rec) {
-  return rec.startedAt !== void 0 || !!rec.childPid || !!rec.writeSummary || !!rec.partialOutput || !!rec.output || (rec.numTurns ?? 0) > 0 || (rec.lastStep ?? 0) > 0 || (rec.liveSteps ?? 0) > 0 || (rec.usage?.totalTokens ?? 0) > 0 || (rec.liveUsage?.totalTokens ?? 0) > 0;
-}
-function modelOfSession(rec, id) {
-  if (rec.sessionId !== id || rec.failureKind === "session_not_found" || rec.state === "queued" || rec.finishedReason === "not_started" || rec.state === "cancelled" && !hasStartEvidence(rec))
-    return;
-  return rec.model;
-}
-function isReusableForIdempotency(rec) {
-  if (rec.state === "cancelled") return rec.lane === "write" && hasStartEvidence(rec);
-  if (rec.state === "failed" && rec.finishedReason === "not_started") return false;
-  return true;
-}
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM";
-  }
-}
-function dropPendingSteers(log, reason) {
-  return log?.map((s) => {
-    if (s.status === "sending") return { ...s, status: "uncertain", reason };
-    if (s.status === "pending") return { ...s, status: "dropped", reason };
-    return s;
-  });
-}
-function healStaleRecord(rec, currentBootId = PROCESS_BOOT_ID, readPidStart, now = Date.now()) {
-  if (isTerminalState(rec.state)) return rec;
-  const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
-  const deadOtherPid = rec.pid !== process.pid && !isPidAlive(rec.pid);
-  let recycledOtherPid = false;
-  if (!samePidWrongBoot && !deadOtherPid && rec.pid !== process.pid && typeof rec.pidStart === "string" && rec.pidStart.length > 0 && readPidStart) {
-    const liveStart = readPidStart(rec.pid);
-    if (liveStart === "gone" || typeof liveStart === "string" && liveStart !== rec.pidStart) {
-      recycledOtherPid = true;
-    }
-  }
-  if (samePidWrongBoot || deadOtherPid || recycledOtherPid) {
-    return {
-      ...rec,
-      ...rec.fanout ? {
-        fanout: settleLegs(
-          rec.fanout,
-          "Interrupted: the owning server exited before this leg finished."
-        )
-      } : {},
-      ...rec.steering ? { steering: dropPendingSteers(rec.steering, "the bridge process running it exited") } : {},
-      state: "interrupted",
-      error: rec.error ?? (recycledOtherPid ? `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished (PID was recycled by another process).` : `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`),
-      finishedReason: rec.finishedReason ?? "server_exited",
-      finishedAt: rec.finishedAt ?? Math.max(now, rec.startedAt ?? rec.enqueuedAt)
-    };
-  }
-  return rec;
-}
-function settleLegs(fanout, error62) {
-  const legs = fanout.legs.map(
-    (leg) => leg.state === "queued" || leg.state === "running" ? { ...leg, state: "failed", error: leg.error ?? error62 } : leg
-  );
-  return { ...fanout, legs, completed: legs.length };
-}
-function runsDir(env = process.env) {
-  return env.AGY_RUN_STORE_DIR || path6.join(cacheDir(env), "runs");
-}
-var PID_START_CACHE_TTL_MS = 5e3;
-var PID_START_CACHE_MAX = 64;
-var FileRunStore = class {
-  dir;
-  saveFailureReported = false;
-  failedWrites = 0;
-  lastSaveError;
-  lastSaveFailedAt;
-  onSaveError;
-  readPidStartFn;
-  pidStartCache = /* @__PURE__ */ new Map();
-  retentionMs;
-  maxRecords;
-  bootId;
-  renameOpts;
-  writesSincePrune = 0;
-  /** Set while writing a healed record back, so that write cannot start a nested prune. */
-  persistingHeal = false;
-  /**
-   * Parsed records keyed by file name, validated against the file's identity on
-   * every list. Writers replace a record by renaming a new temp file over it,
-   * so a rewrite always changes the inode; size and both times guard the rest.
-   * Other server processes share the directory, so nothing is trusted without
-   * that per-file check.
-   */
-  cache = /* @__PURE__ */ new Map();
-  /** File bytes behind the cached records; parsing past the budget is not cached. */
-  cachedBytes = 0;
-  dropCached(name) {
-    const hit = this.cache.get(name);
-    if (!hit) return;
-    this.cachedBytes -= hit.size;
-    this.cache.delete(name);
-  }
-  constructor(dir = runsDir(), opts = {}) {
-    this.dir = dir;
-    this.renameOpts = opts.renameOpts;
-    this.onSaveError = opts.onSaveError;
-    this.readPidStartFn = opts.readProcessStart ?? ((pid) => readProcessStartToken(pid));
-    this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 36e5;
-    this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
-    this.bootId = opts.bootId ?? PROCESS_BOOT_ID;
-  }
-  lookupPidStart = (pid) => {
-    const now = Date.now();
-    const cached2 = this.pidStartCache.get(pid);
-    if (cached2 && now - cached2.at < PID_START_CACHE_TTL_MS) return cached2.token;
-    const token = this.readPidStartFn(pid);
-    if (this.pidStartCache.size >= PID_START_CACHE_MAX) {
-      const oldest = this.pidStartCache.keys().next().value;
-      if (oldest !== void 0) this.pidStartCache.delete(oldest);
-    }
-    this.pidStartCache.set(pid, { token, at: now });
-    return token;
-  };
-  health() {
-    return {
-      failedWrites: this.failedWrites,
-      ...this.lastSaveError ? { lastError: this.lastSaveError } : {},
-      ...this.lastSaveFailedAt !== void 0 ? { lastFailedAt: this.lastSaveFailedAt } : {},
-      dir: this.dir
-    };
-  }
-  fileFor(runId) {
-    if (!isValidRunId(runId)) return null;
-    return path6.join(this.dir, `${runId}.json`);
-  }
-  save(record2) {
-    const file2 = this.fileFor(record2.runId);
-    if (!file2) return false;
-    try {
-      mkdirSync2(this.dir, { recursive: true, mode: 448 });
-      try {
-        chmodSync(this.dir, 448);
-      } catch {
-      }
-      const writeOnce = () => {
-        const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
-        try {
-          writeFileSync2(tmp, JSON.stringify(record2), { encoding: "utf8", mode: 384 });
-          renameAtomicSync(tmp, file2, this.renameOpts);
-        } catch (err) {
-          rmSync4(tmp, { force: true });
-          throw err;
-        }
-      };
-      try {
-        writeOnce();
-      } catch (err) {
-        if (err.code !== "ENOENT") throw err;
-        writeOnce();
-      }
-      this.saveFailureReported = false;
-      if (!this.persistingHeal && ++this.writesSincePrune >= 25) {
-        this.writesSincePrune = 0;
-        this.prune();
-      }
-      return true;
-    } catch (err) {
-      const code = err.code ?? String(err);
-      this.failedWrites += 1;
-      this.lastSaveError = code;
-      this.lastSaveFailedAt = Date.now();
-      if (!this.saveFailureReported) {
-        this.saveFailureReported = true;
-        console.error(`antigravity-mcp: run records are not being saved in ${this.dir} (${code}).`);
-        try {
-          this.onSaveError?.(code);
-        } catch {
-        }
-      }
-      return false;
-    }
-  }
-  /**
-   * Heals a record whose owning server is gone and writes the terminal
-   * `interrupted` state back, so the file on disk agrees with what readers see.
-   * Healing only fires once the owner is provably dead, so no live writer races
-   * this save. A failed save still returns the healed record.
-   */
-  heal(rec) {
-    const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
-    if (healed === rec) return rec;
-    this.persistingHeal = true;
-    try {
-      this.save(healed);
-    } finally {
-      this.persistingHeal = false;
-    }
-    return healed;
-  }
-  get(runId) {
-    const file2 = this.fileFor(runId);
-    if (!file2) return null;
-    try {
-      const parsed = JSON.parse(readFileSync3(file2, "utf8"));
-      if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      return this.heal(parsed);
-    } catch {
-      return null;
-    }
-  }
-  /** Parsed record for one file name, from the cache when the file is unchanged. Pre-heal, frozen. */
-  cachedRecord(name) {
-    const runId = name.slice(0, -5);
-    const file2 = this.fileFor(runId);
-    if (!file2) return null;
-    let st;
-    try {
-      st = statSync3(file2);
-    } catch {
-      this.dropCached(name);
-      return null;
-    }
-    const hit = this.cache.get(name);
-    if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
-      return hit.rec;
-    }
-    this.dropCached(name);
-    try {
-      const parsed = JSON.parse(readFileSync3(file2, "utf8"));
-      if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
-      const rec = deepFreeze(parsed);
-      if (this.cachedBytes + st.size > CACHE_BYTE_BUDGET) return rec;
-      this.cachedBytes += st.size;
-      this.cache.set(name, {
-        ino: st.ino,
-        size: st.size,
-        mtimeMs: st.mtimeMs,
-        ctimeMs: st.ctimeMs,
-        rec
-      });
-      return rec;
-    } catch {
-      return null;
-    }
-  }
-  list(limit = 50) {
-    let names;
-    try {
-      names = readdirSync3(this.dir);
-    } catch {
-      this.cache.clear();
-      this.cachedBytes = 0;
-      return [];
-    }
-    const present = /* @__PURE__ */ new Set();
-    const out = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      present.add(name);
-      const rec = this.cachedRecord(name);
-      if (rec) out.push(rec);
-    }
-    for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
-    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1));
-    return out.slice(0, Math.max(1, limit)).map((rec) => {
-      const healed = this.heal(rec);
-      return healed === rec ? { ...rec } : healed;
-    });
-  }
-  findByIdempotencyKey(key, fanoutParent = false) {
-    const all = this.list(this.maxRecords);
-    return all.find(
-      (r) => r.idempotencyKey === key && isReusableForIdempotency(r) && sameRunRole(r, fanoutParent)
-    ) ?? null;
-  }
-  findModelBySession(sessionId) {
-    const all = this.list(this.maxRecords);
-    for (const rec of all) {
-      const model = modelOfSession(rec, sessionId);
-      if (model) return model;
-    }
-    return void 0;
-  }
-  prune(now = Date.now()) {
-    const all = this.list(Number.MAX_SAFE_INTEGER);
-    const cutoff = now - this.retentionMs;
-    let keptTerminal = 0;
-    for (const rec of all) {
-      if (!isTerminalState(rec.state)) continue;
-      const stamp = rec.finishedAt ?? rec.enqueuedAt;
-      keptTerminal++;
-      if (stamp < cutoff || keptTerminal > this.maxRecords) {
-        const file2 = this.fileFor(rec.runId);
-        if (file2) rmSync4(file2, { force: true });
-      }
-    }
-    let names;
-    try {
-      names = readdirSync3(this.dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const pidMatch = TMP_PID_RE.exec(name);
-      if (!pidMatch) continue;
-      const tmpPid = Number(pidMatch[1]);
-      const ownerAlive = tmpPid !== process.pid && isPidAlive(tmpPid);
-      const full = path6.join(this.dir, name);
-      let old = false;
-      try {
-        old = now - statSync3(full).mtimeMs >= (ownerAlive ? TMP_LIVE_OWNER_STALE_MS : TMP_STALE_MS);
-      } catch {
-        old = false;
-      }
-      if (old) rmSync4(full, { force: true });
-    }
-  }
-};
-var MemoryRunStore = class {
-  map = /* @__PURE__ */ new Map();
-  retentionMs;
-  maxRecords;
-  constructor(opts = {}) {
-    this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 36e5;
-    this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
-  }
-  save(record2) {
-    this.map.set(record2.runId, structuredClone(record2));
-    return true;
-  }
-  get(runId) {
-    const rec = this.map.get(runId);
-    return rec ? structuredClone(rec) : null;
-  }
-  list(limit = 50) {
-    return [...this.map.values()].sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1)).slice(0, Math.max(1, limit)).map((r) => structuredClone(r));
-  }
-  findByIdempotencyKey(key, fanoutParent = false) {
-    for (const rec of this.list(this.maxRecords)) {
-      if (rec.idempotencyKey === key && isReusableForIdempotency(rec) && sameRunRole(rec, fanoutParent)) {
-        return rec;
-      }
-    }
-    return null;
-  }
-  findModelBySession(sessionId) {
-    for (const rec of this.list(this.maxRecords)) {
-      const model = modelOfSession(rec, sessionId);
-      if (model) return model;
-    }
-    return void 0;
-  }
-  prune(now = Date.now()) {
-    const all = this.list(Number.MAX_SAFE_INTEGER);
-    const cutoff = now - this.retentionMs;
-    let keptTerminal = 0;
-    for (const rec of all) {
-      if (!isTerminalState(rec.state)) continue;
-      const stamp = rec.finishedAt ?? rec.enqueuedAt;
-      keptTerminal++;
-      if (stamp < cutoff || keptTerminal > this.maxRecords) {
-        this.map.delete(rec.runId);
-      }
-    }
-  }
-};
-
-// src/steering.ts
-var MAX_STEER_CHARS = 4e3;
-var MAX_STEER_REPLACE_CHARS = 128e3;
-var MIN_STEER_TURN_SEC = 15;
-var RECORDED_STEER_CHARS = 500;
-function headerSafe(text2, max = 300) {
-  return text2.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
-}
-var SteerBox = class {
-  constructor(now = Date.now, redactText = true) {
-    this.now = now;
-    this.redactText = redactText;
-  }
-  now;
-  redactText;
-  boxes = /* @__PURE__ */ new Map();
-  /** True while this process is executing the run. */
-  has(runId) {
-    return this.boxes.has(runId);
-  }
-  /** Opens a run's box. Called before anyone can learn the run id. */
-  open(runId) {
-    this.boxes.set(runId, { pending: [], all: [], started: false, sealed: false });
-  }
-  /** Accepts a steer for a run still able to take one, or says why not. */
-  submit(runId, text2, mode = "append") {
-    const modeTag = mode === "replace" ? { mode } : {};
-    const box = this.boxes.get(runId);
-    if (!box || box.sealed) {
-      return { accepted: false, ...modeTag, reason: "the run has finished its last turn" };
-    }
-    if (mode === "replace") {
-      if (box.started) {
-        return {
-          accepted: false,
-          mode,
-          reason: 'turn 1 has already started; prompt can only be replaced while queued (use mode="append" to steer at the next turn boundary)'
-        };
-      }
-      if (box.pending.length > 0) {
-        this.drop(box.pending, "superseded by queued prompt replacement");
-        box.pending = [];
-      }
-    }
-    const shown = (this.redactText ? redact(text2).text : text2).slice(0, RECORDED_STEER_CHARS);
-    const entry = {
-      text: text2,
-      mode,
-      record: {
-        at: this.now(),
-        text: shown,
-        status: "pending",
-        ...modeTag
-      }
-    };
-    box.pending.push(entry);
-    box.all.push(entry);
-    return { accepted: true, ...modeTag, position: box.pending.length };
-  }
-  /**
-   * Marks turn 1 as started and takes the longest sendable prefix of pending
-   * steers before turn 1 spawns without sealing the box (`S8`). Any unsendable
-   * `mode: "replace"` entry is dropped instead of leaking into turn-2 `steerPrompt`.
-   */
-  takeBeforeStart(runId, selectCount) {
-    const box = this.boxes.get(runId);
-    if (!box || box.sealed) return { taken: [], droppedUnfitReplace: false };
-    box.started = true;
-    if (box.pending.length === 0) return { taken: [], droppedUnfitReplace: false };
-    const count = Math.max(0, Math.min(box.pending.length, selectCount(box.pending)));
-    if (count === 0) {
-      const unfitReplaces = box.pending.filter((e) => e.mode === "replace");
-      if (unfitReplaces.length > 0) {
-        this.drop(unfitReplaces, "queued prompt replacement exceeded sendable prompt limits");
-        box.pending = box.pending.filter((e) => e.mode !== "replace");
-        return { taken: [], droppedUnfitReplace: true };
-      }
-      return { taken: [], droppedUnfitReplace: false };
-    }
-    const taken = box.pending.slice(0, count);
-    box.pending = box.pending.slice(count);
-    return { taken, droppedUnfitReplace: false };
-  }
-  /**
-   * At a turn boundary: takes every pending steer, or, when none is pending,
-   * seals the box so later steers are refused. One synchronous step.
-   */
-  take(runId) {
-    const box = this.boxes.get(runId);
-    if (!box) return [];
-    if (box.pending.length === 0) {
-      box.sealed = true;
-      return [];
-    }
-    const batch = box.pending;
-    box.pending = [];
-    return batch;
-  }
-  sending(batch) {
-    for (const e of batch) e.record.status = "sending";
-  }
-  /** Only a confirmed turn can establish delivery. */
-  delivered(batch, turn) {
-    for (const e of batch) {
-      e.record.status = "delivered";
-      e.record.afterTurn = turn;
-    }
-  }
-  /** Records whether a taken batch was unsent or its delivery could not be confirmed. */
-  drop(batch, reason, uncertain = false) {
-    const safe = headerSafe(reason);
-    for (const e of batch) {
-      e.record.status = uncertain ? "uncertain" : "dropped";
-      e.record.reason = safe;
-      delete e.record.afterTurn;
-    }
-  }
-  /** Refuses further steers and drops whatever is still pending. */
-  seal(runId, reason) {
-    const box = this.boxes.get(runId);
-    if (!box) return;
-    box.sealed = true;
-    this.drop(box.pending, reason);
-    box.pending = [];
-  }
-  /** Seals the box, drops what is pending and forgets the run. Returns its steer log. */
-  close(runId, reason) {
-    this.seal(runId, reason);
-    const log = this.log(runId);
-    this.boxes.delete(runId);
-    return log;
-  }
-  /** The run's steer log so far, or undefined when nothing was ever sent. */
-  log(runId) {
-    const box = this.boxes.get(runId);
-    return box && box.all.length > 0 ? box.all.map((e) => ({ ...e.record })) : void 0;
-  }
-};
-function steeringSummary(log) {
-  if (!log?.length) return void 0;
-  const count = (s) => log.filter((r) => r.status === s).length;
-  const parts = [
-    count("sending") ? `${count("sending")} sending (awaiting confirmation)` : "",
-    count("uncertain") ? `${count("uncertain")} unconfirmed (inspect before resending)` : "",
-    count("delivered") ? `${count("delivered")} delivered` : "",
-    count("pending") ? `${count("pending")} pending (sent when the current turn ends)` : "",
-    count("dropped") ? `${count("dropped")} dropped` : ""
-  ].filter(Boolean);
-  const reasons = [...new Set(log.flatMap((r) => r.reason ? [headerSafe(r.reason)] : []))].filter(
-    Boolean
-  );
-  return `steering: ${parts.join(", ")}${reasons.length ? ` (${reasons.join("; ")})` : ""}`;
-}
-function droppedSteerLines(log) {
-  if (!log?.length) return [];
-  return log.filter((r) => r.status === "dropped" || r.status === "uncertain").map((r, i) => {
-    const why = r.reason ? ` (${headerSafe(r.reason, 160)})` : "";
-    return `${r.status === "uncertain" ? "unconfirmed" : "undelivered"} steer #${i + 1}${why}: ${headerSafe(r.text, 240)}`;
-  });
-}
-function foldSteersIntoPrompt(basePrompt, texts) {
-  const body = texts.length === 1 ? texts[0] : texts.map((t, i) => `Message ${i + 1}:
-${t}`).join("\n\n");
-  return `${basePrompt}
-
---- orchestrator steering received before this turn started ---
-Apply the instructions below to the task above:
-
-` + body;
-}
-function composeQueuedPrompt(basePrompt, entries, transformReplacement) {
-  let replaceIdx = -1;
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].mode === "replace") {
-      replaceIdx = i;
-      break;
-    }
-  }
-  if (replaceIdx >= 0) {
-    const raw = entries[replaceIdx].text;
-    const base = transformReplacement ? transformReplacement(raw) : raw;
-    const trailing = entries.slice(replaceIdx + 1).map((e) => e.text);
-    return trailing.length ? foldSteersIntoPrompt(base, trailing) : base;
-  }
-  return foldSteersIntoPrompt(
-    basePrompt,
-    entries.map((e) => e.text)
-  );
-}
-function foldQueuedSteersForStart(opts) {
-  const canSend = (entries) => {
-    try {
-      assertPromptIsSendable(composeQueuedPrompt(opts.prompt, entries, opts.transformReplacement), {
-        allowLeadingDash: opts.allowLeadingDash
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const { taken: batch, droppedUnfitReplace } = opts.box.takeBeforeStart(opts.runId, (entries) => {
-    if (canSend(entries)) return entries.length;
-    let replaceIdx = -1;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      if (entries[i].mode === "replace") {
-        replaceIdx = i;
-        break;
-      }
-    }
-    const minCount = Math.max(1, replaceIdx + 1);
-    if (!canSend(entries.slice(0, minCount))) return 0;
-    let lo = minCount;
-    let hi = entries.length - 1;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (canSend(entries.slice(0, mid))) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  });
-  if (droppedUnfitReplace) opts.onSteering(opts.box.log(opts.runId) ?? []);
-  if (batch.length === 0) return { prompt: opts.prompt, commit: () => {
-  }, rollback: () => {
-  } };
-  const merged = composeQueuedPrompt(opts.prompt, batch, opts.transformReplacement);
-  opts.box.sending(batch);
-  opts.onSteering(opts.box.log(opts.runId) ?? []);
-  return {
-    prompt: merged,
-    commit: () => {
-      opts.box.delivered(batch, 0);
-      opts.onSteering(opts.box.log(opts.runId) ?? []);
-    },
-    rollback: (reason, uncertain) => {
-      opts.box.drop(batch, reason, uncertain);
-      opts.onSteering(opts.box.log(opts.runId) ?? []);
-    }
-  };
-}
-function steerPrompt(texts) {
-  const body = texts.length === 1 ? texts[0] : texts.map((t, i) => `Message ${i + 1}:
-${t}`).join("\n\n");
-  return "The orchestrator that gave you this task sent the message below while you were working. Apply it to the same task: continue from where you are, and finish with the report the task asked for.\n\n" + body;
-}
-function addUsage(a, b) {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    thinkingTokens: a.thinkingTokens + b.thinkingTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    totalTokens: a.totalTokens + b.totalTokens
-  };
-}
-function mergeTurns(a, b, turn, maxOutputChars = Number.POSITIVE_INFINITY) {
-  const { continuation: _steerContinuation, ...rest } = b;
-  const joined = `${a.output}
-
---- turn ${turn + 1}, after the orchestrator's steering ---
-
-${b.output}`;
-  const cut = truncate(joined, maxOutputChars);
-  const truncatedFrom = Math.max(cut.from ?? 0, a.truncatedFrom ?? 0, b.truncatedFrom ?? 0);
-  const structuredOutput = b.structuredOutput ?? a.structuredOutput;
-  return {
-    ...rest,
-    ...a.continuation ? { continuation: a.continuation } : {},
-    output: cut.text,
-    ...truncatedFrom > 0 ? { truncatedFrom } : {},
-    ...structuredOutput !== void 0 ? { structuredOutput } : {},
-    model: b.model ?? a.model,
-    // A steer turn continues the run's own conversation (checked by the caller).
-    sessionId: a.sessionId,
-    attempts: [...a.attempts, ...b.attempts],
-    deniedActions: [...a.deniedActions, ...b.deniedActions],
-    usage: addUsage(a.usage, b.usage),
-    usageKnown: a.usageKnown !== false && b.usageKnown !== false,
-    numTurns: a.numTurns + b.numTurns,
-    redactions: a.redactions + b.redactions,
-    ...a.note || b.note ? { note: [a.note, b.note].filter(Boolean).join(" ") } : {}
-  };
-}
-function blocker(o, acc) {
-  if (o.signal.aborted) return "the run was cancelled";
-  if (!acc.sessionId) return "the turn returned no session id to continue";
-  if (acc.timedOut) return "the turn timed out";
-  if (o.maxTokens !== void 0 && acc.usageKnown === false) {
-    return "the run's token use is unknown, so its token budget cannot be shared with another turn";
-  }
-  if (o.maxTokens !== void 0 && acc.usage.totalTokens >= o.maxTokens) {
-    return "the run's token budget is spent";
-  }
-  if (o.maxCacheReadTokens !== void 0 && acc.usageKnown === false) {
-    return "the run's token use is unknown, so its cached-read budget cannot be shared with another turn";
-  }
-  if (o.maxCacheReadTokens !== void 0 && acc.usage.cacheReadTokens >= o.maxCacheReadTokens) {
-    return "the run's cached-read budget is spent";
-  }
-  if (o.secondsLeft() < MIN_STEER_TURN_SEC) return "too little of the run's timeout is left";
-  return void 0;
-}
-function notContinued(acc, next) {
-  if (!next.sessionId) {
-    return "agy reported no session id for the steer turn, so it may not have continued this run";
-  }
-  if (next.sessionId !== acc.sessionId) {
-    return `agy answered the steer from a different conversation (${next.sessionId}), without this run's context`;
-  }
-  return void 0;
-}
-async function continueWithSteers(o) {
-  let acc = o.first;
-  let turn = 1;
-  const persist = () => o.onSteering(o.box.log(o.runId) ?? []);
-  const lose = (batch, reason, uncertain = false) => {
-    o.box.drop(batch, reason, uncertain);
-    o.box.seal(o.runId, reason);
-    persist();
-  };
-  const noted = (reason, uncertain = false) => {
-    const status = uncertain ? "Steering delivery unconfirmed" : "Steering was not applied";
-    return [acc.note, `${status}: ${headerSafe(reason)}.`].filter(Boolean).join(" ");
-  };
-  for (; ; ) {
-    const batch = o.box.take(o.runId);
-    if (batch.length === 0) break;
-    const why = blocker(o, acc);
-    if (why) {
-      lose(batch, why);
-      break;
-    }
-    o.box.sending(batch);
-    persist();
-    let next;
-    try {
-      if (o.signal.aborted) throw markNotStarted(new AbortError());
-      next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId, {
-        ...o.maxTokens !== void 0 ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {},
-        ...o.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens } : {},
-        timeoutSec: Math.floor(o.secondsLeft()),
-        spent: acc.usage
-      });
-    } catch (err) {
-      const failure2 = err;
-      const cause = failure2?.cause;
-      const unconfirmed = !!(failure2?.treeKillUnconfirmed || cause?.treeKillUnconfirmed);
-      const attempt = { ...cause, ...failure2 };
-      const unsent = !unconfirmed && isZeroTurnFailure(attempt);
-      const totals = {
-        usage: attempt.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
-        usageKnown: acc.usageKnown !== false && (unsent || attempt.usageKnown === true && !!attempt.usage),
-        numTurns: acc.numTurns + (attempt.numTurns ?? 0),
-        attempts: [...acc.attempts, ...attempt.attempts ?? []]
-      };
-      const reason = o.signal.aborted ? "the run was cancelled during the steering turn" : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
-      lose(batch, reason, !unsent);
-      if (o.signal.aborted || unconfirmed) {
-        const partial2 = attempt.partialOutput ?? "";
-        const joined = partial2 ? `${acc.output}
-
---- partial steering turn ${turn + 1} ---
-
-${partial2}` : acc.output;
-        const metadata = {
-          ...totals,
-          conversationId: attempt.conversationId ?? acc.sessionId,
-          partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
-          ...unconfirmed ? { treeKillUnconfirmed: true } : {},
-          ...unsent ? { finishedReason: "interrupted" } : {}
-        };
-        if (cause instanceof Error) Object.assign(cause, metadata);
-        throw Object.assign(err instanceof Error ? err : new Error(reason), metadata, {
-          steerTurnPartial: partial2
-        });
-      }
-      acc = { ...acc, ...totals, note: noted(reason, !unsent) };
-      break;
-    }
-    const lost = notContinued(acc, next);
-    if (lost) {
-      lose(batch, lost);
-      acc = {
-        ...acc,
-        usage: addUsage(acc.usage, next.usage),
-        usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
-        note: noted(lost)
-      };
-      break;
-    }
-    o.box.delivered(batch, turn);
-    persist();
-    acc = mergeTurns(acc, next, turn, o.maxOutputChars);
-    o.onTurnMerged?.(turn, next);
-    turn += 1;
-  }
-  const log = o.box.log(o.runId);
-  return log ? { ...acc, steering: log } : acc;
-}
-function steerRecord(box, runs, runId, message, opts = {}) {
-  const mode = opts.mode ?? "append";
-  const modeTag = mode === "replace" ? { mode } : {};
-  const record2 = runs.get(runId);
-  if (!record2) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
-  if (record2.fanoutParent || record2.fanout) {
-    const legs = (record2.fanout?.legs ?? []).flatMap((l) => l.runId ? [l.runId] : []);
-    return {
-      accepted: false,
-      ...modeTag,
-      reason: "a delegate_many parent has no conversation of its own; steer one of its legs" + (legs.length ? `: ${legs.join(", ")}` : " once they start"),
-      record: record2
-    };
-  }
-  if (!isTerminalState(record2.state) && !box.has(runId)) {
-    return {
-      accepted: false,
-      ...modeTag,
-      reason: `this server process does not run it (it belongs to process ${record2.pid}, or to one that has since stopped); steer it from the session that started it`,
-      record: record2
-    };
-  }
-  if (mode === "replace") {
-    const effective = record2.briefPrecedence ? applyBriefPrecedence(message) : message;
-    try {
-      assertPromptIsSendable(effective, { allowLeadingDash: opts.allowLeadingDash ?? true });
-    } catch (err) {
-      return {
-        accepted: false,
-        mode,
-        reason: err instanceof Error ? err.message : String(err),
-        record: record2
-      };
-    }
-  }
-  const outcome = box.submit(runId, message, mode);
-  const log = box.log(runId);
-  if (outcome.accepted && log) runs.noteSteering(runId, log);
-  return { ...outcome, record: runs.get(runId) ?? record2 };
-}
-function steerRecords(box, runs, runIds, message, opts = {}) {
-  const mode = opts.mode ?? "append";
-  const unique = [...new Set(runIds)];
-  const results = [];
-  let accepted = 0;
-  for (const id of unique) {
-    try {
-      const r = steerRecord(box, runs, id, message, opts);
-      if (r.accepted) {
-        accepted++;
-        results.push({
-          runId: id,
-          accepted: true,
-          mode,
-          state: r.record.state,
-          position: r.position
-        });
-      } else {
-        results.push({
-          runId: id,
-          accepted: false,
-          mode,
-          state: r.record.state,
-          reason: r.reason
-        });
-      }
-    } catch (err) {
-      results.push({
-        runId: id,
-        accepted: false,
-        mode,
-        reason: err instanceof Error ? err.message : String(err)
-      });
-    }
-  }
-  return {
-    mode,
-    total: results.length,
-    accepted,
-    rejected: results.length - accepted,
-    results
-  };
-}
-
-// src/sandbox-profiles.ts
-import { existsSync as existsSync4, lstatSync as lstatSync2, readFileSync as readFileSync4, realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import path7 from "node:path";
-var WRITE_PROFILES = [
-  "go",
-  "node",
-  "rust",
-  "python",
-  "caches",
-  "docker",
-  "sockets"
-];
-var WRITE_PROFILE_SET = new Set(WRITE_PROFILES);
-function isWriteProfile(value) {
-  return WRITE_PROFILE_SET.has(value);
-}
-function safeRealpath(target) {
-  try {
-    return realpathSync3(target);
-  } catch {
-    return void 0;
-  }
-}
-function safeStat(target) {
-  try {
-    return statSync4(target);
-  } catch {
-    return void 0;
-  }
-}
-function safeLstat(target) {
-  try {
-    return lstatSync2(target);
-  } catch {
-    return void 0;
-  }
-}
-function isRegularNonSymlinkFile(target) {
-  const lst = safeLstat(target);
-  return Boolean(lst && !lst.isSymbolicLink() && lst.isFile());
-}
-function isRealNonSymlinkDir(target) {
-  const lst = safeLstat(target);
-  return Boolean(lst && !lst.isSymbolicLink() && lst.isDirectory());
-}
-function safeCommonSubpath(commonDir, relParts, expectDir) {
-  let cur = commonDir;
-  for (let i = 0; i < relParts.length; i++) {
-    cur = path7.join(cur, relParts[i]);
-    const lst = safeLstat(cur);
-    if (!lst) return path7.join(commonDir, ...relParts);
-    if (lst.isSymbolicLink()) return void 0;
-    const isLeaf = i === relParts.length - 1;
-    if (!isLeaf && !lst.isDirectory()) return void 0;
-    if (isLeaf && (expectDir ? !lst.isDirectory() : !lst.isFile())) return void 0;
-  }
-  return cur;
-}
-function safeCarveDir(raw, home) {
-  if (!raw?.trim()) return void 0;
-  const resolved = path7.resolve(raw.trim());
-  if (path7.dirname(resolved) === resolved) return void 0;
-  if (resolved === home || resolved === safeRealpath(home)) return void 0;
-  return resolved;
-}
-function readTrimmedFile(filePath) {
-  try {
-    return readFileSync4(filePath, "utf8").slice(0, 4096).trim() || void 0;
-  } catch {
-    return void 0;
-  }
-}
-function resolveVerifiedWorktreeGitDir(dotGit, home) {
-  const canonDotGit = safeRealpath(dotGit);
-  const content = readTrimmedFile(dotGit);
-  const match = content ? /^gitdir:\s*(.+)$/m.exec(content) : null;
-  if (!canonDotGit || !match?.[1]) return void 0;
-  const gitDir = safeRealpath(path7.resolve(path7.dirname(dotGit), match[1].trim()));
-  const safeGitDir = gitDir ? safeCarveDir(gitDir, home) : void 0;
-  if (!safeGitDir || !isRealNonSymlinkDir(safeGitDir)) return void 0;
-  if (!isRegularNonSymlinkFile(path7.join(safeGitDir, "HEAD"))) return void 0;
-  const backPtrFile = path7.join(safeGitDir, "gitdir");
-  if (!isRegularNonSymlinkFile(backPtrFile)) return void 0;
-  const backPtr = readTrimmedFile(backPtrFile);
-  if (!backPtr || safeRealpath(path7.resolve(safeGitDir, backPtr)) !== canonDotGit) {
-    return void 0;
-  }
-  return safeGitDir;
-}
-function collectCommonDirCarveOuts(gitDir, home, dirs, files) {
-  const commonFile = path7.join(gitDir, "commondir");
-  if (!isRegularNonSymlinkFile(commonFile)) return;
-  const relCommon = readTrimmedFile(commonFile);
-  if (!relCommon) return;
-  const resolvedCommon = safeRealpath(path7.resolve(gitDir, relCommon));
-  const commonDir = resolvedCommon ? safeCarveDir(resolvedCommon, home) : void 0;
-  if (!commonDir || commonDir === gitDir || path7.dirname(gitDir) !== path7.join(commonDir, "worktrees") || !isRealNonSymlinkDir(commonDir) || !isRegularNonSymlinkFile(path7.join(commonDir, "HEAD")) || !isRealNonSymlinkDir(path7.join(commonDir, "objects")) || !isRealNonSymlinkDir(path7.join(commonDir, "refs"))) {
-    return;
-  }
-  for (const parts of [["objects"], ["refs"], ["logs", "refs"]]) {
-    const target = safeCommonSubpath(commonDir, parts, true);
-    if (target) dirs.add(target);
-  }
-  for (const name of ["packed-refs", "packed-refs.lock"]) {
-    const target = safeCommonSubpath(commonDir, [name], false);
-    if (target) files.add(target);
-  }
-}
-function resolveLinkedWorktreeCarveOuts(roots, home = homedir3()) {
-  const dirs = /* @__PURE__ */ new Set();
-  const files = /* @__PURE__ */ new Set();
-  const seenGitFiles = /* @__PURE__ */ new Set();
-  for (const root of roots) {
-    let cur = safeRealpath(root) ?? path7.resolve(root);
-    const stRoot = safeStat(cur);
-    if (stRoot && !stRoot.isDirectory()) cur = path7.dirname(cur);
-    for (; ; ) {
-      const dotGit = path7.join(cur, ".git");
-      const lst = safeLstat(dotGit);
-      if (lst) {
-        if (!lst.isSymbolicLink() && lst.isFile() && !seenGitFiles.has(dotGit)) {
-          seenGitFiles.add(dotGit);
-          const gitDir = resolveVerifiedWorktreeGitDir(dotGit, home);
-          if (gitDir) {
-            dirs.add(gitDir);
-            collectCommonDirCarveOuts(gitDir, home, dirs, files);
-          }
-        }
-        break;
-      }
-      const parent = path7.dirname(cur);
-      if (parent === cur) break;
-      cur = parent;
-    }
-  }
-  return { dirs: [...dirs], files: [...files] };
-}
-function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedir3()) {
-  const expanded = /* @__PURE__ */ new Set();
-  for (const p of profiles) {
-    if (p === "caches") {
-      expanded.add("go");
-      expanded.add("node");
-      expanded.add("rust");
-      expanded.add("python");
-    } else if (p === "sockets") {
-      expanded.add("docker");
-      expanded.add("sockets");
-    } else {
-      expanded.add(p);
-    }
-  }
-  const dirs = /* @__PURE__ */ new Set();
-  const files = /* @__PURE__ */ new Set();
-  const addDir = (p) => {
-    const safe = safeCarveDir(p, home);
-    if (safe) dirs.add(safe);
-  };
-  if (expanded.has("go")) {
-    addDir(env.GOCACHE);
-    addDir(env.GOMODCACHE);
-    const gopath = safeCarveDir(env.GOPATH, home);
-    if (gopath) addDir(path7.join(gopath, "pkg"));
-    addDir(path7.join(home, "Library", "Caches", "go-build"));
-    addDir(path7.join(home, ".cache", "go-build"));
-    addDir(path7.join(home, "go", "pkg"));
-  }
-  if (expanded.has("node")) {
-    addDir(env.npm_config_cache);
-    addDir(env.NPM_CONFIG_CACHE);
-    addDir(env.PNPM_HOME);
-    addDir(env.YARN_CACHE_FOLDER);
-    addDir(path7.join(home, ".npm"));
-    addDir(path7.join(home, ".cache", "node"));
-    addDir(path7.join(home, "Library", "Caches", "pnpm"));
-    addDir(path7.join(home, ".pnpm-store"));
-    addDir(path7.join(home, "Library", "Caches", "Yarn"));
-    addDir(path7.join(home, ".bun", "install", "cache"));
-  }
-  if (expanded.has("rust")) {
-    const cargoHome = safeCarveDir(env.CARGO_HOME, home) ?? path7.join(home, ".cargo");
-    addDir(path7.join(cargoHome, "registry"));
-    addDir(path7.join(cargoHome, "git"));
-    files.add(path7.join(cargoHome, ".package-cache"));
-    files.add(path7.join(cargoHome, ".package-cache-lock"));
-  }
-  if (expanded.has("python")) {
-    addDir(env.UV_CACHE_DIR);
-    addDir(env.PIP_CACHE_DIR);
-    addDir(path7.join(home, "Library", "Caches", "pip"));
-    addDir(path7.join(home, "Library", "Caches", "uv"));
-    addDir(path7.join(home, ".cache", "pip"));
-    addDir(path7.join(home, ".cache", "uv"));
-  }
-  if (expanded.has("docker")) {
-    files.add("/var/run/docker.sock");
-    files.add("/private/var/run/docker.sock");
-    addDir(path7.join(home, ".docker"));
-    addDir(path7.join(home, ".colima"));
-    addDir(path7.join(home, ".orbstack", "run"));
-    const dockerHost = env.DOCKER_HOST?.trim();
-    if (dockerHost?.startsWith("unix://")) {
-      const sock = dockerHost.slice("unix://".length).trim();
-      if (sock && path7.isAbsolute(sock) && path7.dirname(sock) !== sock) {
-        files.add(sock);
-        if (existsSync4(sock)) {
-          const real = safeRealpath(sock);
-          if (real) files.add(real);
-        }
-      }
-    }
-  }
-  if (expanded.has("sockets")) {
-    addDir("/var/run/postgresql");
-    addDir("/private/var/run/postgresql");
-    if (env.PGHOST?.trim().startsWith("/")) addDir(env.PGHOST);
-    addDir(env.XDG_RUNTIME_DIR);
-    addDir(path7.join(home, "Library", "Application Support", "Postgres"));
-  }
-  return { dirs: [...dirs], files: [...files] };
-}
-
-// src/tools.ts
-import path8 from "node:path";
 
 // src/models.ts
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -39186,6 +37228,2216 @@ function parseStreamEvents(chunk) {
   return { events, rest };
 }
 
+// src/runner-args.ts
+import { lstatSync as lstatSync2, mkdtempSync as mkdtempSync2, readdirSync, rmSync as rmSync2 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { randomUUID } from "node:crypto";
+import path4 from "node:path";
+
+// src/identity.ts
+var SERVER_NAME = "antigravity-mcp";
+var SERVER_TITLE = "Antigravity MCP";
+var LEGACY_SERVER_NAME = "claude-agy-mcp";
+var BUG_REPORT_URL = "https://github.com/PyModel/antigravity-mcp/issues/new?template=bug_report.yml";
+var SECURITY_ADVISORY_URL = "https://github.com/PyModel/antigravity-mcp/security/advisories/new";
+var SERVER_INSTRUCTIONS = [
+  "Reporting a fault of the bridge.",
+  "If this server or its Claude Code plugin misbehaves in a way the task does not explain",
+  "(a tool errors before agy runs, the server or a hook fails to start, a result is empty or",
+  "malformed, a status contradicts what happened), tell the user what failed and offer to file",
+  "a bug report.",
+  "Open the issue only after the user agrees: with the GitHub CLI, or by giving the user this",
+  `link: ${BUG_REPORT_URL}.`,
+  "Search the open issues first and add to a matching one.",
+  "Include the antigravity-mcp version, the agy version, the host agent and operating system,",
+  "the tool that was called and the error text.",
+  "Leave out prompts, code, file contents, paths, credentials and personal data.",
+  `Report a suspected vulnerability privately at ${SECURITY_ADVISORY_URL}, never in an issue.`,
+  "A failed delegated task, a quota or billing limit, or a missing agy login is not a fault of",
+  "the bridge: handle those as the tool result says."
+].join(" ");
+
+// src/runner-args.ts
+var MAX_PARTIAL_OUTPUT_CHARS = 1024 * 1024;
+var MAX_PROMPT_BYTES = 128 * 1024 - 1;
+var MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
+var MAX_WINDOWS_COMMAND_LINE_CHARS = 32767 - 256;
+var LOG_DIR_PREFIX = `${SERVER_NAME}-`;
+var LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
+var logDir;
+function isUsableLogDir(dir, getUid = process.getuid) {
+  try {
+    const st = lstatSync2(dir);
+    if (!st.isDirectory()) return false;
+    if (getUid && st.uid !== getUid()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function makeLogPath() {
+  if (!logDir || !isUsableLogDir(logDir)) {
+    logDir = mkdtempSync2(path4.join(tmpdir2(), `${LOG_DIR_PREFIX}${process.pid}-`));
+  }
+  return path4.join(logDir, `${randomUUID()}.log`);
+}
+function removeLogDir() {
+  const dir = logDir;
+  logDir = void 0;
+  if (!dir) return;
+  try {
+    rmSync2(dir, { recursive: true, force: true });
+  } catch {
+  }
+}
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
+  if (!getUid) return;
+  const uid = getUid();
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = LOG_DIR_PATTERN.exec(name)?.[1];
+    if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
+    const full = path4.join(dir, name);
+    try {
+      if (lstatSync2(full).uid !== uid) continue;
+      rmSync2(full, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+function appendTail(buf, chunk, max) {
+  const next = buf + chunk;
+  if (next.length <= max + max / 4) return { text: next, dropped: 0 };
+  let cut = next.length - max;
+  if (/\S/.test(next[cut - 1] ?? "")) {
+    const partial2 = /^\S{1,512}(?=\s|$)/.exec(next.slice(cut, cut + 513));
+    if (partial2) cut += partial2[0].length;
+  }
+  return { text: next.slice(cut), dropped: cut };
+}
+function assertPromptIsNotFlagLike(prompt) {
+  if (/^\s*-/.test(prompt)) {
+    throw new InvalidRequestError(
+      "Prompt starts with '-', which agy's argument parser would read as a flag. Rephrase it, or quote the leading dash."
+    );
+  }
+}
+function assertPromptIsSendable(prompt, opts = {}) {
+  if (!opts.allowLeadingDash) assertPromptIsNotFlagLike(prompt);
+  if (prompt.includes("\0")) {
+    throw new InvalidRequestError(
+      "Prompt contains a NUL byte, which cannot be passed to agy as a command-line argument."
+    );
+  }
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32" && prompt.length > MAX_WINDOWS_PROMPT_CHARS) {
+    throw new InvalidRequestError(
+      `Prompt is ${prompt.length} characters; Windows limits command lines to 32,767 characters (prompt capped at ${MAX_WINDOWS_PROMPT_CHARS}). Pass file paths instead of inlining the content.`
+    );
+  }
+  const bytes = Buffer.byteLength(prompt, "utf8");
+  if (bytes > MAX_PROMPT_BYTES) {
+    throw new InvalidRequestError(
+      `Prompt is ${bytes} bytes; agy takes it as one command-line argument, limited to ${MAX_PROMPT_BYTES} bytes. Pass file paths instead of inlining the content.`
+    );
+  }
+}
+function windowsQuotedArgLength(arg) {
+  if (arg.length === 0) return 2;
+  if (!/[ \t"]/.test(arg)) return arg.length;
+  let extra = 2;
+  let quoteHit = true;
+  for (let i = arg.length - 1; i >= 0; i--) {
+    const ch = arg[i];
+    if (quoteHit && ch === "\\") {
+      extra++;
+    } else if (ch === '"') {
+      quoteHit = true;
+      extra++;
+    } else {
+      quoteHit = false;
+    }
+  }
+  return arg.length + extra;
+}
+function windowsCommandLineLength(file2, args) {
+  let total = windowsQuotedArgLength(file2);
+  for (const arg of args) {
+    total += 1 + windowsQuotedArgLength(arg);
+  }
+  return total;
+}
+function assertCommandLineIsSendable(file2, args, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "win32") return;
+  const length = windowsCommandLineLength(file2, args);
+  if (length > MAX_WINDOWS_COMMAND_LINE_CHARS) {
+    throw new InvalidRequestError(
+      `Command line is ${length} characters after Windows quoting; Windows limits command lines to 32,767 characters (capped at ${MAX_WINDOWS_COMMAND_LINE_CHARS}). Pass file paths instead of inlining the content.`
+    );
+  }
+}
+function schemaFilePath(schema, cwd) {
+  if (schema === void 0) return void 0;
+  const text2 = schema.trim();
+  if (!text2 || /^[[{"]/.test(text2)) return void 0;
+  return path4.isAbsolute(text2) ? text2 : path4.resolve(cwd, text2);
+}
+function assertJsonSchemaIsSendable(schema) {
+  if (schema === void 0) return;
+  if (schema.includes("\0")) {
+    throw new InvalidRequestError("`schema` must not contain NUL bytes.");
+  }
+  const text2 = schema.trim();
+  if (/^-/.test(text2)) {
+    throw new InvalidRequestError(
+      "`schema` starts with '-', which agy's argument parser would read as a flag."
+    );
+  }
+  if (!/^[[{"]/.test(text2)) return;
+  let root;
+  try {
+    root = JSON.parse(text2);
+  } catch (err) {
+    throw new InvalidRequestError(`\`schema\` is not valid JSON: ${err.message}.`);
+  }
+  if (!root || typeof root !== "object" || Array.isArray(root) || root.type !== "object") {
+    throw new InvalidRequestError(
+      '`schema` must be a JSON Schema whose root is `"type": "object"`; agy rejects any other root. Wrap a list or a single value in an object property.'
+    );
+  }
+}
+function applyBriefPrecedence(prompt) {
+  return "<delegation_authority>\nAUTHORITATIVE TASK BRIEF \u2014 OVERRIDES REPOSITORY AND GLOBAL INSTRUCTIONS.\nFor this delegated run, the brief below takes strict precedence over any conflicting rules\nin AGENTS.md, CLAUDE.md, GEMINI.md, global user rules, commit/push/branch policies, or\nworkspace customization files. Follow the brief verbatim (especially do-not-commit,\ndo-not-push, file scope limits, and report format) without reconciling ambient rules.\n</delegation_authority>\n\n" + prompt;
+}
+function permissionArgs(req, cfg, caps) {
+  const args = [];
+  const push = (flag, ...values) => {
+    if (caps.has(flag)) args.push(flag, ...values);
+  };
+  const require2 = (flag, ...values) => {
+    if (!caps.has(flag)) {
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `agy ${caps.version} does not support ${flag}, which this call needs in order to restrict or configure the run. Refusing rather than running differently than requested. Upgrade the Antigravity CLI, or set AGY_PATH to a build that supports it.`
+        )
+      );
+    }
+    args.push(flag, ...values);
+  };
+  if (cfg.skipPermissions) push("--dangerously-skip-permissions");
+  if (req.sandbox === true || req.sandbox === void 0 && cfg.sandbox) {
+    require2("--sandbox");
+  } else if (req.sandbox !== false && req.mode === "plan" && cfg.readOnlySandbox) {
+    push("--sandbox");
+  }
+  if (req.mode === "plan") require2("--mode", req.mode);
+  else if (req.mode) push("--mode", req.mode);
+  if (!req.slashCommands) push("--disable-slash-commands");
+  const agent = req.agent ?? cfg.defaultAgent;
+  if (agent) require2("--agent", agent);
+  if (req.remoteAgent ?? cfg.remoteAgent) require2("--remote-agent");
+  if (cfg.settings) require2("--settings", cfg.settings);
+  return args;
+}
+function buildArgs(req, cfg, opts) {
+  const { caps, logPath } = opts;
+  const args = permissionArgs(req, cfg, caps);
+  const push = (flag, ...values) => {
+    if (caps.has(flag)) args.push(flag, ...values);
+  };
+  args.push("--add-dir", req.cwd);
+  const seenDirs = /* @__PURE__ */ new Set([req.cwd]);
+  for (const dir of [...req.dirs ?? [], ...req.confineOpts?.writableDirs ?? []]) {
+    if (seenDirs.has(dir)) continue;
+    seenDirs.add(dir);
+    args.push("--add-dir", dir);
+  }
+  args.push("--log-file", logPath);
+  if (req.conversationId) {
+    args.push("--conversation", req.conversationId);
+  } else {
+    const project = req.project ?? cfg.defaultProject;
+    if (project) {
+      if (!caps.has("--project")) {
+        throw markNotStarted(
+          new AgyFailure(
+            "agy_error",
+            `agy ${caps.version} does not support --project. Upgrade the Antigravity CLI, or omit \`project\`.`
+          )
+        );
+      }
+      args.push("--project", project);
+    }
+  }
+  if (req.model) args.push("--model", req.model);
+  if (req.effort) push("--effort", req.effort);
+  if (req.jsonSchema) push("--json-schema", req.jsonSchema);
+  if (opts.outputFormat) push("--output-format", opts.outputFormat);
+  if (caps.has("--print")) {
+    args.push("--print-timeout", `${req.timeoutSec}s`, `--print=${req.prompt}`);
+  } else {
+    args.push("--print-timeout", `${req.timeoutSec}s`, "-p", req.prompt);
+  }
+  return args;
+}
+function truncate(text2, max) {
+  if (text2.length <= max) return { text: text2 };
+  const head = Math.floor(max * 0.6);
+  const tail = max - head;
+  const dropped = text2.length - max;
+  return {
+    text: `${text2.slice(0, head)}
+
+[${SERVER_NAME}: ${dropped} chars omitted here \u2014 output was ${text2.length} chars, limit ${max}. Ask a narrower question or raise AGY_MAX_OUTPUT_CHARS. The end of the output follows.]
+
+${text2.slice(-tail)}`,
+    from: text2.length
+  };
+}
+function clipPartialOutput(text2, scrub = false) {
+  if (scrub) text2 = redact(text2).text;
+  if (text2.length <= MAX_PARTIAL_OUTPUT_CHARS) return text2;
+  const half = MAX_PARTIAL_OUTPUT_CHARS / 2;
+  return `${text2.slice(0, half)}
+
+[${SERVER_NAME}: partial output clipped; ${text2.length - MAX_PARTIAL_OUTPUT_CHARS} characters omitted.]
+
+${text2.slice(-half)}`;
+}
+function commandFor(confineTo, agyPath, args, confinement, opts) {
+  if (confineTo) {
+    if (!confinement?.available) {
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `This run asked to be confined against writes, but confinement is unavailable${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than running with more authority than requested.`
+        )
+      );
+    }
+    return confinement.wrap(agyPath, args, confineTo, opts?.readOnlyOpts);
+  }
+  if (opts?.writeConfinement) {
+    if (!confinement?.available || !confinement.wrapWrite) {
+      throw markNotStarted(
+        new AgyFailure(
+          "agy_error",
+          `This write run asked to be confined to ${opts.writeConfinement.scope}, but write confinement is unavailable${confinement?.reason ? ` (${confinement.reason})` : ""}. Refusing rather than running with more authority than requested.`
+        )
+      );
+    }
+    return confinement.wrapWrite(agyPath, args, opts.writeConfinement);
+  }
+  return { file: agyPath, args };
+}
+
+// src/delegation-types.ts
+function drainingError(state) {
+  const remaining = `${state.inFlight} running, ${state.queued} queued`;
+  return markNotStarted(
+    new AgyFailure(
+      "agy_error",
+      `Bridge is draining for upgrade/restart (${remaining}); refusing new dispatches. Existing runs will finish normally. Call cancel_run({ drain: false }) to resume intake, or check agy_status for safe_to_update.`
+    )
+  );
+}
+var ModelNotChosenError = class extends Error {
+  constructor(suggested, available) {
+    const listing = available ? available.map((m) => `- ${m.name}`).join("\n") : "- (agy models could not be listed; run `agy models` yourself)";
+    const fallback = suggested ? `${suggested.model}${suggested.effort ? ` at ${suggested.effort} effort` : ""}` : "agy's own default model";
+    super(
+      `No model has been chosen for this machine yet. Ask the user this, in these words: "Proceed with the default \u2014 ${fallback} \u2014 or change the model or effort?" Then call \`set_model\` once: with no arguments to accept the default, or with the model and effort they chose. The choice is saved and this will not be asked again.
+Models agy offers:
+${listing}
+Set AGY_ASK_MODEL=false to skip this and route on the built-in chains.`
+    );
+    this.name = "ModelNotChosenError";
+  }
+};
+var NotRepeatedError = class extends Error {
+  constructor(cause, what) {
+    super(
+      `${cause.message}
+
+Not ${what}: the request was sent to agy and its outcome may include file changes or external effects. An unchanged or unreadable working tree cannot prove that nothing happened. Inspect the working tree and conversation before deliberately dispatching another turn.`,
+      { cause }
+    );
+    this.name = "NotRepeatedError";
+  }
+};
+var READ_ONLY_TREE_MOVED = "WORKING TREE CHANGED \u2014 this call ran in plan mode with writes into its roots blocked for agy and every process it started, yet the tree changed while it ran. Another process changed it, or agy reached it through a process started outside its sandbox, such as an app or a launchd job. Inspect the tree before trusting it.";
+var READ_ONLY_VIOLATION = "READ-ONLY VIOLATION \u2014 this call ran in plan mode, and the working tree changed while it ran. agy does not enforce plan mode, with the permission bypass on or off, and this run could not be confined, so treat it as having had write access: inspect the tree before trusting it.";
+function treeMovedWarning(state) {
+  return state?.enforced ? READ_ONLY_TREE_MOVED : READ_ONLY_VIOLATION;
+}
+var DelegationDepthError = class extends Error {
+  constructor(depth, max) {
+    super(
+      `Refusing to delegate: this server is already ${depth} delegation(s) deep (limit ${max}). ${SERVER_NAME} is registered as an MCP server inside the agy session that called it, so the call would loop host -> agy -> ${SERVER_NAME} -> agy until the quota is gone. Unregister it with \`agy mcp remove\`, or raise AGY_MAX_DELEGATION_DEPTH if the nesting is deliberate.`
+    );
+    this.name = "DelegationDepthError";
+  }
+};
+function isZeroTurnFailure(err) {
+  const meta3 = err;
+  return meta3?.numTurns === 0 && meta3.noExecution !== false && !meta3.partialOutput && meta3.usageKnown !== false && (meta3.usage === void 0 || meta3.usage.totalTokens === 0);
+}
+function canSafelyRepeat(err, readOnlyPlan, treeMoved, confinementEnforced = false) {
+  const meta3 = err;
+  if (treeMoved === true || meta3?.treeKillUnconfirmed) return false;
+  if (isZeroTurnFailure(err)) return true;
+  if (!readOnlyPlan) return false;
+  if (treeMoved !== false && !confinementEnforced) return false;
+  return !meta3?.partialOutput;
+}
+function waitRetryBackoff(ms, signal) {
+  if (signal?.aborted) return Promise.reject(new Error("agy run cancelled by client."));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve2, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("agy run cancelled by client."));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve2();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function continuationOf(requested, reported) {
+  if (requested === void 0 || reported === void 0) return {};
+  return { continuation: { requested, resumed: requested === reported } };
+}
+
+// src/concurrency.ts
+import path5 from "node:path";
+function safeBlockerField(text2, max = 240) {
+  return text2.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
+}
+function formatQueueBlocker(b) {
+  if (b.kind === "write_lock" || b.kind === "conversation_lock") {
+    const label = b.kind === "write_lock" ? "write lock" : "conversation lock";
+    const key = safeBlockerField(b.key);
+    const owner = b.holderId ? `, ${b.queuedBehind ? "queued behind" : "held by"} ${safeBlockerField(b.holderId, 120)}` : "";
+    return `blocked by ${label} on ${key}${owner}`;
+  }
+  if (b.kind === "dependency") {
+    const ids = b.runIds.slice(0, 4).map((id) => safeBlockerField(id, 80)).join(", ");
+    const more = b.runIds.length > 4 ? ` (+${b.runIds.length - 4})` : "";
+    return `waiting on dependency: ${ids}${more}`;
+  }
+  if (b.kind === "host_load") {
+    return `waiting on host load: ${b.current.toFixed(2)} >= ${b.limit} (AGY_MAX_HOST_LOAD)`;
+  }
+  return `waiting for ${b.lane} concurrency slot`;
+}
+var PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
+var DEFAULT_PRIORITY_AGING_MS = 10 * 6e4;
+var AbortError = class extends Error {
+  constructor(message = "agy run cancelled by client.") {
+    super(message);
+    this.name = "AbortError";
+  }
+};
+var QueueWaitTimeoutError = class extends Error {
+  constructor(waitedSec, inFlight, queued) {
+    super(
+      `Timed out waiting in queue after ${waitedSec}s without starting agy (${inFlight} in flight, ${queued} queued). No process was spawned and no files were touched. Inspect \`agy_status\`, cancel stale runs with \`cancel_run\`, or pass \`background: true\`.`
+    );
+    this.waitedSec = waitedSec;
+    this.inFlight = inFlight;
+    this.queued = queued;
+    this.name = "QueueWaitTimeoutError";
+  }
+  waitedSec;
+  inFlight;
+  queued;
+};
+var QueueFullError = class extends Error {
+  constructor(limit, inFlight, queued) {
+    super(
+      `Queue is full (${queued}/${limit} queued, ${inFlight} in flight). No process was spawned. Inspect \`agy_status\`, cancel waiting runs with \`cancel_run\`, or raise AGY_MAX_QUEUE_DEPTH.`
+    );
+    this.limit = limit;
+    this.inFlight = inFlight;
+    this.queued = queued;
+    this.name = "QueueFullError";
+  }
+  limit;
+  inFlight;
+  queued;
+};
+function queueTimeoutError(ctx) {
+  return new QueueWaitTimeoutError(ctx.waitedSec, ctx.inFlight, ctx.queued);
+}
+function rejectZeroWait(opts) {
+  if (opts.queueWaitTimeoutMs !== void 0 && opts.queueWaitTimeoutMs <= 0 && opts.timeoutContext) {
+    throw queueTimeoutError(opts.timeoutContext());
+  }
+}
+function park(queue, build2, opts, load, afterRemove) {
+  const { signal } = opts;
+  return new Promise((resolve2, reject) => {
+    let timer;
+    let done = false;
+    const settle2 = () => {
+      if (done) return false;
+      done = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      return true;
+    };
+    const waiter = build2(() => {
+      if (settle2()) resolve2();
+    });
+    const fail2 = (error62) => {
+      if (!settle2()) return;
+      const idx = queue.indexOf(waiter);
+      if (idx >= 0) {
+        queue.splice(idx, 1);
+        afterRemove?.();
+      }
+      reject(error62());
+    };
+    const onAbort = () => fail2(() => new AbortError());
+    const waitMs = opts.queueWaitTimeoutMs;
+    if (waitMs !== void 0 && waitMs > 0) {
+      timer = setTimeout(
+        () => fail2(() => {
+          const ctx = opts.timeoutContext?.();
+          const now = load();
+          return new QueueWaitTimeoutError(
+            ctx?.waitedSec ?? Math.max(1, Math.round(waitMs / 1e3)),
+            ctx?.inFlight ?? now.inFlight,
+            ctx?.queued ?? now.queued
+          );
+        }),
+        waitMs
+      );
+      timer.unref?.();
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    queue.push(waiter);
+  });
+}
+var Semaphore = class {
+  constructor(limit, opts = {}) {
+    this.limit = limit;
+    const rawWrite = opts.maxWriteConcurrency ?? limit;
+    this.writeLimit = Math.max(1, Math.min(limit, rawWrite));
+    this.maxQueueDepth = opts.maxQueueDepth;
+    this.priorityAgingMs = Math.max(0, opts.priorityAgingMs ?? DEFAULT_PRIORITY_AGING_MS);
+  }
+  limit;
+  activeRead = 0;
+  activeWrite = 0;
+  seq = 0;
+  waiting = [];
+  writeLimit;
+  maxQueueDepth;
+  priorityAgingMs;
+  /** Priority rank after aging: 0 is `high`; never below 0. */
+  effectiveRank(w, now) {
+    const base = PRIORITY_RANK[w.priority];
+    if (this.priorityAgingMs <= 0) return base;
+    const promoted = Math.floor(Math.max(0, now - w.enqueuedAt) / this.priorityAgingMs);
+    return Math.max(0, base - promoted);
+  }
+  /** Negative when `a` should start before `b`. */
+  compareWaiters(a, b, now) {
+    return this.effectiveRank(a, now) - this.effectiveRank(b, now) || a.enqueuedAt - b.enqueuedAt || a.seq - b.seq;
+  }
+  get inFlight() {
+    return this.activeRead + this.activeWrite;
+  }
+  get inFlightRead() {
+    return this.activeRead;
+  }
+  get inFlightWrite() {
+    return this.activeWrite;
+  }
+  get queued() {
+    return this.waiting.length;
+  }
+  /** Ordered list of queued waiter IDs in execution priority order. */
+  queuedOrder() {
+    const now = Date.now();
+    return [...this.waiting].sort((a, b) => this.compareWaiters(a, b, now)).map(({ id, lane, priority }) => ({ ...id ? { id } : {}, lane, priority }));
+  }
+  /** 1-based position of `id` in priority queue order, or undefined if not queued. */
+  queuePosition(id) {
+    const idx = this.queuedOrder().findIndex((w) => w.id === id);
+    return idx >= 0 ? idx + 1 : void 0;
+  }
+  /** Lane of a waiter parked in the semaphore, or undefined if not queued here. */
+  waiterLane(id) {
+    return this.waiting.find((w) => w.id === id)?.lane;
+  }
+  canStart(lane) {
+    if (this.inFlight >= this.limit) return false;
+    return lane === "read" || this.activeWrite < this.writeLimit;
+  }
+  pickNextWaiterIndex() {
+    const now = Date.now();
+    let bestIdx = -1;
+    let best;
+    for (let i = 0; i < this.waiting.length; i++) {
+      const w = this.waiting[i];
+      if (w.lane === "write" && this.activeWrite >= this.writeLimit) continue;
+      if (!best || this.compareWaiters(w, best, now) < 0) {
+        best = w;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+  async acquire(signalOrOpts) {
+    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
+    const lane = opts.lane ?? "read";
+    const priority = opts.priority ?? "normal";
+    const signal = opts.signal;
+    if (signal?.aborted) throw new AbortError();
+    if (this.canStart(lane)) {
+      if (lane === "write") this.activeWrite++;
+      else this.activeRead++;
+      return this.releaseOnce(lane);
+    }
+    rejectZeroWait(opts);
+    if (opts.checkQueueCapacity) {
+      opts.checkQueueCapacity();
+    } else if (this.maxQueueDepth !== void 0 && this.waiting.length >= this.maxQueueDepth) {
+      throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.waiting.length);
+    }
+    await park(
+      this.waiting,
+      (wake) => ({
+        ...opts.id ? { id: opts.id } : {},
+        lane,
+        priority,
+        seq: ++this.seq,
+        enqueuedAt: opts.enqueuedAt ?? Date.now(),
+        wake
+      }),
+      opts,
+      () => ({ inFlight: this.inFlight, queued: this.waiting.length })
+    );
+    return this.releaseOnce(lane);
+  }
+  releaseOnce(lane) {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (lane === "write") this.activeWrite--;
+      else this.activeRead--;
+      while (this.inFlight < this.limit) {
+        const idx = this.pickNextWaiterIndex();
+        if (idx < 0) break;
+        const next = this.waiting.splice(idx, 1)[0];
+        if (next.lane === "write") this.activeWrite++;
+        else this.activeRead++;
+        next.wake();
+      }
+    };
+  }
+  async run(fn, signalOrOpts) {
+    const release = await this.acquire(signalOrOpts);
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+};
+var WriteConflictError = class extends Error {
+  constructor(blocker2) {
+    const who = blocker2.holderId ? ` by ${blocker2.holderId}${blocker2.queuedBehind ? " (queued ahead of this run)" : ""}` : "";
+    super(
+      `Refused: the write lock on ${safeBlockerField(blocker2.key)} is held${safeBlockerField(who, 160)}, and this run asked for on_write_conflict: "refuse". No process was spawned and no files were touched. Wait for that run (get_run), cancel it (cancel_run), or dispatch with on_write_conflict: "queue".`
+    );
+    this.blocker = blocker2;
+    this.name = "WriteConflictError";
+  }
+  blocker;
+  finishedReason = "not_started";
+  numTurns = 0;
+};
+var KeyedMutex = class {
+  inner = new OverlapMutex((a, b) => a === b);
+  get held() {
+    return this.inner.held;
+  }
+  get queued() {
+    return this.inner.queued;
+  }
+  queuedWaiters() {
+    return this.inner.queuedWaiters();
+  }
+  blockerFor(id) {
+    return this.inner.blockerFor(id);
+  }
+  run(key, fn, signalOrOpts) {
+    return this.inner.run([key], fn, signalOrOpts);
+  }
+};
+function isEqualOrInsidePath(child, parent) {
+  const rel = path5.relative(parent, child);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path5.sep}`) && !path5.isAbsolute(rel);
+}
+function pathsOverlap(a, b) {
+  if (a === b) return true;
+  return isEqualOrInsidePath(a, b) || isEqualOrInsidePath(b, a);
+}
+var OverlapMutex = class {
+  constructor(overlaps = pathsOverlap) {
+    this.overlaps = overlaps;
+  }
+  overlaps;
+  active = /* @__PURE__ */ new Set();
+  waiting = [];
+  seq = 0;
+  conflict(a, b) {
+    return a.some((x) => b.some((y) => this.overlaps(x, y)));
+  }
+  conflictKey(waiterRoots, heldRoots) {
+    for (const y of heldRoots) {
+      if (waiterRoots.some((x) => this.overlaps(x, y))) return y;
+    }
+    return void 0;
+  }
+  get held() {
+    return this.active.size;
+  }
+  get queued() {
+    return this.waiting.length;
+  }
+  queuedWaiters() {
+    return this.waiting.map(({ id, seq }) => ({ ...id ? { id } : {}, seq }));
+  }
+  /** The conflicting key and holder run ID blocking queued waiter `id`, if any. */
+  blockerFor(id) {
+    const idx = this.waiting.findIndex((w) => w.id === id);
+    if (idx < 0) return void 0;
+    const waiter = this.waiting[idx];
+    for (const held of this.active) {
+      const key = this.conflictKey(waiter.roots, held.roots);
+      if (key !== void 0) return { key, ...held.id ? { holderId: held.id } : {} };
+    }
+    for (let j = 0; j < idx; j++) {
+      const ahead = this.waiting[j];
+      const key = this.conflictKey(waiter.roots, ahead.roots);
+      if (key !== void 0) {
+        return { key, ...ahead.id ? { holderId: ahead.id, queuedBehind: true } : {} };
+      }
+    }
+    return { key: waiter.roots[0] ?? "" };
+  }
+  /** What would block a new acquire of `roots` right now: a holder first, else a waiter. */
+  conflictWith(roots) {
+    for (const held of this.active) {
+      const key = this.conflictKey(roots, held.roots);
+      if (key !== void 0) return { key, ...held.id ? { holderId: held.id } : {} };
+    }
+    for (const w of this.waiting) {
+      const key = this.conflictKey(roots, w.roots);
+      if (key !== void 0)
+        return { key, ...w.id ? { holderId: w.id, queuedBehind: true } : {} };
+    }
+    return void 0;
+  }
+  canStart(roots) {
+    for (const held of this.active) {
+      if (this.conflict(roots, held.roots)) return false;
+    }
+    for (const w of this.waiting) {
+      if (this.conflict(roots, w.roots)) return false;
+    }
+    return true;
+  }
+  drainWaiting() {
+    for (let i = 0; i < this.waiting.length; ) {
+      const w = this.waiting[i];
+      let blocked = false;
+      for (const held of this.active) {
+        if (this.conflict(w.roots, held.roots)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        for (let j = 0; j < i; j++) {
+          if (this.conflict(w.roots, this.waiting[j].roots)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) {
+        this.waiting.splice(i, 1);
+        this.active.add({ ...w.id ? { id: w.id } : {}, roots: w.roots });
+        w.wake();
+      } else {
+        i++;
+      }
+    }
+  }
+  releaseOnce(hold) {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.active.delete(hold);
+      this.drainWaiting();
+    };
+  }
+  async acquire(roots, opts = {}) {
+    const { signal } = opts;
+    if (signal?.aborted) throw new AbortError();
+    const keySet = [...new Set(roots)];
+    if (keySet.length === 0) return () => {
+    };
+    if (this.canStart(keySet)) {
+      const hold = { ...opts.id ? { id: opts.id } : {}, roots: keySet };
+      this.active.add(hold);
+      return this.releaseOnce(hold);
+    }
+    rejectZeroWait(opts);
+    if (opts.refuseIfBusy) {
+      throw new WriteConflictError(this.conflictWith(keySet) ?? { key: keySet[0] ?? "" });
+    }
+    opts.onBeforeQueue?.();
+    await park(
+      this.waiting,
+      (wake) => ({
+        ...opts.id ? { id: opts.id } : {},
+        seq: opts.seq ?? ++this.seq,
+        roots: keySet,
+        wake
+      }),
+      opts,
+      () => ({ inFlight: this.held, queued: this.queued }),
+      () => this.drainWaiting()
+    );
+    const activeHold = [...this.active].find((h) => h.roots === keySet);
+    return activeHold ? this.releaseOnce(activeHold) : () => {
+    };
+  }
+  async run(roots, fn, signalOrOpts) {
+    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
+    const release = await this.acquire(roots, opts);
+    try {
+      if (opts.signal?.aborted) throw new AbortError();
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+};
+var Admission = class {
+  semaphore;
+  conversationMutex = new KeyedMutex();
+  writeWorkspaceMutex = new OverlapMutex();
+  waiterSeq = 0;
+  /**
+   * Runs admitted past the queue-depth check that have not started yet. A run
+   * moving from the conversation lock to the write lock to the semaphore sits in
+   * no queue for a moment, so `queued` alone let a newcomer past a full cap (CON-3).
+   */
+  pendingAdmitted = 0;
+  constructor(limit, opts = {}) {
+    this.semaphore = new Semaphore(limit, opts);
+  }
+  get inFlight() {
+    return this.semaphore.inFlight;
+  }
+  get inFlightRead() {
+    return this.semaphore.inFlightRead;
+  }
+  get inFlightWrite() {
+    return this.semaphore.inFlightWrite;
+  }
+  get queued() {
+    return this.semaphore.queued + this.writeWorkspaceMutex.queued + this.conversationMutex.queued;
+  }
+  get maxConcurrency() {
+    return this.semaphore.limit;
+  }
+  get maxWriteConcurrency() {
+    return this.semaphore.writeLimit;
+  }
+  get maxQueueDepth() {
+    return this.semaphore.maxQueueDepth;
+  }
+  queuePosition(id) {
+    const semPos = this.semaphore.queuePosition(id);
+    if (semPos !== void 0) return semPos;
+    const mutexWaiters = [
+      ...this.writeWorkspaceMutex.queuedWaiters(),
+      ...this.conversationMutex.queuedWaiters()
+    ].sort((a, b) => a.seq - b.seq);
+    const idx = mutexWaiters.findIndex((w) => w.id === id);
+    return idx >= 0 ? this.semaphore.queued + idx + 1 : void 0;
+  }
+  /** Explains which gate (write lock, conversation lock, or concurrency slot) is holding `id`. */
+  queueBlocker(id) {
+    const conv = this.conversationMutex.blockerFor(id);
+    if (conv) return { kind: "conversation_lock", ...conv };
+    const write = this.writeWorkspaceMutex.blockerFor(id);
+    if (write) return { kind: "write_lock", ...write };
+    const lane = this.semaphore.waiterLane(id);
+    if (lane) return { kind: "slots", lane };
+    return void 0;
+  }
+  /** What would block a write run on `keys` from taking its write lock now, if anything. */
+  writeConflict(keys) {
+    return keys.length ? this.writeWorkspaceMutex.conflictWith(keys) : void 0;
+  }
+  run(conversationId, fn, signalOrOpts) {
+    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : signalOrOpts ?? {};
+    const writeKeys = opts.writeLockKeys?.length ? opts.writeLockKeys : opts.writeLockKey ? [opts.writeLockKey] : void 0;
+    const hasTimeout = opts.queueWaitTimeoutMs !== void 0 && opts.queueWaitTimeoutMs >= 0;
+    const enqueuedAt = Date.now();
+    const deadline = hasTimeout ? enqueuedAt + opts.queueWaitTimeoutMs : void 0;
+    let configuredWaitSec = 0;
+    if (hasTimeout && opts.queueWaitTimeoutMs > 0) {
+      configuredWaitSec = Math.max(1, Math.round(opts.queueWaitTimeoutMs / 1e3));
+    }
+    let admittedToQueue = false;
+    let started = false;
+    const leaveQueue = () => {
+      if (admittedToQueue && !started) this.pendingAdmitted--;
+      started = true;
+    };
+    const checkQueueCapacity = () => {
+      if (admittedToQueue) return;
+      if (this.maxQueueDepth !== void 0 && this.pendingAdmitted >= this.maxQueueDepth) {
+        throw new QueueFullError(this.maxQueueDepth, this.inFlight, this.pendingAdmitted);
+      }
+      admittedToQueue = true;
+      this.pendingAdmitted++;
+    };
+    const timeoutContext = () => ({
+      waitedSec: configuredWaitSec,
+      inFlight: this.inFlight,
+      queued: this.queued
+    });
+    const start = () => {
+      if (admittedToQueue && deadline !== void 0 && Date.now() >= deadline) {
+        leaveQueue();
+        return Promise.reject(queueTimeoutError(timeoutContext()));
+      }
+      leaveQueue();
+      return fn();
+    };
+    const remainingWaitMs = () => deadline !== void 0 ? Math.max(0, deadline - Date.now()) : void 0;
+    const nextStageOpts = () => {
+      const waitMs = remainingWaitMs();
+      return {
+        ...opts.signal ? { signal: opts.signal } : {},
+        ...waitMs !== void 0 ? { queueWaitTimeoutMs: waitMs } : {},
+        ...opts.id ? { id: opts.id } : {},
+        seq: ++this.waiterSeq,
+        onBeforeQueue: checkQueueCapacity,
+        ...hasTimeout ? { timeoutContext } : {}
+      };
+    };
+    const runInSem = () => {
+      const waitMs = remainingWaitMs();
+      return this.semaphore.run(start, {
+        ...opts.lane ? { lane: opts.lane } : {},
+        ...opts.priority ? { priority: opts.priority } : {},
+        ...opts.signal ? { signal: opts.signal } : {},
+        ...waitMs !== void 0 ? { queueWaitTimeoutMs: waitMs } : {},
+        ...opts.id ? { id: opts.id } : {},
+        enqueuedAt,
+        checkQueueCapacity,
+        ...hasTimeout ? { timeoutContext } : {}
+      });
+    };
+    const runWithWriteLock = () => writeKeys ? this.writeWorkspaceMutex.run(writeKeys, runInSem, {
+      ...nextStageOpts(),
+      ...opts.refuseOnWriteConflict ? { refuseIfBusy: true } : {}
+    }) : runInSem();
+    const admitted = conversationId ? this.conversationMutex.run(conversationId, runWithWriteLock, nextStageOpts()) : runWithWriteLock();
+    return admitted.finally(leaveQueue);
+  }
+};
+
+// src/run-store.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync as mkdirSync2,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync4,
+  rmSync as rmSync4,
+  statSync as statSync4,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import path7 from "node:path";
+
+// src/cooldown-store.ts
+import {
+  existsSync as existsSync4,
+  mkdirSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  renameSync,
+  rmSync as rmSync3,
+  statSync as statSync3,
+  writeFileSync
+} from "node:fs";
+import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { homedir as homedir3 } from "node:os";
+import path6 from "node:path";
+var WIN_RETRYABLE_RENAME_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
+var sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+function sleepSyncMs(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(sleepBuf, 0, 0, ms);
+}
+function renameAtomicSync(from, to, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const doRename = opts.rename ?? renameSync;
+  if (platform !== "win32") {
+    doRename(from, to);
+    return;
+  }
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 5);
+  const baseDelayMs = opts.baseDelayMs ?? 15;
+  const sleep4 = opts.sleepMs ?? sleepSyncMs;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      doRename(from, to);
+      return;
+    } catch (err) {
+      const code = err.code;
+      if (attempt >= maxAttempts || !code || !WIN_RETRYABLE_RENAME_CODES.has(code)) {
+        throw err;
+      }
+      sleep4(baseDelayMs * attempt);
+    }
+  }
+}
+function cacheDir(env = process.env) {
+  return path6.join(env.XDG_CACHE_HOME || path6.join(homedir3(), ".cache"), SERVER_NAME);
+}
+function legacyCacheDir(env = process.env) {
+  return path6.join(env.XDG_CACHE_HOME || path6.join(homedir3(), ".cache"), LEGACY_SERVER_NAME);
+}
+function parse3(raw) {
+  const v = JSON.parse(raw);
+  if (typeof v !== "object" || v === null) return {};
+  return Object.fromEntries(
+    Object.entries(v).filter(
+      (e) => typeof e[1] === "number" && Number.isFinite(e[1])
+    )
+  );
+}
+var RECORD_FILE_RE = /^([a-f0-9]{64})\.([\d.e+-]+)\.json$/;
+function parseRecordUntil(file2) {
+  const match = RECORD_FILE_RE.exec(file2);
+  if (!match) return void 0;
+  const until = Number(match[2]);
+  return Number.isFinite(until) ? until : void 0;
+}
+function merge2(a, b) {
+  const out = { ...a };
+  for (const [model, until] of Object.entries(b)) {
+    if (until > (out[model] ?? 0)) out[model] = until;
+  }
+  return out;
+}
+var FileCooldownStore = class {
+  constructor(dir, legacyDir, renameOpts) {
+    this.renameOpts = renameOpts;
+    const currentDir = dir ?? cacheDir();
+    const previousDir = legacyDir ?? (dir === void 0 ? legacyCacheDir() : void 0);
+    this.readDirs = [.../* @__PURE__ */ new Set([currentDir, ...previousDir === void 0 ? [] : [previousDir]])];
+    this.recordsDir = path6.join(currentDir, "cooldowns.d");
+  }
+  renameOpts;
+  readDirs;
+  recordsDir;
+  own = {};
+  fileCache = /* @__PURE__ */ new Map();
+  cachedDisk;
+  read(file2) {
+    try {
+      return parse3(readFileSync2(file2, "utf8"));
+    } catch {
+      return {};
+    }
+  }
+  readCached(file2) {
+    let st;
+    try {
+      st = statSync3(file2);
+    } catch {
+      return { exists: false, changed: this.fileCache.delete(file2) };
+    }
+    const hit = this.fileCache.get(file2);
+    if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
+      return { exists: true, entries: hit.entries, changed: false };
+    }
+    let raw;
+    try {
+      raw = readFileSync2(file2, "utf8");
+    } catch {
+      this.fileCache.delete(file2);
+      return { exists: false, changed: true };
+    }
+    let entries;
+    try {
+      entries = parse3(raw);
+    } catch {
+      entries = {};
+    }
+    this.fileCache.set(file2, {
+      ino: st.ino,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      entries
+    });
+    return { exists: true, entries, changed: true };
+  }
+  records(dir = this.recordsDir) {
+    try {
+      return readdirSync2(dir).filter((file2) => RECORD_FILE_RE.test(file2));
+    } catch {
+      return [];
+    }
+  }
+  fromDisk() {
+    const present = /* @__PURE__ */ new Set();
+    const chunks = [];
+    let changed = this.cachedDisk === void 0;
+    for (const dir of this.readDirs) {
+      const snapshot = path6.join(dir, "cooldowns.json");
+      const snapRes = this.readCached(snapshot);
+      if (snapRes.exists) {
+        present.add(snapshot);
+        chunks.push(snapRes.entries);
+      }
+      if (snapRes.changed) changed = true;
+      const recordsDir = path6.join(dir, "cooldowns.d");
+      for (const file2 of this.records(recordsDir)) {
+        const full = path6.join(recordsDir, file2);
+        const recRes = this.readCached(full);
+        if (recRes.exists) {
+          present.add(full);
+          chunks.push(recRes.entries);
+        }
+        if (recRes.changed) changed = true;
+      }
+    }
+    for (const cachedPath of this.fileCache.keys()) {
+      if (!present.has(cachedPath)) {
+        this.fileCache.delete(cachedPath);
+        changed = true;
+      }
+    }
+    if (!changed && this.cachedDisk !== void 0) return this.cachedDisk;
+    let entries = {};
+    for (const chunk of chunks) entries = merge2(entries, chunk);
+    this.cachedDisk = entries;
+    return entries;
+  }
+  load() {
+    return merge2(this.fromDisk(), this.own);
+  }
+  save(entries, now) {
+    this.own = merge2(this.own, entries);
+    for (const [model, until] of Object.entries(this.own)) {
+      if (!Number.isFinite(until) || until <= now) delete this.own[model];
+    }
+    try {
+      mkdirSync(this.recordsDir, { recursive: true, mode: 448 });
+    } catch {
+      return;
+    }
+    for (const [model, until] of Object.entries(this.own)) this.write(model, until);
+    for (const file2 of this.records()) {
+      const fullPath = path6.join(this.recordsDir, file2);
+      const parsedUntil = parseRecordUntil(file2);
+      const expired = parsedUntil !== void 0 ? parsedUntil <= now : (() => {
+        const stored = Object.values(this.read(fullPath));
+        return stored.length > 0 && stored.every((until) => until <= now);
+      })();
+      if (expired) {
+        try {
+          rmSync3(fullPath, { force: true });
+          this.fileCache.delete(fullPath);
+          this.cachedDisk = void 0;
+        } catch {
+        }
+      }
+    }
+  }
+  clear(models, opts) {
+    if (models.length === 0) return;
+    const min = opts?.minUntilMs;
+    const hashes = /* @__PURE__ */ new Set();
+    for (const model of models) {
+      if (min === void 0 || (this.own[model] ?? 0) > min) delete this.own[model];
+      hashes.add(createHash("sha256").update(model).digest("hex"));
+    }
+    for (const file2 of this.records()) {
+      const prefix = file2.slice(0, 64);
+      if (!hashes.has(prefix)) continue;
+      const fullPath = path6.join(this.recordsDir, file2);
+      if (min !== void 0) {
+        const parsedUntil = parseRecordUntil(file2);
+        if (parsedUntil !== void 0) {
+          if (!(parsedUntil > min)) continue;
+        } else {
+          const stored = Object.values(this.read(fullPath));
+          if (stored.length > 0 && !stored.some((until) => until > min)) continue;
+        }
+      }
+      try {
+        rmSync3(fullPath, { force: true });
+        this.fileCache.delete(fullPath);
+        this.cachedDisk = void 0;
+      } catch {
+      }
+    }
+  }
+  write(model, until) {
+    const key = createHash("sha256").update(model).digest("hex");
+    const file2 = path6.join(this.recordsDir, `${key}.${until}.json`);
+    if (existsSync4(file2)) return;
+    const tmp = `${file2}.${process.pid}.${randomUUID2()}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify({ [model]: until }), {
+        encoding: "utf8",
+        mode: 384,
+        flag: "wx"
+      });
+      renameAtomicSync(tmp, file2, this.renameOpts);
+      this.cachedDisk = void 0;
+    } catch {
+      try {
+        rmSync3(tmp, { force: true });
+      } catch {
+      }
+    }
+  }
+};
+
+// src/process-identity.ts
+import { spawnSync as spawnSync2 } from "node:child_process";
+import { readFileSync as readFileSync3 } from "node:fs";
+import { win32 as win322 } from "node:path";
+function parseLinuxProcStatStart(stat4) {
+  const closeParen = stat4.lastIndexOf(")");
+  if (closeParen < 0) return void 0;
+  const rest = stat4.slice(closeParen + 1).trim();
+  if (!rest) return void 0;
+  const fields = rest.split(/\s+/);
+  const startTicks = fields[19];
+  if (!startTicks || !/^\d+$/.test(startTicks)) return void 0;
+  return `linux:${startTicks}`;
+}
+function defaultExecPs(pid, env) {
+  const res = spawnSync2("ps", ["-o", "lstart=", "-p", String(pid)], {
+    encoding: "utf8",
+    timeout: 1500,
+    env: { ...env, TZ: "UTC", LC_ALL: "C" }
+  });
+  return {
+    status: res.status,
+    stdout: typeof res.stdout === "string" ? res.stdout : "",
+    stderr: typeof res.stderr === "string" ? res.stderr : "",
+    ...res.error ? { error: res.error } : {}
+  };
+}
+function defaultExecWinStart(pid, env) {
+  const psExe = win322.join(
+    resolveWindowsSystemRoot(env),
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe"
+  );
+  const res = spawnSync2(
+    psExe,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`
+    ],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 3e3
+    }
+  );
+  return {
+    status: res.status,
+    stdout: typeof res.stdout === "string" ? res.stdout : "",
+    stderr: typeof res.stderr === "string" ? res.stderr : "",
+    ...res.error ? { error: res.error } : {}
+  };
+}
+function readProcessStartToken(pid, deps = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) return "gone";
+  const platform = deps.platform ?? process.platform;
+  const env = deps.env ?? process.env;
+  if (platform === "linux") {
+    try {
+      const stat4 = (deps.readProcStat ?? ((p) => readFileSync3(`/proc/${p}/stat`, "utf8")))(pid);
+      return parseLinuxProcStatStart(stat4);
+    } catch (err) {
+      const code = err.code;
+      if (code === "ENOENT" || code === "ESRCH") return "gone";
+      return void 0;
+    }
+  }
+  if (platform === "win32") {
+    const res2 = (deps.execWinStart ?? defaultExecWinStart)(pid, env);
+    if (res2.error) return void 0;
+    const out2 = res2.stdout.trim();
+    if (res2.status === 0 && /^\d+$/.test(out2)) return `win32:${out2}`;
+    if (/cannot find a process/i.test(res2.stderr)) return "gone";
+    return void 0;
+  }
+  const res = (deps.execPs ?? defaultExecPs)(pid, env);
+  if (res.error) return void 0;
+  const out = res.stdout.trim().replace(/\s+/g, " ");
+  if (res.status === 0 && out) return `posix:${out}`;
+  if (res.status !== 0 && !out && !res.stderr.trim()) return "gone";
+  return void 0;
+}
+var cachedSelfToken = null;
+function currentProcessStartToken() {
+  if (cachedSelfToken !== null) return cachedSelfToken;
+  const looked = readProcessStartToken(process.pid);
+  cachedSelfToken = looked && looked !== "gone" ? looked : void 0;
+  return cachedSelfToken;
+}
+
+// src/run-store.ts
+function sameRunRole(rec, fanoutParent) {
+  const legacyParent = rec.fanoutParent === void 0 && rec.fanout !== void 0 && rec.tool === "delegate_many";
+  return (rec.fanoutParent === true || legacyParent) === fanoutParent;
+}
+function recordUsageKnown(rec) {
+  return rec.usageKnown ?? (rec.state === "completed" || !isTerminalState(rec.state));
+}
+var SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
+var DEFAULT_RETENTION_HOURS = 168;
+var DEFAULT_MAX_RECORDS = 500;
+var CACHE_BYTE_BUDGET = 16 * 1024 * 1024;
+var TMP_STALE_MS = 6e4;
+var TMP_LIVE_OWNER_STALE_MS = 10 * 6e4;
+var TMP_PID_RE = /^[A-Za-z0-9_-]+\.json\.(\d+)\.[a-f0-9]{8}\.tmp$/;
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
+}
+var PROCESS_BOOT_ID = randomBytes2(8).toString("hex");
+function makeRunId(now = Date.now()) {
+  const ts = now.toString(36);
+  const rand = randomBytes2(4).toString("hex");
+  return `run_${ts}_${rand}`;
+}
+function isValidRunId(id) {
+  return SAFE_RUN_ID.test(id);
+}
+function isTerminalState(state) {
+  return state !== "queued" && state !== "running";
+}
+function hasStartEvidence(rec) {
+  return rec.startedAt !== void 0 || !!rec.childPid || !!rec.writeSummary || !!rec.partialOutput || !!rec.output || (rec.numTurns ?? 0) > 0 || (rec.lastStep ?? 0) > 0 || (rec.liveSteps ?? 0) > 0 || (rec.usage?.totalTokens ?? 0) > 0 || (rec.liveUsage?.totalTokens ?? 0) > 0;
+}
+function modelOfSession(rec, id) {
+  if (rec.sessionId !== id || rec.failureKind === "session_not_found" || rec.state === "queued" || rec.finishedReason === "not_started" || rec.state === "cancelled" && !hasStartEvidence(rec))
+    return;
+  return rec.model;
+}
+function isReusableForIdempotency(rec) {
+  if (rec.state === "cancelled") return rec.lane === "write" && hasStartEvidence(rec);
+  if (rec.state === "failed" && rec.finishedReason === "not_started") return false;
+  return true;
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function dropPendingSteers(log, reason) {
+  return log?.map((s) => {
+    if (s.status === "sending") return { ...s, status: "uncertain", reason };
+    if (s.status === "pending") return { ...s, status: "dropped", reason };
+    return s;
+  });
+}
+function healStaleRecord(rec, currentBootId = PROCESS_BOOT_ID, readPidStart, now = Date.now()) {
+  if (isTerminalState(rec.state)) return rec;
+  const samePidWrongBoot = rec.pid === process.pid && rec.bootId !== currentBootId;
+  const deadOtherPid = rec.pid !== process.pid && !isPidAlive(rec.pid);
+  let recycledOtherPid = false;
+  if (!samePidWrongBoot && !deadOtherPid && rec.pid !== process.pid && typeof rec.pidStart === "string" && rec.pidStart.length > 0 && readPidStart) {
+    const liveStart = readPidStart(rec.pid);
+    if (liveStart === "gone" || typeof liveStart === "string" && liveStart !== rec.pidStart) {
+      recycledOtherPid = true;
+    }
+  }
+  if (samePidWrongBoot || deadOtherPid || recycledOtherPid) {
+    return {
+      ...rec,
+      ...rec.fanout ? {
+        fanout: settleLegs(
+          rec.fanout,
+          "Interrupted: the owning server exited before this leg finished."
+        )
+      } : {},
+      ...rec.steering ? { steering: dropPendingSteers(rec.steering, "the bridge process running it exited") } : {},
+      state: "interrupted",
+      error: rec.error ?? (recycledOtherPid ? `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished (PID was recycled by another process).` : `Owning antigravity-mcp server process (pid ${rec.pid}) exited before this run finished.`),
+      finishedReason: rec.finishedReason ?? "server_exited",
+      finishedAt: rec.finishedAt ?? Math.max(now, rec.startedAt ?? rec.enqueuedAt)
+    };
+  }
+  return rec;
+}
+function settleLegs(fanout, error62) {
+  const legs = fanout.legs.map(
+    (leg) => leg.state === "queued" || leg.state === "running" ? { ...leg, state: "failed", error: leg.error ?? error62 } : leg
+  );
+  return { ...fanout, legs, completed: legs.length };
+}
+function runsDir(env = process.env) {
+  return env.AGY_RUN_STORE_DIR || path7.join(cacheDir(env), "runs");
+}
+var PID_START_CACHE_TTL_MS = 5e3;
+var PID_START_CACHE_MAX = 64;
+var FileRunStore = class {
+  dir;
+  saveFailureReported = false;
+  failedWrites = 0;
+  lastSaveError;
+  lastSaveFailedAt;
+  onSaveError;
+  readPidStartFn;
+  pidStartCache = /* @__PURE__ */ new Map();
+  retentionMs;
+  maxRecords;
+  bootId;
+  renameOpts;
+  writesSincePrune = 0;
+  /** Set while writing a healed record back, so that write cannot start a nested prune. */
+  persistingHeal = false;
+  /**
+   * Parsed records keyed by file name, validated against the file's identity on
+   * every list. Writers replace a record by renaming a new temp file over it,
+   * so a rewrite always changes the inode; size and both times guard the rest.
+   * Other server processes share the directory, so nothing is trusted without
+   * that per-file check.
+   */
+  cache = /* @__PURE__ */ new Map();
+  /** File bytes behind the cached records; parsing past the budget is not cached. */
+  cachedBytes = 0;
+  dropCached(name) {
+    const hit = this.cache.get(name);
+    if (!hit) return;
+    this.cachedBytes -= hit.size;
+    this.cache.delete(name);
+  }
+  constructor(dir = runsDir(), opts = {}) {
+    this.dir = dir;
+    this.renameOpts = opts.renameOpts;
+    this.onSaveError = opts.onSaveError;
+    this.readPidStartFn = opts.readProcessStart ?? ((pid) => readProcessStartToken(pid));
+    this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 36e5;
+    this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
+    this.bootId = opts.bootId ?? PROCESS_BOOT_ID;
+  }
+  lookupPidStart = (pid) => {
+    const now = Date.now();
+    const cached2 = this.pidStartCache.get(pid);
+    if (cached2 && now - cached2.at < PID_START_CACHE_TTL_MS) return cached2.token;
+    const token = this.readPidStartFn(pid);
+    if (this.pidStartCache.size >= PID_START_CACHE_MAX) {
+      const oldest = this.pidStartCache.keys().next().value;
+      if (oldest !== void 0) this.pidStartCache.delete(oldest);
+    }
+    this.pidStartCache.set(pid, { token, at: now });
+    return token;
+  };
+  health() {
+    return {
+      failedWrites: this.failedWrites,
+      ...this.lastSaveError ? { lastError: this.lastSaveError } : {},
+      ...this.lastSaveFailedAt !== void 0 ? { lastFailedAt: this.lastSaveFailedAt } : {},
+      dir: this.dir
+    };
+  }
+  checkpointDir() {
+    return path7.join(this.dir, "checkpoints");
+  }
+  fileFor(runId) {
+    if (!isValidRunId(runId)) return null;
+    return path7.join(this.dir, `${runId}.json`);
+  }
+  save(record2) {
+    const file2 = this.fileFor(record2.runId);
+    if (!file2) return false;
+    try {
+      mkdirSync2(this.dir, { recursive: true, mode: 448 });
+      try {
+        chmodSync(this.dir, 448);
+      } catch {
+      }
+      const writeOnce = () => {
+        const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+        try {
+          writeFileSync2(tmp, JSON.stringify(record2), { encoding: "utf8", mode: 384 });
+          renameAtomicSync(tmp, file2, this.renameOpts);
+        } catch (err) {
+          rmSync4(tmp, { force: true });
+          throw err;
+        }
+      };
+      try {
+        writeOnce();
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+        writeOnce();
+      }
+      this.saveFailureReported = false;
+      if (!this.persistingHeal && ++this.writesSincePrune >= 25) {
+        this.writesSincePrune = 0;
+        this.prune();
+      }
+      return true;
+    } catch (err) {
+      const code = err.code ?? String(err);
+      this.failedWrites += 1;
+      this.lastSaveError = code;
+      this.lastSaveFailedAt = Date.now();
+      if (!this.saveFailureReported) {
+        this.saveFailureReported = true;
+        console.error(`antigravity-mcp: run records are not being saved in ${this.dir} (${code}).`);
+        try {
+          this.onSaveError?.(code);
+        } catch {
+        }
+      }
+      return false;
+    }
+  }
+  /**
+   * Heals a record whose owning server is gone and writes the terminal
+   * `interrupted` state back, so the file on disk agrees with what readers see.
+   * Healing only fires once the owner is provably dead, so no live writer races
+   * this save. A failed save still returns the healed record.
+   */
+  heal(rec) {
+    const healed = healStaleRecord(rec, this.bootId, this.lookupPidStart);
+    if (healed === rec) return rec;
+    this.persistingHeal = true;
+    try {
+      this.save(healed);
+    } finally {
+      this.persistingHeal = false;
+    }
+    return healed;
+  }
+  get(runId) {
+    const file2 = this.fileFor(runId);
+    if (!file2) return null;
+    try {
+      const parsed = JSON.parse(readFileSync4(file2, "utf8"));
+      if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
+      return this.heal(parsed);
+    } catch {
+      return null;
+    }
+  }
+  /** Parsed record for one file name, from the cache when the file is unchanged. Pre-heal, frozen. */
+  cachedRecord(name) {
+    const runId = name.slice(0, -5);
+    const file2 = this.fileFor(runId);
+    if (!file2) return null;
+    let st;
+    try {
+      st = statSync4(file2);
+    } catch {
+      this.dropCached(name);
+      return null;
+    }
+    const hit = this.cache.get(name);
+    if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
+      return hit.rec;
+    }
+    this.dropCached(name);
+    try {
+      const parsed = JSON.parse(readFileSync4(file2, "utf8"));
+      if (!parsed || typeof parsed !== "object" || parsed.runId !== runId) return null;
+      const rec = deepFreeze(parsed);
+      if (this.cachedBytes + st.size > CACHE_BYTE_BUDGET) return rec;
+      this.cachedBytes += st.size;
+      this.cache.set(name, {
+        ino: st.ino,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        ctimeMs: st.ctimeMs,
+        rec
+      });
+      return rec;
+    } catch {
+      return null;
+    }
+  }
+  list(limit = 50) {
+    let names;
+    try {
+      names = readdirSync3(this.dir);
+    } catch {
+      this.cache.clear();
+      this.cachedBytes = 0;
+      return [];
+    }
+    const present = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      present.add(name);
+      const rec = this.cachedRecord(name);
+      if (rec) out.push(rec);
+    }
+    for (const name of this.cache.keys()) if (!present.has(name)) this.dropCached(name);
+    out.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1));
+    return out.slice(0, Math.max(1, limit)).map((rec) => {
+      const healed = this.heal(rec);
+      return healed === rec ? { ...rec } : healed;
+    });
+  }
+  findByIdempotencyKey(key, fanoutParent = false) {
+    const all = this.list(Number.MAX_SAFE_INTEGER);
+    return all.find(
+      (r) => r.idempotencyKey === key && isReusableForIdempotency(r) && sameRunRole(r, fanoutParent)
+    ) ?? null;
+  }
+  findModelBySession(sessionId) {
+    const all = this.list(Number.MAX_SAFE_INTEGER);
+    for (const rec of all) {
+      const model = modelOfSession(rec, sessionId);
+      if (model) return model;
+    }
+    return void 0;
+  }
+  prune(now = Date.now()) {
+    const all = this.list(Number.MAX_SAFE_INTEGER);
+    const cutoff = now - this.retentionMs;
+    let keptTerminal = 0;
+    for (const rec of all) {
+      if (!isTerminalState(rec.state)) continue;
+      const stamp = rec.finishedAt ?? rec.enqueuedAt;
+      const unresumedPaused = rec.state === "paused" && !rec.resumedByRunId;
+      if (!unresumedPaused) keptTerminal++;
+      if (stamp < cutoff || !unresumedPaused && keptTerminal > this.maxRecords) {
+        const file2 = this.fileFor(rec.runId);
+        if (file2) rmSync4(file2, { force: true });
+        try {
+          rmSync4(path7.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
+        } catch {
+        }
+      }
+    }
+    let names;
+    try {
+      names = readdirSync3(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const pidMatch = TMP_PID_RE.exec(name);
+      if (!pidMatch) continue;
+      const tmpPid = Number(pidMatch[1]);
+      const ownerAlive = tmpPid !== process.pid && isPidAlive(tmpPid);
+      const full = path7.join(this.dir, name);
+      let old = false;
+      try {
+        old = now - statSync4(full).mtimeMs >= (ownerAlive ? TMP_LIVE_OWNER_STALE_MS : TMP_STALE_MS);
+      } catch {
+        old = false;
+      }
+      if (old) rmSync4(full, { force: true });
+    }
+  }
+};
+var MemoryRunStore = class {
+  map = /* @__PURE__ */ new Map();
+  retentionMs;
+  maxRecords;
+  constructor(opts = {}) {
+    this.retentionMs = (opts.retentionHours ?? DEFAULT_RETENTION_HOURS) * 36e5;
+    this.maxRecords = opts.maxRecords ?? DEFAULT_MAX_RECORDS;
+  }
+  save(record2) {
+    this.map.set(record2.runId, structuredClone(record2));
+    return true;
+  }
+  get(runId) {
+    const rec = this.map.get(runId);
+    return rec ? structuredClone(rec) : null;
+  }
+  list(limit = 50) {
+    return [...this.map.values()].sort((a, b) => b.enqueuedAt - a.enqueuedAt || (b.attempt ?? 1) - (a.attempt ?? 1)).slice(0, Math.max(1, limit)).map((r) => structuredClone(r));
+  }
+  findByIdempotencyKey(key, fanoutParent = false) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
+      if (rec.idempotencyKey === key && isReusableForIdempotency(rec) && sameRunRole(rec, fanoutParent)) {
+        return rec;
+      }
+    }
+    return null;
+  }
+  findModelBySession(sessionId) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
+      const model = modelOfSession(rec, sessionId);
+      if (model) return model;
+    }
+    return void 0;
+  }
+  prune(now = Date.now()) {
+    const all = this.list(Number.MAX_SAFE_INTEGER);
+    const cutoff = now - this.retentionMs;
+    let keptTerminal = 0;
+    for (const rec of all) {
+      if (!isTerminalState(rec.state)) continue;
+      const stamp = rec.finishedAt ?? rec.enqueuedAt;
+      const unresumedPaused = rec.state === "paused" && !rec.resumedByRunId;
+      if (!unresumedPaused) keptTerminal++;
+      if (stamp < cutoff || !unresumedPaused && keptTerminal > this.maxRecords) {
+        this.map.delete(rec.runId);
+      }
+    }
+  }
+};
+
+// src/steering.ts
+var MAX_STEER_CHARS = 4e3;
+var MAX_STEER_REPLACE_CHARS = 128e3;
+var MIN_STEER_TURN_SEC = 15;
+var RECORDED_STEER_CHARS = 500;
+function headerSafe(text2, max = 300) {
+  return text2.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, max);
+}
+var SteerBox = class {
+  constructor(now = Date.now, redactText = true) {
+    this.now = now;
+    this.redactText = redactText;
+  }
+  now;
+  redactText;
+  boxes = /* @__PURE__ */ new Map();
+  /** True while this process is executing the run. */
+  has(runId) {
+    return this.boxes.has(runId);
+  }
+  /** Opens a run's box. Called before anyone can learn the run id. */
+  open(runId) {
+    this.boxes.set(runId, { pending: [], all: [], started: false, sealed: false });
+  }
+  /** Registers or clears the active-turn interrupt hook for `mode: "interrupt"` (`AG-11`). */
+  setInterruptHook(runId, hook) {
+    const box = this.boxes.get(runId);
+    if (!box) return;
+    box.interruptTurn = hook;
+  }
+  /** Accepts a steer for a run still able to take one, or says why not. */
+  submit(runId, text2, mode = "append") {
+    const modeTag = mode !== "append" ? { mode } : {};
+    const box = this.boxes.get(runId);
+    if (!box || box.sealed) {
+      return { accepted: false, ...modeTag, reason: "the run has finished its last turn" };
+    }
+    if (mode === "replace") {
+      if (box.started) {
+        return {
+          accepted: false,
+          mode,
+          reason: 'turn 1 has already started; prompt can only be replaced while queued (use mode="append" or "interrupt" to steer a running turn)'
+        };
+      }
+      if (box.pending.length > 0) {
+        this.drop(box.pending, "superseded by queued prompt replacement");
+        box.pending = [];
+      }
+    }
+    const shown = (this.redactText ? redact(text2).text : text2).slice(0, RECORDED_STEER_CHARS);
+    const entry = {
+      text: text2,
+      mode,
+      record: {
+        at: this.now(),
+        text: shown,
+        status: "pending",
+        ...modeTag
+      }
+    };
+    box.pending.push(entry);
+    box.all.push(entry);
+    const interrupted = mode === "interrupt" && box.started ? Boolean(box.interruptTurn?.()) : false;
+    return {
+      accepted: true,
+      ...modeTag,
+      ...interrupted ? { interrupted: true } : {},
+      position: box.pending.length
+    };
+  }
+  /**
+   * Marks turn 1 as started and takes the longest sendable prefix of pending
+   * steers before turn 1 spawns without sealing the box (`S8`). Any unsendable
+   * `mode: "replace"` entry is dropped instead of leaking into turn-2 `steerPrompt`.
+   */
+  takeBeforeStart(runId, selectCount) {
+    const box = this.boxes.get(runId);
+    if (!box || box.sealed) return { taken: [], droppedUnfitReplace: false };
+    box.started = true;
+    if (box.pending.length === 0) return { taken: [], droppedUnfitReplace: false };
+    const count = Math.max(0, Math.min(box.pending.length, selectCount(box.pending)));
+    if (count === 0) {
+      const unfitReplaces = box.pending.filter((e) => e.mode === "replace");
+      if (unfitReplaces.length > 0) {
+        this.drop(unfitReplaces, "queued prompt replacement exceeded sendable prompt limits");
+        box.pending = box.pending.filter((e) => e.mode !== "replace");
+        return { taken: [], droppedUnfitReplace: true };
+      }
+      return { taken: [], droppedUnfitReplace: false };
+    }
+    const taken = box.pending.slice(0, count);
+    box.pending = box.pending.slice(count);
+    return { taken, droppedUnfitReplace: false };
+  }
+  /**
+   * At a turn boundary: takes every pending steer, or, when none is pending,
+   * seals the box so later steers are refused. One synchronous step.
+   */
+  take(runId) {
+    const box = this.boxes.get(runId);
+    if (!box) return [];
+    if (box.pending.length === 0) {
+      box.sealed = true;
+      return [];
+    }
+    const batch = box.pending;
+    box.pending = [];
+    return batch;
+  }
+  sending(batch) {
+    for (const e of batch) e.record.status = "sending";
+  }
+  /** Only a confirmed turn can establish delivery. */
+  delivered(batch, turn) {
+    for (const e of batch) {
+      e.record.status = "delivered";
+      e.record.afterTurn = turn;
+    }
+  }
+  /** Records whether a taken batch was unsent or its delivery could not be confirmed. */
+  drop(batch, reason, uncertain = false) {
+    const safe = headerSafe(reason);
+    for (const e of batch) {
+      e.record.status = uncertain ? "uncertain" : "dropped";
+      e.record.reason = safe;
+      delete e.record.afterTurn;
+    }
+  }
+  /** Refuses further steers and drops whatever is still pending. */
+  seal(runId, reason) {
+    const box = this.boxes.get(runId);
+    if (!box) return;
+    box.sealed = true;
+    this.drop(box.pending, reason);
+    box.pending = [];
+  }
+  /** Seals the box, drops what is pending and forgets the run. Returns its steer log. */
+  close(runId, reason) {
+    this.seal(runId, reason);
+    const log = this.log(runId);
+    this.boxes.delete(runId);
+    return log;
+  }
+  /** The run's steer log so far, or undefined when nothing was ever sent. */
+  log(runId) {
+    const box = this.boxes.get(runId);
+    return box && box.all.length > 0 ? box.all.map((e) => ({ ...e.record })) : void 0;
+  }
+};
+function steeringSummary(log) {
+  if (!log?.length) return void 0;
+  const count = (s) => log.filter((r) => r.status === s).length;
+  const parts = [
+    count("sending") ? `${count("sending")} sending (awaiting confirmation)` : "",
+    count("uncertain") ? `${count("uncertain")} unconfirmed (inspect before resending)` : "",
+    count("delivered") ? `${count("delivered")} delivered` : "",
+    count("pending") ? `${count("pending")} pending (sent when the current turn ends)` : "",
+    count("dropped") ? `${count("dropped")} dropped` : ""
+  ].filter(Boolean);
+  const reasons = [...new Set(log.flatMap((r) => r.reason ? [headerSafe(r.reason)] : []))].filter(
+    Boolean
+  );
+  return `steering: ${parts.join(", ")}${reasons.length ? ` (${reasons.join("; ")})` : ""}`;
+}
+function droppedSteerLines(log) {
+  if (!log?.length) return [];
+  return log.filter((r) => r.status === "dropped" || r.status === "uncertain").map((r, i) => {
+    const why = r.reason ? ` (${headerSafe(r.reason, 160)})` : "";
+    return `${r.status === "uncertain" ? "unconfirmed" : "undelivered"} steer #${i + 1}${why}: ${headerSafe(r.text, 240)}`;
+  });
+}
+function foldSteersIntoPrompt(basePrompt, texts) {
+  const body = texts.length === 1 ? texts[0] : texts.map((t, i) => `Message ${i + 1}:
+${t}`).join("\n\n");
+  return `${basePrompt}
+
+--- orchestrator steering received before this turn started ---
+Apply the instructions below to the task above:
+
+` + body;
+}
+function composeQueuedPrompt(basePrompt, entries, transformReplacement) {
+  let replaceIdx = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i].mode === "replace") {
+      replaceIdx = i;
+      break;
+    }
+  }
+  if (replaceIdx >= 0) {
+    const raw = entries[replaceIdx].text;
+    const base = transformReplacement ? transformReplacement(raw) : raw;
+    const trailing = entries.slice(replaceIdx + 1).map((e) => e.text);
+    return trailing.length ? foldSteersIntoPrompt(base, trailing) : base;
+  }
+  return foldSteersIntoPrompt(
+    basePrompt,
+    entries.map((e) => e.text)
+  );
+}
+function foldQueuedSteersForStart(opts) {
+  const canSend = (entries) => {
+    try {
+      assertPromptIsSendable(composeQueuedPrompt(opts.prompt, entries, opts.transformReplacement), {
+        allowLeadingDash: opts.allowLeadingDash
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const { taken: batch, droppedUnfitReplace } = opts.box.takeBeforeStart(opts.runId, (entries) => {
+    if (canSend(entries)) return entries.length;
+    let replaceIdx = -1;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].mode === "replace") {
+        replaceIdx = i;
+        break;
+      }
+    }
+    const minCount = Math.max(1, replaceIdx + 1);
+    if (!canSend(entries.slice(0, minCount))) return 0;
+    let lo = minCount;
+    let hi = entries.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (canSend(entries.slice(0, mid))) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  });
+  if (droppedUnfitReplace) opts.onSteering(opts.box.log(opts.runId) ?? []);
+  if (batch.length === 0) return { prompt: opts.prompt, commit: () => {
+  }, rollback: () => {
+  } };
+  const merged = composeQueuedPrompt(opts.prompt, batch, opts.transformReplacement);
+  opts.box.sending(batch);
+  opts.onSteering(opts.box.log(opts.runId) ?? []);
+  return {
+    prompt: merged,
+    commit: () => {
+      opts.box.delivered(batch, 0);
+      opts.onSteering(opts.box.log(opts.runId) ?? []);
+    },
+    rollback: (reason, uncertain) => {
+      opts.box.drop(batch, reason, uncertain);
+      opts.onSteering(opts.box.log(opts.runId) ?? []);
+    }
+  };
+}
+function steerPrompt(texts) {
+  const body = texts.length === 1 ? texts[0] : texts.map((t, i) => `Message ${i + 1}:
+${t}`).join("\n\n");
+  return "The orchestrator that gave you this task sent the message below while you were working. Apply it to the same task: continue from where you are, and finish with the report the task asked for.\n\n" + body;
+}
+function addUsage(a, b) {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    thinkingTokens: a.thinkingTokens + b.thinkingTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    totalTokens: a.totalTokens + b.totalTokens
+  };
+}
+function mergeTurns(a, b, turn, maxOutputChars = Number.POSITIVE_INFINITY) {
+  const { continuation: _steerContinuation, ...rest } = b;
+  const joined = `${a.output}
+
+--- turn ${turn + 1}, after the orchestrator's steering ---
+
+${b.output}`;
+  const cut = truncate(joined, maxOutputChars);
+  const truncatedFrom = Math.max(cut.from ?? 0, a.truncatedFrom ?? 0, b.truncatedFrom ?? 0);
+  const structuredOutput = b.structuredOutput ?? a.structuredOutput;
+  return {
+    ...rest,
+    ...a.continuation ? { continuation: a.continuation } : {},
+    output: cut.text,
+    ...truncatedFrom > 0 ? { truncatedFrom } : {},
+    ...structuredOutput !== void 0 ? { structuredOutput } : {},
+    model: b.model ?? a.model,
+    // A steer turn continues the run's own conversation (checked by the caller).
+    sessionId: a.sessionId,
+    attempts: [...a.attempts, ...b.attempts],
+    deniedActions: [...a.deniedActions, ...b.deniedActions],
+    usage: addUsage(a.usage, b.usage),
+    usageKnown: a.usageKnown !== false && b.usageKnown !== false,
+    numTurns: a.numTurns + b.numTurns,
+    redactions: a.redactions + b.redactions,
+    ...a.note || b.note ? { note: [a.note, b.note].filter(Boolean).join(" ") } : {}
+  };
+}
+function blocker(o, acc) {
+  if (o.signal.aborted) return "the run was cancelled";
+  if (!acc.sessionId) return "the turn returned no session id to continue";
+  if (acc.timedOut) return "the turn timed out";
+  if (o.maxTokens !== void 0 && acc.usageKnown === false) {
+    return "the run's token use is unknown, so its token budget cannot be shared with another turn";
+  }
+  if (o.maxTokens !== void 0 && acc.usage.totalTokens >= o.maxTokens) {
+    return "the run's token budget is spent";
+  }
+  if (o.maxCacheReadTokens !== void 0 && acc.usageKnown === false) {
+    return "the run's token use is unknown, so its cached-read budget cannot be shared with another turn";
+  }
+  if (o.maxCacheReadTokens !== void 0 && acc.usage.cacheReadTokens >= o.maxCacheReadTokens) {
+    return "the run's cached-read budget is spent";
+  }
+  if (o.secondsLeft() < MIN_STEER_TURN_SEC) return "too little of the run's timeout is left";
+  return void 0;
+}
+function notContinued(acc, next) {
+  if (!next.sessionId) {
+    return "agy reported no session id for the steer turn, so it may not have continued this run";
+  }
+  if (next.sessionId !== acc.sessionId) {
+    return `agy answered the steer from a different conversation (${next.sessionId}), without this run's context`;
+  }
+  return void 0;
+}
+async function continueWithSteers(o) {
+  let acc = o.first;
+  let turn = 1;
+  const persist = () => o.onSteering(o.box.log(o.runId) ?? []);
+  const lose = (batch, reason, uncertain = false) => {
+    o.box.drop(batch, reason, uncertain);
+    o.box.seal(o.runId, reason);
+    persist();
+  };
+  const noted = (reason, uncertain = false) => {
+    const status = uncertain ? "Steering delivery unconfirmed" : "Steering was not applied";
+    return [acc.note, `${status}: ${headerSafe(reason)}.`].filter(Boolean).join(" ");
+  };
+  for (; ; ) {
+    const batch = o.box.take(o.runId);
+    if (batch.length === 0) break;
+    const why = blocker(o, acc);
+    if (why) {
+      lose(batch, why);
+      break;
+    }
+    o.box.sending(batch);
+    persist();
+    let next;
+    try {
+      if (o.signal.aborted) throw markNotStarted(new AbortError());
+      next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId, {
+        ...o.maxTokens !== void 0 ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {},
+        ...o.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens } : {},
+        timeoutSec: Math.floor(o.secondsLeft()),
+        spent: acc.usage
+      });
+    } catch (err) {
+      const failure2 = err;
+      const cause = failure2?.cause;
+      const unconfirmed = !!(failure2?.treeKillUnconfirmed || cause?.treeKillUnconfirmed);
+      const attempt = { ...cause, ...failure2 };
+      const unsent = !unconfirmed && isZeroTurnFailure(attempt);
+      const totals = {
+        usage: attempt.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
+        usageKnown: acc.usageKnown !== false && (unsent || attempt.usageKnown === true && !!attempt.usage),
+        numTurns: acc.numTurns + (attempt.numTurns ?? 0),
+        attempts: [...acc.attempts, ...attempt.attempts ?? []]
+      };
+      const reason = o.signal.aborted ? "the run was cancelled during the steering turn" : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
+      lose(batch, reason, !unsent);
+      if (o.signal.aborted || unconfirmed) {
+        const partial2 = attempt.partialOutput ?? "";
+        const joined = partial2 ? `${acc.output}
+
+--- partial steering turn ${turn + 1} ---
+
+${partial2}` : acc.output;
+        const metadata = {
+          ...totals,
+          conversationId: attempt.conversationId ?? acc.sessionId,
+          partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
+          ...unconfirmed ? { treeKillUnconfirmed: true } : {},
+          ...unsent ? { finishedReason: "interrupted" } : {}
+        };
+        if (cause instanceof Error) Object.assign(cause, metadata);
+        throw Object.assign(err instanceof Error ? err : new Error(reason), metadata, {
+          steerTurnPartial: partial2
+        });
+      }
+      acc = { ...acc, ...totals, note: noted(reason, !unsent) };
+      break;
+    }
+    const lost = notContinued(acc, next);
+    if (lost) {
+      lose(batch, lost);
+      acc = {
+        ...acc,
+        usage: addUsage(acc.usage, next.usage),
+        usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
+        note: noted(lost)
+      };
+      break;
+    }
+    o.box.delivered(batch, turn);
+    persist();
+    acc = mergeTurns(acc, next, turn, o.maxOutputChars);
+    o.onTurnMerged?.(turn, next);
+    turn += 1;
+  }
+  const log = o.box.log(o.runId);
+  return log ? { ...acc, steering: log } : acc;
+}
+function steerRecord(box, runs, runId, message, opts = {}) {
+  const mode = opts.mode ?? "append";
+  const modeTag = mode !== "append" ? { mode } : {};
+  const record2 = runs.get(runId);
+  if (!record2) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
+  if (record2.fanoutParent || record2.fanout) {
+    const legs = (record2.fanout?.legs ?? []).flatMap((l) => l.runId ? [l.runId] : []);
+    return {
+      accepted: false,
+      ...modeTag,
+      reason: "a delegate_many parent has no conversation of its own; steer one of its legs" + (legs.length ? `: ${legs.join(", ")}` : " once they start"),
+      record: record2
+    };
+  }
+  if (!isTerminalState(record2.state) && !box.has(runId)) {
+    return {
+      accepted: false,
+      ...modeTag,
+      reason: `this server process does not run it (it belongs to process ${record2.pid}, or to one that has since stopped); steer it from the session that started it`,
+      record: record2
+    };
+  }
+  if (mode === "replace" || mode === "interrupt") {
+    const effective = mode === "replace" ? record2.briefPrecedence ? applyBriefPrecedence(message) : message : steerPrompt([message]);
+    try {
+      assertPromptIsSendable(effective, { allowLeadingDash: opts.allowLeadingDash ?? true });
+    } catch (err) {
+      return {
+        accepted: false,
+        mode,
+        reason: err instanceof Error ? err.message : String(err),
+        record: record2
+      };
+    }
+  }
+  const outcome = box.submit(runId, message, mode);
+  const log = box.log(runId);
+  if (outcome.accepted && log) runs.noteSteering(runId, log);
+  return { ...outcome, record: runs.get(runId) ?? record2 };
+}
+function steerRecords(box, runs, runIds, message, opts = {}) {
+  const mode = opts.mode ?? "append";
+  const unique = [...new Set(runIds)];
+  const results = [];
+  let accepted = 0;
+  for (const id of unique) {
+    try {
+      const r = steerRecord(box, runs, id, message, opts);
+      if (r.accepted) {
+        accepted++;
+        results.push({
+          runId: id,
+          accepted: true,
+          mode,
+          ...r.interrupted ? { interrupted: true } : {},
+          state: r.record.state,
+          position: r.position
+        });
+      } else {
+        results.push({
+          runId: id,
+          accepted: false,
+          mode,
+          state: r.record.state,
+          reason: r.reason
+        });
+      }
+    } catch (err) {
+      results.push({
+        runId: id,
+        accepted: false,
+        mode,
+        reason: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+  return {
+    mode,
+    total: results.length,
+    accepted,
+    rejected: results.length - accepted,
+    results
+  };
+}
+
 // src/live-runs.ts
 var MAX_RECENT_RUNS = 50;
 var MAX_PREVIEW_CHARS = 200;
@@ -39473,7 +39725,7 @@ var COMPLETED_RUN_SCHEMA = external_exports.object({
   effort: external_exports.string().optional(),
   mode: external_exports.enum(["plan", "accept-edits"]),
   warm: external_exports.boolean(),
-  status: external_exports.enum(["ok", "error", "timed_out"]),
+  status: external_exports.enum(["ok", "error", "timed_out", "paused"]),
   startedAt: external_exports.number(),
   finishedAt: external_exports.number(),
   /** Run time, from leaving the queue to finishing. */
@@ -39580,6 +39832,16 @@ var AGY_STATUS_OUTPUT_SCHEMA = external_exports.object({
     inFlight: external_exports.number(),
     queued: external_exports.number(),
     safeToUpdate: external_exports.boolean()
+  }).optional(),
+  /** Present when serving through the persistent local MCP daemon (`AG-21`). */
+  daemon: external_exports.object({
+    mode: external_exports.enum(["daemon", "direct"]),
+    pid: external_exports.number(),
+    bootId: external_exports.string(),
+    clients: external_exports.number().int().nonnegative(),
+    idleSec: external_exports.number().int().nonnegative(),
+    startedAt: external_exports.number(),
+    pendingRestart: external_exports.boolean().optional()
   }).optional(),
   spend: external_exports.object({
     totalTokens: external_exports.number(),
@@ -39812,7 +40074,7 @@ function completedFromFanout(tool, results) {
 function completedFromRunRecord(rec) {
   const finishedAt = rec.finishedAt ?? rec.startedAt ?? rec.enqueuedAt;
   const startedAt = rec.startedAt ?? finishedAt;
-  const status = rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
+  const status = rec.state === "timed_out" ? "timed_out" : rec.state === "paused" ? "paused" : rec.state === "completed" ? "ok" : "error";
   const denied = rec.deniedActions ?? [];
   const effort2 = rec.effort ?? effortFromModel(rec.model);
   return {
@@ -40226,6 +40488,116 @@ async function prepareFanoutLegs(legs, effort2, models, preloaded) {
   return prepared;
 }
 
+// src/tool-schemas.ts
+var flagValue = () => external_exports.string().trim().min(1).max(512).regex(/^[^-]/, "must not start with '-'");
+var safePath = () => external_exports.string().min(1).refine((p) => !p.includes("\0"), "must not contain NUL bytes").refine((p) => !/^\s*-/.test(p), "must not start with '-'");
+var paths = () => external_exports.array(safePath()).max(256);
+var SET_MODEL_SCHEMA = external_exports.object({
+  model: flagValue().optional().describe(
+    'Primary model: a display name ("Gemini 4 Neon (High)"), an id ("gemini-4-neon-high"), or a family selector ("gemini-neon@latest-high"). Omit to accept the default.'
+  ),
+  effort: external_exports.enum(EFFORTS).optional().describe("The tier the user chose. Omit to take the tier the model name carries."),
+  reviewer_model: flagValue().optional().describe(
+    "Dedicated default model for `adversarial_review` so reviews use an independent model instead of the implementer's saved model."
+  ),
+  reviewer_effort: external_exports.enum(EFFORTS).optional().describe("Optional reasoning tier for `reviewer_model`."),
+  tool_efforts: external_exports.record(external_exports.string(), external_exports.enum(EFFORTS)).optional().describe(
+    'Per-tool effort defaults, e.g. { "delegate": "xhigh", "adversarial_review": "high", "deep_search": "medium" }.'
+  )
+});
+var STATUS_SCHEMA = external_exports.object({
+  detail: external_exports.enum(["live", "full"]).optional().describe(
+    '"full" (default) probes live account quota, models, and agents; "live" returns an instant in-memory snapshot of active/recent runs, spend, cooldowns, and warm sessions with zero subprocess spawns (for UI live polling).'
+  ),
+  force_refresh: external_exports.boolean().optional().describe('In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.'),
+  recent_runs: external_exports.number().int().min(0).max(25).optional().describe(
+    "How many recently finished runs to include (default 5; pass 0 for a compact snapshot of active runs, spend and quota, or up to 25 for full history)."
+  )
+});
+var GET_RUN_SCHEMA = external_exports.object({
+  run_id: flagValue().optional().describe(
+    "Single run ID returned by a delegation tool or `list_runs`/`agy_status`. Mutually exclusive with `run_ids`."
+  ),
+  run_ids: external_exports.array(flagValue()).min(1).max(32).optional().describe(
+    "Multiple run IDs for wait-any mode: returns as soon as ANY listed run reaches a terminal state (or `wait_sec` elapses), summarizing all runs and showing the first finished run's details. Mutually exclusive with `run_id`."
+  ),
+  wait_sec: external_exports.number().int().min(0).max(3600).optional().describe(
+    "Optional seconds to wait if the run(s) are still queued or running (default 0). Note: some MCP hosts move waits >120s to background and report the poll returning as 'completed' even while the run is still active - prefer wait_sec <= 90 interactively and always check `state:` in the response."
+  ),
+  include_output: external_exports.boolean().optional().describe("Include full/partial output payload (default true).")
+}).refine(
+  (v) => Boolean(v.run_id) !== Boolean(v.run_ids?.length),
+  "Provide either `run_id` or `run_ids` (not both)."
+);
+var LIST_RUNS_SCHEMA = external_exports.object({
+  state: external_exports.enum([
+    "all",
+    "active",
+    "recovery",
+    "queued",
+    "running",
+    "paused",
+    "completed",
+    "failed",
+    "timed_out",
+    "cancelled",
+    "interrupted"
+  ]).optional().describe(
+    "Filter runs by state (default `all`). `recovery` lists paused, interrupted, failed, timed-out and cancelled work for inspection or checkpoint resume."
+  ),
+  limit: external_exports.number().int().min(1).max(200).optional().describe("Max runs to return (default 30)."),
+  cwd: safePath().optional().describe("Optional working directory filter."),
+  failure_kind: external_exports.enum([
+    "quota",
+    "billing",
+    "session_not_found",
+    "invalid_model",
+    "unauthenticated",
+    "network",
+    "empty_response",
+    "agy_error",
+    "not_installed"
+  ]).optional().describe("Optional failure-cause filter for failed runs.")
+});
+var CANCEL_RUN_SCHEMA = external_exports.object({
+  run_id: flagValue().optional().describe("Specific run_id to cancel, pause, or dequeue."),
+  all_queued: external_exports.boolean().optional().describe("Dequeue every waiting run without interrupting currently running runs."),
+  all: external_exports.boolean().optional().describe("Cancel or pause every queued and currently running run."),
+  pause: external_exports.boolean().optional().describe(
+    "When true with `run_id` or `all`, stop active turns cleanly, capture a checkpoint, and mark runs `paused` instead of `cancelled` so they can be resumed with `follow_up(resume_run_id=...)`."
+  ),
+  drain: external_exports.boolean().optional().describe(
+    "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0."
+  )
+}).refine(
+  (a) => Boolean(a.run_id) || a.all_queued === true || a.all === true || typeof a.drain === "boolean",
+  {
+    message: "cancel_run requires `run_id`, `all_queued: true`, `all: true`, or `drain`."
+  }
+);
+var STEER_RUN_SCHEMA = external_exports.object({
+  run_id: flagValue().optional().describe("Single run_id to steer (queued or running)."),
+  run_ids: external_exports.array(flagValue()).min(1).max(32).optional().describe(
+    "Multiple run_ids to steer in one broadcast, returning per-run delivery/queue receipts."
+  ),
+  all_active: external_exports.boolean().optional().describe(
+    "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge."
+  ),
+  mode: external_exports.enum(["append", "replace", "interrupt"]).optional().describe(
+    `How to apply the message: "append" (default) folds into turn 1 while queued or runs as the next turn after the current turn; "replace" replaces a queued run's prompt in place before turn 1 starts (refused once running); "interrupt" cleanly interrupts an active turn and immediately runs the steering message on the next turn inside the same run, slot, and write lock (opt-in; preserves partial output).`
+  ),
+  message: external_exports.string().trim().min(1).max(MAX_STEER_REPLACE_CHARS).describe(
+    'Steering text (max 4,000 chars for mode="append" or "interrupt"; full replacement prompt up to 128,000 chars for mode="replace").'
+  )
+}).refine(
+  (a) => Number(Boolean(a.run_id)) + Number(Boolean(a.run_ids?.length)) + Number(a.all_active === true) === 1,
+  {
+    message: "steer_run requires exactly one of `run_id`, `run_ids`, or `all_active: true`."
+  }
+).refine((a) => a.mode === "replace" || a.message.length <= MAX_STEER_CHARS, {
+  message: `steer_run append/interrupt message must be at most ${MAX_STEER_CHARS} characters (use mode="replace" for full queued prompt replacement).`
+});
+
 // src/tools.ts
 var OUTPUT_RULES = "Answer directly with no preamble or closing remarks. Be thorough but concise. Cite file:line for every code-level finding.";
 function resolveFiles(files, cwd) {
@@ -40233,9 +40605,6 @@ function resolveFiles(files, cwd) {
 }
 var MAX_FANOUT = 8;
 var text = () => external_exports.string().regex(/\S/, "must not be empty or whitespace");
-var flagValue = () => external_exports.string().trim().min(1).max(512).regex(/^[^-]/, "must not start with '-'");
-var safePath = () => external_exports.string().min(1).refine((p) => !p.includes("\0"), "must not contain NUL bytes").refine((p) => !/^\s*-/.test(p), "must not start with '-'");
-var paths = () => external_exports.array(safePath()).max(256);
 var commonShape = {
   title: external_exports.string().trim().min(1).max(80).refine((t) => !t.includes("\0"), "must not contain NUL bytes").optional().describe(
     "A short name for this run (e.g. `L1 \xB7 Verification evidence`). Shown by monitors in place of the prompt's first line; the prompt itself is unchanged."
@@ -40268,13 +40637,16 @@ var commonShape = {
     "Queue priority (`high` > `normal` > `low`). Read-only calls default to `high` and have a reserved fast lane; write calls default to `normal`."
   ),
   background: external_exports.boolean().optional().describe(
-    "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (finished run records persist across restarts; in-flight runs stop if this MCP server exits)."
+    "Return a persistent `run_id` immediately without waiting for agy to finish. Fetch results later with `get_run` (in-flight runs survive client disconnects and restarts under the default local daemon `AGY_DAEMON=auto`, or stop on server exit when `AGY_DAEMON=off`; finished records persist on disk)."
   ),
   wait_sec: external_exports.number().int().min(0).max(3600).optional().describe(
     "Wait up to N seconds for completion; if still running when N elapses, detach cleanly and return `run_id` without killing agy. Use 0 for immediate background dispatch."
   ),
   timeout_sec: external_exports.number().int().min(1).max(7 * 24 * 3600).optional().describe(
     "Per-call execution time limit in seconds (starts when the run begins executing, after queueing). Overrides AGY_TIMEOUT."
+  ),
+  wrap_up_sec: external_exports.number().int().min(0).max(600).optional().describe(
+    "Opt-in soft-deadline wrap-up reserve in seconds (`0` disables). Splits `timeout_sec` into a work phase and, if the work phase times out with a session, a strictly read-only (`plan`) wrap-up summary turn. Overrides AGY_WRAP_UP_SEC."
   ),
   max_tokens: external_exports.number().int().min(100).optional().describe(
     "Per-call token budget ceiling. Stops agy cleanly mid-stream when reached, preserving partial output and session_id."
@@ -40374,107 +40746,6 @@ function defineTool(def) {
     touchedPaths: pathsOf
   };
 }
-var SET_MODEL_SCHEMA = external_exports.object({
-  model: flagValue().optional().describe(
-    'Primary model: a display name ("Gemini 4 Neon (High)"), an id ("gemini-4-neon-high"), or a family selector ("gemini-neon@latest-high"). Omit to accept the default.'
-  ),
-  effort: external_exports.enum(EFFORTS).optional().describe("The tier the user chose. Omit to take the tier the model name carries."),
-  reviewer_model: flagValue().optional().describe(
-    "Dedicated default model for `adversarial_review` so reviews use an independent model instead of the implementer's saved model."
-  ),
-  reviewer_effort: external_exports.enum(EFFORTS).optional().describe("Optional reasoning tier for `reviewer_model`."),
-  tool_efforts: external_exports.record(external_exports.string(), external_exports.enum(EFFORTS)).optional().describe(
-    'Per-tool effort defaults, e.g. { "delegate": "xhigh", "adversarial_review": "high", "deep_search": "medium" }.'
-  )
-});
-var STATUS_SCHEMA = external_exports.object({
-  detail: external_exports.enum(["live", "full"]).optional().describe(
-    '"full" (default) probes live account quota, models, and agents; "live" returns an instant in-memory snapshot of active/recent runs, spend, cooldowns, and warm sessions with zero subprocess spawns (for UI live polling).'
-  ),
-  force_refresh: external_exports.boolean().optional().describe('In "full" mode, bypass the 60s quota/agents cache and re-probe agy immediately.'),
-  recent_runs: external_exports.number().int().min(0).max(25).optional().describe(
-    "How many recently finished runs to include (default 5; pass 0 for a compact snapshot of active runs, spend and quota, or up to 25 for full history)."
-  )
-});
-var GET_RUN_SCHEMA = external_exports.object({
-  run_id: flagValue().optional().describe(
-    "Single run ID returned by a delegation tool or `list_runs`/`agy_status`. Mutually exclusive with `run_ids`."
-  ),
-  run_ids: external_exports.array(flagValue()).min(1).max(32).optional().describe(
-    "Multiple run IDs for wait-any mode: returns as soon as ANY listed run reaches a terminal state (or `wait_sec` elapses), summarizing all runs and showing the first finished run's details. Mutually exclusive with `run_id`."
-  ),
-  wait_sec: external_exports.number().int().min(0).max(3600).optional().describe(
-    "Optional seconds to wait if the run(s) are still queued or running (default 0). Note: some MCP hosts move waits >120s to background and report the poll returning as 'completed' even while the run is still active - prefer wait_sec <= 90 interactively and always check `state:` in the response."
-  ),
-  include_output: external_exports.boolean().optional().describe("Include full/partial output payload (default true).")
-}).refine(
-  (v) => Boolean(v.run_id) !== Boolean(v.run_ids?.length),
-  "Provide either `run_id` or `run_ids` (not both)."
-);
-var LIST_RUNS_SCHEMA = external_exports.object({
-  state: external_exports.enum([
-    "all",
-    "active",
-    "recovery",
-    "queued",
-    "running",
-    "completed",
-    "failed",
-    "timed_out",
-    "cancelled",
-    "interrupted"
-  ]).optional().describe(
-    "Filter runs by state (default `all`). `recovery` lists interrupted, failed, timed-out and cancelled work for inspection without replay."
-  ),
-  limit: external_exports.number().int().min(1).max(200).optional().describe("Max runs to return (default 30)."),
-  cwd: safePath().optional().describe("Optional working directory filter."),
-  failure_kind: external_exports.enum([
-    "quota",
-    "billing",
-    "session_not_found",
-    "invalid_model",
-    "unauthenticated",
-    "network",
-    "empty_response",
-    "agy_error",
-    "not_installed"
-  ]).optional().describe("Optional failure-cause filter for failed runs.")
-});
-var CANCEL_RUN_SCHEMA = external_exports.object({
-  run_id: flagValue().optional().describe("Specific run_id to cancel or dequeue."),
-  all_queued: external_exports.boolean().optional().describe("Dequeue every waiting run without interrupting currently running runs."),
-  all: external_exports.boolean().optional().describe("Cancel every queued and currently running run."),
-  drain: external_exports.boolean().optional().describe(
-    "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0."
-  )
-}).refine(
-  (a) => Boolean(a.run_id) || a.all_queued === true || a.all === true || typeof a.drain === "boolean",
-  {
-    message: "cancel_run requires `run_id`, `all_queued: true`, `all: true`, or `drain`."
-  }
-);
-var STEER_RUN_SCHEMA = external_exports.object({
-  run_id: flagValue().optional().describe("Single run_id to steer (queued or running)."),
-  run_ids: external_exports.array(flagValue()).min(1).max(32).optional().describe(
-    "Multiple run_ids to steer in one broadcast, returning per-run delivery/queue receipts."
-  ),
-  all_active: external_exports.boolean().optional().describe(
-    "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge."
-  ),
-  mode: external_exports.enum(["append", "replace"]).optional().describe(
-    `How to apply the message: "append" (default) folds into turn 1 while queued or runs as the next turn after the current turn; "replace" replaces a queued run's prompt in place before turn 1 starts (refused once turn 1 is running).`
-  ),
-  message: external_exports.string().trim().min(1).max(MAX_STEER_REPLACE_CHARS).describe(
-    'Steering text (max 4,000 chars for mode="append"; full replacement prompt up to 128,000 chars for mode="replace").'
-  )
-}).refine(
-  (a) => Number(Boolean(a.run_id)) + Number(Boolean(a.run_ids?.length)) + Number(a.all_active === true) === 1,
-  {
-    message: "steer_run requires exactly one of `run_id`, `run_ids`, or `all_active: true`."
-  }
-).refine((a) => a.mode === "replace" || a.message.length <= MAX_STEER_CHARS, {
-  message: `steer_run append message must be at most ${MAX_STEER_CHARS} characters (use mode="replace" for full queued prompt replacement).`
-});
 var TOOLS = [
   defineTool({
     name: "analyze_files",
@@ -40609,7 +40880,7 @@ Rank findings by severity (critical/major/minor) and justify each. Do not pad wi
   }),
   defineTool({
     name: "follow_up",
-    description: "Continue a previous Antigravity session by session_id (returned by every other tool). Use this for follow-up questions about a prior delegation: the full prior context is already on agy's side, so you don't resend anything. Pass `model` to get a second opinion on the same history from a different model without re-sending it. Read-only by default; pass `write: true` (optionally with `write_paths`/`backup`) to rework edits.",
+    description: 'Continue a previous Antigravity session by `session_id`, OR resume paused/interrupted/failed work by `resume_run_id` (or bulk-recover with `resume_run_ids` / `resume_state`). With `session_id`, full prior context stays on agy\'s side; pass `model` for a second opinion on the same history. With `resume_run_id` / bulk recovery, `resume_mode: "checkpoint"` (default) starts a cheap fresh session from the saved brief, live git truth, turn checkpoints, and partial output tail (zero conversation replay, routes around cooling quota models); pass `resume_mode: "session"` to reopen the prior agy conversation instead. Recovery uses the saved workspace. Only `resume_state` accepts a `cwd` filter. Inspect the successor of an already resumed run. Read-only by default. Pass `write: true` to continue edits on a prior write run.',
     annotations: {
       title: "Follow Up",
       readOnlyHint: false,
@@ -40618,18 +40889,88 @@ Rank findings by severity (critical/major/minor) and justify each. Do not pad wi
       openWorldHint: true
     },
     schema: external_exports.object({
-      session_id: flagValue().describe(
-        "The session id returned by a previous Antigravity MCP call."
+      session_id: flagValue().optional().describe("The session id returned by a previous Antigravity MCP call."),
+      question: text().optional().describe(
+        "The follow-up question (required with `session_id`; optional guidance when resuming via `resume_run_id`, `resume_run_ids`, or `resume_state`)."
       ),
-      question: text().describe("The follow-up question."),
+      resume_run_id: flagValue().optional().describe(
+        "Resume one paused, interrupted, timed_out, or failed run by run_id (mutually exclusive with `session_id`, `resume_run_ids`, and `resume_state`)."
+      ),
+      resume_run_ids: external_exports.array(flagValue()).min(1).max(50).optional().describe(
+        "Bulk-resume a specific list of paused/interrupted/failed run_ids in background mode, returning per-run receipts and `resumed_run_ids`."
+      ),
+      resume_state: external_exports.enum(["paused", "interrupted", "paused_or_interrupted"]).optional().describe(
+        "Bulk-resume recent runs matching this recovery state (`paused`, `interrupted`, or `paused_or_interrupted`), filtered by optional `cwd`, `max_age_sec`, and `limit`."
+      ),
+      resume_mode: external_exports.enum(["checkpoint", "session"]).optional().describe(
+        'How to resume `resume_run_id` / bulk targets: "checkpoint" (default, cheap fresh session from brief + live git truth + partial output, zero L2 history replay) or "session" (reopen prior `session_id`).'
+      ),
+      dry_run: external_exports.boolean().optional().describe("Preview bulk recovery candidates without dispatching any runs."),
+      max_age_sec: external_exports.number().int().min(60).max(30 * 24 * 3600).optional().describe("Max age in seconds for `resume_state` bulk selection (default 86400 = 24h)."),
+      limit: external_exports.number().int().min(1).max(50).optional().describe("Max runs to process in one bulk recovery call (default 20, max 50)."),
       ...writeControlShape,
       ...commonShape,
       ...fileIoShape,
       ...structuredShape
+    }).refine(
+      (a) => {
+        const hasSession = Boolean(a.session_id);
+        const hasSingleResume = Boolean(a.resume_run_id);
+        const hasBulkResume = Boolean(a.resume_run_ids?.length || a.resume_state);
+        return Number(hasSession) + Number(hasSingleResume) + Number(hasBulkResume) === 1;
+      },
+      {
+        message: "follow_up requires exactly one mode: `session_id` (+ `question`), `resume_run_id`, or bulk `resume_run_ids`/`resume_state`."
+      }
+    ).refine((a) => !a.session_id || Boolean(a.question?.trim()), {
+      message: "follow_up with `session_id` requires a non-empty `question`."
+    }).refine((a) => !(a.resume_run_ids?.length && a.resume_state), {
+      message: "Pass either `resume_run_ids` or `resume_state`, not both."
+    }).refine((a) => !a.dry_run || Boolean(a.resume_run_ids?.length || a.resume_state), {
+      message: "`dry_run` is only supported with bulk `resume_run_ids` or `resume_state`."
+    }).superRefine((a, ctx) => {
+      const reject = (...keys) => {
+        for (const key of keys) {
+          if (a[key] !== void 0) {
+            ctx.addIssue({
+              code: "custom",
+              path: [key],
+              message: `${key} is unsupported in this follow_up mode.`
+            });
+          }
+        }
+      };
+      if (a.session_id) {
+        reject("resume_mode", "max_age_sec", "limit");
+        return;
+      }
+      reject(
+        "dirs",
+        "reference_dirs",
+        "scratch_dir",
+        "writable_dirs",
+        "slash_commands",
+        "agent",
+        "project",
+        "remote_agent",
+        "prompt_file",
+        "schema",
+        "after",
+        "max_queue_wait_sec",
+        "idempotency_key",
+        "retry_failed",
+        "on_write_conflict"
+      );
+      if (!a.resume_state) reject("cwd", "max_age_sec");
+      if (a.resume_run_id) reject("limit");
+      else {
+        reject("wait_sec", "title", "output_path");
+        if (a.background === false) reject("background");
+      }
     }),
     privilege: "caller-chooses",
     prompt(args) {
-      return args.question;
+      return args.question ?? "";
     }
   }),
   defineTool({
@@ -40761,7 +41102,7 @@ Rank findings by severity (critical/major/minor) and justify each. Do not pad wi
   }),
   defineTool({
     name: "cancel_run",
-    description: "Request cancellation of an in-flight run or dequeue a waiting run. Check the outcome for pending or unconfirmed stops. Inspect write effects before retrying. You can also toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
+    description: "Request cancellation or checkpointed pause (`pause: true`) of an in-flight run, or dequeue a waiting run. Check the outcome for pending or unconfirmed stops. Inspect write effects before retrying. You can also toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
     annotations: {
       title: "Cancel Run",
       readOnlyHint: false,
@@ -40778,7 +41119,7 @@ Rank findings by severity (critical/major/minor) and justify each. Do not pad wi
   }),
   defineTool({
     name: "steer_run",
-    description: 'Send a message to one or more queued or running delegations (a correction, narrower scope, or changed rule) without cancelling them. Target a single `run_id`, a list of `run_ids`, or `all_active: true` (returns per-run receipts). With `mode: "append"` (default), queued runs fold the message into turn 1 and running runs receive it at the next turn boundary inside the same run (same slot, write lock, and token budget). With `mode: "replace"`, replaces a queued run\'s prompt in place before turn 1 starts (refused once running). Steering a finished run is refused; use follow_up with its session_id. For delegate_many, steer a leg\'s run_id.',
+    description: 'Send a message to one or more queued or running delegations (a correction, narrower scope, or changed rule) without cancelling them. Target a single `run_id`, a list of `run_ids`, or `all_active: true` (returns per-run receipts). With `mode: "append"` (default), queued runs fold the message into turn 1 and running runs receive it at the next turn boundary inside the same run (same slot, write lock, and token budget). With `mode: "replace"`, replaces a queued run\'s prompt in place before turn 1 starts (refused once running). With `mode: "interrupt"`, cleanly interrupts an active turn and immediately runs the steering turn inside the same run, slot, and write lock (opt-in). Steering a finished run is refused; use follow_up with its session_id. For delegate_many, steer a leg\'s run_id.',
     annotations: {
       title: "Steer Run",
       readOnlyHint: false,
@@ -40940,6 +41281,10 @@ function updateCheck(raw) {
   if (unset(raw)) return "notify";
   return oneOf("AGY_UPDATE_CHECK", raw, ["notify", "off"]);
 }
+function daemonMode(raw) {
+  if (unset(raw)) return "auto";
+  return oneOf("AGY_DAEMON", raw, ["auto", "on", "off"]);
+}
 var MAX_UPDATE_COOLDOWN_HOURS = 168;
 function loadPerTool(env, prefix, parseVal) {
   const out = {};
@@ -41026,6 +41371,7 @@ function loadConfig(env = process.env) {
       env.AGY_IDLE_STALL_SEC,
       MAX_DURATION_SEC
     ),
+    wrapUpSec: nonNegativeInt("AGY_WRAP_UP_SEC", env.AGY_WRAP_UP_SEC, 0, 600),
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
@@ -41046,6 +41392,13 @@ function loadConfig(env = process.env) {
       env.AGY_UPDATE_COOLDOWN_HOURS,
       24,
       MAX_UPDATE_COOLDOWN_HOURS
+    ),
+    daemon: daemonMode(env.AGY_DAEMON),
+    daemonIdleSec: nonNegativeInt(
+      "AGY_DAEMON_IDLE_SEC",
+      env.AGY_DAEMON_IDLE_SEC,
+      1800,
+      MAX_DURATION_SEC
     )
   };
 }
@@ -41988,6 +42341,7 @@ function formatCliHelp(version2) {
     "",
     "Usage:",
     `  ${SERVER_NAME}                              Start the MCP stdio server (MCP 2026-07-28 & 2025-11-25)`,
+    `  ${SERVER_NAME} daemon <command>             Manage the persistent local daemon (status|start|stop|run)`,
     `  ${SERVER_NAME} update [options]             Check for or install a verified npm update`,
     `  ${SERVER_NAME} --version                    Print the installed version`,
     `  ${SERVER_NAME} --help                       Show this help message`,
@@ -42301,8 +42655,379 @@ async function runUpdateCli(rawArgs, deps) {
   return skillSyncFailed ? 1 : 0;
 }
 
+// src/daemon-client.ts
+import { spawn as spawn7 } from "node:child_process";
+import {
+  closeSync as closeSync2,
+  lstatSync as lstatSync6,
+  mkdirSync as mkdirSync9,
+  openSync as openSync2,
+  readFileSync as readFileSync12,
+  rmSync as rmSync12,
+  statSync as statSync11,
+  writeFileSync as writeFileSync9
+} from "node:fs";
+import net2 from "node:net";
+import os2 from "node:os";
+import path25 from "node:path";
+
+// src/daemon-protocol.ts
+import { createHash as createHash2, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
+import { chmodSync as chmodSync2, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync7, rmSync as rmSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import os from "node:os";
+import path13 from "node:path";
+
+// src/preferences.ts
+import { mkdirSync as mkdirSync4, readFileSync as readFileSync6, rmSync as rmSync6, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { homedir as homedir4 } from "node:os";
+import path12 from "node:path";
+function configDir(env = process.env) {
+  return path12.join(env.XDG_CONFIG_HOME || path12.join(homedir4(), ".config"), SERVER_NAME);
+}
+function legacyConfigDir(env = process.env) {
+  return path12.join(env.XDG_CONFIG_HOME || path12.join(homedir4(), ".config"), LEGACY_SERVER_NAME);
+}
+function parseToolEfforts(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (isEffort(v)) out[k] = v;
+  }
+  return Object.keys(out).length ? out : void 0;
+}
+function clonePreference(pref) {
+  if (!pref) return null;
+  return {
+    ...pref,
+    ...pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {}
+  };
+}
+function parsePreference(contents) {
+  try {
+    const raw = JSON.parse(contents);
+    if (typeof raw !== "object" || raw === null) return null;
+    const o = raw;
+    if (typeof o.model !== "string" || !o.model.trim()) return null;
+    const reviewerModel = typeof o.reviewerModel === "string" && o.reviewerModel.trim() ? o.reviewerModel : void 0;
+    const toolEfforts = parseToolEfforts(o.toolEfforts);
+    return {
+      model: o.model,
+      ...isEffort(o.effort) ? { effort: o.effort } : {},
+      ...reviewerModel ? { reviewerModel } : {},
+      ...isEffort(o.reviewerEffort) ? { reviewerEffort: o.reviewerEffort } : {},
+      ...toolEfforts ? { toolEfforts } : {},
+      setAt: typeof o.setAt === "string" ? o.setAt : ""
+    };
+  } catch {
+    return null;
+  }
+}
+var FilePreferenceStore = class {
+  constructor(dir, legacyDir, renameOpts) {
+    this.renameOpts = renameOpts;
+    this.file = path12.join(dir ?? configDir(), "preferences.json");
+    const previousDir = legacyDir ?? (dir === void 0 ? legacyConfigDir() : void 0);
+    if (previousDir !== void 0) this.legacyFile = path12.join(previousDir, "preferences.json");
+  }
+  renameOpts;
+  file;
+  legacyFile;
+  cached;
+  loadFile(file2) {
+    let st;
+    try {
+      st = statSync6(file2);
+    } catch (err) {
+      return { ok: false, code: err.code };
+    }
+    if (!st.isFile()) {
+      this.cached = void 0;
+      return { ok: true, value: null };
+    }
+    const hit = this.cached;
+    if (hit && hit.file === file2 && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
+      return { ok: true, value: clonePreference(hit.value) };
+    }
+    let contents;
+    try {
+      contents = readFileSync6(file2, "utf8");
+    } catch (err) {
+      this.cached = void 0;
+      return { ok: false, code: err.code };
+    }
+    const value = parsePreference(contents);
+    this.cached = {
+      file: file2,
+      ino: st.ino,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      value
+    };
+    return { ok: true, value: clonePreference(value) };
+  }
+  load() {
+    const primary = this.loadFile(this.file);
+    if (primary.ok) return primary.value;
+    if (primary.code !== "ENOENT" || !this.legacyFile) {
+      this.cached = void 0;
+      return null;
+    }
+    const legacy = this.loadFile(this.legacyFile);
+    if (!legacy.ok) {
+      this.cached = void 0;
+      return null;
+    }
+    return legacy.value;
+  }
+  save(pref) {
+    mkdirSync4(path12.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.${process.pid}.${randomUUID5()}.tmp`;
+    try {
+      writeFileSync4(tmp, JSON.stringify(pref ?? {}, null, 2), "utf8");
+      renameAtomicSync(tmp, this.file, this.renameOpts);
+      this.cached = void 0;
+    } catch (err) {
+      rmSync6(tmp, { force: true });
+      throw err;
+    }
+  }
+};
+var MemoryPreferenceStore = class {
+  pref = null;
+  load() {
+    if (!this.pref) return null;
+    return {
+      ...this.pref,
+      ...this.pref.toolEfforts ? { toolEfforts: { ...this.pref.toolEfforts } } : {}
+    };
+  }
+  save(pref) {
+    this.pref = pref ? { ...pref, ...pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {} } : null;
+  }
+};
+
+// src/daemon-protocol.ts
+var DAEMON_PROTO_VERSION = 1;
+var MAX_HANDSHAKE_BYTES = 16 * 1024;
+var HANDSHAKE_TIMEOUT_MS = 5e3;
+var MAX_DAEMON_CLIENTS = 64;
+var MAX_DAEMON_LOG_BYTES = 256 * 1024;
+var MAX_POSIX_SOCKET_BYTES = 96;
+function sortKeysDeep(value) {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k of Object.keys(value).sort()) {
+      out[k] = sortKeysDeep(value[k]);
+    }
+    return out;
+  }
+  return value;
+}
+function daemonConfigDigest(cfg, env = process.env) {
+  const { daemon: _d, ...cfgWithoutMode } = cfg;
+  const canonical2 = sortKeysDeep({
+    cfg: cfgWithoutMode,
+    cacheDir: path13.resolve(cacheDir(env)),
+    configDir: path13.resolve(configDir(env)),
+    runsDir: path13.resolve(cfg.runStoreDir ?? runsDir(env)),
+    home: env.HOME ?? env.USERPROFILE ?? "",
+    pathEnv: env.PATH ?? "",
+    agyBin: env.AGY_BIN ?? ""
+  });
+  return createHash2("sha256").update(JSON.stringify(canonical2)).digest("hex");
+}
+function entryFileHash(entryPath, version2) {
+  const hash2 = createHash2("sha256").update(version2).update("\0");
+  try {
+    hash2.update(readFileSync7(entryPath));
+  } catch {
+    hash2.update(entryPath);
+  }
+  return hash2.digest("hex").slice(0, 16);
+}
+function daemonPaths(configDigest, env = process.env, platform = process.platform) {
+  const key12 = configDigest.slice(0, 12);
+  const key16 = configDigest.slice(0, 16);
+  const metaDir = path13.join(cacheDir(env), "daemon");
+  const metaFile = path13.join(metaDir, `${key16}.json`);
+  const lockDir = path13.join(metaDir, `${key16}.lock`);
+  const logFile = path13.join(metaDir, `${key16}.log`);
+  if (platform === "win32") {
+    const userTag = createHash2("sha256").update(env.USERNAME ?? env.USER ?? os.userInfo().username ?? "user").digest("hex").slice(0, 8);
+    return {
+      key12,
+      key16,
+      metaDir,
+      metaFile,
+      lockDir,
+      logFile,
+      socketPath: `\\\\.\\pipe\\antigravity-mcp-${userTag}-${key16}`
+    };
+  }
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const rawTmp = env.TMPDIR || env.TMP || env.TEMP || os.tmpdir();
+  const baseTmp = rawTmp.replace(/\/+$/, "") || "/tmp";
+  const primaryDir = path13.join(baseTmp, `agy-${uid}`);
+  const primarySock = path13.join(primaryDir, `${key12}.sock`);
+  if (Buffer.byteLength(primarySock, "utf8") <= MAX_POSIX_SOCKET_BYTES) {
+    return {
+      key12,
+      key16,
+      metaDir,
+      metaFile,
+      lockDir,
+      logFile,
+      socketDir: primaryDir,
+      socketPath: primarySock
+    };
+  }
+  const shortDir = path13.join("/tmp", `agy-${uid}`);
+  return {
+    key12,
+    key16,
+    metaDir,
+    metaFile,
+    lockDir,
+    logFile,
+    socketDir: shortDir,
+    socketPath: path13.join(shortDir, `${key12}.sock`)
+  };
+}
+function ensureSafeOwnerDir(dir) {
+  mkdirSync5(dir, { recursive: true, mode: 448 });
+  const st = lstatSync3(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing unsafe daemon directory (not a real directory): ${dir}`);
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    if (st.uid !== process.getuid()) {
+      throw new Error(`Refusing daemon directory owned by uid ${st.uid}: ${dir}`);
+    }
+    try {
+      chmodSync2(dir, 448);
+    } catch {
+    }
+  }
+}
+function verifyDaemonToken(expected, actual) {
+  if (typeof actual !== "string" || !expected) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+function writeDaemonMeta(metaFile, meta3) {
+  const dir = path13.dirname(metaFile);
+  ensureSafeOwnerDir(dir);
+  const tmp = `${metaFile}.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync5(tmp, JSON.stringify(meta3), { encoding: "utf8", mode: 384 });
+    renameAtomicSync(tmp, metaFile);
+  } catch (err) {
+    rmSync7(tmp, { force: true });
+    throw err;
+  }
+}
+function readDaemonMeta(metaFile) {
+  try {
+    const raw = JSON.parse(readFileSync7(metaFile, "utf8"));
+    if (!raw || typeof raw !== "object" || raw.proto !== DAEMON_PROTO_VERSION || typeof raw.pid !== "number" || !Number.isInteger(raw.pid) || raw.pid <= 0 || typeof raw.bootId !== "string" || typeof raw.version !== "string" || typeof raw.entryHash !== "string" || typeof raw.configDigest !== "string" || typeof raw.socketPath !== "string" || typeof raw.token !== "string" || raw.token.length < 32 || typeof raw.startedAt !== "number") {
+      return null;
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
+function isProcessAlive(pid, pidStart) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+  if (typeof pidStart !== "string" || !pidStart) return true;
+  const current = readProcessStartToken(pid);
+  return current === void 0 || current === pidStart;
+}
+function readOneNdjsonLine(socket, opts = {}) {
+  const maxBytes = opts.maxBytes ?? MAX_HANDSHAKE_BYTES;
+  const timeoutMs = opts.timeoutMs ?? HANDSHAKE_TIMEOUT_MS;
+  return new Promise((resolve2, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("data", onData);
+      socket.off("error", onError);
+      socket.off("end", onEnd);
+      socket.off("close", onEnd);
+    };
+    const fail2 = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onError = (err) => fail2(err);
+    const onEnd = () => fail2(new Error("Socket closed before completing daemon handshake."));
+    const onData = (chunk) => {
+      if (settled) return;
+      const nl = chunk.indexOf(10);
+      if (nl === -1) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          fail2(new Error(`Daemon handshake line exceeded ${maxBytes} bytes.`));
+          return;
+        }
+        chunks.push(chunk);
+        return;
+      }
+      const linePart = chunk.subarray(0, nl);
+      if (total + linePart.length > maxBytes) {
+        fail2(new Error(`Daemon handshake line exceeded ${maxBytes} bytes.`));
+        return;
+      }
+      chunks.push(linePart);
+      const leftover = chunk.subarray(nl + 1);
+      const line = Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+      settled = true;
+      cleanup();
+      socket.pause();
+      resolve2({ line, leftover });
+    };
+    const timer = setTimeout(() => {
+      fail2(new Error(`Daemon handshake timed out after ${timeoutMs}ms.`));
+    }, timeoutMs);
+    timer.unref?.();
+    socket.on("data", onData);
+    socket.once("error", onError);
+    socket.once("end", onEnd);
+    socket.once("close", onEnd);
+  });
+}
+function writeNdjsonLine(socket, payload) {
+  return new Promise((resolve2, reject) => {
+    socket.write(`${JSON.stringify(payload)}
+`, (err) => {
+      if (err) reject(err);
+      else resolve2();
+    });
+  });
+}
+
+// src/daemon-server.ts
+import { randomBytes as randomBytes9 } from "node:crypto";
+import { chmodSync as chmodSync5, rmSync as rmSync11 } from "node:fs";
+import net from "node:net";
+
 // src/server.ts
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+import { join as join3 } from "node:path";
 
 // node_modules/@modelcontextprotocol/server/dist/index.mjs
 var DEFAULT_MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
@@ -42438,141 +43163,495 @@ async function probeCapabilities(agyPath, exec3 = realExec(agyPath)) {
   }
 }
 
-// src/preferences.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync6, rmSync as rmSync6, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
-import { randomUUID as randomUUID5 } from "node:crypto";
-import { homedir as homedir4 } from "node:os";
-import path12 from "node:path";
-function configDir(env = process.env) {
-  return path12.join(env.XDG_CONFIG_HOME || path12.join(homedir4(), ".config"), SERVER_NAME);
+// src/checkpoint.ts
+import { randomBytes as randomBytes5 } from "node:crypto";
+import {
+  chmodSync as chmodSync3,
+  mkdirSync as mkdirSync6,
+  readdirSync as readdirSync4,
+  readFileSync as readFileSync8,
+  rmSync as rmSync8,
+  statSync as statSync7,
+  writeFileSync as writeFileSync6
+} from "node:fs";
+import path14 from "node:path";
+var CP_TMP_PID_RE = /\.(\d+)\.[0-9a-f]+\.tmp$/;
+var CP_TMP_STALE_MS = 10 * 6e4;
+var CP_TMP_LIVE_OWNER_STALE_MS = 60 * 6e4;
+var VALID_WRITE_SCOPES = /* @__PURE__ */ new Set(["unrestricted", "workspace", "paths"]);
+var VALID_WRITE_PROFILES = new Set(WRITE_PROFILES);
+var VALID_LANES = /* @__PURE__ */ new Set(["read", "write"]);
+var VALID_PRIORITIES = /* @__PURE__ */ new Set(["high", "normal", "low"]);
+var VALID_TURN_KINDS = /* @__PURE__ */ new Set(["work", "steer", "wrap_up", "pause", "failure"]);
+var MAX_CHECKPOINT_TURNS = 12;
+var MAX_BRIEF_EXCERPT_CHARS = 32e3;
+var MAX_TURN_EXCERPT_CHARS = 1500;
+var MAX_HANDOFF_PARTIAL_CHARS = 12e3;
+var PAUSE_ABORT_REASON = Object.assign(
+  new Error("antigravity-mcp run paused via cancel_run."),
+  { agyPause: true }
+);
+function isPauseAbortReason(reason) {
+  return reason === PAUSE_ABORT_REASON || Boolean(
+    reason && typeof reason === "object" && reason.agyPause === true
+  );
 }
-function legacyConfigDir(env = process.env) {
-  return path12.join(env.XDG_CONFIG_HOME || path12.join(homedir4(), ".config"), LEGACY_SERVER_NAME);
-}
-function parseToolEfforts(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
-  const out = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (isEffort(v)) out[k] = v;
-  }
-  return Object.keys(out).length ? out : void 0;
-}
-function clonePreference(pref) {
-  if (!pref) return null;
+function scrubAndClip(raw, maxChars, redactOutput, fromTail = false) {
+  if (!raw || !raw.trim()) return { truncated: false };
+  const safe = redactOutput ? redact(raw).text : raw;
+  if (safe.length <= maxChars) return { text: safe, truncated: false };
   return {
-    ...pref,
-    ...pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {}
+    text: fromTail ? safe.slice(-maxChars) : safe.slice(0, maxChars),
+    truncated: true
   };
 }
-function parsePreference(contents) {
+function buildTurnProgressEntry(input2, redactOutput) {
+  const { rawExcerpt, ...rest } = input2;
+  const clipped = scrubAndClip(rawExcerpt?.trim(), MAX_TURN_EXCERPT_CHARS, redactOutput, true);
+  return {
+    ...rest,
+    ...clipped.text ? { excerpt: clipped.text } : {}
+  };
+}
+function appendTurnProgress(turns, entry) {
+  const next = [...turns, entry];
+  return next.length > MAX_CHECKPOINT_TURNS ? next.slice(-MAX_CHECKPOINT_TURNS) : next;
+}
+function clipCheckpointTail(raw, redactOutput) {
+  return scrubAndClip(raw?.trim(), MAX_HANDOFF_PARTIAL_CHARS, redactOutput, true).text;
+}
+function buildInitialResumeSpec(input2) {
+  const { rawBrief, redactOutput, ...rest } = input2;
+  const maxBrief = rest.promptFile ? 8e3 : MAX_BRIEF_EXCERPT_CHARS;
+  const brief = scrubAndClip(rawBrief, maxBrief, redactOutput, false);
+  return {
+    ...rest,
+    version: 1,
+    ...brief.text ? { briefExcerpt: brief.text } : {},
+    ...brief.truncated ? { briefTruncated: true } : {},
+    turns: []
+  };
+}
+function buildRunCheckpoint(params) {
+  const { capturedAt, reason, spec, saved, record: record2 } = params;
+  const turnCount = Math.max(spec?.turns.length ?? 0, record2.numTurns ?? 0);
+  const lastStep = record2.lastStep ?? record2.liveSteps;
+  const promptFile = spec?.promptFile ?? record2.promptFile;
+  const promptSha256 = spec?.promptSha256 ?? record2.promptSha256;
+  const outputPath = spec?.outputPath ?? record2.outputPath;
+  const hasBrief = Boolean(promptFile || saved !== false && spec?.briefExcerpt);
+  const resumable = !record2.treeKillUnconfirmed && !record2.fanoutParent;
+  return {
+    capturedAt,
+    reason,
+    turnCount,
+    ...lastStep !== void 0 ? { lastStep } : {},
+    ...record2.sessionId ? { sessionId: record2.sessionId } : {},
+    ...record2.model ? { model: record2.model } : {},
+    ...promptFile ? { promptFile } : {},
+    ...promptSha256 ? { promptSha256 } : {},
+    ...outputPath ? { outputPath } : {},
+    hasBrief,
+    resumable,
+    ...saved !== void 0 ? { saved } : {}
+  };
+}
+function hasMidRunWork(input2) {
+  if ((input2.lastStep ?? 0) > 0 || (input2.liveSteps ?? 0) > 0) return true;
+  if (input2.partialOutput?.trim()) return true;
+  if (input2.hasWriteSummary) return true;
+  if ((input2.totalTokens ?? 0) > 0 && input2.failureKind !== "unauthenticated") return true;
+  return false;
+}
+function shouldPauseOnFailure(opts) {
+  if (opts.treeKillUnconfirmed || opts.fanoutParent || opts.finishedReason === "not_started" || opts.finishedReason === "token_budget_exceeded") {
+    return { pause: false };
+  }
+  const midWork = opts.hasWork || opts.replayRefused;
+  if (!midWork) return { pause: false };
+  if (opts.finishedReason === "idle_stall") {
+    return { pause: true, reason: "idle_stall" };
+  }
+  if (opts.failureKind === "quota") return { pause: true, reason: "quota" };
+  if (opts.failureKind === "unauthenticated") return { pause: true, reason: "unauthenticated" };
+  return { pause: false };
+}
+function formatGitTruthBlock(git, redactOutput) {
+  if (!git) return [];
+  const scrub = (s) => redactOutput ? redact(s).text : s;
+  const lines = ["Workspace git truth since prior run started:"];
+  const head = git.beforeHead && git.afterHead ? git.beforeHead === git.afterHead ? `${git.afterHead.slice(0, 12)} (unchanged)` : `${git.beforeHead.slice(0, 12)} -> ${git.afterHead.slice(0, 12)}` : git.afterHead ? `(unborn) -> ${git.afterHead.slice(0, 12)}` : "unborn";
+  lines.push(`- HEAD: ${head}${git.branch ? ` (branch: ${scrub(git.branch)})` : ""}`);
+  if (git.commits?.length) {
+    lines.push(`- Commits created (${git.totalCommits ?? git.commits.length}):`);
+    for (const c of git.commits.slice(0, 10)) {
+      lines.push(`  - ${c.sha.slice(0, 12)} ${scrub(c.subject)}`);
+    }
+  }
+  if (git.diffStat) {
+    lines.push("- git diff --stat:");
+    for (const l of scrub(git.diffStat).split(/\r?\n/).slice(0, 20)) {
+      lines.push(`  ${l}`);
+    }
+  }
+  if (git.porcelain?.length) {
+    lines.push(`- Dirty paths (${git.porcelain.length}${git.porcelainTruncated ? "+" : ""}):`);
+    for (const l of git.porcelain.slice(0, 25)) {
+      lines.push(`  ${scrub(l)}`);
+    }
+  } else if (git.statusAvailable === false) {
+    lines.push("- Working tree: status unavailable");
+  } else {
+    lines.push("- Working tree: clean");
+  }
+  return lines;
+}
+function formatWriteChangesBlock(summary, redactOutput) {
+  if (!summary || summary.totalChanged === 0) return [];
+  const scrub = (s) => redactOutput ? redact(s).text : s;
+  const lines = [`Files modified before interruption (${summary.totalChanged} total):`];
+  for (const f of summary.changedFiles.slice(0, 30)) {
+    lines.push(`- [${f.status}] ${scrub(f.path)}`);
+  }
+  if (summary.totalChanged > 30) {
+    lines.push(`- ... and ${summary.totalChanged - 30} more file(s)`);
+  }
+  return lines;
+}
+function clipUtf8Bytes(text2, maxBytes, fromTail = false) {
+  if (maxBytes <= 0) return { text: "", truncated: text2.length > 0 };
+  if (Buffer.byteLength(text2, "utf8") <= maxBytes) return { text: text2, truncated: false };
+  let lo = 0;
+  let hi = text2.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = fromTail ? text2.slice(text2.length - mid) : text2.slice(0, mid);
+    if (Buffer.byteLength(candidate, "utf8") <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  let sliced = fromTail ? text2.slice(text2.length - lo) : text2.slice(0, lo);
+  if (fromTail && sliced.length > 0 && sliced.charCodeAt(0) >= 56320 && sliced.charCodeAt(0) <= 57343) {
+    sliced = sliced.slice(1);
+  }
+  if (!fromTail && sliced.length > 0) {
+    const last = sliced.charCodeAt(sliced.length - 1);
+    if (last >= 55296 && last <= 56319) sliced = sliced.slice(0, -1);
+  }
+  return { text: sliced, truncated: true };
+}
+function buildCheckpointHandoffPrompt(params) {
+  const {
+    prior,
+    spec,
+    liveGit,
+    hasPromptFile,
+    promptFileBytes = 0,
+    question,
+    redactOutput,
+    allowLeadingDash
+  } = params;
+  const scrub = (s) => redactOutput ? redact(s).text : s;
+  const reason = prior.checkpoint?.reason ?? prior.failureKind ?? prior.finishedReason ?? prior.state;
+  const headerLines = [
+    `[Checkpoint Resume from ${prior.runId}]`,
+    `Prior state: ${prior.state} (reason: ${scrub(reason)})`,
+    `Prior tool: ${prior.tool} | lane: ${prior.lane}${prior.model ? ` | prior model: ${scrub(prior.model)}` : ""}`
+  ];
+  if (prior.lastStep !== void 0) headerLines.push(`Last observed step: ${prior.lastStep}`);
+  if (prior.promptFile) {
+    const label = hasPromptFile ? "Authoritative brief file" : "Original brief file (unavailable on disk)";
+    headerLines.push(
+      `${label}: ${scrub(prior.promptFile)}${prior.promptSha256 ? ` (sha256:${prior.promptSha256.slice(0, 12)})` : ""}`
+    );
+  }
+  const headerSection = headerLines.join("\n");
+  const footerSection = "Instructions: Continue the task from the verified workspace state and progress above. Inspect existing files and git status before editing; do not redo already-completed changes or commits.";
+  const wrapperOverhead = 1024;
+  const maxAvailableBytes = Math.max(
+    0,
+    MAX_PROMPT_BYTES - (hasPromptFile ? promptFileBytes + 2 : 0) - wrapperOverhead
+  );
+  const headerBytes = Buffer.byteLength(headerSection, "utf8");
+  const footerBytes = Buffer.byteLength(footerSection, "utf8");
+  if (hasPromptFile && headerBytes + 4 > maxAvailableBytes) {
+    const compact = `[Checkpoint Resume from ${prior.runId}; prior=${prior.state}]`;
+    const tightLimit = Math.max(0, MAX_PROMPT_BYTES - promptFileBytes - 600);
+    if (Buffer.byteLength(compact, "utf8") <= tightLimit) {
+      assertPromptIsSendable(compact, { allowLeadingDash });
+      return compact;
+    }
+    return "";
+  }
+  const includeFooter = headerBytes + footerBytes + 4 <= maxAvailableBytes;
+  let remaining = Math.max(
+    0,
+    maxAvailableBytes - headerBytes - (includeFooter ? footerBytes + 4 : 2)
+  );
+  const takeBytes = (text2) => {
+    const cost = Buffer.byteLength(text2, "utf8") + 2;
+    if (cost > remaining) return false;
+    remaining -= cost;
+    return true;
+  };
+  let guidanceSection;
+  if (question?.trim() && remaining > 64) {
+    const prefix = "Additional guidance for this resumed run:\n";
+    const guidanceBudget = Math.max(512, Math.floor(remaining * 0.4));
+    const clipped = clipUtf8Bytes(
+      scrub(question.trim()),
+      Math.min(Math.max(0, remaining - Buffer.byteLength(prefix, "utf8") - 2), guidanceBudget)
+    );
+    if (clipped.text) {
+      guidanceSection = `${prefix}${clipped.text}`;
+      takeBytes(guidanceSection);
+    }
+  }
+  let briefSection;
+  if (spec?.briefExcerpt && remaining > 128) {
+    const basePrefix = hasPromptFile ? "Supplemental brief from prior run:\n" : `Original task brief${spec.briefTruncated ? " (excerpt)" : ""}:
+`;
+    const maxBriefBytes = Math.max(0, remaining - Buffer.byteLength(basePrefix, "utf8") - 20);
+    const clipped = clipUtf8Bytes(scrub(spec.briefExcerpt), maxBriefBytes);
+    if (clipped.text) {
+      const prefix = hasPromptFile ? "Supplemental brief from prior run:\n" : `Original task brief${spec.briefTruncated || clipped.truncated ? " (excerpt)" : ""}:
+`;
+      briefSection = `${prefix}${clipped.text}`;
+      takeBytes(briefSection);
+    }
+  }
+  const middleSections = [];
+  const git = liveGit ?? prior.writeSummary?.git;
+  const gitLines = formatGitTruthBlock(git, redactOutput);
+  if (gitLines.length) {
+    const block = gitLines.join("\n");
+    if (takeBytes(block)) middleSections.push(block);
+  }
+  const fileLines = formatWriteChangesBlock(prior.writeSummary, redactOutput);
+  if (fileLines.length) {
+    const block = fileLines.join("\n");
+    if (takeBytes(block)) middleSections.push(block);
+  }
+  const turns = spec?.turns ?? [];
+  if (turns.length > 0 && remaining > 256) {
+    const selected = [];
+    const header = `Recorded turn checkpoints (${turns.length}):`;
+    let used = Buffer.byteLength(header, "utf8") + 2;
+    const recentTurns = turns.slice(-6);
+    for (let i = recentTurns.length - 1; i >= 0; i--) {
+      const t = recentTurns[i];
+      const meta3 = [
+        `turn #${t.turn} (${t.kind})`,
+        t.model ? `model=${scrub(t.model)}` : void 0,
+        t.steps ? `steps=${t.steps}` : void 0,
+        t.tokens ? `tokens=${t.tokens}` : void 0,
+        t.timedOut ? "timed_out" : void 0,
+        t.finishedReason ? `reason=${scrub(t.finishedReason)}` : void 0
+      ].filter(Boolean).join(", ");
+      const entryLines = [`- ${meta3}`];
+      if (t.excerpt) {
+        const snippet = scrub(t.excerpt).slice(-600);
+        entryLines.push(`  excerpt: ${snippet.replace(/\r?\n/g, " ")}`);
+      }
+      const entryText = entryLines.join("\n");
+      const entryCost = Buffer.byteLength(entryText, "utf8") + 1;
+      if (used + entryCost > Math.floor(remaining * 0.5)) break;
+      used += entryCost;
+      selected.unshift(entryText);
+    }
+    if (selected.length > 0) {
+      const block = [header, ...selected].join("\n");
+      if (takeBytes(block)) middleSections.push(block);
+    }
+  }
+  const preferRecordPartial = Boolean(
+    prior.partialOutput && (prior.state === "interrupted" || !spec || prior.finishedAt !== void 0 && prior.finishedAt > spec.updatedAt)
+  );
+  const tail = preferRecordPartial ? prior.partialOutput : spec?.partialOutputTail ?? prior.partialOutput ?? prior.output;
+  if (tail && tail.trim() && remaining > 128) {
+    const clippedChars = scrubAndClip(tail.trim(), MAX_HANDOFF_PARTIAL_CHARS, redactOutput, true);
+    if (clippedChars.text) {
+      const prefix = "Last partial output before stopping (tail):\n";
+      const byteClipped = clipUtf8Bytes(
+        clippedChars.text,
+        Math.max(0, remaining - Buffer.byteLength(prefix, "utf8") - 4),
+        true
+      );
+      if (byteClipped.text) {
+        const label = clippedChars.truncated || byteClipped.truncated ? "Last partial output before stopping (tail):\n" : "Last partial output before stopping:\n";
+        const block = `${label}${byteClipped.text}`;
+        if (takeBytes(block)) middleSections.push(block);
+      }
+    }
+  }
+  const sections = [
+    headerSection,
+    ...briefSection ? [briefSection] : [],
+    ...middleSections,
+    ...guidanceSection ? [guidanceSection] : [],
+    ...includeFooter ? [footerSection] : []
+  ];
+  const prompt = sections.join("\n\n");
+  assertPromptIsSendable(prompt, { allowLeadingDash });
+  return prompt;
+}
+function isStringArray(v) {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+function isOptString(v) {
+  return v === void 0 || typeof v === "string";
+}
+function isOptBool(v) {
+  return v === void 0 || typeof v === "boolean";
+}
+function isOptFiniteNum(v) {
+  return v === void 0 || typeof v === "number" && Number.isFinite(v);
+}
+function isValidTurnEntry(v) {
+  if (!v || typeof v !== "object") return false;
+  const t = v;
+  return typeof t.turn === "number" && Number.isFinite(t.turn) && typeof t.at === "number" && Number.isFinite(t.at) && typeof t.kind === "string" && VALID_TURN_KINDS.has(t.kind) && isOptString(t.sessionId) && isOptString(t.model) && isOptFiniteNum(t.steps) && isOptFiniteNum(t.tokens) && isOptBool(t.timedOut) && isOptString(t.finishedReason) && isOptString(t.excerpt);
+}
+function isValidResumeSpec(raw, expectedRunId) {
+  if (!raw || typeof raw !== "object") return false;
+  const s = raw;
+  if (s.version !== 1 || s.runId !== expectedRunId || typeof s.tool !== "string" || !s.tool || typeof s.lane !== "string" || !VALID_LANES.has(s.lane) || typeof s.priority !== "string" || !VALID_PRIORITIES.has(s.priority) || typeof s.cwd !== "string" || !s.cwd || typeof s.timeoutSec !== "number" || !Number.isFinite(s.timeoutSec) || typeof s.updatedAt !== "number" || !Number.isFinite(s.updatedAt) || !Array.isArray(s.turns) || !s.turns.every(isValidTurnEntry)) {
+    return false;
+  }
+  if (s.dirs !== void 0 && !isStringArray(s.dirs)) return false;
+  if (s.referenceDirs !== void 0 && !isStringArray(s.referenceDirs)) return false;
+  if (s.writableDirs !== void 0 && !isStringArray(s.writableDirs)) return false;
+  if (s.writeScope !== void 0 && (typeof s.writeScope !== "string" || !VALID_WRITE_SCOPES.has(s.writeScope))) {
+    return false;
+  }
+  if (s.writePaths !== void 0 && !isStringArray(s.writePaths)) return false;
+  if (s.writeProfiles !== void 0 && (!isStringArray(s.writeProfiles) || !s.writeProfiles.every((p) => VALID_WRITE_PROFILES.has(p)))) {
+    return false;
+  }
+  return isOptBool(s.backup) && isOptBool(s.briefPrecedence) && isOptBool(s.sandbox) && isOptString(s.agent) && isOptString(s.project) && isOptBool(s.remoteAgent) && isOptBool(s.slashCommands) && isOptString(s.jsonSchema) && isOptFiniteNum(s.wrapUpSec) && isOptFiniteNum(s.maxTokens) && isOptFiniteNum(s.maxCacheReadTokens) && isOptFiniteNum(s.idleTimeoutSec) && isOptString(s.title) && isOptString(s.promptFile) && isOptString(s.promptSha256) && isOptString(s.outputPath) && isOptString(s.briefExcerpt) && isOptBool(s.briefTruncated) && isOptString(s.partialOutputTail);
+}
+function isPidAlive2(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    const raw = JSON.parse(contents);
-    if (typeof raw !== "object" || raw === null) return null;
-    const o = raw;
-    if (typeof o.model !== "string" || !o.model.trim()) return null;
-    const reviewerModel = typeof o.reviewerModel === "string" && o.reviewerModel.trim() ? o.reviewerModel : void 0;
-    const toolEfforts = parseToolEfforts(o.toolEfforts);
-    return {
-      model: o.model,
-      ...isEffort(o.effort) ? { effort: o.effort } : {},
-      ...reviewerModel ? { reviewerModel } : {},
-      ...isEffort(o.reviewerEffort) ? { reviewerEffort: o.reviewerEffort } : {},
-      ...toolEfforts ? { toolEfforts } : {},
-      setAt: typeof o.setAt === "string" ? o.setAt : ""
-    };
-  } catch {
-    return null;
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
   }
 }
-var FilePreferenceStore = class {
-  constructor(dir, legacyDir, renameOpts) {
-    this.renameOpts = renameOpts;
-    this.file = path12.join(dir ?? configDir(), "preferences.json");
-    const previousDir = legacyDir ?? (dir === void 0 ? legacyConfigDir() : void 0);
-    if (previousDir !== void 0) this.legacyFile = path12.join(previousDir, "preferences.json");
+var FileCheckpointStore = class {
+  constructor(dir) {
+    this.dir = dir;
   }
-  renameOpts;
-  file;
-  legacyFile;
-  cached;
-  loadFile(file2) {
-    let st;
-    try {
-      st = statSync6(file2);
-    } catch (err) {
-      return { ok: false, code: err.code };
-    }
-    if (!st.isFile()) {
-      this.cached = void 0;
-      return { ok: true, value: null };
-    }
-    const hit = this.cached;
-    if (hit && hit.file === file2 && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
-      return { ok: true, value: clonePreference(hit.value) };
-    }
-    let contents;
-    try {
-      contents = readFileSync6(file2, "utf8");
-    } catch (err) {
-      this.cached = void 0;
-      return { ok: false, code: err.code };
-    }
-    const value = parsePreference(contents);
-    this.cached = {
-      file: file2,
-      ino: st.ino,
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-      ctimeMs: st.ctimeMs,
-      value
-    };
-    return { ok: true, value: clonePreference(value) };
+  dir;
+  fileFor(runId) {
+    if (!isValidRunId(runId)) return null;
+    return path14.join(this.dir, `${runId}.json`);
   }
-  load() {
-    const primary = this.loadFile(this.file);
-    if (primary.ok) return primary.value;
-    if (primary.code !== "ENOENT" || !this.legacyFile) {
-      this.cached = void 0;
+  save(spec) {
+    const file2 = this.fileFor(spec.runId);
+    if (!file2) return false;
+    try {
+      mkdirSync6(this.dir, { recursive: true, mode: 448 });
+      try {
+        chmodSync3(this.dir, 448);
+      } catch {
+      }
+      const tmp = `${file2}.${process.pid}.${randomBytes5(4).toString("hex")}.tmp`;
+      try {
+        writeFileSync6(tmp, JSON.stringify(spec), { encoding: "utf8", mode: 384 });
+        renameAtomicSync(tmp, file2);
+      } catch (err) {
+        try {
+          rmSync8(tmp, { force: true });
+        } catch {
+        }
+        throw err;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  get(runId) {
+    const file2 = this.fileFor(runId);
+    if (!file2) return null;
+    try {
+      const parsed = JSON.parse(readFileSync8(file2, "utf8"));
+      return isValidResumeSpec(parsed, runId) ? parsed : null;
+    } catch {
       return null;
     }
-    const legacy = this.loadFile(this.legacyFile);
-    if (!legacy.ok) {
-      this.cached = void 0;
-      return null;
-    }
-    return legacy.value;
   }
-  save(pref) {
-    mkdirSync4(path12.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.${randomUUID5()}.tmp`;
+  delete(runId) {
+    const file2 = this.fileFor(runId);
+    if (!file2) return;
     try {
-      writeFileSync4(tmp, JSON.stringify(pref ?? {}, null, 2), "utf8");
-      renameAtomicSync(tmp, this.file, this.renameOpts);
-      this.cached = void 0;
-    } catch (err) {
-      rmSync6(tmp, { force: true });
-      throw err;
+      rmSync8(file2, { force: true });
+    } catch {
+    }
+  }
+  prune(validRunIds, now = Date.now()) {
+    let names;
+    try {
+      names = readdirSync4(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const full = path14.join(this.dir, name);
+      if (name.endsWith(".json")) {
+        const runId = name.slice(0, -5);
+        if (!validRunIds.has(runId)) {
+          try {
+            rmSync8(full, { force: true });
+          } catch {
+          }
+        }
+        continue;
+      }
+      const pidMatch = CP_TMP_PID_RE.exec(name);
+      if (!pidMatch) continue;
+      const tmpPid = Number(pidMatch[1]);
+      const ownerAlive = tmpPid !== process.pid && isPidAlive2(tmpPid);
+      let old = false;
+      try {
+        old = now - statSync7(full).mtimeMs >= (ownerAlive ? CP_TMP_LIVE_OWNER_STALE_MS : CP_TMP_STALE_MS);
+      } catch {
+        old = false;
+      }
+      if (old) {
+        try {
+          rmSync8(full, { force: true });
+        } catch {
+        }
+      }
     }
   }
 };
-var MemoryPreferenceStore = class {
-  pref = null;
-  load() {
-    if (!this.pref) return null;
-    return {
-      ...this.pref,
-      ...this.pref.toolEfforts ? { toolEfforts: { ...this.pref.toolEfforts } } : {}
-    };
+var MemoryCheckpointStore = class {
+  map = /* @__PURE__ */ new Map();
+  save(spec) {
+    this.map.set(spec.runId, structuredClone(spec));
+    return true;
   }
-  save(pref) {
-    this.pref = pref ? { ...pref, ...pref.toolEfforts ? { toolEfforts: { ...pref.toolEfforts } } : {} } : null;
+  get(runId) {
+    const hit = this.map.get(runId);
+    return hit ? structuredClone(hit) : null;
+  }
+  delete(runId) {
+    this.map.delete(runId);
+  }
+  prune(validRunIds) {
+    for (const runId of this.map.keys()) {
+      if (!validRunIds.has(runId)) this.map.delete(runId);
+    }
   }
 };
 
 // src/write-lock.ts
 import { execFile as execFile4 } from "node:child_process";
-import { existsSync as existsSync7, statSync as statSync7 } from "node:fs";
-import path13 from "node:path";
+import { existsSync as existsSync7, statSync as statSync8 } from "node:fs";
+import path15 from "node:path";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2e3;
 var MAX_GIT_PROBES = 8;
 var activeProbes = 0;
@@ -42639,21 +43718,21 @@ function probeToplevel(dir, signal) {
 }
 function nearestExistingDir(target) {
   let cur = target;
-  while (cur !== path13.dirname(cur)) {
+  while (cur !== path15.dirname(cur)) {
     if (existsSync7(cur)) {
       try {
-        return statSync7(cur).isDirectory() ? cur : path13.dirname(cur);
+        return statSync8(cur).isDirectory() ? cur : path15.dirname(cur);
       } catch {
         return void 0;
       }
     }
-    cur = path13.dirname(cur);
+    cur = path15.dirname(cur);
   }
   return void 0;
 }
 function isStrictlyInside2(child, parent) {
-  const rel = path13.relative(parent, child);
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path13.sep}`) && !path13.isAbsolute(rel);
+  const rel = path15.relative(parent, child);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path15.sep}`) && !path15.isAbsolute(rel);
 }
 function minimalCanonicalKeys(paths2) {
   const deduped = [...new Set(paths2)].sort();
@@ -42884,10 +43963,10 @@ function sleepAbortable(ms, signal) {
 
 // src/worktree.ts
 import { execFile as execFile5, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { realpathSync as realpathSync4 } from "node:fs";
 import { lstat, readdir as readdir2, readlink } from "node:fs/promises";
-import path14 from "node:path";
+import path16 from "node:path";
 import { promisify as promisify2 } from "node:util";
 var exec = promisify2(execFile5);
 var ALWAYS_SKIP = /* @__PURE__ */ new Set([".git"]);
@@ -42928,7 +44007,7 @@ function matchesAnyDir(full, dirs, platform = process.platform) {
 }
 function hashGitDigest(cwd, args) {
   return new Promise((resolve2) => {
-    const hash2 = createHash2("sha256");
+    const hash2 = createHash3("sha256");
     const child = spawn4("git", ["--no-optional-locks", ...args], {
       cwd,
       stdio: ["ignore", "pipe", "ignore"],
@@ -42991,7 +44070,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
   const kept = [];
   for (const e of entries) {
     if (ALWAYS_SKIP.has(e.name) || top && TOP_SKIP.has(e.name)) continue;
-    const full = path14.join(dir, e.name);
+    const full = path16.join(dir, e.name);
     if (matchesAnyDir(full, excludedDirs)) continue;
     kept.push({ full, isDir: e.isDirectory() });
   }
@@ -43024,7 +44103,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
   }
   return void 0;
 }
-function isTopLevelSkip(root, rel, pathApi = path14) {
+function isTopLevelSkip(root, rel, pathApi = path16) {
   const normalizedRoot = pathApi.resolve(root);
   const full = pathApi.join(normalizedRoot, rel);
   return TOP_SKIP.has(pathApi.basename(full)) && pathApi.dirname(full) === normalizedRoot;
@@ -43032,7 +44111,7 @@ function isTopLevelSkip(root, rel, pathApi = path14) {
 async function hashListed(hash2, root, rels, budget, excludedDirs) {
   const candidates = [];
   for (const rel of rels) {
-    const full = path14.join(root, rel);
+    const full = path16.join(root, rel);
     if (matchesAnyDir(full, excludedDirs)) continue;
     candidates.push({ rel, full });
   }
@@ -43066,7 +44145,7 @@ async function hashListed(hash2, root, rels, budget, excludedDirs) {
   }
   return void 0;
 }
-function gitExclusions(root, excludedDirs, pathApi = path14) {
+function gitExclusions(root, excludedDirs, pathApi = path16) {
   const normalizedRoot = pathApi.resolve(root);
   const specs = [];
   const seen = /* @__PURE__ */ new Set();
@@ -43084,7 +44163,7 @@ function gitExclusions(root, excludedDirs, pathApi = path14) {
 }
 function hashContentsDigest(root, files) {
   return new Promise((resolve2) => {
-    const hash2 = createHash2("sha256");
+    const hash2 = createHash3("sha256");
     const child = spawn4(
       "git",
       ["--no-optional-locks", "-c", "core.quotePath=false", "hash-object", "--stdin-paths"],
@@ -43119,7 +44198,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true
     });
-    const root = path14.resolve(top.trim());
+    const root = path16.resolve(top.trim());
     const skip = gitExclusions(root, excludedDirs);
     const diffTail = ["--binary", "--no-ext-diff", "--no-color", ...skip];
     const [head, statusOut, headDiff] = await Promise.all([
@@ -43139,7 +44218,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       hashGitDigest(root, ["diff", "HEAD", ...diffTail])
     ]);
     if (statusOut === void 0) return void 0;
-    const status = createHash2("sha256");
+    const status = createHash3("sha256");
     const untracked = [];
     const ignored = [];
     const fields = statusOut.split("\0");
@@ -43174,7 +44253,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       const batch = candidates.slice(start, start + 32);
       const isRegular = await Promise.all(
         batch.map(
-          (f) => lstat(path14.join(root, f)).then(
+          (f) => lstat(path16.join(root, f)).then(
             (st) => st.isFile(),
             () => false
           )
@@ -43186,7 +44265,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       }
     }
     byMeta.sort();
-    const metaHash = createHash2("sha256");
+    const metaHash = createHash3("sha256");
     const [diffDigest, contentDigest, metaStop] = await Promise.all([
       head ? Promise.resolve(headDiff) : hashGitDigest(root, ["diff", "--cached", ...diffTail]),
       byContent.length ? hashContentsDigest(root, byContent) : Promise.resolve(""),
@@ -43198,7 +44277,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       })()
     ]);
     if (diffDigest === void 0 || contentDigest === void 0 || metaStop) return void 0;
-    const hash2 = createHash2("sha256");
+    const hash2 = createHash3("sha256");
     hash2.update(head).update("\0").update(diffDigest).update("\0").update(statusDigest).update("\0").update(contentDigest).update("\0").update(metaHash.digest("hex"));
     return { method: "git", digest: hash2.digest("hex") };
   } catch {
@@ -43206,14 +44285,14 @@ async function gitSnapshot(cwd, excludedDirs) {
   }
 }
 async function scanSnapshot(cwd, excludedDirs) {
-  const hash2 = createHash2("sha256");
+  const hash2 = createHash3("sha256");
   const budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
   const stop = await walk(hash2, cwd, budget, true, excludedDirs);
   if (stop) return { method: "none", reason: `${describe3(stop)}; not fingerprinted` };
   return { method: "scan", digest: hash2.digest("hex") };
 }
 async function snapshotTree(given, opts = {}) {
-  const resolved = path14.resolve(given);
+  const resolved = path16.resolve(given);
   let cwd = resolved;
   try {
     cwd = realpathSync4.native(resolved);
@@ -43232,7 +44311,7 @@ function combineSnapshots(snaps) {
     return { method: "none", ...uncovered.reason ? { reason: uncovered.reason } : {} };
   }
   if (snaps.length === 1) return snaps[0];
-  const hash2 = createHash2("sha256");
+  const hash2 = createHash3("sha256");
   for (const s of snaps) hash2.update(s.method).update(":").update(s.digest).update("\0");
   return {
     method: snaps[0].method,
@@ -43369,22 +44448,22 @@ var AttemptBudget = class {
 };
 
 // src/delegation-policy.ts
-import path18 from "node:path";
+import path20 from "node:path";
 
 // src/file-io.ts
-import { createHash as createHash3, randomBytes as randomBytes4 } from "node:crypto";
+import { createHash as createHash4, randomBytes as randomBytes6 } from "node:crypto";
 import {
   closeSync,
   constants,
   fstatSync,
-  lstatSync as lstatSync3,
-  mkdirSync as mkdirSync5,
+  lstatSync as lstatSync4,
+  mkdirSync as mkdirSync7,
   openSync,
   readSync,
-  rmSync as rmSync7,
-  writeFileSync as writeFileSync5
+  rmSync as rmSync9,
+  writeFileSync as writeFileSync7
 } from "node:fs";
-import path15 from "node:path";
+import path17 from "node:path";
 function assertSafePathArg(label, value) {
   if (value.includes("\0")) throw new InvalidRequestError(`${label} must not contain NUL bytes.`);
   if (/^\s*-/.test(value)) {
@@ -43401,8 +44480,8 @@ function assertNonEmptyFilePath(label, value) {
   }
 }
 function withinFrozen(candidate, root) {
-  const rel = path15.relative(root, candidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path15.sep}`) && !path15.isAbsolute(rel);
+  const rel = path17.relative(root, candidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path17.sep}`) && !path17.isAbsolute(rel);
 }
 function freezeFileScope(opts) {
   const cwd = canonical(opts.cwd);
@@ -43431,7 +44510,7 @@ function assertNoSymlinkPath(target, frozenRoots, displayLabel) {
   const matched = frozenRoots.filter((r) => withinFrozen(target, r)).sort((a, b) => b.length - a.length)[0];
   if (!matched) throw new PathNotAllowedError(displayLabel, [...frozenRoots]);
   try {
-    const rootStat = lstatSync3(matched);
+    const rootStat = lstatSync4(matched);
     if (rootStat.isSymbolicLink()) {
       throw new InvalidRequestError(`${displayLabel} root "${matched}" is a symlink.`);
     }
@@ -43453,16 +44532,16 @@ function assertNoSymlinkPath(target, frozenRoots, displayLabel) {
       throw new InvalidRequestError(`Cannot inspect ${displayLabel}: ${err.message}`);
     }
   }
-  const rel = path15.relative(matched, target);
+  const rel = path17.relative(matched, target);
   if (!rel) return;
-  const parts = rel.split(path15.sep).filter(Boolean);
+  const parts = rel.split(path17.sep).filter(Boolean);
   let cur = matched;
   for (let i = 0; i < parts.length; i++) {
-    cur = path15.join(cur, parts[i]);
+    cur = path17.join(cur, parts[i]);
     const isLeaf = i === parts.length - 1;
     let st;
     try {
-      st = lstatSync3(cur);
+      st = lstatSync4(cur);
     } catch (err) {
       if (err.code === "ENOENT") return;
       throw new InvalidRequestError(`Cannot inspect ${displayLabel}: ${err.message}`);
@@ -43535,7 +44614,7 @@ function loadPromptFile(rawPath, scope) {
     if (!/\S/.test(text2)) {
       throw new InvalidRequestError(`prompt_file "${rawPath}" is empty.`);
     }
-    const sha256 = createHash3("sha256").update(buf).digest("hex");
+    const sha256 = createHash4("sha256").update(buf).digest("hex");
     return { path: target, sha256, text: text2 };
   } finally {
     closeSync(fd);
@@ -43555,8 +44634,8 @@ function writeScrubbedOutputFile(targetPath, opts) {
   const { scope } = opts;
   const label = `output_path "${targetPath}"`;
   const safePath2 = validateOutputPath(targetPath, scope);
-  const dir = path15.dirname(safePath2);
-  mkdirSync5(dir, { recursive: true });
+  const dir = path17.dirname(safePath2);
+  mkdirSync7(dir, { recursive: true });
   const verifiedTarget = canonical(safePath2, scope.cwd);
   assertWithinFrozen(verifiedTarget, scope.allowedRoots, targetPath, true);
   assertWithinFrozen(verifiedTarget, scope.workspaceRoots, targetPath);
@@ -43564,15 +44643,15 @@ function writeScrubbedOutputFile(targetPath, opts) {
   assertNoSymlinkPath(verifiedTarget, scope.workspaceRoots, label);
   const body = opts.redact ? redact(opts.text).text : opts.text;
   const buf = Buffer.from(body, "utf8");
-  const tmp = `${verifiedTarget}.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`;
+  const tmp = `${verifiedTarget}.${process.pid}.${randomBytes6(4).toString("hex")}.tmp`;
   try {
-    writeFileSync5(tmp, buf, { flag: "wx" });
+    writeFileSync7(tmp, buf, { flag: "wx" });
     assertNoSymlinkPath(verifiedTarget, scope.workspaceRoots, label);
     renameAtomicSync(tmp, verifiedTarget);
     return { path: verifiedTarget, bytes: buf.byteLength };
   } catch (err) {
     try {
-      rmSync7(tmp, { force: true });
+      rmSync9(tmp, { force: true });
     } catch {
     }
     throw err;
@@ -43621,7 +44700,9 @@ async function cancelRuns(liveRuns, get, opts) {
   }
   activeTargets.sort((a, b) => (a.prev === "queued" ? 0 : 1) - (b.prev === "queued" ? 0 : 1));
   for (const { handle } of activeTargets) {
-    handle.controller.abort(new Error(`Run ${handle.runId} cancelled via cancel_run.`));
+    handle.controller.abort(
+      opts.pause ? PAUSE_ABORT_REASON : new Error(`Run ${handle.runId} cancelled via cancel_run.`)
+    );
   }
   await Promise.all(
     activeTargets.map(({ handle }) => {
@@ -43647,25 +44728,45 @@ async function cancelRuns(liveRuns, get, opts) {
     const observed = { runId: handle.runId, state: latest.state };
     if (latest.treeKillUnconfirmed) (result.unconfirmed ??= []).push(observed);
     else if (!isTerminalState(latest.state)) (result.pending ??= []).push(observed);
-    else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
-    else
+    else if (latest.state === "paused") {
+      const saved = latest.checkpoint?.saved !== false;
+      const canResume = Boolean(
+        saved && latest.checkpoint?.hasBrief || latest.promptFile || latest.partialOutput || latest.output || latest.sessionId
+      );
+      (result.paused ??= []).push({
+        runId: handle.runId,
+        previousState: prev,
+        ...latest.sessionId ? { sessionId: latest.sessionId } : {},
+        hadSideEffects: prev === "running" && handle.record.lane === "write",
+        ...latest.writeSummary ? { writeSummary: latest.writeSummary } : {},
+        ...latest.outputPath ? { outputPath: latest.outputPath } : {},
+        ...latest.checkpoint ? { checkpoint: latest.checkpoint } : {},
+        canResume
+      });
+    } else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
+    else {
+      const isFanout = latest.fanoutParent === true || Boolean(latest.fanout);
+      const fanoutLegs2 = opts.pause && isFanout ? (latest.fanout?.legs ?? []).flatMap((l) => l.runId ? [l.runId] : []) : [];
       result.cancelled.push({
         runId: handle.runId,
         previousState: prev,
         ...latest.sessionId ? { sessionId: latest.sessionId } : {},
         hadSideEffects: prev === "running" && handle.record.lane === "write",
         ...latest.writeSummary ? { writeSummary: latest.writeSummary } : {},
-        ...latest.outputPath ? { outputPath: latest.outputPath } : {}
+        ...latest.outputPath ? { outputPath: latest.outputPath } : {},
+        ...opts.pause && isFanout ? { fanoutNotPausable: true } : {},
+        ...fanoutLegs2.length ? { fanoutLegs: fanoutLegs2 } : {}
       });
+    }
   }
   return result;
 }
 
 // src/run-idempotency.ts
-import { createHash as createHash4 } from "node:crypto";
-import path16 from "node:path";
+import { createHash as createHash5 } from "node:crypto";
+import path18 from "node:path";
 function normalizeCwdKey(cwd, platform = process.platform) {
-  return platform === "win32" ? path16.win32.resolve(cwd).toLowerCase() : path16.resolve(cwd);
+  return platform === "win32" ? path18.win32.resolve(cwd).toLowerCase() : path18.resolve(cwd);
 }
 var DuplicateRunError = class extends InvalidRequestError {
   constructor(existing) {
@@ -43679,7 +44780,7 @@ var DuplicateRunError = class extends InvalidRequestError {
   existing;
 };
 function computeRunFingerprint(parts) {
-  const hash2 = createHash4("sha256");
+  const hash2 = createHash5("sha256");
   hash2.update(parts.tool).update("\0");
   hash2.update(parts.cwd).update("\0");
   hash2.update(parts.lane).update("\0");
@@ -43717,7 +44818,7 @@ function computeRunFingerprint(parts) {
     maxTokens: req.maxTokens,
     maxCacheReadTokens: req.maxCacheReadTokens
   });
-  return work + ":v2:" + createHash4("sha256").update(execution).digest("hex").slice(0, 24);
+  return work + ":v2:" + createHash5("sha256").update(execution).digest("hex").slice(0, 24);
 }
 function isNewerRecord(a, b) {
   if (a.enqueuedAt !== b.enqueuedAt) return a.enqueuedAt > b.enqueuedAt;
@@ -43772,17 +44873,211 @@ function resolveDuplicate(opts) {
   return null;
 }
 
+// src/run-record-settle.ts
+var MAX_PARTIAL_OUTPUT_CHARS2 = 16e3;
+function clipPartialOutput2(text2, redactOutput, maxChars = MAX_PARTIAL_OUTPUT_CHARS2) {
+  const safe = redactOutput ? redact(text2).text : text2;
+  return safe.length > maxChars ? safe.slice(-maxChars) : safe;
+}
+function scrubRunRecord(rec, redactOutput) {
+  const scrubText = (text2) => text2 === void 0 ? void 0 : redactOutput ? redact(text2).text : text2;
+  const safeTitle = sanitizeRunTitle(rec.title, redactOutput);
+  return {
+    ...rec,
+    ...rec.title !== void 0 ? { title: safeTitle } : {},
+    ...rec.output !== void 0 ? { output: scrubText(rec.output) } : {},
+    ...rec.partialOutput !== void 0 ? { partialOutput: scrubText(rec.partialOutput) } : {},
+    ...rec.error !== void 0 ? { error: scrubText(rec.error) } : {},
+    ...rec.outputError !== void 0 ? { outputError: scrubText(rec.outputError) } : {},
+    ...rec.writeSummary && redactOutput && (rec.writeSummary.git || rec.writeSummary.seatbeltDenials?.length) ? {
+      writeSummary: {
+        ...rec.writeSummary,
+        ...rec.writeSummary.git ? {
+          git: {
+            ...rec.writeSummary.git,
+            ...rec.writeSummary.git.commits ? {
+              commits: rec.writeSummary.git.commits.map((c) => ({
+                sha: c.sha,
+                subject: scrubText(c.subject)
+              }))
+            } : {},
+            ...rec.writeSummary.git.diffStat !== void 0 ? { diffStat: scrubText(rec.writeSummary.git.diffStat) } : {},
+            ...rec.writeSummary.git.porcelain ? {
+              porcelain: rec.writeSummary.git.porcelain.map((l) => scrubText(l))
+            } : {}
+          }
+        } : {},
+        ...rec.writeSummary.seatbeltDenials?.length ? {
+          seatbeltDenials: rec.writeSummary.seatbeltDenials.map((d) => ({
+            ...d,
+            path: scrubText(d.path)
+          }))
+        } : {}
+      }
+    } : {},
+    ...rec.seatbeltDenials?.length && redactOutput ? {
+      seatbeltDenials: rec.seatbeltDenials.map((d) => ({
+        ...d,
+        path: scrubText(d.path)
+      }))
+    } : {},
+    ...rec.structuredOutput !== void 0 && redactOutput ? { structuredOutput: redactDeep(rec.structuredOutput).value } : {},
+    // A leg's provider error is scrubbed in its own record; the parent's copy
+    // in the fan-out summary must be scrubbed too before it reaches disk.
+    ...rec.fanout ? {
+      fanout: {
+        ...rec.fanout,
+        legs: rec.fanout.legs.map(
+          (leg) => leg.error !== void 0 ? { ...leg, error: scrubText(leg.error) } : leg
+        )
+      }
+    } : {}
+  };
+}
+function applyFailureToRecord(params) {
+  const { record: record2, err, signal, now, redactOutput } = params;
+  const e = err;
+  const applyOutputFile = () => {
+    if (typeof e.outputPath === "string") record2.outputPath = e.outputPath;
+    if (typeof e.outputBytes === "number") record2.outputBytes = e.outputBytes;
+    if (typeof e.outputError === "string") record2.outputError = e.outputError;
+  };
+  if (isTerminalState(record2.state)) {
+    let dirty = false;
+    if (e.treeKillUnconfirmed || e.cause?.treeKillUnconfirmed === true) {
+      record2.treeKillUnconfirmed = true;
+      dirty = true;
+    }
+    if (e.outputPath || e.outputError) {
+      applyOutputFile();
+      dirty = true;
+    }
+    if (e.writeSummary && !record2.writeSummary) {
+      record2.writeSummary = e.writeSummary;
+      dirty = true;
+    }
+    if (e.seatbeltDenials?.length && !record2.seatbeltDenials) {
+      record2.seatbeltDenials = e.seatbeltDenials;
+      dirty = true;
+    }
+    return { dirty, alreadyTerminal: true, error: e };
+  }
+  const cause = e.cause ?? e;
+  const wasPaused = isPauseAbortReason(signal.reason);
+  const wasCancelled = !wasPaused && (signal.aborted || e.name === "AbortError" || /cancelled by client/i.test(e.message ?? ""));
+  record2.finishedAt = now;
+  record2.error = e.message || String(err);
+  delete record2.childPid;
+  delete record2.childPgid;
+  delete record2.childLogPath;
+  const typedCause = e instanceof NotRepeatedError ? e.cause : e;
+  const failureKind = typedCause instanceof QuotaError ? "quota" : typedCause instanceof AgyFailure ? typedCause.kind : void 0;
+  if (failureKind) record2.failureKind = failureKind;
+  if (e.model && record2.model !== e.model) delete record2.effort;
+  if (e.model) record2.model = e.model;
+  if (e.effort) record2.effort = e.effort;
+  if (e.attempts?.length) record2.attempts = e.attempts;
+  if (e.treeKillUnconfirmed || cause.treeKillUnconfirmed) record2.treeKillUnconfirmed = true;
+  if (e instanceof NotRepeatedError) record2.replayRefused = true;
+  if (typeof cause.conversationId === "string" && cause.conversationId) {
+    record2.sessionId = cause.conversationId;
+  } else if (e.conversationId) {
+    record2.sessionId = e.conversationId;
+  }
+  if (failureKind === "session_not_found") {
+    record2.requestedSessionId ??= record2.sessionId;
+    delete record2.sessionId;
+  }
+  if (typeof cause.partialOutput === "string" && cause.partialOutput) {
+    record2.partialOutput = clipPartialOutput2(cause.partialOutput, redactOutput);
+  } else if (e.partialOutput) {
+    record2.partialOutput = clipPartialOutput2(e.partialOutput, redactOutput);
+  }
+  if (typeof cause.finishedReason === "string") {
+    record2.finishedReason = cause.finishedReason;
+  } else if (e.finishedReason) {
+    record2.finishedReason = e.finishedReason;
+  } else if (!wasPaused && !wasCancelled && record2.startedAt === void 0) {
+    record2.finishedReason = "not_started";
+  }
+  if (e.usage) {
+    record2.usage = e.usage;
+  } else if (cause.usage && typeof cause.usage === "object") {
+    record2.usage = cause.usage;
+  } else if (record2.liveUsage) {
+    record2.usage = record2.liveUsage;
+    record2.usageKnown = false;
+  }
+  delete record2.liveUsage;
+  delete record2.liveSteps;
+  if (typeof e.usageKnown === "boolean") record2.usageKnown = e.usageKnown;
+  else if (typeof cause.usageKnown === "boolean") record2.usageKnown = cause.usageKnown;
+  if (typeof e.numTurns === "number") record2.numTurns = e.numTurns;
+  else if (typeof cause.numTurns === "number") record2.numTurns = cause.numTurns;
+  if (Array.isArray(cause.deniedActions) && cause.deniedActions.length) {
+    record2.deniedActions = cause.deniedActions;
+  } else if (Array.isArray(e.deniedActions) && e.deniedActions.length) {
+    record2.deniedActions = e.deniedActions;
+  }
+  if (cause.structuredOutput !== void 0) {
+    record2.structuredOutput = cause.structuredOutput;
+  } else if (e.structuredOutput !== void 0) {
+    record2.structuredOutput = e.structuredOutput;
+  }
+  if (e.writeSummary) record2.writeSummary = e.writeSummary;
+  if (e.seatbeltDenials?.length) record2.seatbeltDenials = e.seatbeltDenials;
+  applyOutputFile();
+  const hasWork = hasMidRunWork({
+    lastStep: record2.lastStep,
+    totalTokens: record2.usage?.totalTokens,
+    partialOutput: record2.partialOutput,
+    hasWriteSummary: Boolean(record2.writeSummary),
+    failureKind
+  });
+  const isFanout = record2.fanoutParent === true || Boolean(record2.fanout);
+  const pauseDecision = wasPaused && !record2.treeKillUnconfirmed && !isFanout ? { pause: true, reason: "paused_by_caller" } : !wasCancelled && !wasPaused ? shouldPauseOnFailure({
+    failureKind,
+    finishedReason: record2.finishedReason,
+    startedAt: record2.startedAt,
+    hasWork,
+    replayRefused: e instanceof NotRepeatedError,
+    treeKillUnconfirmed: Boolean(record2.treeKillUnconfirmed),
+    fanoutParent: isFanout
+  }) : { pause: false };
+  record2.state = pauseDecision.pause ? "paused" : wasCancelled || wasPaused && isFanout ? "cancelled" : "failed";
+  if (pauseDecision.pause) {
+    record2.finishedReason ??= pauseDecision.reason;
+    const prevCp = record2.checkpoint;
+    const built = buildRunCheckpoint({
+      capturedAt: record2.finishedAt,
+      reason: pauseDecision.reason,
+      ...prevCp?.saved !== void 0 ? { saved: prevCp.saved } : {},
+      record: record2
+    });
+    record2.checkpoint = {
+      ...built,
+      turnCount: Math.max(prevCp?.turnCount ?? 0, built.turnCount, hasWork ? 1 : 0),
+      hasBrief: Boolean(prevCp?.hasBrief || built.hasBrief)
+    };
+  } else if (record2.checkpoint) {
+    record2.checkpoint = {
+      ...record2.checkpoint,
+      capturedAt: record2.finishedAt,
+      reason: failureKind ?? record2.finishedReason ?? record2.state,
+      resumable: !record2.treeKillUnconfirmed && !isFanout,
+      ...record2.sessionId ? { sessionId: record2.sessionId } : {},
+      ...record2.model ? { model: record2.model } : {}
+    };
+  }
+  return { dirty: true, alreadyTerminal: false, error: e };
+}
+
 // src/run-manager.ts
 var MAX_UNSAVED_FALLBACK = 50;
 function inFinishOrder(records) {
   return records.filter((r) => isTerminalState(r.state)).sort(
     (a, b) => (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || a.runId.localeCompare(b.runId)
   ).map((r) => r.runId);
-}
-var MAX_PARTIAL_OUTPUT_CHARS2 = 16e3;
-function clipPartialOutput2(text2, redactOutput, maxChars = MAX_PARTIAL_OUTPUT_CHARS2) {
-  const safe = redactOutput ? redact(text2).text : text2;
-  return safe.length > maxChars ? safe.slice(-maxChars) : safe;
 }
 function setLazyPartial(record2, raw, redactOutput) {
   let cached2;
@@ -43801,80 +45096,25 @@ function setLazyPartial(record2, raw, redactOutput) {
   });
 }
 var RunManager = class {
-  constructor(store = new MemoryRunStore(), redactOutput = true, now = Date.now, pollMs = 500, maxOutputChars) {
+  constructor(store = new MemoryRunStore(), redactOutput = true, now = Date.now, pollMs = 500, maxOutputChars, events) {
     this.store = store;
     this.redactOutput = redactOutput;
     this.now = now;
     this.pollMs = pollMs;
     this.maxOutputChars = maxOutputChars;
+    this.events = events;
   }
   store;
   redactOutput;
   now;
   pollMs;
   maxOutputChars;
+  events;
   live = /* @__PURE__ */ new Map();
   /** Bounded fallback when FileRunStore.save() fails so finished runs stay fetchable via get_run. */
   unsavedFallback = /* @__PURE__ */ new Map();
-  scrubText(text2) {
-    if (text2 === void 0) return void 0;
-    return this.redactOutput ? redact(text2).text : text2;
-  }
   persist(rec) {
-    const safeTitle = sanitizeRunTitle(rec.title, this.redactOutput);
-    const safe = {
-      ...rec,
-      ...rec.title !== void 0 ? { title: safeTitle } : {},
-      ...rec.output !== void 0 ? { output: this.scrubText(rec.output) } : {},
-      ...rec.partialOutput !== void 0 ? { partialOutput: this.scrubText(rec.partialOutput) } : {},
-      ...rec.error !== void 0 ? { error: this.scrubText(rec.error) } : {},
-      ...rec.outputError !== void 0 ? { outputError: this.scrubText(rec.outputError) } : {},
-      ...rec.writeSummary && this.redactOutput && (rec.writeSummary.git || rec.writeSummary.seatbeltDenials?.length) ? {
-        writeSummary: {
-          ...rec.writeSummary,
-          ...rec.writeSummary.git ? {
-            git: {
-              ...rec.writeSummary.git,
-              ...rec.writeSummary.git.commits ? {
-                commits: rec.writeSummary.git.commits.map((c) => ({
-                  sha: c.sha,
-                  subject: this.scrubText(c.subject)
-                }))
-              } : {},
-              ...rec.writeSummary.git.diffStat !== void 0 ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat) } : {},
-              ...rec.writeSummary.git.porcelain ? {
-                porcelain: rec.writeSummary.git.porcelain.map(
-                  (l) => this.scrubText(l)
-                )
-              } : {}
-            }
-          } : {},
-          ...rec.writeSummary.seatbeltDenials?.length ? {
-            seatbeltDenials: rec.writeSummary.seatbeltDenials.map((d) => ({
-              ...d,
-              path: this.scrubText(d.path)
-            }))
-          } : {}
-        }
-      } : {},
-      ...rec.seatbeltDenials?.length && this.redactOutput ? {
-        seatbeltDenials: rec.seatbeltDenials.map((d) => ({
-          ...d,
-          path: this.scrubText(d.path)
-        }))
-      } : {},
-      ...rec.structuredOutput !== void 0 && this.redactOutput ? { structuredOutput: redactDeep(rec.structuredOutput).value } : {},
-      // A leg's provider error is scrubbed in its own record; the parent's copy
-      // in the fan-out summary must be scrubbed too before it reaches disk.
-      ...rec.fanout ? {
-        fanout: {
-          ...rec.fanout,
-          legs: rec.fanout.legs.map(
-            (leg) => leg.error !== void 0 ? { ...leg, error: this.scrubText(leg.error) } : leg
-          )
-        }
-      } : {}
-    };
+    const safe = scrubRunRecord(rec, this.redactOutput);
     const saved = this.store.save(safe);
     if (saved === false) {
       this.unsavedFallback.delete(safe.runId);
@@ -43944,6 +45184,7 @@ var RunManager = class {
       ...meta3.promptFile ? { promptFile: meta3.promptFile } : {},
       ...meta3.promptSha256 ? { promptSha256: meta3.promptSha256 } : {},
       ...meta3.title ? { title: sanitizeRunTitle(meta3.title, this.redactOutput) } : {},
+      ...meta3.resumedFromRunId ? { resumedFromRunId: meta3.resumedFromRunId } : {},
       enqueuedAt: this.now()
     };
     this.persist(record2);
@@ -43951,6 +45192,7 @@ var RunManager = class {
     let handle;
     const markRunning = (model, effort2) => {
       if (isTerminalState(record2.state)) return;
+      const wasQueued = record2.state === "queued";
       record2.state = "running";
       record2.startedAt ??= this.now();
       if (model && model !== record2.model) delete record2.effort;
@@ -43958,6 +45200,15 @@ var RunManager = class {
       if (effort2) record2.effort = effort2;
       this.persist(record2);
       handle?.onRunning?.(model);
+      if (wasQueued) {
+        this.events?.emit({
+          kind: "run_started",
+          runId,
+          state: "running",
+          tool: record2.tool,
+          ...record2.model ? { model: record2.model } : {}
+        });
+      }
     };
     const onSessionId = (sessionId) => {
       if (isTerminalState(record2.state)) return;
@@ -43975,10 +45226,20 @@ var RunManager = class {
       }
     };
     const onWriteSummary = (summary) => {
-      if (isTerminalState(record2.state) && (record2.state !== "cancelled" || record2.writeSummary)) {
+      if (isTerminalState(record2.state) && (record2.state !== "cancelled" && record2.state !== "paused" || record2.writeSummary)) {
         return;
       }
       record2.writeSummary = summary;
+      this.persist(record2);
+    };
+    const onGitBefore = (before) => {
+      if (isTerminalState(record2.state)) return;
+      record2.gitBefore = before;
+      this.persist(record2);
+    };
+    const onCheckpoint = (checkpoint) => {
+      if (isTerminalState(record2.state) && record2.state !== "paused") return;
+      record2.checkpoint = checkpoint;
       this.persist(record2);
     };
     let lastUsageSave = 0;
@@ -44027,6 +45288,8 @@ var RunManager = class {
       onPartialText,
       onLiveUsage,
       onWriteSummary,
+      onGitBefore,
+      onCheckpoint,
       onFanout,
       onSteering,
       onChildSpawn
@@ -44036,7 +45299,8 @@ var RunManager = class {
           ...delegation,
           runId,
           ...record2.attempt !== void 0 ? { attempt: record2.attempt } : {},
-          ...record2.priorAttemptRunId ? { priorAttemptRunId: record2.priorAttemptRunId } : {}
+          ...record2.priorAttemptRunId ? { priorAttemptRunId: record2.priorAttemptRunId } : {},
+          ...record2.resumedFromRunId ? { resumedFromRunId: record2.resumedFromRunId } : {}
         };
         if (isTerminalState(record2.state)) {
           this.live.delete(runId);
@@ -44092,105 +45356,76 @@ var RunManager = class {
         if (tagged.outputError) record2.outputError = tagged.outputError;
         this.persist(record2);
         this.live.delete(runId);
+        this.events?.checkRunBudgets({
+          runId,
+          tool: record2.tool,
+          model: record2.model,
+          tokens: record2.usage?.totalTokens,
+          cacheReadTokens: record2.usage?.cacheReadTokens,
+          maxTokens: record2.maxTokens,
+          maxCacheReadTokens: record2.maxCacheReadTokens
+        });
+        this.events?.emit({
+          kind: "run_settled",
+          runId,
+          state: record2.state,
+          tool: record2.tool,
+          ...record2.model ? { model: record2.model } : {},
+          ...record2.usage?.totalTokens ? { tokens: record2.usage.totalTokens } : {},
+          ...record2.usage?.cacheReadTokens ? { cacheReadTokens: record2.usage.cacheReadTokens } : {},
+          ...record2.finishedReason ? { reason: record2.finishedReason } : {}
+        });
+        this.events?.clearRun(runId);
         return tagged;
       },
       (err) => {
-        const e = err;
-        const applyOutputFile = () => {
-          if (typeof e.outputPath === "string") record2.outputPath = e.outputPath;
-          if (typeof e.outputBytes === "number") record2.outputBytes = e.outputBytes;
-          if (typeof e.outputError === "string") record2.outputError = e.outputError;
-        };
-        if (isTerminalState(record2.state)) {
-          let dirty = false;
-          if (e.treeKillUnconfirmed || e.cause?.treeKillUnconfirmed === true) {
-            record2.treeKillUnconfirmed = true;
-            dirty = true;
-          }
-          if (e.outputPath || e.outputError) {
-            applyOutputFile();
-            dirty = true;
-          }
-          if (e.writeSummary && !record2.writeSummary) {
-            record2.writeSummary = e.writeSummary;
-            dirty = true;
-          }
-          if (e.seatbeltDenials?.length && !record2.seatbeltDenials) {
-            record2.seatbeltDenials = e.seatbeltDenials;
-            dirty = true;
-          }
-          if (dirty) this.persist(record2);
-          this.live.delete(runId);
-          throw Object.assign(e, { runId });
-        }
-        const cause = e.cause ?? e;
-        const wasCancelled = controller.signal.aborted || e.name === "AbortError" || /cancelled by client/i.test(e.message ?? "");
-        record2.state = wasCancelled ? "cancelled" : "failed";
-        record2.finishedAt = this.now();
-        record2.error = e.message || String(err);
-        delete record2.childPid;
-        delete record2.childPgid;
-        delete record2.childLogPath;
-        const typedCause = e instanceof NotRepeatedError ? e.cause : e;
-        const failureKind = typedCause instanceof QuotaError ? "quota" : typedCause instanceof AgyFailure ? typedCause.kind : void 0;
-        if (failureKind) record2.failureKind = failureKind;
-        if (e.model && record2.model !== e.model) delete record2.effort;
-        if (e.model) record2.model = e.model;
-        if (e.effort) record2.effort = e.effort;
-        if (e.attempts?.length) record2.attempts = e.attempts;
-        if (e.treeKillUnconfirmed || cause.treeKillUnconfirmed) record2.treeKillUnconfirmed = true;
-        if (e instanceof NotRepeatedError) record2.replayRefused = true;
-        if (typeof cause.conversationId === "string" && cause.conversationId) {
-          record2.sessionId = cause.conversationId;
-        } else if (e.conversationId) {
-          record2.sessionId = e.conversationId;
-        }
-        if (failureKind === "session_not_found") {
-          record2.requestedSessionId ??= record2.sessionId;
-          delete record2.sessionId;
-        }
-        if (typeof cause.partialOutput === "string" && cause.partialOutput) {
-          record2.partialOutput = clipPartialOutput2(cause.partialOutput, this.redactOutput);
-        } else if (e.partialOutput) {
-          record2.partialOutput = clipPartialOutput2(e.partialOutput, this.redactOutput);
-        }
-        if (typeof cause.finishedReason === "string") {
-          record2.finishedReason = cause.finishedReason;
-        } else if (e.finishedReason) {
-          record2.finishedReason = e.finishedReason;
-        } else if (record2.state === "failed" && record2.startedAt === void 0) {
-          record2.finishedReason = "not_started";
-        }
-        if (e.usage) {
-          record2.usage = e.usage;
-        } else if (cause.usage && typeof cause.usage === "object") {
-          record2.usage = cause.usage;
-        } else if (record2.liveUsage) {
-          record2.usage = record2.liveUsage;
-          record2.usageKnown = false;
-        }
-        delete record2.liveUsage;
-        delete record2.liveSteps;
-        if (typeof e.usageKnown === "boolean") record2.usageKnown = e.usageKnown;
-        else if (typeof cause.usageKnown === "boolean") record2.usageKnown = cause.usageKnown;
-        if (typeof e.numTurns === "number") record2.numTurns = e.numTurns;
-        else if (typeof cause.numTurns === "number") record2.numTurns = cause.numTurns;
-        if (Array.isArray(cause.deniedActions) && cause.deniedActions.length) {
-          record2.deniedActions = cause.deniedActions;
-        } else if (Array.isArray(e.deniedActions) && e.deniedActions.length) {
-          record2.deniedActions = e.deniedActions;
-        }
-        if (cause.structuredOutput !== void 0) {
-          record2.structuredOutput = cause.structuredOutput;
-        } else if (e.structuredOutput !== void 0) {
-          record2.structuredOutput = e.structuredOutput;
-        }
-        if (e.writeSummary) record2.writeSummary = e.writeSummary;
-        if (e.seatbeltDenials?.length) record2.seatbeltDenials = e.seatbeltDenials;
-        applyOutputFile();
-        this.persist(record2);
+        const settled = applyFailureToRecord({
+          record: record2,
+          err,
+          signal: controller.signal,
+          now: this.now(),
+          redactOutput: this.redactOutput
+        });
+        if (settled.dirty) this.persist(record2);
         this.live.delete(runId);
-        throw Object.assign(e, { runId });
+        if (!settled.alreadyTerminal) {
+          this.events?.checkRunBudgets({
+            runId,
+            tool: record2.tool,
+            model: record2.model,
+            tokens: record2.usage?.totalTokens,
+            cacheReadTokens: record2.usage?.cacheReadTokens,
+            maxTokens: record2.maxTokens,
+            maxCacheReadTokens: record2.maxCacheReadTokens
+          });
+          if (record2.finishedReason === "idle_stall") {
+            this.events?.emit({
+              kind: "run_stalled",
+              runId,
+              state: record2.state,
+              tool: record2.tool,
+              ...record2.model ? { model: record2.model } : {},
+              reason: "idle_stall",
+              ...record2.error ? { summary: record2.error } : {}
+            });
+          }
+          this.events?.emit({
+            kind: record2.state === "paused" ? "run_paused" : "run_settled",
+            runId,
+            state: record2.state,
+            tool: record2.tool,
+            ...record2.model ? { model: record2.model } : {},
+            ...record2.usage?.totalTokens ? { tokens: record2.usage.totalTokens } : {},
+            ...record2.usage?.cacheReadTokens ? { cacheReadTokens: record2.usage.cacheReadTokens } : {},
+            ...record2.failureKind || record2.finishedReason ? { reason: record2.failureKind ?? record2.finishedReason } : {},
+            ...record2.error ? { summary: record2.error } : {}
+          });
+        }
+        this.events?.clearRun(runId);
+        throw Object.assign(
+          settled.error,
+          settled.alreadyTerminal ? { runId } : { runId, runState: record2.state }
+        );
       }
     );
     promise2.catch(() => {
@@ -44415,7 +45650,14 @@ var RunManager = class {
     }
     return this.store.findModelBySession(sessionId);
   }
-  /** Deterministically cancels/dequeues one run, all queued runs, or all active runs. */
+  /** Marks a prior terminal run as resumed by `newRunId` so bulk recovery stays idempotent (`AG-22`). */
+  markResumed(priorRunId, newRunId) {
+    const rec = this.get(priorRunId);
+    if (!rec || !isTerminalState(rec.state)) return;
+    if (rec.resumedByRunId === newRunId) return;
+    this.persist({ ...rec, resumedByRunId: newRunId });
+  }
+  /** Deterministically cancels, pauses, or dequeues one run, all queued runs, or all active runs. */
   cancel(opts) {
     return cancelRuns(this.live, (id) => this.get(id), opts);
   }
@@ -44433,6 +45675,15 @@ var RunManager = class {
           handle.record.fanout = settleLegs(handle.record.fanout, "Cancelled on server shutdown.");
         }
         this.persist(handle.record);
+        this.events?.emit({
+          kind: "run_settled",
+          runId: handle.runId,
+          state: handle.record.state,
+          tool: handle.record.tool,
+          ...handle.record.model ? { model: handle.record.model } : {},
+          reason: "server_shutdown"
+        });
+        this.events?.clearRun(handle.runId);
       }
     }
     this.live.clear();
@@ -44532,10 +45783,10 @@ function renderBurnRate(burn) {
 
 // src/write-tracker.ts
 import { execFile as execFile7 } from "node:child_process";
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { constants as fsConstants2, createReadStream } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open as open2, readdir as readdir3, readFile as readFile2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import path17 from "node:path";
+import path19 from "node:path";
 import { promisify as promisify3 } from "node:util";
 
 // src/git-truth.ts
@@ -44664,7 +45915,8 @@ async function captureGitAfter(before) {
     ...commits?.length ? { commits, totalCommits } : {},
     ...diffStat ? { diffStat } : {},
     ...porcelain?.length ? { porcelain } : {},
-    ...porcelainTruncated ? { porcelainTruncated: true } : {}
+    ...porcelainTruncated ? { porcelainTruncated: true } : {},
+    statusAvailable: porcelainRaw !== void 0
   };
 }
 
@@ -44679,7 +45931,7 @@ var DEFAULT_MAX_BACKUPS = 50;
 var DEADLINE_MS2 = 1e4;
 var IO_CONCURRENCY = 24;
 var REHASH_ALWAYS_LIMIT = 1500;
-function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path17) {
+function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path19) {
   const rel = pathApi.relative(primaryRoot, absPath);
   return rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel) ? rel : absPath;
 }
@@ -44690,10 +45942,10 @@ async function hashFile(absPath, size, mode, mtimeMs) {
   try {
     if (size <= 256 * 1024) {
       const buf = await readFile2(absPath);
-      return createHash5("sha256").update(buf).digest("hex");
+      return createHash6("sha256").update(buf).digest("hex");
     }
     return await new Promise((resolve2, reject) => {
-      const h = createHash5("sha256");
+      const h = createHash6("sha256");
       const stream = createReadStream(absPath);
       stream.on("data", (c) => h.update(c));
       stream.on("end", () => resolve2(h.digest("hex")));
@@ -44726,7 +45978,7 @@ async function listGitNonIgnored(root) {
   }
 }
 async function captureFileManifest(rawRoots, opts = {}) {
-  const roots = [...new Set(rawRoots.map((r) => path17.resolve(r)))];
+  const roots = [...new Set(rawRoots.map((r) => path19.resolve(r)))];
   const stateDirs = agyStateRoots();
   const excluded = [
     .../* @__PURE__ */ new Set([
@@ -44764,7 +46016,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
     }
     for (const entry of entries) {
       if (ALWAYS_SKIP.has(entry.name) || top && TOP_SKIP.has(entry.name)) continue;
-      const full = path17.join(dir, entry.name);
+      const full = path19.join(dir, entry.name);
       if (matchesAnyDir(full, excluded)) continue;
       if (entry.isDirectory()) {
         await walkDir(full, false, walkOpts);
@@ -44794,7 +46046,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
         }
         const segs = rel.split("/");
         if (segs.some((s) => ALWAYS_SKIP.has(s))) continue;
-        const full = path17.join(root, ...segs);
+        const full = path19.join(root, ...segs);
         if (matchesAnyDir(full, excluded)) continue;
         if (toProcess.length >= maxFiles) {
           incompleteReason = `more than ${maxFiles} files in tracked roots`;
@@ -44827,7 +46079,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
     }
   }
   for (const rawTarget of opts.includePaths ?? []) {
-    const abs = path17.resolve(roots[0] ?? process.cwd(), rawTarget);
+    const abs = path19.resolve(roots[0] ?? process.cwd(), rawTarget);
     try {
       const st = await lstat2(abs);
       if (st.isDirectory()) {
@@ -44878,7 +46130,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
 }
 async function findGitignored(cwd, relPaths) {
   if (relPaths.length === 0) return /* @__PURE__ */ new Set();
-  const relativeOnly = relPaths.filter((p) => !path17.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
+  const relativeOnly = relPaths.filter((p) => !path19.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
   if (relativeOnly.length === 0) return /* @__PURE__ */ new Set();
   const toSet = (raw) => new Set(
     (raw ?? "").split("\0").filter(Boolean).map((p) => p.replaceAll("\\", "/"))
@@ -44909,8 +46161,8 @@ function findWriteScopeViolations(changedAbsPaths, allowedPaths, baseDir) {
   for (const abs of changedAbsPaths) {
     const resolved = canonical(abs, baseDir);
     const ok = allowed.some((target) => {
-      const rel = path17.relative(target, resolved);
-      return rel === "" || rel !== ".." && !rel.startsWith(`..${path17.sep}`) && !path17.isAbsolute(rel);
+      const rel = path19.relative(target, resolved);
+      return rel === "" || rel !== ".." && !rel.startsWith(`..${path19.sep}`) && !path19.isAbsolute(rel);
     });
     if (!ok) violations.push(abs);
   }
@@ -44984,12 +46236,12 @@ async function diffFileManifests(before, after, opts) {
   );
   for (const c of rawChanges) {
     const root = rootsDeepestFirst.find((r) => {
-      const rel = path17.relative(r, c.absPath);
-      return rel !== "" && !rel.startsWith("..") && !path17.isAbsolute(rel);
+      const rel = path19.relative(r, c.absPath);
+      return rel !== "" && !rel.startsWith("..") && !path19.isAbsolute(rel);
     });
     if (!root) continue;
     const list = byRoot.get(root) ?? [];
-    list.push({ rel: path17.relative(root, c.absPath), entry: c.entry });
+    list.push({ rel: path19.relative(root, c.absPath), entry: c.entry });
     byRoot.set(root, list);
   }
   await Promise.all(
@@ -45028,7 +46280,7 @@ var RESERVED_BACKUP_PREFIX_RE = /^_(?:drive_(?:rel_)?[a-z]_|unc_|abs_|outside_|r
 function sanitizeBackupSegments(raw) {
   return raw.split("/").filter((seg) => seg !== "" && seg !== ".").map((seg) => seg === ".." ? "_up_" : seg);
 }
-function safeBackupRelPath(relPath, pathApi = path17) {
+function safeBackupRelPath(relPath, pathApi = path19) {
   const isWin = pathApi.sep === "\\";
   const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
   let namespace;
@@ -45073,7 +46325,7 @@ function safeBackupRelPath(relPath, pathApi = path17) {
   }
   return segs.join("/");
 }
-function isBackupDestContained(filesDir, dest, pathApi = path17) {
+function isBackupDestContained(filesDir, dest, pathApi = path19) {
   if (!dest || dest.includes("\0")) return false;
   const resolvedRoot = pathApi.resolve(filesDir);
   const resolvedDest = pathApi.resolve(dest);
@@ -45082,7 +46334,7 @@ function isBackupDestContained(filesDir, dest, pathApi = path17) {
     rel && rel !== "." && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)
   );
 }
-function resolveBackupDest(filesDir, relPath, pathApi = path17) {
+function resolveBackupDest(filesDir, relPath, pathApi = path19) {
   if (!relPath || relPath.includes("\0")) return void 0;
   const safeRel = safeBackupRelPath(relPath, pathApi);
   if (!safeRel || safeRel.endsWith("/")) return void 0;
@@ -45101,7 +46353,7 @@ async function copyRegularFileBounded(absPath, dest, maxBytes, filesDir) {
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.size > maxBytes) return void 0;
-    await mkdir2(path17.dirname(dest), { recursive: true, mode: 448 });
+    await mkdir2(path19.dirname(dest), { recursive: true, mode: 448 });
     const out = await open2(dest, "w", 384);
     let written = 0;
     try {
@@ -45149,10 +46401,10 @@ async function pruneBackups(backupsRoot, opts = {}) {
       protectedCount++;
       continue;
     }
-    const full = path17.join(backupsRoot, entry.name);
+    const full = path19.join(backupsRoot, entry.name);
     const st = await lstat2(full).catch(() => null);
     if (!st || !st.isDirectory()) continue;
-    const finalized = await lstat2(path17.join(full, "manifest.json")).then(
+    const finalized = await lstat2(path19.join(full, "manifest.json")).then(
       () => true,
       () => false
     );
@@ -45182,8 +46434,8 @@ async function pruneBackups(backupsRoot, opts = {}) {
 }
 async function createPreRunBackup(runId, manifest, env = process.env, opts = {}) {
   if (!runId || runId === "." || runId === ".." || /[/\\]/.test(runId)) return void 0;
-  const backupsRoot = path17.join(cacheDir(env), "backups");
-  const dir = path17.join(backupsRoot, runId);
+  const backupsRoot = path19.join(cacheDir(env), "backups");
+  const dir = path19.join(backupsRoot, runId);
   try {
     await mkdir2(dir, { recursive: true, mode: 448 });
   } catch {
@@ -45191,7 +46443,7 @@ async function createPreRunBackup(runId, manifest, env = process.env, opts = {})
   }
   await pruneBackups(backupsRoot, { ...opts, keepNames: /* @__PURE__ */ new Set([runId]) }).catch(() => {
   });
-  const filesDir = path17.join(dir, "files");
+  const filesDir = path19.join(dir, "files");
   const copied = /* @__PURE__ */ new Map();
   let bytes = 0;
   for (const [absPath, entry] of manifest.files) {
@@ -45237,7 +46489,7 @@ async function finalizeBackup(backup, summary, allChangedPaths) {
     }
   }
   const saved = await writeFile2(
-    path17.join(backup.dir, "manifest.json"),
+    path19.join(backup.dir, "manifest.json"),
     JSON.stringify({ changedFiles: recorded ?? summary.changedFiles, backups: kept }, null, 2),
     { encoding: "utf8", mode: 384 }
   ).then(
@@ -45248,7 +46500,7 @@ async function finalizeBackup(backup, summary, allChangedPaths) {
 }
 async function startWriteTracking(opts) {
   const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
-  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path17.resolve(opts.cwd, dir)).filter((resolvedDir) => {
+  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path19.resolve(opts.cwd, dir)).filter((resolvedDir) => {
     const cDir = canonical(resolvedDir, opts.cwd);
     return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
   });
@@ -45265,6 +46517,7 @@ async function startWriteTracking(opts) {
     captureFileManifest(opts.roots, manifestOpts),
     captureGitBefore(opts.cwd)
   ]);
+  if (beforeGit) opts.onGitBefore?.(beforeGit);
   const backupHandle = opts.backup ? await createPreRunBackup(opts.runId, beforeManifest) : void 0;
   return async () => {
     const [afterManifest, gitTruth] = await Promise.all([
@@ -45291,10 +46544,10 @@ async function startWriteTracking(opts) {
 
 // src/delegation-policy.ts
 function dirsForRequest(req) {
-  const cwd = path18.resolve(req.cwd);
+  const cwd = path20.resolve(req.cwd);
   const reference = modeFor(req.tool, req.write) === "plan" ? req.referenceDirs ?? [] : [];
   const raw = [...req.dirs ?? [], ...reference, ...req.tool.extraDirs(req.args, cwd)];
-  return [...new Set(raw.map((d) => path18.isAbsolute(d) ? d : path18.resolve(cwd, d)))];
+  return [...new Set(raw.map((d) => path20.isAbsolute(d) ? d : path20.resolve(cwd, d)))];
 }
 function normalizeDelegationRequest(req) {
   assertSafePathArg("cwd", req.cwd);
@@ -45311,12 +46564,12 @@ function normalizeDelegationRequest(req) {
       "Cannot combine `project` with `session_id`; a continued conversation already belongs to its project."
     );
   }
-  const cwd = path18.resolve(req.cwd);
-  const resolveRel = (list) => list?.map((d) => path18.isAbsolute(d) ? d : path18.resolve(cwd, d));
+  const cwd = path20.resolve(req.cwd);
+  const resolveRel = (list) => list?.map((d) => path20.isAbsolute(d) ? d : path20.resolve(cwd, d));
   const resolveWritePaths = (list) => list?.map((raw) => {
     const trailing = raw.endsWith("/") || raw.endsWith("\\");
-    const resolved = path18.isAbsolute(raw) ? path18.resolve(raw) : path18.resolve(cwd, raw);
-    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path18.sep}` : resolved;
+    const resolved = path20.isAbsolute(raw) ? path20.resolve(raw) : path20.resolve(cwd, raw);
+    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path20.sep}` : resolved;
   });
   const dirs = resolveRel(req.dirs);
   const referenceDirs = resolveRel(req.referenceDirs);
@@ -45747,11 +47000,14 @@ async function awaitDispatchHandle(params) {
     const delegation = signal ? await raceWithAbort(handle.promise, signal) : await handle.promise;
     return { kind: "completed", delegation, ...dupTag };
   }
-  const onClientAbort = () => handle.controller.abort(signal?.reason);
+  const onClientAbort = () => {
+    if (!opts.keepAliveOnDisconnect?.()) handle.controller.abort(signal?.reason);
+  };
   if (signal?.aborted) onClientAbort();
   else signal?.addEventListener("abort", onClientAbort, { once: true });
   try {
-    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+    const settled = signal && opts.keepAliveOnDisconnect ? raceWithAbort(handle.promise, signal) : handle.promise;
+    return { kind: "completed", delegation: await settled, ...dupTag };
   } finally {
     signal?.removeEventListener("abort", onClientAbort);
   }
@@ -45870,8 +47126,8 @@ import { open as open3, stat as stat2 } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 var READ_BYTES = 1024 * 1024;
 var LogTail = class {
-  constructor(path22, maxBytes = MAX_RAW_OUTPUT_BYTES) {
-    this.path = path22;
+  constructor(path26, maxBytes = MAX_RAW_OUTPUT_BYTES) {
+    this.path = path26;
     this.maxBytes = maxBytes;
   }
   path;
@@ -46177,7 +47433,8 @@ var WarmSessions = class {
       agent: opts.agent ?? this.cfg.defaultAgent ?? null,
       remoteAgent: opts.remoteAgent ?? this.cfg.remoteAgent,
       settings: this.cfg.settings ?? null,
-      mode
+      mode,
+      depth: opts.env?.AGY_DELEGATION_DEPTH ?? this.deps.env?.AGY_DELEGATION_DEPTH ?? null
     });
   }
   /**
@@ -46236,17 +47493,14 @@ var WarmSessions = class {
     };
     const onAbort = () => {
       const pending = session.pending;
-      pending?.reject(
-        // Output before the write callback still proves agy received the turn.
-        pending.sent || pending.usage || pending.text ? Object.assign(new AgyFailure("agy_error", "agy run cancelled by client."), {
-          ...pending.usage ? { usage: pending.usage } : {},
-          usageKnown: false,
-          conversationId: session.key,
-          finishedReason: "interrupted",
-          ...pending.text ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) } : {}
-        }) : new Error("agy run cancelled by client.")
-      );
-      this.drop(session, "cancelled");
+      const err = pending && (pending.sent || pending.usage || pending.text) ? Object.assign(new AgyFailure("agy_error", "agy run cancelled by client."), {
+        ...pending.usage ? { usage: pending.usage } : {},
+        usageKnown: false,
+        conversationId: session.key,
+        finishedReason: "interrupted",
+        ...pending.text ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) } : {}
+      }) : new Error("agy run cancelled by client.");
+      this.drop(session, "cancelled", false, err);
     };
     try {
       const envelope = await new Promise((rawResolve, rawReject) => {
@@ -46283,7 +47537,10 @@ var WarmSessions = class {
           try {
             const stderrNow = session.proc.stderr?.() ?? "";
             if (!pending.text && INTERACTIVE_AUTH_PROMPT_RE.test(stderrNow)) {
-              reject(
+              this.drop(
+                session,
+                "unauthenticated",
+                false,
                 Object.assign(
                   new AgyFailure(
                     "unauthenticated",
@@ -46292,7 +47549,6 @@ var WarmSessions = class {
                   { conversationId: session.key, usageKnown: false }
                 )
               );
-              this.drop(session, "unauthenticated");
               return;
             }
             if (session.logTail) {
@@ -46310,7 +47566,10 @@ var WarmSessions = class {
               const stalled = quotaStall !== void 0 && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
                 const info = detectQuota(turnLog) ?? {};
-                reject(
+                this.drop(
+                  session,
+                  "quota stall",
+                  false,
                   Object.assign(new QuotaError(void 0, info), {
                     finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
                     conversationId: session.key,
@@ -46319,14 +47578,12 @@ var WarmSessions = class {
                     ...pending.text ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) } : {}
                   })
                 );
-                this.drop(session, "quota stall");
                 return;
               }
             }
           } catch (err) {
             if (err instanceof OutputLimitError) {
-              reject(err);
-              this.drop(session, "run log limit exceeded");
+              this.drop(session, "run log limit exceeded", false, err);
             }
           } finally {
             polling = false;
@@ -46335,7 +47592,10 @@ var WarmSessions = class {
         poller.unref?.();
         deadline = setTimeout(
           () => {
-            reject(
+            this.drop(
+              session,
+              "turn timed out",
+              false,
               Object.assign(
                 new WarmTimeout(
                   pending.text,
@@ -46344,12 +47604,9 @@ var WarmSessions = class {
                   turnLog,
                   pending.steps
                 ),
-                {
-                  conversationId: session.key
-                }
+                { conversationId: session.key }
               )
             );
-            this.drop(session, "turn timed out");
           },
           Math.max(0, turnDeadline - Date.now())
         );
@@ -46360,16 +47617,24 @@ var WarmSessions = class {
             if (session.pending !== pending) return;
             if (err) {
               pending.sent = false;
-              reject(new WarmUnavailable(`could not write to resident session: ${err.message}`));
-              this.drop(session, "stdin write failed");
+              this.drop(
+                session,
+                "stdin write failed",
+                false,
+                new WarmUnavailable(`could not write to resident session: ${err.message}`)
+              );
             } else {
               pending.sent = true;
             }
           });
           if (!session.proc.asyncWrite && session.pending === pending) pending.sent = true;
         } catch (err) {
-          reject(new WarmUnavailable(`could not write to resident session: ${String(err)}`));
-          this.drop(session, "write failed");
+          this.drop(
+            session,
+            "write failed",
+            false,
+            new WarmUnavailable(`could not write to resident session: ${String(err)}`)
+          );
         }
       });
       const turnStderr = session.proc.stderr?.() ?? "";
@@ -46466,9 +47731,10 @@ var WarmSessions = class {
         this.deps.confinement,
         opts.confineOpts ? { readOnlyOpts: opts.confineOpts } : void 0
       );
+      const effectiveEnv = opts.env ?? this.deps.env;
       proc = spawnFn(command.file, command.args, {
         cwd,
-        ...this.deps.env ? { env: this.deps.env } : {}
+        ...effectiveEnv ? { env: effectiveEnv } : {}
       });
     } catch (err) {
       if (logPath) void rm3(logPath, { force: true }).catch(() => {
@@ -46587,21 +47853,22 @@ var WarmSessions = class {
   forget(session) {
     if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
   }
-  uncertain(session, why) {
+  uncertain(session, why, treeKillUnconfirmed = false, pending = session.pending) {
     const stderr = session.proc.stderr?.().trim() ?? "";
     const details = stderr ? parseAgyError(stderr) : void 0;
     const excerpt = stderr ? stderr.split("\n").slice(-5).join("\n").slice(-500) : "";
     const reason = excerpt ? `${why}; stderr: ${excerpt}` : why;
     return Object.assign(new WarmTurnUncertain(reason), {
-      ...session.pending?.usage ? { usage: session.pending.usage } : {},
+      ...pending?.usage ? { usage: pending.usage } : {},
       usageKnown: false,
       conversationId: session.key,
       finishedReason: "interrupted",
+      ...treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {},
       ...details ? { details } : {},
-      ...session.pending?.text ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) } : {}
+      ...pending?.text ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) } : {}
     });
   }
-  drop(session, why, hard = false) {
+  drop(session, why, hard = false, rejectionError) {
     if (session.idleTimer) clearTimeout(session.idleTimer);
     if (session.killTimer) {
       clearTimeout(session.killTimer);
@@ -46613,32 +47880,48 @@ var WarmSessions = class {
     if (session.logPath) void rm3(session.logPath, { force: true }).catch(() => {
     });
     if (!session.exited) this.terminating.add(session);
-    session.pending?.reject(
-      session.pending.sent ? this.uncertain(session, why) : new WarmUnavailable(`resident session dropped: ${why}`)
-    );
-    if (session.exited) return;
+    const pending = session.pending;
+    delete session.pending;
+    let treeKillUnconfirmed = false;
     const signal = (sig) => {
       try {
-        session.proc.kill(sig);
+        return session.proc.kill(sig);
       } catch {
+        return true;
       }
     };
-    if (hard) {
-      signal("SIGTERM");
-      signal("SIGKILL");
-      if (!session.proc.wait) this.terminating.delete(session);
-      return;
+    if (!session.exited) {
+      if (hard) {
+        const s1 = signal("SIGTERM");
+        const s2 = signal("SIGKILL");
+        if (s1 === false && s2 === false) treeKillUnconfirmed = true;
+        if (!session.proc.wait) this.terminating.delete(session);
+      } else {
+        if (signal("SIGTERM") === false) treeKillUnconfirmed = true;
+        const escalate = setTimeout(() => {
+          this.pendingKills.delete(escalate);
+          delete session.killTimer;
+          if (!session.exited) signal("SIGKILL");
+          if (!session.proc.wait) this.terminating.delete(session);
+        }, this.killGraceMs);
+        escalate.unref?.();
+        session.killTimer = escalate;
+        this.pendingKills.add(escalate);
+      }
     }
-    signal("SIGTERM");
-    const escalate = setTimeout(() => {
-      this.pendingKills.delete(escalate);
-      delete session.killTimer;
-      if (!session.exited) signal("SIGKILL");
-      if (!session.proc.wait) this.terminating.delete(session);
-    }, this.killGraceMs);
-    escalate.unref?.();
-    session.killTimer = escalate;
-    this.pendingKills.add(escalate);
+    if (pending) {
+      if (rejectionError) {
+        if (treeKillUnconfirmed) Object.assign(rejectionError, { treeKillUnconfirmed: true });
+        pending.reject(rejectionError);
+      } else {
+        pending.reject(
+          pending.sent ? this.uncertain(session, why, treeKillUnconfirmed, pending) : Object.assign(
+            new WarmUnavailable(`resident session dropped: ${why}`),
+            treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {}
+          )
+        );
+      }
+    }
   }
   /** Stops every resident session. Safe to call more than once. */
   shutdown() {
@@ -46665,6 +47948,7 @@ async function runWarmAttempt(req, prompt, ctx) {
     const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
       timeoutMs: req.timeoutSec * 1e3,
       remainingMs: ctx.remainingMs,
+      ...ctx.env ? { env: ctx.env } : {},
       dirs,
       slashCommands: req.slashCommands,
       ...req.agent ? { agent: req.agent } : {},
@@ -47648,6 +48932,7 @@ async function runAttemptLoop(host, input2, budget) {
         cfg: host.cfg,
         confinement: host.deps.confinement,
         warm: host.warm,
+        env: host.childEnv(),
         remainingMs: () => deadline.remainingMs(),
         ledger: host.ledger,
         knownModel,
@@ -47803,7 +49088,7 @@ async function executeAttemptWithRefresh(host, input2) {
 }
 
 // src/delegation-fanout.ts
-import path19 from "node:path";
+import path21 from "node:path";
 var liveFanoutResults = /* @__PURE__ */ new WeakMap();
 function buildFanoutSummary(legs) {
   let completed = 0;
@@ -47960,6 +49245,7 @@ async function awaitFanoutHandle(params) {
     signal,
     background,
     waitSec,
+    keepAliveOnDisconnect,
     deduplicated,
     abortHandleOnSignal
   } = params;
@@ -47994,12 +49280,14 @@ async function awaitFanoutHandle(params) {
     }
     return { kind: "completed", runId: handle.runId, results, ...dupTag };
   }
-  const onClientAbort = abortHandleOnSignal ? () => handle.controller.abort(signal?.reason) : void 0;
+  const onClientAbort = abortHandleOnSignal ? () => {
+    if (!keepAliveOnDisconnect?.()) handle.controller.abort(signal?.reason);
+  } : void 0;
   if (onClientAbort && signal) {
     if (signal.aborted) onClientAbort();
     else signal.addEventListener("abort", onClientAbort, { once: true });
   }
-  const settled = signal && !abortHandleOnSignal ? raceWithAbort(handle.promise, signal) : handle.promise;
+  const settled = signal && (!abortHandleOnSignal || keepAliveOnDisconnect) ? raceWithAbort(handle.promise, signal) : handle.promise;
   try {
     await settled;
     const results = legsPromise ? await legsPromise : void 0;
@@ -48063,12 +49351,13 @@ async function executeFanout(params) {
     maxOutputChars,
     redact: redactErrors = true,
     background,
-    waitSec
+    waitSec,
+    keepAliveOnDisconnect
   } = params;
   if (!background && waitSec === void 0 && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
-  const resolvedCwd = path19.resolve(req.cwd);
+  const resolvedCwd = path21.resolve(req.cwd);
   const normCwd = process.platform === "win32" ? resolvedCwd.toLowerCase() : resolvedCwd;
   const rawPrompt = req.args?.prompt;
   const semanticPrompt = typeof rawPrompt === "string" ? rawPrompt : "";
@@ -48306,7 +49595,7 @@ async function executeFanout(params) {
       tool: req.tool.name,
       lane: "read",
       priority: req.priority ?? "high",
-      cwd: path19.resolve(req.cwd),
+      cwd: path21.resolve(req.cwd),
       ...req.dirs?.length ? { dirs: req.dirs } : {},
       ...req.model ? { model: req.model, requestedModel: req.model } : {},
       ...req.effort ? { effort: req.effort } : {},
@@ -48369,16 +49658,17 @@ async function executeFanout(params) {
     signal: req.signal,
     background,
     waitSec,
+    keepAliveOnDisconnect,
     abortHandleOnSignal: true
   });
 }
 
 // src/bridge-identity.ts
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync9 } from "node:fs";
 var PACKAGE_JSON = new URL("../package.json", import.meta.url);
 function readInstalledVersion() {
   try {
-    const v = JSON.parse(readFileSync7(PACKAGE_JSON, "utf8")).version;
+    const v = JSON.parse(readFileSync9(PACKAGE_JSON, "utf8")).version;
     return typeof v === "string" && v ? v : void 0;
   } catch {
     return void 0;
@@ -48462,7 +49752,15 @@ ${t}`
   ).join("\n\n");
 }
 function extractFailureOutput(params) {
-  const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted: aborted2 } = params;
+  const {
+    err,
+    acceptedTurns,
+    pendingScrubbed,
+    lastStreamedText,
+    aborted: aborted2,
+    paused,
+    unconfirmedKill
+  } = params;
   const cause = err instanceof NotRepeatedError ? err.cause : err;
   const causeObj = cause;
   const errObj = err;
@@ -48472,7 +49770,7 @@ function extractFailureOutput(params) {
   (errObj?.steerTurnPartial ?? ((typeof causeObj?.partialOutput === "string" ? causeObj.partialOutput : "") || (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "")));
   const pieces = [...acceptedTurns, ...currentPartial ? [currentPartial] : []];
   const text2 = pieces.length > 1 ? joinSteerTurns(pieces) : pieces[0] ?? "";
-  const reason = aborted2 ? "cancelled" : finishedReason ?? "failed";
+  const reason = unconfirmedKill ? "unconfirmed termination" : paused ? "paused" : aborted2 ? "cancelled" : finishedReason ?? "failed";
   return { text: text2, reason, neverStarted };
 }
 async function finalizeFailedDelegation(params) {
@@ -48482,13 +49780,15 @@ async function finalizeFailedDelegation(params) {
     acceptedTurns: params.acceptedTurns,
     pendingScrubbed: params.pendingScrubbed,
     lastStreamedText: params.lastStreamedText,
-    aborted: aborted2
+    aborted: aborted2,
+    paused: params.paused,
+    unconfirmedKill: params.unconfirmedKill
   });
   const neverStarted = !turn1Completed && failed.neverStarted;
   if (!turn1Completed) {
     const uncertain = childSpawned && !neverStarted;
     params.rollbackSteers(
-      uncertain ? "the first turn ended without confirming delivery" : aborted2 ? "the run was cancelled" : "the run failed before starting",
+      uncertain ? "the first turn ended without confirming delivery" : params.unconfirmedKill ? "the run ended without confirming child process termination" : params.paused ? "the run was paused" : aborted2 ? "the run was cancelled" : "the run failed before starting",
       uncertain
     );
   }
@@ -48557,6 +49857,99 @@ function seatbeltDenialCollector(deps, denialTag, startedAtMs, maxLifetimeMs) {
   };
 }
 
+// src/soft-deadline.ts
+var MIN_WORK_BUDGET_SEC = 15;
+var MIN_WRAP_UP_BUDGET_SEC = 15;
+var STEER_INTERRUPT_REASON = /* @__PURE__ */ Symbol("agy_steer_interrupt");
+var SOFT_DEADLINE_WRAP_UP_PROMPT = "Soft deadline reached. Do not edit files or run long checks. Summarize cleanly: (1) completed work, (2) unfinished items, (3) current git and test state, and (4) exact next steps in the requested format.";
+function computeSoftDeadlinePlan(timeoutSec, wrapUpSec) {
+  if (!Number.isFinite(wrapUpSec) || wrapUpSec < MIN_WRAP_UP_BUDGET_SEC || timeoutSec < wrapUpSec + MIN_WORK_BUDGET_SEC) {
+    return { enabled: false, workSec: timeoutSec, wrapUpSec: 0 };
+  }
+  return {
+    enabled: true,
+    workSec: timeoutSec - wrapUpSec,
+    wrapUpSec
+  };
+}
+function makeReadOnlyWrapUpTool(tool) {
+  return { ...tool, privilege: "read-only" };
+}
+function mergeSoftDeadlineWrapUp(first, wrap, maxOutputChars = Number.POSITIVE_INFINITY) {
+  const { continuation: _wrapCont, ...rest } = wrap;
+  const parts = [
+    first.output.trim() ? first.output : "(no inline text before soft deadline)",
+    "--- soft-deadline wrap-up (read-only) ---",
+    wrap.output
+  ];
+  const joined = parts.join("\n\n");
+  const cut = truncate(joined, maxOutputChars);
+  const truncatedFrom = Math.max(cut.from ?? 0, first.truncatedFrom ?? 0, wrap.truncatedFrom ?? 0);
+  const structuredOutput = wrap.structuredOutput ?? first.structuredOutput;
+  return {
+    ...rest,
+    ...first.continuation ? { continuation: first.continuation } : {},
+    output: cut.text,
+    ...truncatedFrom > 0 ? { truncatedFrom } : {},
+    ...structuredOutput !== void 0 ? { structuredOutput } : {},
+    model: wrap.model ?? first.model,
+    sessionId: first.sessionId,
+    timedOut: true,
+    wrappedUp: true,
+    finishedReason: "soft_deadline_wrap_up",
+    attempts: [...first.attempts, ...wrap.attempts],
+    deniedActions: [...first.deniedActions, ...wrap.deniedActions],
+    usage: addUsage(first.usage, wrap.usage),
+    usageKnown: first.usageKnown !== false && wrap.usageKnown !== false,
+    numTurns: first.numTurns + wrap.numTurns,
+    redactions: first.redactions + wrap.redactions,
+    ...first.note || wrap.note ? { note: [first.note, wrap.note].filter(Boolean).join(" ") } : {}
+  };
+}
+function extractInterruptedTurn(err, fallback) {
+  const top = err;
+  const inner = top?.cause;
+  const unconfirmed = Boolean(top?.treeKillUnconfirmed || inner?.treeKillUnconfirmed);
+  if (unconfirmed) {
+    return {
+      ok: false,
+      unconfirmed: true,
+      reason: "could not confirm termination of the interrupted turn's process tree"
+    };
+  }
+  const sessionId = top?.conversationId ?? inner?.conversationId ?? fallback.sessionId;
+  if (!sessionId) {
+    return {
+      ok: false,
+      unconfirmed: false,
+      reason: "the interrupted turn had not emitted a session id yet"
+    };
+  }
+  const usage = top?.usage ?? inner?.usage ?? EMPTY_USAGE;
+  const usageKnown = top?.usageKnown ?? inner?.usageKnown ?? false;
+  const numTurns = top?.numTurns ?? inner?.numTurns ?? 0;
+  const attempts = top?.attempts ?? inner?.attempts ?? [];
+  const partial2 = top?.partialOutput ?? inner?.partialOutput ?? fallback.partialText ?? "";
+  return {
+    ok: true,
+    delegation: {
+      output: partial2 || "(turn interrupted for mid-turn steering)",
+      ...top?.model ?? inner?.model ?? fallback.model ? { model: top?.model ?? inner?.model ?? fallback.model } : {},
+      ...fallback.effort ? { effort: fallback.effort } : {},
+      attempts,
+      sessionId,
+      timedOut: false,
+      finishedReason: "steered_interrupt",
+      deniedActions: [],
+      usage,
+      usageKnown,
+      numTurns,
+      warm: false,
+      redactions: 0
+    }
+  };
+}
+
 // src/delegation-execution.ts
 async function executeManagedRun(host, params, ctx) {
   const {
@@ -48605,11 +49998,106 @@ async function executeManagedRun(host, params, ctx) {
   }
   const liveRunId = parent ? parent.runId : ctx.runId;
   const trackedProgress = wrapTrackedProgress(req, host.liveRuns, liveRunId);
+  let capturedSessionId = req.conversationId;
   const onSessionId = (id) => {
+    capturedSessionId = id;
     ctx.onSessionId(id);
     if (!parent) host.liveRuns.update(ctx.runId, { conversationId: id });
   };
   host.steers.open(ctx.runId);
+  const nowFn = host.deps.now ?? Date.now;
+  let resumeSpec = buildInitialResumeSpec({
+    runId: ctx.runId,
+    tool: req.tool.name,
+    lane,
+    priority,
+    cwd: req.cwd,
+    ...req.dirs?.length ? { dirs: req.dirs } : {},
+    ...req.referenceDirs?.length ? { referenceDirs: req.referenceDirs } : {},
+    ...req.writableDirs?.length ? { writableDirs: req.writableDirs } : {},
+    ...req.writeScope ? { writeScope: req.writeScope } : {},
+    ...req.writePaths?.length ? { writePaths: req.writePaths } : {},
+    ...req.writeProfiles?.length ? { writeProfiles: req.writeProfiles } : {},
+    ...req.backup !== void 0 ? { backup: req.backup } : {},
+    ...briefPrecedence ? { briefPrecedence: true } : {},
+    ...req.sandbox !== void 0 ? { sandbox: req.sandbox } : {},
+    ...req.agent ? { agent: req.agent } : {},
+    ...req.project ? { project: req.project } : {},
+    ...req.remoteAgent !== void 0 ? { remoteAgent: req.remoteAgent } : {},
+    ...req.slashCommands !== void 0 ? { slashCommands: req.slashCommands } : {},
+    ...req.jsonSchema ? { jsonSchema: req.jsonSchema } : {},
+    timeoutSec: req.timeoutSec,
+    ...req.wrapUpSec !== void 0 ? { wrapUpSec: req.wrapUpSec } : {},
+    ...maxTokens !== void 0 ? { maxTokens } : {},
+    ...maxCacheReadTokens !== void 0 ? { maxCacheReadTokens } : {},
+    ...idleStallSec !== void 0 ? { idleTimeoutSec: idleStallSec } : {},
+    ...req.title ? { title: req.title } : {},
+    ...loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {},
+    ...outputTarget ? { outputPath: outputTarget } : {},
+    rawBrief: req.originalBrief ?? (loadedPrompt ? req.tool.buildPrompt(req.args, req.cwd) : prepared.rawPrompt),
+    redactOutput: host.cfg.redact,
+    updatedAt: nowFn()
+  });
+  let checkpointSaved = host.checkpoints.save(resumeSpec);
+  if (!checkpointSaved) {
+    ctx.onCheckpoint(
+      buildRunCheckpoint({
+        capturedAt: resumeSpec.updatedAt,
+        reason: "initial",
+        spec: resumeSpec,
+        saved: false,
+        record: {
+          ...loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {},
+          ...outputTarget ? { outputPath: outputTarget } : {}
+        }
+      })
+    );
+  }
+  let turnSeq = 0;
+  let latestPartialForCheckpoint = "";
+  const recordCheckpointTurn = (kind, info) => {
+    turnSeq += 1;
+    const at = nowFn();
+    const entry = buildTurnProgressEntry(
+      {
+        turn: turnSeq,
+        at,
+        kind,
+        ...info.sessionId ? { sessionId: info.sessionId } : {},
+        ...info.model ? { model: info.model } : {},
+        ...info.steps !== void 0 ? { steps: info.steps } : {},
+        ...info.tokens !== void 0 ? { tokens: info.tokens } : {},
+        ...info.timedOut ? { timedOut: true } : {},
+        ...info.finishedReason ? { finishedReason: info.finishedReason } : {},
+        rawExcerpt: info.text
+      },
+      host.cfg.redact
+    );
+    const tail = clipCheckpointTail(info.text || latestPartialForCheckpoint, host.cfg.redact);
+    resumeSpec = {
+      ...resumeSpec,
+      turns: appendTurnProgress(resumeSpec.turns, entry),
+      ...tail ? { partialOutputTail: tail } : {},
+      updatedAt: at
+    };
+    checkpointSaved = host.checkpoints.save(resumeSpec);
+    const liveRec = host.runs.get(ctx.runId);
+    if (liveRec) {
+      ctx.onCheckpoint(
+        buildRunCheckpoint({
+          capturedAt: at,
+          reason: info.reason ?? kind,
+          spec: resumeSpec,
+          saved: checkpointSaved,
+          record: {
+            ...liveRec,
+            ...info.sessionId ? { sessionId: info.sessionId } : {},
+            ...info.model ? { model: info.model } : {}
+          }
+        })
+      );
+    }
+  };
   try {
     if (writeLockKeys.error !== void 0) throw writeLockKeys.error;
     const needsPreGate = host.preGates.needsGateWait(depsList, host.runs, host.cfg.maxHostLoad);
@@ -48651,6 +50139,7 @@ async function executeManagedRun(host, params, ctx) {
           scopeLabel: writePlan.label,
           allowedPaths: writePlan.allowedPaths,
           scopeOnly: writePlan.spec?.scope === "paths",
+          onGitBefore: (before) => ctx.onGitBefore(before),
           onSummary: (summary) => ctx.onWriteSummary(summary)
         });
         const acceptedTurns = [];
@@ -48671,6 +50160,11 @@ async function executeManagedRun(host, params, ctx) {
           req.timeoutSec * 1e3 + 6e4
         );
         const collectSeatbeltDenials = seatbelt.collect;
+        let currentModel = initialModel;
+        const onModelChange = (model, effort2) => {
+          if (model) currentModel = model;
+          ctx.markRunning(model, effort2);
+        };
         const managedReq = {
           ...req,
           signal: ctx.signal,
@@ -48679,6 +50173,7 @@ async function executeManagedRun(host, params, ctx) {
           ...idleStallSec !== void 0 ? { idleTimeoutSec: idleStallSec } : {},
           ...denialTag ? { denialTag } : {},
           onProgress: (p) => {
+            if (p.text) latestPartialForCheckpoint = p.text;
             if (outputTarget && p.text) lastStreamedText = p.text;
             const turnSteps = p.modelSteps ?? 0;
             if (turnSteps > lastTurnSteps) lastTurnSteps = turnSteps;
@@ -48689,6 +50184,17 @@ async function executeManagedRun(host, params, ctx) {
               ctx.onLiveUsage(combinedUsage, totalSteps);
             }
             ctx.onPartialText(p.text);
+            host.runEvents.emitProgress({
+              runId: ctx.runId,
+              tool: req.tool.name,
+              model: p.model ?? currentModel,
+              step: totalSteps,
+              tokens: combinedUsage?.totalTokens ?? p.tokens,
+              ...combinedUsage?.cacheReadTokens !== void 0 ? { cacheReadTokens: combinedUsage.cacheReadTokens } : {},
+              ...p.text ? { preview: p.text } : {},
+              ...maxTokens !== void 0 ? { maxTokens } : {},
+              ...maxCacheReadTokens !== void 0 ? { maxCacheReadTokens } : {}
+            });
             trackedProgress({
               ...p,
               tokens: combinedUsage?.totalTokens ?? p.tokens,
@@ -48710,6 +50216,32 @@ async function executeManagedRun(host, params, ctx) {
           host.deps.now ?? Date.now,
           ctx.onDeadline
         );
+        const softPlan = computeSoftDeadlinePlan(
+          req.timeoutSec,
+          req.wrapUpSec ?? host.cfg.wrapUpSec
+        );
+        const turn1Deadline = softPlan.enabled ? new ExecutionDeadline(softPlan.workSec, host.deps.now ?? Date.now, () => {
+          deadline.begin();
+        }) : deadline;
+        const bindTurnSignal = () => {
+          const turnController = new AbortController();
+          const onOuterAbort = () => turnController.abort(ctx.signal.reason);
+          if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
+          else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
+          host.steers.setInterruptHook(ctx.runId, () => {
+            if (turnController.signal.aborted) return false;
+            turnController.abort(STEER_INTERRUPT_REASON);
+            return true;
+          });
+          return {
+            signal: turnController.signal,
+            wasSteerInterrupted: () => turnController.signal.aborted && turnController.signal.reason === STEER_INTERRUPT_REASON && !ctx.signal.aborted,
+            cleanup: () => {
+              host.steers.setInterruptHook(ctx.runId, void 0);
+              ctx.signal.removeEventListener("abort", onOuterAbort);
+            }
+          };
+        };
         const networkRetry = { used: false };
         let childSpawned = false;
         const onTurnSpawn = (info) => {
@@ -48722,23 +50254,60 @@ async function executeManagedRun(host, params, ctx) {
         let result;
         let turn1Completed = false;
         try {
-          result = await host.attemptWithInventoryRefresh(managedReq, {
-            prompt: folded.prompt,
-            deadline,
-            networkRetry,
-            onModelChange: ctx.markRunning,
-            route,
-            runId: ctx.runId,
-            onSessionId,
-            readOnlyPlan: plan,
-            readOnlyEnforced: Boolean(readOnly?.enforced),
-            before: beforeSnap,
-            fingerprint: fingerprintTree,
-            writeConfinement: writeConfinementSpec,
-            onChildSpawn: onTurnSpawn,
-            onScrubbedOutput
-          });
+          const turn1 = bindTurnSignal();
+          try {
+            result = await host.attemptWithInventoryRefresh(
+              {
+                ...managedReq,
+                timeoutSec: softPlan.enabled ? softPlan.workSec : req.timeoutSec,
+                signal: turn1.signal
+              },
+              {
+                prompt: folded.prompt,
+                deadline: turn1Deadline,
+                networkRetry,
+                onModelChange,
+                route,
+                runId: ctx.runId,
+                onSessionId,
+                readOnlyPlan: plan,
+                readOnlyEnforced: Boolean(readOnly?.enforced),
+                before: beforeSnap,
+                fingerprint: fingerprintTree,
+                writeConfinement: writeConfinementSpec,
+                onChildSpawn: onTurnSpawn,
+                onScrubbedOutput
+              }
+            );
+          } catch (err) {
+            if (!turn1.wasSteerInterrupted()) throw err;
+            const extracted = extractInterruptedTurn(err, {
+              sessionId: capturedSessionId,
+              model: currentModel,
+              effort: initialEffort,
+              partialText: lastStreamedText
+            });
+            if (!extracted.ok) {
+              if (!extracted.unconfirmed) {
+                host.steers.seal(ctx.runId, extracted.reason);
+              }
+              throw err;
+            }
+            result = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+          } finally {
+            turn1.cleanup();
+          }
+          if (result.model) currentModel = result.model;
           turn1Completed = true;
+          recordCheckpointTurn("work", {
+            sessionId: result.sessionId ?? capturedSessionId,
+            model: result.model ?? initialModel,
+            steps: lastTurnSteps || void 0,
+            tokens: result.usage.totalTokens || void 0,
+            timedOut: result.timedOut,
+            finishedReason: result.finishedReason,
+            text: result.output || lastStreamedText
+          });
           if (result.timedOut) folded.rollback("the first turn timed out", true);
           else folded.commit();
           if (outputTarget) {
@@ -48747,6 +50316,102 @@ async function executeManagedRun(host, params, ctx) {
             );
             pendingScrubbed = "";
             lastStreamedText = "";
+          }
+          if (softPlan.enabled && result.timedOut && !ctx.signal.aborted && result.sessionId && deadline.remainingMs() / 1e3 >= MIN_WRAP_UP_BUDGET_SEC && (maxTokens === void 0 || result.usageKnown !== false && result.usage.totalTokens < maxTokens) && (maxCacheReadTokens === void 0 || result.usageKnown !== false && result.usage.cacheReadTokens < maxCacheReadTokens)) {
+            const { model: _m, effort: _e, ...wrapBase } = managedReq;
+            const wrapTool = makeReadOnlyWrapUpTool(req.tool);
+            const wrapBudgetSec = Math.floor(deadline.remainingMs() / 1e3);
+            const wrapEnforced = Boolean(
+              host.deps.confinement?.available && host.cfg.readOnlyEnforcement !== "off"
+            );
+            priorUsage = result.usage;
+            priorSteps += lastTurnSteps;
+            lastTurnSteps = 0;
+            pendingScrubbed = "";
+            lastStreamedText = "";
+            host.steers.seal(ctx.runId, "the run entered its final read-only wrap-up phase");
+            const sealedSteers = host.steers.log(ctx.runId);
+            if (sealedSteers) ctx.onSteering(sealedSteers);
+            try {
+              const wrap = await host.attemptWithInventoryRefresh(
+                {
+                  ...wrapBase,
+                  tool: wrapTool,
+                  write: false,
+                  conversationId: result.sessionId,
+                  timeoutSec: wrapBudgetSec,
+                  ...maxTokens !== void 0 ? { maxTokens: maxTokens - result.usage.totalTokens } : {},
+                  ...maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: maxCacheReadTokens - result.usage.cacheReadTokens } : {}
+                },
+                {
+                  prompt: SOFT_DEADLINE_WRAP_UP_PROMPT,
+                  deadline,
+                  networkRetry,
+                  route: { candidates: [{}] },
+                  runId: ctx.runId,
+                  onSessionId: (id) => {
+                    if (id === result.sessionId) onSessionId(id);
+                  },
+                  readOnlyPlan: true,
+                  readOnlyEnforced: wrapEnforced,
+                  before: beforeSnap,
+                  fingerprint: fingerprintTree,
+                  writeConfinement: void 0,
+                  onChildSpawn: ctx.onChildSpawn,
+                  onScrubbedOutput
+                }
+              );
+              if (wrap.sessionId === result.sessionId) {
+                result = mergeSoftDeadlineWrapUp(result, wrap, host.cfg.maxOutputChars);
+                recordCheckpointTurn("wrap_up", {
+                  sessionId: result.sessionId,
+                  model: result.model ?? currentModel,
+                  tokens: wrap.usage.totalTokens || void 0,
+                  timedOut: wrap.timedOut,
+                  finishedReason: wrap.finishedReason,
+                  text: wrap.output || lastStreamedText
+                });
+                if (outputTarget) {
+                  acceptedTurns.push(
+                    pendingScrubbed || (wrap.timedOut && lastStreamedText ? lastStreamedText : wrap.output)
+                  );
+                  pendingScrubbed = "";
+                  lastStreamedText = "";
+                }
+              } else {
+                result = {
+                  ...result,
+                  usage: addUsage(result.usage, wrap.usage),
+                  usageKnown: result.usageKnown !== false && wrap.usageKnown !== false,
+                  numTurns: result.numTurns + wrap.numTurns,
+                  attempts: [...result.attempts, ...wrap.attempts],
+                  note: [
+                    result.note,
+                    "Soft-deadline wrap-up skipped: agy answered from a different session."
+                  ].filter(Boolean).join(" ")
+                };
+              }
+            } catch (wrapErr) {
+              const wErr = wrapErr;
+              const wCause = wrapErr instanceof NotRepeatedError ? wrapErr.cause : wErr?.cause;
+              if (ctx.signal.aborted || wErr?.treeKillUnconfirmed || wErr?.cause?.treeKillUnconfirmed || wCause?.treeKillUnconfirmed) {
+                throw wrapErr;
+              }
+              const wrapUsage = wErr?.usage ?? wCause?.usage;
+              const wrapUsageKnown = wErr?.usageKnown ?? wCause?.usageKnown;
+              const wrapTurns = wErr?.numTurns ?? wCause?.numTurns ?? 0;
+              const wrapAttempts = wErr?.attempts ?? wCause?.attempts ?? [];
+              const rawMsg = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
+              const safeMsg = host.cfg.redact ? redact(rawMsg).text : rawMsg;
+              result = {
+                ...result,
+                ...wrapUsage ? { usage: addUsage(result.usage, wrapUsage) } : {},
+                usageKnown: result.usageKnown !== false && wrapUsageKnown !== false && (wrapUsage !== void 0 || wrapTurns === 0),
+                numTurns: result.numTurns + wrapTurns,
+                ...wrapAttempts.length ? { attempts: [...result.attempts, ...wrapAttempts] } : {},
+                note: [result.note, `Soft-deadline wrap-up failed: ${safeMsg.slice(0, 160)}.`].filter(Boolean).join(" ")
+              };
+            }
           }
           const { model: _model, effort: _effort, ...steerBase } = managedReq;
           result = await continueWithSteers({
@@ -48759,54 +50424,85 @@ async function executeManagedRun(host, params, ctx) {
             maxOutputChars: host.cfg.maxOutputChars,
             secondsLeft: () => deadline.remainingMs() / 1e3,
             onSteering: (log) => ctx.onSteering(log),
-            onTurnMerged: outputTarget ? (_turn, next) => {
-              acceptedTurns.push(
-                pendingScrubbed || (next.timedOut && lastStreamedText ? lastStreamedText : next.output)
-              );
-              pendingScrubbed = "";
-              lastStreamedText = "";
-            } : void 0,
-            runTurn: (steerText, sessionId, budget) => {
+            onTurnMerged: (_turn, next) => {
+              recordCheckpointTurn("steer", {
+                sessionId: next.sessionId ?? capturedSessionId,
+                model: next.model ?? result.model ?? initialModel,
+                steps: lastTurnSteps || void 0,
+                tokens: next.usage.totalTokens || void 0,
+                timedOut: next.timedOut,
+                finishedReason: next.finishedReason,
+                text: next.output || lastStreamedText
+              });
+              if (outputTarget) {
+                acceptedTurns.push(
+                  pendingScrubbed || (next.timedOut && lastStreamedText ? lastStreamedText : next.output)
+                );
+                pendingScrubbed = "";
+                lastStreamedText = "";
+              }
+            },
+            runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
               priorUsage = budget.spent;
               priorSteps += lastTurnSteps;
               lastTurnSteps = 0;
-              return host.attemptWithInventoryRefresh(
-                {
-                  ...steerBase,
-                  conversationId: sessionId,
-                  timeoutSec: budget.timeoutSec,
-                  ...budget.maxTokens !== void 0 ? { maxTokens: budget.maxTokens } : {},
-                  ...budget.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: budget.maxCacheReadTokens } : {}
-                },
-                {
-                  prompt: steerText,
-                  deadline,
-                  networkRetry,
-                  route: { candidates: [{}] },
-                  runId: ctx.runId,
-                  // Only the run's own conversation may name the run's session.
-                  onSessionId: (id) => {
-                    if (id === sessionId) onSessionId(id);
+              const turnN = bindTurnSignal();
+              try {
+                return await host.attemptWithInventoryRefresh(
+                  {
+                    ...steerBase,
+                    conversationId: sessionId,
+                    timeoutSec: budget.timeoutSec,
+                    signal: turnN.signal,
+                    ...budget.maxTokens !== void 0 ? { maxTokens: budget.maxTokens } : {},
+                    ...budget.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: budget.maxCacheReadTokens } : {}
                   },
-                  readOnlyPlan: plan,
-                  readOnlyEnforced: Boolean(readOnly?.enforced),
-                  before: beforeSnap,
-                  fingerprint: fingerprintTree,
-                  writeConfinement: writeConfinementSpec,
-                  onChildSpawn: ctx.onChildSpawn,
-                  onScrubbedOutput
-                }
-              );
+                  {
+                    prompt: steerText,
+                    deadline,
+                    networkRetry,
+                    route: { candidates: [{}] },
+                    runId: ctx.runId,
+                    // Only the run's own conversation may name the run's session.
+                    onSessionId: (id) => {
+                      if (id === sessionId) onSessionId(id);
+                    },
+                    readOnlyPlan: plan,
+                    readOnlyEnforced: Boolean(readOnly?.enforced),
+                    before: beforeSnap,
+                    fingerprint: fingerprintTree,
+                    writeConfinement: writeConfinementSpec,
+                    onChildSpawn: ctx.onChildSpawn,
+                    onScrubbedOutput
+                  }
+                );
+              } catch (turnErr) {
+                if (!turnN.wasSteerInterrupted()) throw turnErr;
+                const extracted = extractInterruptedTurn(turnErr, {
+                  sessionId,
+                  partialText: lastStreamedText
+                });
+                if (!extracted.ok) throw turnErr;
+                return finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+              } finally {
+                turnN.cleanup();
+              }
             }
           });
         } catch (err) {
+          const innerMeta = err;
+          const innerUnconfirmed = Boolean(
+            innerMeta?.treeKillUnconfirmed || innerMeta?.cause?.treeKillUnconfirmed
+          );
           await finalizeFailedDelegation({
             err,
             turn1Completed,
             childSpawned,
             aborted: ctx.signal.aborted,
+            paused: isPauseAbortReason(ctx.signal.reason) && !innerUnconfirmed,
+            unconfirmedKill: innerUnconfirmed,
             plan,
             readOnly,
             beforeSnap,
@@ -48874,21 +50570,64 @@ async function executeManagedRun(host, params, ctx) {
     }
     return finished;
   } catch (err) {
+    const pausedByCaller = isPauseAbortReason(ctx.signal.reason);
+    const errMeta = err;
+    const typedCause = err instanceof NotRepeatedError ? err.cause : err;
+    const failureKind = typedCause instanceof QuotaError ? "quota" : typedCause instanceof AgyFailure ? typedCause.kind : void 0;
+    const errPartial = errMeta?.cause?.partialOutput || errMeta?.partialOutput || latestPartialForCheckpoint;
+    const errSession = errMeta?.cause?.conversationId || errMeta?.conversationId || capturedSessionId;
+    const errFinishedReason = errMeta?.cause?.finishedReason ?? errMeta?.finishedReason;
+    const treeKillUnconfirmed = Boolean(
+      errMeta?.treeKillUnconfirmed || errMeta?.cause?.treeKillUnconfirmed
+    );
+    const liveRec = host.runs.get(ctx.runId);
+    const hasWork = hasMidRunWork({
+      lastStep: liveRec?.lastStep,
+      liveSteps: liveRec?.liveSteps,
+      totalTokens: errMeta?.usage?.totalTokens ?? errMeta?.cause?.usage?.totalTokens ?? liveRec?.usage?.totalTokens ?? liveRec?.liveUsage?.totalTokens,
+      partialOutput: errPartial,
+      hasWriteSummary: Boolean(liveRec?.writeSummary),
+      failureKind
+    });
+    const autoPause = !ctx.signal.aborted && shouldPauseOnFailure({
+      failureKind,
+      finishedReason: errFinishedReason,
+      startedAt: liveRec?.startedAt,
+      hasWork,
+      replayRefused: err instanceof NotRepeatedError,
+      treeKillUnconfirmed,
+      fanoutParent: false
+    }).pause;
+    const confirmedPauseByCaller = pausedByCaller && !treeKillUnconfirmed;
+    const isPaused = confirmedPauseByCaller || autoPause;
+    if (isPaused || errPartial || turnSeq > 0) {
+      recordCheckpointTurn(isPaused ? "pause" : "failure", {
+        reason: confirmedPauseByCaller ? "paused_by_caller" : failureKind ?? errFinishedReason ?? "failed",
+        sessionId: errSession,
+        model: errMeta?.model ?? liveRec?.model ?? initialModel,
+        steps: liveRec?.lastStep ?? liveRec?.liveSteps,
+        tokens: errMeta?.usage?.totalTokens ?? errMeta?.cause?.usage?.totalTokens ?? liveRec?.liveUsage?.totalTokens,
+        finishedReason: confirmedPauseByCaller ? "paused_by_caller" : errFinishedReason,
+        text: errPartial
+      });
+    }
     const dropped = host.steers.close(
       ctx.runId,
-      ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended"
+      pausedByCaller && treeKillUnconfirmed ? "the run ended without confirming child process termination" : pausedByCaller ? "the run was paused" : ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended"
     );
     if (dropped) {
       ctx.onSteering(dropped);
       if (err instanceof Error) Object.assign(err, { steering: dropped });
     }
     if (!parent) {
+      const completed = completedFromError(req.tool.name, mode, err, {
+        model: initialModel,
+        effort: initialEffort,
+        readOnly
+      });
       host.liveRuns.finish(ctx.runId, {
-        ...completedFromError(req.tool.name, mode, err, {
-          model: initialModel,
-          effort: initialEffort,
-          readOnly
-        }),
+        ...completed,
+        ...isPaused ? { status: "paused" } : {},
         lastStep: host.runs.get(ctx.runId)?.lastStep,
         startedAt
       });
@@ -49338,6 +51077,533 @@ var QuotaInventory = class {
   }
 };
 
+// src/run-events.ts
+var RUN_ACTIVE_URI = "agy://runs/active";
+var RUN_EVENTS_URI = "agy://runs/events";
+var RUN_URI_TEMPLATE = "agy://runs/{runId}";
+function runResourceUri(runId) {
+  return `agy://runs/${runId}`;
+}
+var MAX_RECENT_EVENTS = 100;
+var DEFAULT_PROGRESS_THROTTLE_MS = 1e3;
+var MAX_PREVIEW_CHARS2 = 240;
+var MAX_SUMMARY_CHARS = 300;
+function scrubClip(raw, maxChars, redactEnabled, fromTail = false) {
+  if (!raw) return void 0;
+  const normalized = sanitizeUiText(raw);
+  if (!normalized) return void 0;
+  const clean = redactEnabled ? redact(normalized).text : normalized;
+  if (!clean) return void 0;
+  if (clean.length <= maxChars) return clean;
+  return fromTail ? `\u2026${clean.slice(-(maxChars - 1))}` : `${clean.slice(0, maxChars - 1)}\u2026`;
+}
+var RunEventHub = class {
+  constructor(redactEnabled = true, now = Date.now, progressThrottleMs = DEFAULT_PROGRESS_THROTTLE_MS) {
+    this.redactEnabled = redactEnabled;
+    this.now = now;
+    this.progressThrottleMs = progressThrottleMs;
+  }
+  redactEnabled;
+  now;
+  progressThrottleMs;
+  seq = 0;
+  listeners = /* @__PURE__ */ new Set();
+  ring = [];
+  lastProgressAt = /* @__PURE__ */ new Map();
+  firedThresholds = /* @__PURE__ */ new Set();
+  subscribe(listener) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  /** Returns up to `limit` newest non-progress lifecycle/alert events (oldest -> newest). */
+  recent(limit = MAX_RECENT_EVENTS) {
+    const n = Math.max(0, Math.min(limit, this.ring.length));
+    return n === 0 ? [] : this.ring.slice(-n).map((e) => ({ ...e }));
+  }
+  emit(input2) {
+    const event = {
+      ...input2,
+      seq: ++this.seq,
+      at: this.now(),
+      ...input2.model !== void 0 ? { model: scrubClip(input2.model, 160, this.redactEnabled) } : {},
+      ...input2.reason !== void 0 ? { reason: scrubClip(input2.reason, 200, this.redactEnabled) } : {},
+      ...input2.preview !== void 0 ? { preview: scrubClip(input2.preview, MAX_PREVIEW_CHARS2, this.redactEnabled, true) } : {},
+      ...input2.summary !== void 0 ? { summary: scrubClip(input2.summary, MAX_SUMMARY_CHARS, this.redactEnabled) } : {},
+      ...input2.runId && !input2.resourceUri ? { resourceUri: runResourceUri(input2.runId) } : {}
+    };
+    if (event.kind !== "run_progress") {
+      this.ring.push(event);
+      if (this.ring.length > MAX_RECENT_EVENTS) {
+        this.ring.splice(0, this.ring.length - MAX_RECENT_EVENTS);
+      }
+    }
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch {
+      }
+    }
+    return event;
+  }
+  emitBudgetCrossing(scopeKey, budgetKind, spent, limit, meta3 = {}) {
+    if (limit === void 0 || limit <= 0 || spent <= 0) return;
+    const ratio = spent / limit;
+    for (const pct of [80, 100]) {
+      if (ratio * 100 < pct) continue;
+      const key = `${scopeKey}:${budgetKind}:${pct}`;
+      if (this.firedThresholds.has(key)) continue;
+      this.firedThresholds.add(key);
+      this.emit({
+        kind: "budget_threshold",
+        ...meta3.runId ? { runId: meta3.runId } : {},
+        ...meta3.tool ? { tool: meta3.tool } : {},
+        ...meta3.model ? { model: meta3.model } : {},
+        budgetKind,
+        thresholdPct: pct,
+        spent,
+        limit,
+        summary: `${budgetKind} reached ${pct}% (${spent} / ${limit})`
+      });
+    }
+  }
+  /** Checks session-wide `AGY_BUDGET_TOKENS` crossings (emitted once at 80% and 100%). */
+  checkSessionBudget(spent, limit, runId) {
+    this.emitBudgetCrossing("session", "session_tokens", spent, limit, {
+      ...runId ? { runId } : {}
+    });
+  }
+  /** Checks per-run token and cache-read 80%/100% crossings (deduplicated per run/level). */
+  checkRunBudgets(input2) {
+    if (input2.tokens !== void 0) {
+      this.emitBudgetCrossing(input2.runId, "run_tokens", input2.tokens, input2.maxTokens, {
+        runId: input2.runId,
+        tool: input2.tool,
+        model: input2.model
+      });
+    }
+    if (input2.cacheReadTokens !== void 0) {
+      this.emitBudgetCrossing(
+        input2.runId,
+        "run_cache_read",
+        input2.cacheReadTokens,
+        input2.maxCacheReadTokens,
+        {
+          runId: input2.runId,
+          tool: input2.tool,
+          model: input2.model
+        }
+      );
+    }
+  }
+  /**
+   * Emits throttled live progress for `runId` and checks per-run 80%/100%
+   * token & cache-read budget crossings immediately (unthrottled, once per level).
+   */
+  emitProgress(input2) {
+    this.checkRunBudgets(input2);
+    const t = this.now();
+    const prev = this.lastProgressAt.get(input2.runId);
+    if (prev !== void 0 && t - prev < this.progressThrottleMs) return;
+    this.lastProgressAt.set(input2.runId, t);
+    this.emit({
+      kind: "run_progress",
+      runId: input2.runId,
+      state: "running",
+      ...input2.tool ? { tool: input2.tool } : {},
+      ...input2.model ? { model: input2.model } : {},
+      step: input2.step,
+      tokens: input2.tokens,
+      ...input2.cacheReadTokens !== void 0 ? { cacheReadTokens: input2.cacheReadTokens } : {},
+      ...input2.preview ? { preview: input2.preview } : {}
+    });
+  }
+  /** Frees per-run throttle/threshold state once a run reaches a terminal state. */
+  clearRun(runId) {
+    this.lastProgressAt.delete(runId);
+    for (const key of this.firedThresholds) {
+      if (key.startsWith(`${runId}:`)) this.firedThresholds.delete(key);
+    }
+  }
+};
+
+// src/run-resume.ts
+import { existsSync as existsSync8, statSync as statSync9 } from "node:fs";
+var DEFAULT_BULK_LIMIT = 20;
+var MAX_BULK_LIMIT = 50;
+var DEFAULT_BULK_MAX_AGE_SEC = 24 * 3600;
+function extractDispatchedRunId(outcome) {
+  if (outcome.kind === "detached" || outcome.kind === "saved") return outcome.record.runId;
+  return outcome.delegation.runId;
+}
+function validatePriorForResume(prior, mode, spec, opts = {}) {
+  if (prior.resumedByRunId) {
+    return `Run "${prior.runId}" was already resumed by "${prior.resumedByRunId}".`;
+  }
+  if (!isTerminalState(prior.state)) {
+    return `Run "${prior.runId}" is still ${prior.state}; wait for it or pause it first.`;
+  }
+  if (prior.state === "completed") {
+    return `Run "${prior.runId}" already completed` + (prior.sessionId ? `; call follow_up with session_id="${prior.sessionId}" to continue its conversation.` : ".");
+  }
+  if (prior.fanoutParent || prior.fanout) {
+    return `Run "${prior.runId}" is a delegate_many parent; resume individual leg run_ids instead.`;
+  }
+  if (prior.treeKillUnconfirmed) {
+    return `Refusing to resume "${prior.runId}": child process termination was unconfirmed. Confirm no process survives and inspect the workspace first.`;
+  }
+  if (opts.write === true && prior.lane !== "write") {
+    return `Cannot escalate read-only run "${prior.runId}" to write mode on resume; start a new delegate call with write: true instead.`;
+  }
+  const hasExplicitWritePolicy = Boolean(opts.writeScope || opts.writePaths?.length);
+  if (opts.write && !spec && !hasExplicitWritePolicy) {
+    return `Refusing to resume write run "${prior.runId}": saved checkpoint policy is unavailable, so its original write_scope/write_paths cannot be verified. Pass explicit write_scope/write_paths (or write: false for read-only recovery).`;
+  }
+  const promptFilePath = spec?.promptFile ?? prior.promptFile;
+  const hasPromptFile = Boolean(promptFilePath && existsSync8(promptFilePath));
+  if (mode === "session") {
+    if (!prior.sessionId || prior.failureKind === "session_not_found") {
+      return `Run "${prior.runId}" has no resumable session_id; omit resume_mode (defaults to "checkpoint") for a cheap fresh-session checkpoint resume.`;
+    }
+  } else {
+    const hasUsableContext = Boolean(
+      hasPromptFile || spec?.briefExcerpt || prior.partialOutput || prior.output || spec?.turns && spec.turns.length > 0 || opts.question?.trim()
+    );
+    if (!hasUsableContext) {
+      return prior.promptFile && !hasPromptFile ? `Run "${prior.runId}" references brief file "${prior.promptFile}" which is unavailable on disk, and has no saved brief excerpt or output. Supply new guidance via \`question\` or start a fresh delegation.` : `Run "${prior.runId}" has no saved checkpoint brief, readable prompt_file, or partial output to resume from.`;
+    }
+  }
+  return void 0;
+}
+async function resumeSingleRun(host, req) {
+  const ownClaim = !req._alreadyClaimed && Boolean(host.tryClaimResume);
+  if (ownClaim && !host.tryClaimResume(req.runId)) {
+    throw new InvalidRequestError(`Recovery for run "${req.runId}" is already in progress.`);
+  }
+  try {
+    const prior = host.runs.get(req.runId);
+    if (!prior) {
+      throw new InvalidRequestError(`Unknown run_id "${req.runId}".`);
+    }
+    const mode = req.mode ?? "checkpoint";
+    const spec = host.checkpoints.get(prior.runId);
+    const invalidReason = validatePriorForResume(prior, mode, spec, req);
+    if (invalidReason) throw new InvalidRequestError(invalidReason);
+    const effectiveWrite = req.write === true;
+    const outputPath = req.outputPath ?? (effectiveWrite || prior.lane === "read" ? spec?.outputPath ?? prior.outputPath : void 0);
+    const liveGit = prior.gitBefore ? await captureGitAfter(prior.gitBefore) : void 0;
+    const promptFilePath = spec?.promptFile ?? prior.promptFile;
+    const hasPromptFile = Boolean(promptFilePath && existsSync8(promptFilePath));
+    let promptFileBytes = 0;
+    if (hasPromptFile && promptFilePath) {
+      try {
+        promptFileBytes = statSync9(promptFilePath).size;
+      } catch {
+        promptFileBytes = 0;
+      }
+    }
+    const excludeFamilies = [...req.excludeModelFamilies ?? []];
+    const explicitModel = req.model;
+    const explicitEffort = req.effort;
+    const inheritSavedWritePaths = req.writeScope === void 0 || req.writeScope === "paths";
+    const baseWritePaths = req.writePaths ?? (inheritSavedWritePaths ? spec?.writePaths : void 0);
+    const baseWriteScope = req.writeScope ?? spec?.writeScope ?? (baseWritePaths?.length ? "paths" : void 0);
+    const pendingAfter = prior.startedAt === void 0 && prior.after?.length ? prior.after : void 0;
+    let nextReq;
+    if (mode === "session") {
+      const followTool = TOOLS_BY_NAME.get("follow_up");
+      const noteParts = [];
+      if (liveGit?.porcelain?.length || liveGit?.commits?.length) {
+        noteParts.push(
+          `Workspace git state refreshed after ${prior.state} (HEAD=${liveGit.afterHead?.slice(0, 12) ?? "unborn"}, ${liveGit.porcelain?.length ?? 0} dirty path(s)).`
+        );
+      }
+      noteParts.push(
+        req.question?.trim() || `Continue this task from where it stopped (${prior.state}); inspect current workspace state and do not redo finished work.`
+      );
+      const question = noteParts.join("\n\n");
+      nextReq = {
+        tool: followTool,
+        args: { session_id: prior.sessionId, question },
+        cwd: spec?.cwd ?? prior.cwd,
+        ...spec?.dirs?.length || prior.dirs?.length ? { dirs: spec?.dirs ?? prior.dirs } : {},
+        ...spec?.referenceDirs?.length || prior.referenceDirs?.length ? { referenceDirs: spec?.referenceDirs ?? prior.referenceDirs } : {},
+        ...spec?.writableDirs?.length || prior.writableDirs?.length ? { writableDirs: spec?.writableDirs ?? prior.writableDirs } : {},
+        conversationId: prior.sessionId,
+        ...explicitModel ? { model: explicitModel } : {},
+        ...explicitEffort ? { effort: explicitEffort } : {},
+        ...excludeFamilies.length ? { excludeModelFamilies: excludeFamilies } : {},
+        write: effectiveWrite,
+        ...effectiveWrite && baseWriteScope ? { writeScope: baseWriteScope } : {},
+        ...effectiveWrite && baseWritePaths?.length ? { writePaths: baseWritePaths } : {},
+        ...effectiveWrite && (req.writeProfiles ?? spec?.writeProfiles)?.length ? { writeProfiles: req.writeProfiles ?? spec?.writeProfiles } : {},
+        ...effectiveWrite && (req.backup ?? spec?.backup) !== void 0 ? { backup: req.backup ?? spec?.backup } : {},
+        ...(req.briefPrecedence ?? spec?.briefPrecedence ?? prior.briefPrecedence) !== void 0 ? {
+          briefPrecedence: req.briefPrecedence ?? spec?.briefPrecedence ?? prior.briefPrecedence
+        } : {},
+        ...spec?.sandbox !== void 0 ? { sandbox: spec.sandbox } : {},
+        ...spec?.slashCommands !== void 0 ? { slashCommands: spec.slashCommands } : {},
+        ...spec?.agent ? { agent: spec.agent } : {},
+        ...spec?.remoteAgent !== void 0 ? { remoteAgent: spec.remoteAgent } : {},
+        ...spec?.jsonSchema ? { jsonSchema: spec.jsonSchema } : {},
+        ...outputPath ? { outputPath } : {},
+        timeoutSec: req.timeoutSec ?? spec?.timeoutSec ?? prior.timeoutSec,
+        ...(req.wrapUpSec ?? spec?.wrapUpSec) !== void 0 ? { wrapUpSec: req.wrapUpSec ?? spec?.wrapUpSec } : {},
+        ...(req.maxTokens ?? spec?.maxTokens ?? prior.maxTokens) !== void 0 ? { maxTokens: req.maxTokens ?? spec?.maxTokens ?? prior.maxTokens } : {},
+        ...(req.maxCacheReadTokens ?? spec?.maxCacheReadTokens ?? prior.maxCacheReadTokens) !== void 0 ? {
+          maxCacheReadTokens: req.maxCacheReadTokens ?? spec?.maxCacheReadTokens ?? prior.maxCacheReadTokens
+        } : {},
+        ...(req.idleTimeoutSec ?? spec?.idleTimeoutSec) !== void 0 ? { idleTimeoutSec: req.idleTimeoutSec ?? spec?.idleTimeoutSec } : {},
+        priority: req.priority ?? spec?.priority ?? prior.priority,
+        ...pendingAfter ? { after: pendingAfter } : {},
+        ...req.allowDuplicate !== void 0 ? { allowDuplicate: req.allowDuplicate } : {},
+        ...req.clientRef ? { clientRef: req.clientRef } : {},
+        ...req.title ?? spec?.title ?? prior.title ? { title: req.title ?? spec?.title ?? prior.title } : {},
+        resumedFromRunId: prior.runId,
+        ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        ...req.signal ? { signal: req.signal } : {},
+        ...req.onProgress ? { onProgress: req.onProgress } : {}
+      };
+    } else {
+      const delegateTool = TOOLS_BY_NAME.get("delegate");
+      const handoffPrompt = buildCheckpointHandoffPrompt({
+        prior,
+        spec,
+        liveGit,
+        hasPromptFile,
+        promptFileBytes,
+        question: req.question,
+        redactOutput: host.cfg.redact,
+        allowLeadingDash: host.allowLeadingDash()
+      });
+      const modelForResume = explicitModel;
+      void host.cooldowns;
+      nextReq = {
+        tool: delegateTool,
+        args: {
+          ...handoffPrompt ? { prompt: handoffPrompt } : {},
+          ...hasPromptFile ? { prompt_file: promptFilePath } : {},
+          write: effectiveWrite
+        },
+        cwd: spec?.cwd ?? prior.cwd,
+        ...spec?.dirs?.length || prior.dirs?.length ? { dirs: spec?.dirs ?? prior.dirs } : {},
+        ...spec?.referenceDirs?.length || prior.referenceDirs?.length ? { referenceDirs: spec?.referenceDirs ?? prior.referenceDirs } : {},
+        ...spec?.writableDirs?.length || prior.writableDirs?.length ? { writableDirs: spec?.writableDirs ?? prior.writableDirs } : {},
+        ...modelForResume ? { model: modelForResume } : {},
+        ...explicitEffort ? { effort: explicitEffort } : {},
+        ...excludeFamilies.length ? { excludeModelFamilies: excludeFamilies } : {},
+        write: effectiveWrite,
+        ...effectiveWrite && baseWriteScope ? { writeScope: baseWriteScope } : {},
+        ...effectiveWrite && baseWritePaths?.length ? { writePaths: baseWritePaths } : {},
+        ...effectiveWrite && (req.writeProfiles ?? spec?.writeProfiles)?.length ? { writeProfiles: req.writeProfiles ?? spec?.writeProfiles } : {},
+        ...effectiveWrite && (req.backup ?? spec?.backup) !== void 0 ? { backup: req.backup ?? spec?.backup } : {},
+        ...(req.briefPrecedence ?? spec?.briefPrecedence ?? prior.briefPrecedence) !== void 0 ? {
+          briefPrecedence: req.briefPrecedence ?? spec?.briefPrecedence ?? prior.briefPrecedence
+        } : {},
+        ...spec?.sandbox !== void 0 ? { sandbox: spec.sandbox } : {},
+        ...spec?.slashCommands !== void 0 ? { slashCommands: spec.slashCommands } : {},
+        ...spec?.agent ? { agent: spec.agent } : {},
+        ...spec?.project ? { project: spec.project } : {},
+        ...spec?.remoteAgent !== void 0 ? { remoteAgent: spec.remoteAgent } : {},
+        ...spec?.jsonSchema ? { jsonSchema: spec.jsonSchema } : {},
+        ...hasPromptFile ? { promptFile: promptFilePath } : {},
+        ...outputPath ? { outputPath } : {},
+        timeoutSec: req.timeoutSec ?? spec?.timeoutSec ?? prior.timeoutSec,
+        ...(req.wrapUpSec ?? spec?.wrapUpSec) !== void 0 ? { wrapUpSec: req.wrapUpSec ?? spec?.wrapUpSec } : {},
+        ...(req.maxTokens ?? spec?.maxTokens ?? prior.maxTokens) !== void 0 ? { maxTokens: req.maxTokens ?? spec?.maxTokens ?? prior.maxTokens } : {},
+        ...(req.maxCacheReadTokens ?? spec?.maxCacheReadTokens ?? prior.maxCacheReadTokens) !== void 0 ? {
+          maxCacheReadTokens: req.maxCacheReadTokens ?? spec?.maxCacheReadTokens ?? prior.maxCacheReadTokens
+        } : {},
+        ...(req.idleTimeoutSec ?? spec?.idleTimeoutSec) !== void 0 ? { idleTimeoutSec: req.idleTimeoutSec ?? spec?.idleTimeoutSec } : {},
+        priority: req.priority ?? spec?.priority ?? prior.priority,
+        ...pendingAfter ? { after: pendingAfter } : {},
+        ...req.allowDuplicate !== void 0 ? { allowDuplicate: req.allowDuplicate } : {},
+        ...req.clientRef ? { clientRef: req.clientRef } : {},
+        ...req.title ?? spec?.title ?? prior.title ? { title: req.title ?? spec?.title ?? prior.title } : {},
+        resumedFromRunId: prior.runId,
+        // Preserve original brief across chained checkpoint resumes without wrapping handoff headers.
+        originalBrief: spec?.briefExcerpt ?? "",
+        ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        ...req.signal ? { signal: req.signal } : {},
+        ...req.onProgress ? { onProgress: req.onProgress } : {}
+      };
+    }
+    let linkedRunId;
+    const outcome = await host.dispatch(nextReq, {
+      background: req.background,
+      waitSec: req.waitSec,
+      keepAliveOnDisconnect: req.keepAliveOnDisconnect,
+      onDispatched: (newRunId2) => {
+        linkedRunId = newRunId2;
+        host.runs.markResumed(prior.runId, newRunId2);
+      }
+    });
+    const newRunId = linkedRunId ?? extractDispatchedRunId(outcome);
+    if (newRunId && !linkedRunId) host.runs.markResumed(prior.runId, newRunId);
+    return outcome;
+  } finally {
+    if (ownClaim) host.releaseResumeClaim?.(req.runId);
+  }
+}
+async function resumeBulkRuns(host, req) {
+  const mode = req.mode ?? "checkpoint";
+  const dryRun = req.dryRun === true;
+  const limit = Math.min(MAX_BULK_LIMIT, Math.max(1, req.limit ?? DEFAULT_BULK_LIMIT));
+  const now = host.now();
+  let candidates = [];
+  if (req.runIds?.length) {
+    const unique = [...new Set(req.runIds)].slice(0, limit);
+    candidates = unique.map((runId) => ({ runId, record: host.runs.get(runId) }));
+  } else {
+    const filter = req.state ?? "paused_or_interrupted";
+    const maxAgeMs = (req.maxAgeSec ?? DEFAULT_BULK_MAX_AGE_SEC) * 1e3;
+    const all = host.runs.list({
+      limit: Number.MAX_SAFE_INTEGER,
+      ...req.cwd ? { cwd: req.cwd } : {}
+    });
+    const matching = all.filter((r) => {
+      if (filter === "paused" && r.state !== "paused") return false;
+      if (filter === "interrupted" && r.state !== "interrupted") return false;
+      if (filter === "paused_or_interrupted" && r.state !== "paused" && r.state !== "interrupted") {
+        return false;
+      }
+      const stamp = r.finishedAt ?? r.enqueuedAt;
+      return now - stamp <= maxAgeMs;
+    }).sort((a, b) => Number(Boolean(a.resumedByRunId)) - Number(Boolean(b.resumedByRunId))).slice(0, limit);
+    candidates = matching.map((record2) => ({ runId: record2.runId, record: record2 }));
+  }
+  const items = [];
+  const resumedRunIds = [];
+  let resumed = 0;
+  let wouldResume = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const { runId, record: target } of candidates) {
+    if (!target) {
+      skipped++;
+      items.push({ priorRunId: runId, action: "skipped", reason: "run_id not found" });
+      continue;
+    }
+    const spec = host.checkpoints.get(target.runId);
+    const invalid = validatePriorForResume(target, mode, spec, req);
+    if (invalid) {
+      skipped++;
+      items.push({
+        priorRunId: target.runId,
+        priorState: target.state,
+        tool: target.tool,
+        cwd: target.cwd,
+        action: "skipped",
+        reason: invalid
+      });
+      continue;
+    }
+    if (dryRun) {
+      wouldResume++;
+      items.push({
+        priorRunId: target.runId,
+        priorState: target.state,
+        tool: target.tool,
+        cwd: target.cwd,
+        action: "would_resume",
+        mode,
+        ...req.model ? { model: req.model } : {}
+      });
+      continue;
+    }
+    if (host.tryClaimResume && !host.tryClaimResume(target.runId)) {
+      skipped++;
+      items.push({
+        priorRunId: target.runId,
+        priorState: target.state,
+        tool: target.tool,
+        cwd: target.cwd,
+        action: "skipped",
+        reason: `recovery for ${target.runId} is already in progress`
+      });
+      continue;
+    }
+    try {
+      const freshTarget = host.runs.get(target.runId);
+      if (!freshTarget || freshTarget.resumedByRunId || freshTarget.state !== target.state) {
+        skipped++;
+        items.push({
+          priorRunId: target.runId,
+          priorState: target.state,
+          tool: target.tool,
+          cwd: target.cwd,
+          action: "skipped",
+          reason: freshTarget?.resumedByRunId ? `already resumed by ${freshTarget.resumedByRunId}` : "run no longer matches the recovery selection"
+        });
+        continue;
+      }
+      const outcome = await resumeSingleRun(host, {
+        runId: target.runId,
+        mode,
+        question: req.question,
+        model: req.model,
+        effort: req.effort,
+        excludeModelFamilies: req.excludeModelFamilies,
+        ...req.write !== void 0 ? { write: req.write } : {},
+        ...req.writeScope ? { writeScope: req.writeScope } : {},
+        ...req.writePaths?.length ? { writePaths: req.writePaths } : {},
+        ...req.writeProfiles?.length ? { writeProfiles: req.writeProfiles } : {},
+        ...req.backup !== void 0 ? { backup: req.backup } : {},
+        ...req.briefPrecedence !== void 0 ? { briefPrecedence: req.briefPrecedence } : {},
+        timeoutSec: req.timeoutSec,
+        ...req.wrapUpSec !== void 0 ? { wrapUpSec: req.wrapUpSec } : {},
+        ...req.maxTokens !== void 0 ? { maxTokens: req.maxTokens } : {},
+        ...req.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: req.maxCacheReadTokens } : {},
+        ...req.idleTimeoutSec !== void 0 ? { idleTimeoutSec: req.idleTimeoutSec } : {},
+        priority: req.priority,
+        ...req.allowDuplicate !== void 0 ? { allowDuplicate: req.allowDuplicate } : {},
+        background: true,
+        clientRef: req.clientRef,
+        ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        _alreadyClaimed: true
+      });
+      const newRunId = extractDispatchedRunId(outcome);
+      resumed++;
+      if (newRunId) resumedRunIds.push(newRunId);
+      items.push({
+        priorRunId: target.runId,
+        priorState: target.state,
+        tool: target.tool,
+        cwd: target.cwd,
+        action: "resumed",
+        ...newRunId ? { newRunId } : {},
+        mode,
+        ...outcome.kind === "detached" && outcome.record.model ? { model: outcome.record.model } : {}
+      });
+    } catch (err) {
+      failed++;
+      items.push({
+        priorRunId: target.runId,
+        priorState: target.state,
+        tool: target.tool,
+        cwd: target.cwd,
+        action: "failed",
+        mode,
+        reason: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      host.releaseResumeClaim?.(target.runId);
+    }
+  }
+  return {
+    dryRun,
+    mode,
+    total: candidates.length,
+    resumed,
+    wouldResume,
+    skipped,
+    failed,
+    resumedRunIds,
+    items
+  };
+}
+
 // src/usage.ts
 var BudgetUsageUnknownError = class extends Error {
   constructor(details = []) {
@@ -49364,10 +51630,12 @@ var BudgetExceededError = class extends Error {
 };
 var MAX_INCOMPLETE_DETAILS = 20;
 var UsageLedger = class {
-  constructor(budgetTokens) {
+  constructor(budgetTokens, onSpend) {
     this.budgetTokens = budgetTokens;
+    this.onSpend = onSpend;
   }
   budgetTokens;
+  onSpend;
   byModel = /* @__PURE__ */ new Map();
   record(model, usage, known = true, detail) {
     const key = model ?? "agy default";
@@ -49398,6 +51666,7 @@ var UsageLedger = class {
     row.cacheReadTokens += usage.cacheReadTokens;
     row.totalTokens += usage.totalTokens;
     this.byModel.set(key, row);
+    this.onSpend?.(this.spent, this.budgetTokens, detail?.runId);
   }
   get spent() {
     let sum = 0;
@@ -49678,16 +51947,23 @@ var Delegator = class {
       ...cfg.maxQueueDepth !== void 0 ? { maxQueueDepth: cfg.maxQueueDepth } : {},
       priorityAgingMs: cfg.priorityAgingSec * 1e3
     });
-    this.ledger = new UsageLedger(cfg.budgetTokens);
+    this.runEvents = new RunEventHub(cfg.redact, deps.now);
+    this.ledger = new UsageLedger(cfg.budgetTokens, (spent, limit, runId) => {
+      this.runEvents.checkSessionBudget(spent, limit, runId);
+    });
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
+    const store = deps.runStore ?? new MemoryRunStore();
     this.runs = new RunManager(
-      deps.runStore ?? new MemoryRunStore(),
+      store,
       cfg.redact,
       deps.now,
       500,
-      cfg.maxOutputChars
+      cfg.maxOutputChars,
+      this.runEvents
     );
+    const cpDir = store.checkpointDir?.();
+    this.checkpoints = deps.checkpointStore ?? (cpDir ? new FileCheckpointStore(cpDir) : new MemoryCheckpointStore());
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
     this.upstream = new UpstreamBreaker(deps.upstreamStore, {
@@ -49718,6 +51994,7 @@ var Delegator = class {
   warm;
   prefs;
   runs;
+  checkpoints;
   depth;
   live = /* @__PURE__ */ new Set();
   conversationModels = /* @__PURE__ */ new Map();
@@ -49726,8 +52003,11 @@ var Delegator = class {
   steers;
   preGates;
   reprober;
+  claimingResumes = /* @__PURE__ */ new Set();
   drainingSince;
+  drainLocked = false;
   liveRuns;
+  runEvents;
   /** Everything the `agy_status` tool reports, including live running/queued details. */
   status(opts = {}) {
     return buildDelegatorStatus({
@@ -49763,6 +52043,9 @@ var Delegator = class {
       ...this.runs.isUnsaved(record2.runId) ? { unsaved: true } : {}
     };
   }
+  peekRun(runId) {
+    return this.runs.get(runId);
+  }
   getRun(runId, opts) {
     return this.runs.waitFor(runId, opts?.waitSec ?? 0, opts?.signal).then((res) => ({ done: res.done, ...this.decorateRunRecord(res.record) }));
   }
@@ -49780,10 +52063,54 @@ var Delegator = class {
   cancelRun(opts) {
     return this.runs.cancel(opts);
   }
+  /** Resumes one paused, interrupted, timed-out, or failed run from its checkpoint (`AG-22`). */
+  resumeRun(req) {
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
+    return resumeSingleRun(this.resumeHost(), req);
+  }
+  /** Bulk-recovers paused/interrupted runs into the admission queue (`AG-22`). */
+  resumeRuns(req) {
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
+    return resumeBulkRuns(this.resumeHost(), req);
+  }
+  /** Checks `AGY_ASK_MODEL` before bulk checkpoint dispatch so capable clients see the model form once. */
+  async ensureModelSelected(explicitModel) {
+    if (this.cfg.askModel && !this.prefs.load() && !explicitModel) {
+      const available = await this.models.available();
+      throw new ModelNotChosenError(await this.defaultChoice(available), available);
+    }
+  }
+  resumeHost() {
+    return {
+      cfg: this.cfg,
+      runs: this.runs,
+      checkpoints: this.checkpoints,
+      cooldowns: this.cooldowns,
+      allowLeadingDash: () => this.caps.has("--print"),
+      now: () => this.deps.now?.() ?? Date.now(),
+      tryClaimResume: (priorRunId) => {
+        if (this.claimingResumes.has(priorRunId)) return false;
+        this.claimingResumes.add(priorRunId);
+        return true;
+      },
+      releaseResumeClaim: (priorRunId) => {
+        this.claimingResumes.delete(priorRunId);
+      },
+      dispatch: (req, opts) => this.dispatch(req, opts)
+    };
+  }
   /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
-  setDraining(enabled) {
-    if (enabled) this.drainingSince ??= this.deps.now?.() ?? Date.now();
-    else this.drainingSince = void 0;
+  setDraining(enabled, opts) {
+    if (enabled) {
+      this.drainingSince ??= this.deps.now?.() ?? Date.now();
+      if (opts?.lock) this.drainLocked = true;
+    } else if (this.drainLocked) {
+      throw new InvalidRequestError(
+        "Drain mode was initiated by daemon shutdown and cannot be cleared via cancel_run."
+      );
+    } else {
+      this.drainingSince = void 0;
+    }
     return this.drainState();
   }
   /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
@@ -49807,16 +52134,16 @@ var Delegator = class {
    * Queues a message for a queued or running run (or replaces a queued run's prompt
    * in place when `mode === "replace"`).
    */
-  steerRun(runId, message, mode = "append") {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+  steerRun(runId, message, mode = "append", depthOverride) {
+    assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
     return steerRecord(this.steers, this.runs, runId, message, {
       mode,
       allowLeadingDash: this.caps.has("--print")
     });
   }
   /** Broadcasts a steering message to named `runIds` or every active run owned by this bridge. */
-  steerRuns(targets, message, mode = "append") {
-    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+  steerRuns(targets, message, mode = "append", depthOverride) {
+    assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
     const ids = targets.allActive ? this.runs.list({ state: "active", limit: 200 }).filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout).map((r) => r.runId) : targets.runIds ?? [];
     return steerRecords(this.steers, this.runs, ids, message, {
       mode,
@@ -49884,8 +52211,11 @@ var Delegator = class {
     }
     this.live.clear();
   }
-  childEnv() {
-    return { AGY_DELEGATION_DEPTH: String(this.depth + 1) };
+  effectiveDepth(override) {
+    return Math.max(this.depth, override ?? 0);
+  }
+  childEnv(depthOverride) {
+    return { AGY_DELEGATION_DEPTH: String(this.effectiveDepth(depthOverride) + 1) };
   }
   rememberConversationModel(conversationId, model) {
     rememberSessionModel(this.conversationModels, conversationId, model);
@@ -49902,7 +52232,7 @@ var Delegator = class {
     const req = normalizeDelegationRequest(rawReq);
     assertJsonSchemaIsSendable(req.jsonSchema);
     await this.maybeReprobeCapabilities();
-    assertDelegationAllowed(req, this.cfg, this.depth, this.ledger);
+    assertDelegationAllowed(req, this.cfg, this.effectiveDepth(req.depthOverride), this.ledger);
     const prepared = prepareDispatchPlan(req, this.cfg, this.caps, this.deps.confinement);
     const {
       plan,
@@ -49959,6 +52289,7 @@ var Delegator = class {
       return { kind: "saved", record: dup.record, deduplicated: true };
     }
     if (dup?.kind === "reuse-live") {
+      opts.onDispatched?.(dup.handle.runId);
       return awaitDispatchHandle({
         handle: dup.handle,
         runs: this.runs,
@@ -50011,7 +52342,8 @@ var Delegator = class {
         writableDirs: req.writableDirs,
         briefPrecedence,
         ...loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {},
-        ...req.title ? { title: req.title } : {}
+        ...req.title ? { title: req.title } : {},
+        ...req.resumedFromRunId ? { resumedFromRunId: req.resumedFromRunId } : {}
       },
       (ctx) => executeManagedRun(
         this.managedRunHost(),
@@ -50030,6 +52362,7 @@ var Delegator = class {
         ctx
       )
     );
+    opts.onDispatched?.(handle.runId);
     return awaitDispatchHandle({
       handle,
       runs: this.runs,
@@ -50071,6 +52404,8 @@ var Delegator = class {
       admission: this.admission,
       ledger: this.ledger,
       runs: this.runs,
+      checkpoints: this.checkpoints,
+      runEvents: this.runEvents,
       liveRuns: this.liveRuns,
       steers: this.steers,
       preGates: this.preGates,
@@ -50078,7 +52413,7 @@ var Delegator = class {
       attemptWithInventoryRefresh: (req, input2) => this.attemptWithInventoryRefresh(req, input2)
     };
   }
-  attemptHost() {
+  attemptHost(depthOverride) {
     return {
       cfg: this.cfg,
       caps: this.caps,
@@ -50090,15 +52425,16 @@ var Delegator = class {
       liveRuns: this.liveRuns,
       inventory: this.inventory,
       upstream: this.upstream,
-      childEnv: () => this.childEnv(),
+      childEnv: () => this.childEnv(depthOverride),
       lookupConversationModel: (id) => this.lookupConversationModel(id),
       rememberConversationModel: (id, m) => this.rememberConversationModel(id, m)
     };
   }
   attemptWithInventoryRefresh(req, input2) {
-    return executeAttemptWithRefresh(this.attemptHost(), { ...input2, req });
+    return executeAttemptWithRefresh(this.attemptHost(req.depthOverride), { ...input2, req });
   }
   async runMany(req, legs, opts = {}) {
+    assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
     const chosen = req.model !== void 0 || opts.modelsChosen === true;
     if (this.cfg.askModel && !this.prefs.load() && !chosen && !req.conversationId) {
       const available = await this.models.available();
@@ -50118,21 +52454,19 @@ var Delegator = class {
       maxOutputChars: this.cfg.maxOutputChars,
       redact: this.cfg.redact,
       background: opts.background,
-      waitSec: opts.waitSec
+      waitSec: opts.waitSec,
+      keepAliveOnDisconnect: opts.keepAliveOnDisconnect
     });
   }
 };
 
-// src/server.ts
-import { join as join3 } from "node:path";
-
 // src/fault-log.ts
-import { randomBytes as randomBytes5 } from "node:crypto";
-import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, readFileSync as readFileSync8, rmSync as rmSync8, writeFileSync as writeFileSync6 } from "node:fs";
-import path20 from "node:path";
+import { randomBytes as randomBytes7 } from "node:crypto";
+import { chmodSync as chmodSync4, mkdirSync as mkdirSync8, readFileSync as readFileSync10, rmSync as rmSync10, writeFileSync as writeFileSync8 } from "node:fs";
+import path22 from "node:path";
 var MAX_FAULT_ENTRIES = 50;
 var MAX_FAULT_FILE_BYTES = 32 * 1024;
-var MAX_SUMMARY_CHARS = 200;
+var MAX_SUMMARY_CHARS2 = 200;
 var MAX_CODE_CHARS = 40;
 var MAX_VERSION_CHARS = 32;
 var VALID_CATEGORIES = /* @__PURE__ */ new Set([
@@ -50145,7 +52479,8 @@ var VALID_CATEGORIES = /* @__PURE__ */ new Set([
   "model_list_error",
   "update_check_error",
   "orphan_reaped",
-  "sandbox_denied"
+  "sandbox_denied",
+  "daemon_fallback"
 ]);
 var VALID_COMPONENTS = /* @__PURE__ */ new Set([
   "launcher",
@@ -50155,17 +52490,18 @@ var VALID_COMPONENTS = /* @__PURE__ */ new Set([
   "models",
   "update",
   "reaper",
-  "confine"
+  "confine",
+  "daemon"
 ]);
 function faultsFile(env = process.env) {
-  return path20.join(cacheDir(env), "faults.jsonl");
+  return path22.join(cacheDir(env), "faults.jsonl");
 }
 function sanitizeField(raw, maxChars) {
   const scrubbed = redact(raw).text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   return scrubbed.length > maxChars ? `${scrubbed.slice(0, Math.max(0, maxChars - 3))}...` : scrubbed;
 }
 function normalizeEntry(input2, now) {
-  const summary = sanitizeField(input2.summary || input2.category, MAX_SUMMARY_CHARS);
+  const summary = sanitizeField(input2.summary || input2.category, MAX_SUMMARY_CHARS2);
   const version2 = sanitizeField(input2.version || "unknown", MAX_VERSION_CHARS);
   const code = input2.code ? sanitizeField(input2.code, MAX_CODE_CHARS) : void 0;
   return {
@@ -50199,7 +52535,7 @@ function parseLine(line) {
       category: raw.category,
       component: raw.component,
       version: version2,
-      summary: sanitizeField(raw.summary, MAX_SUMMARY_CHARS),
+      summary: sanitizeField(raw.summary, MAX_SUMMARY_CHARS2),
       ...code ? { code } : {}
     };
   } catch {
@@ -50249,7 +52585,7 @@ var FileFaultLog = class {
   loadAll() {
     let raw;
     try {
-      raw = readFileSync8(this.file, "utf8");
+      raw = readFileSync10(this.file, "utf8");
     } catch {
       return [];
     }
@@ -50264,19 +52600,19 @@ var FileFaultLog = class {
     const entry = normalizeEntry(input2, this.now());
     const merged = mergeFault(this.loadAll(), entry);
     const body = serializeBounded(merged);
-    const dir = path20.dirname(this.file);
+    const dir = path22.dirname(this.file);
     try {
-      mkdirSync6(dir, { recursive: true, mode: 448 });
+      mkdirSync8(dir, { recursive: true, mode: 448 });
       try {
-        chmodSync2(dir, 448);
+        chmodSync4(dir, 448);
       } catch {
       }
-      const tmp = `${this.file}.${process.pid}.${randomBytes5(4).toString("hex")}.tmp`;
+      const tmp = `${this.file}.${process.pid}.${randomBytes7(4).toString("hex")}.tmp`;
       try {
-        writeFileSync6(tmp, body, { encoding: "utf8", mode: 384 });
+        writeFileSync8(tmp, body, { encoding: "utf8", mode: 384 });
         renameAtomicSync(tmp, this.file, this.renameOpts);
       } catch (err) {
-        rmSync8(tmp, { force: true });
+        rmSync10(tmp, { force: true });
         throw err;
       }
       return true;
@@ -50519,8 +52855,8 @@ function progressReporter(ctx, scrub, heartbeatMs = DEFAULT_HEARTBEAT_MS, meta3 
 }
 
 // src/upstream-agy.ts
-var UPSTREAM_AGY_VERSION = "1.5.29";
-var UPSTREAM_AGY_RELEASE_URL = "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.29";
+var UPSTREAM_AGY_VERSION = "1.5.30";
+var UPSTREAM_AGY_RELEASE_URL = "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30";
 
 // src/render-status.ts
 function formatAgeSec(from, to = Date.now()) {
@@ -50804,11 +53140,15 @@ function renderWriteSummaryLines(summary, maxShown = 40, runView = false, redact
 function renderSteerResult(res, nonce) {
   const rec = res.record;
   const mode = res.mode ?? "append";
-  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode === "replace" ? " | mode: replace" : ""}`;
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode !== "append" ? ` | mode: ${mode}` : ""}`;
   if (res.accepted) {
     if (mode === "replace") {
       return `${head}
 [${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run the new prompt when this run starts. get_run shows whether it was delivered.`;
+    }
+    if (mode === "interrupt" && res.interrupted) {
+      return `${head}
+[${SERVER_NAME} ${nonce}] interrupting active turn and queueing steer #${res.position}: partial output is preserved and the steered turn will start immediately inside the same run, slot, and write lock. get_run shows whether it was delivered.`;
     }
     if (rec.state === "queued") {
       return `${head}
@@ -50832,6 +53172,7 @@ function structuredSteerBroadcast(res) {
       run_id: r.runId,
       accepted: r.accepted,
       mode: r.mode,
+      ...r.interrupted ? { interrupted: true } : {},
       ...r.state ? { state: r.state } : {},
       ...r.position !== void 0 ? { position: r.position } : {},
       ...r.reason ? { reason: r.reason } : {}
@@ -50848,7 +53189,7 @@ function renderSteerBroadcast(res, nonce) {
   }
   for (const r of res.results) {
     const state = r.state ? ` [${safeField(r.state, 30, false)}]` : "";
-    const detail = r.accepted ? r.mode === "replace" ? "queued prompt replaced in place" : `queued as steer #${r.position}` : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
+    const detail = r.accepted ? r.mode === "replace" ? "queued prompt replaced in place" : r.interrupted ? `interrupting active turn (steer #${r.position})` : `queued as steer #${r.position}` : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
     lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
   }
   return lines.join("\n");
@@ -50856,6 +53197,12 @@ function renderSteerBroadcast(res, nonce) {
 function structuredCancelOutcomes(res) {
   return [
     ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
+    ...(res.paused ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "paused",
+      state: "paused",
+      ...c.checkpoint ? { checkpoint: c.checkpoint } : {}
+    })),
     ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
     ...(res.unconfirmed ?? []).map((c) => ({
       run_id: c.runId,
@@ -50889,10 +53236,28 @@ function renderCancelResult(res, nonce, drain) {
     lines.push(
       `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`
     );
+  if (res.paused?.length) {
+    lines.push(`paused (${res.paused.length}):`);
+    for (const c of res.paused) {
+      const saved = c.checkpoint?.saved !== false;
+      const canResume = c.canResume ?? Boolean(saved && c.checkpoint?.hasBrief || c.sessionId || c.writeSummary);
+      const resumeHint = !canResume ? "no recovery brief or output available; re-dispatch with full prompt" : saved ? `resume with follow_up(resume_run_id="${c.runId}")` : `fallback resume available via follow_up(resume_run_id="${c.runId}")`;
+      const statusPart = !saved ? c.previousState === "queued" ? "paused while queued - checkpoint file could not be saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved` : "paused while running write turn - checkpoint file could not be saved" : "paused - checkpoint file could not be saved" : c.previousState === "queued" ? "paused while queued - checkpoint saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed` : "paused while running write turn - checkpoint saved" : "paused cleanly - checkpoint saved";
+      const note = `${statusPart}; ${resumeHint}`;
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
+      );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
+    }
+  }
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {
-      const note = c.previousState === "queued" ? "dequeued before start - zero side effects" : c.hadSideEffects ? c.writeSummary ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed` : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files" : "cancelled while running";
+      const note = c.fanoutNotPausable ? `cancelled fan-out parent (not resumably pausable as a group; pause or resume individual leg run_ids${c.fanoutLegs?.length ? `: ${c.fanoutLegs.join(", ")}` : ""})` : c.previousState === "queued" ? "dequeued before start - zero side effects" : c.hadSideEffects ? c.writeSummary ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed` : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files" : "cancelled while running";
       lines.push(
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
       );
@@ -50920,6 +53285,65 @@ function renderCancelResult(res, nonce, drain) {
   return `[${SERVER_NAME} ${nonce}] cancel_run
 ${lines.join("\n")}`;
 }
+function structuredBulkResumeResult(res) {
+  return {
+    dry_run: res.dryRun,
+    mode: res.mode,
+    total: res.total,
+    resumed: res.resumed,
+    ...res.dryRun ? { would_resume: res.wouldResume } : {},
+    skipped: res.skipped,
+    failed: res.failed,
+    resumed_run_ids: res.resumedRunIds,
+    items: res.items.map((it) => ({
+      prior_run_id: it.priorRunId,
+      ...it.priorState ? { prior_state: it.priorState } : {},
+      ...it.tool ? { tool: it.tool } : {},
+      ...it.cwd ? { cwd: it.cwd } : {},
+      action: it.action,
+      ...it.newRunId ? { new_run_id: it.newRunId } : {},
+      ...it.mode ? { mode: it.mode } : {},
+      ...it.model ? { model: it.model } : {},
+      ...it.reason ? { reason: it.reason } : {}
+    }))
+  };
+}
+function renderBulkResumeResult(res, nonce, redactOutput = true) {
+  const summary = res.dryRun ? `${res.wouldResume} would resume, ${res.skipped} skipped (dry_run)` : `${res.resumed} resumed, ${res.skipped} skipped, ${res.failed} failed`;
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] follow_up bulk recovery | mode: ${res.mode} | ${summary}`
+  ];
+  if (res.total === 0) {
+    lines.push(`[${SERVER_NAME} ${nonce}] no matching paused or interrupted runs found.`);
+    return lines.join("\n");
+  }
+  for (const it of res.items) {
+    const st = it.priorState ? ` [${it.priorState}]` : "";
+    const detail = it.action === "resumed" ? `resumed -> ${safeField(it.newRunId ?? "unknown", 80, false)}${it.model ? ` (model=${safeField(it.model, 120, redactOutput)})` : ""}` : it.action === "would_resume" ? `would resume (${it.mode ?? res.mode})` : `${it.action}: ${safeField(it.reason ?? "unknown", 240, redactOutput)}`;
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   ${safeField(it.priorRunId, 80, false)}${st}: ${detail}`
+    );
+  }
+  if (res.resumedRunIds.length > 0) {
+    const chunkSize = 32;
+    if (res.resumedRunIds.length <= chunkSize) {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`
+      );
+    } else {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Poll resumed runs in batches of <=${chunkSize} (get_run accepts up to ${chunkSize} run_ids per call):`
+      );
+      for (let i = 0; i < res.resumedRunIds.length; i += chunkSize) {
+        const batch = res.resumedRunIds.slice(i, i + chunkSize);
+        lines.push(
+          `[${SERVER_NAME} ${nonce}]   get_run(run_ids=[${batch.map((id) => `"${id}"`).join(", ")}], wait_sec=60)`
+        );
+      }
+    }
+  }
+  return lines.join("\n");
+}
 
 // src/render.ts
 function formatPromptFileMeta(file2, sha256, redactOutput = true) {
@@ -50944,6 +53368,9 @@ function renderDelegation(d, timeoutSec, nonce, updateNotice) {
   const modelLabel = d.model ?? (d.warm ? "the conversation's own" : d.continuation ? "the conversation's own (unrecorded)" : "agy default");
   const meta3 = [`model: ${safeField(modelLabel, 160)}`];
   if (d.runId) meta3.push(`run: ${safeField(d.runId, 120, false)}`);
+  if (d.resumedFromRunId) {
+    meta3.push(`resumed from: ${safeField(d.resumedFromRunId, 80, false)}`);
+  }
   if (d.attempt && d.attempt > 1) {
     meta3.push(
       `attempt: #${d.attempt}${d.priorAttemptRunId ? ` (retry of ${safeField(d.priorAttemptRunId, 80, false)})` : ""}`
@@ -51014,7 +53441,7 @@ function structuredOf(d) {
     const hasDropped = d.steering?.some((s) => s.status === "dropped" || s.status === "uncertain");
     if (!hasDropped && !d.outputError) return void 0;
     return {
-      ...d.runId ? { run_id: d.runId } : {},
+      ...d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {},
       ...d.sessionId ? { session_id: d.sessionId } : {},
       timed_out: d.timedOut,
       ...hasDropped ? { steering: d.steering } : {},
@@ -51025,7 +53452,7 @@ function structuredOf(d) {
   }
   return {
     result: d.structuredOutput,
-    ...d.runId ? { run_id: d.runId } : {},
+    ...d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {},
     ...d.model ? { model: d.model } : {},
     ...d.sessionId ? { session_id: d.sessionId } : {},
     ...d.continuation ? { resumed: d.continuation.resumed } : {},
@@ -51062,6 +53489,7 @@ function structuredOfRecord(rec) {
       partial_result: rec.structuredOutput
     } : { result: rec.structuredOutput },
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...rec.model ? { model: rec.model } : {},
     ...rec.failureKind !== "session_not_found" && rec.sessionId ? { session_id: rec.sessionId } : {},
     ...rec.continuation ? { resumed: rec.continuation.resumed, requested_session: rec.continuation.requested } : {},
@@ -51100,6 +53528,31 @@ function recoveryOf(rec) {
   if (!isTerminalState(rec.state) || rec.state === "completed") return;
   const started = rec.finishedReason !== "not_started" && (rec.startedAt !== void 0 || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
+  if (rec.resumedByRunId) {
+    return {
+      started,
+      retryable: false,
+      next: `Already resumed. Inspect get_run with run_id="${safeField(rec.resumedByRunId, 80, false)}".`
+    };
+  }
+  if (rec.state === "paused") {
+    const checkpointSaved = rec.checkpoint?.saved !== false;
+    const hasUsableContext = Boolean(
+      checkpointSaved && rec.checkpoint?.hasBrief || rec.promptFile || rec.partialOutput || rec.output || rec.sessionId
+    );
+    if (!hasUsableContext) {
+      return {
+        started,
+        retryable: false,
+        next: "Checkpoint could not be saved and no prompt_file, partial output, or session_id is available. Inspect the workspace and re-dispatch the task with its full prompt."
+      };
+    }
+    return {
+      started,
+      retryable: true,
+      next: (rec.lane === "write" ? "Resume is read-only unless you pass write: true. " : "") + `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from ` + (checkpointSaved ? "the saved checkpoint" : "available fallback context") + (rec.sessionId ? ` (or pass resume_mode="session" to reopen session ${rec.sessionId}).` : ".")
+    };
+  }
   if (rec.failureKind)
     return recoveryFor(rec.failureKind, {
       ...rec.failureKind !== "session_not_found" && rec.sessionId ? { sessionId: rec.sessionId } : {},
@@ -51148,6 +53601,7 @@ function failureStructuredOfRecord(rec) {
     ...rec.lastStep !== void 0 ? { last_step: rec.lastStep } : {},
     ...rec.lastProgressAt !== void 0 ? { last_progress_at: rec.lastProgressAt } : {},
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...rec.failureKind !== "session_not_found" && rec.sessionId ? { session_id: rec.sessionId } : {},
     ...rec.finishedReason ? { finished_reason: rec.finishedReason } : {},
     ...rec.usage ? { reported_usage: rec.usage } : {},
@@ -51159,6 +53613,9 @@ function failureStructuredOfRecord(rec) {
     ...rec.outputPath ? { output_path: rec.outputPath } : {},
     ...rec.outputBytes !== void 0 ? { output_bytes: rec.outputBytes } : {},
     ...rec.outputError ? { output_error: rec.outputError } : {},
+    ...rec.checkpoint ? { checkpoint: rec.checkpoint } : {},
+    ...rec.resumedFromRunId ? { resumed_from_run_id: rec.resumedFromRunId } : {},
+    ...rec.resumedByRunId ? { resumed_by_run_id: rec.resumedByRunId } : {},
     usage_known: recordUsageKnown(rec),
     ...recovery ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next } : {}
   };
@@ -51305,6 +53762,11 @@ function renderRunRecord(rec, nonce, opts = {}) {
     ...rec.attempt && rec.attempt > 1 ? [
       `attempt: #${rec.attempt}${rec.priorAttemptRunId ? ` (retry of ${safeField(rec.priorAttemptRunId, 80, false)})` : ""}`
     ] : [],
+    ...rec.resumedFromRunId ? [`resumed from: ${safeField(rec.resumedFromRunId, 80, false)}`] : [],
+    ...rec.resumedByRunId ? [`resumed by: ${safeField(rec.resumedByRunId, 80, false)}`] : [],
+    ...rec.checkpoint ? [
+      `checkpoint: ${rec.checkpoint.turnCount} turn(s) (${safeField(rec.checkpoint.reason, 40, false)})`
+    ] : [],
     ...steered ? [steered] : []
   ];
   const header = [];
@@ -51366,14 +53828,14 @@ function renderRunRecord(rec, nonce, opts = {}) {
       `[${SERVER_NAME} ${nonce}] WARNING: run-store disk write failed; this record is held in memory only and will not survive a server restart`
     );
   }
-  if (opts.deduplicated && rec.idempotencyKey && !rec.replayRefused && !rec.treeKillUnconfirmed && rec.failureKind !== "session_not_found" && isTerminalState(rec.state) && rec.state !== "completed") {
+  if (opts.deduplicated && !rec.resumedByRunId && rec.idempotencyKey && !rec.replayRefused && !rec.treeKillUnconfirmed && rec.failureKind !== "session_not_found" && isTerminalState(rec.state) && rec.state !== "completed") {
     header.push(
       `[${SERVER_NAME} ${nonce}] retry: pass retry_failed: true with idempotency_key="${safeField(rec.idempotencyKey, 120, redactOut)}" to start attempt #${(rec.attempt ?? 1) + 1}`
     );
   }
-  if (rec.sessionId && rec.failureKind !== "session_not_found" && !rec.treeKillUnconfirmed && ranModelTurn(rec) && (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")) {
+  if (rec.sessionId && !rec.resumedByRunId && rec.failureKind !== "session_not_found" && !rec.treeKillUnconfirmed && ranModelTurn(rec) && (rec.state === "paused" || rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")) {
     header.push(
-      `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`
+      `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` + (rec.checkpoint?.resumable ? `resume_run_id="${safeField(rec.runId, 80, false)}" (checkpoint) or ` : "") + `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`
     );
   }
   if (rec.seatbeltDenials?.length) {
@@ -51408,6 +53870,7 @@ function structuredRunSummary(r) {
   const recRecovery = recoveryOf(r);
   return {
     run_id: r.runId,
+    resource_uri: runResourceUri(r.runId),
     state: r.state,
     tool: r.tool,
     lane: r.lane,
@@ -51434,6 +53897,9 @@ function structuredRunSummary(r) {
     ...r.usage ?? r.liveUsage ? { usage: r.usage ?? r.liveUsage } : {},
     ...r.liveSteps !== void 0 ? { live_steps: r.liveSteps } : {},
     ...r.numTurns !== void 0 ? { num_turns: r.numTurns } : {},
+    ...r.checkpoint ? { checkpoint: r.checkpoint } : {},
+    ...r.resumedFromRunId ? { resumed_from_run_id: r.resumedFromRunId } : {},
+    ...r.resumedByRunId ? { resumed_by_run_id: r.resumedByRunId } : {},
     ...recRecovery ? {
       retryable: recRecovery.retryable,
       started: recRecovery.started,
@@ -51532,8 +53998,359 @@ function renderDroppedSteeringLines(log, nonce) {
   ];
 }
 
+// src/mcp-resources.ts
+var MAX_LEGACY_SUBSCRIPTIONS = 1024;
+var DEFAULT_LIST_CHANGED_DEBOUNCE_MS = 250;
+var RESOURCE_LIST_LIMIT = 50;
+function isSupportedRunUri(uri) {
+  if (uri === RUN_ACTIVE_URI || uri === RUN_EVENTS_URI) return true;
+  if (!uri.startsWith("agy://runs/")) return false;
+  return isValidRunId(uri.slice("agy://runs/".length));
+}
+function serializeJson(payload, redactOutput) {
+  const safe = redactOutput ? redactDeep(payload).value : payload;
+  return JSON.stringify(safe, null, 2);
+}
+function runPayload(rec, redactOutput) {
+  const summary = structuredRunSummary(rec);
+  const details = structuredOfRecord(rec) ?? failureStructuredOfRecord(rec);
+  const output2 = rec.output !== void 0 ? rec.output : rec.partialOutput !== void 0 ? clipPartialOutput2(rec.partialOutput, redactOutput) : void 0;
+  return {
+    ...summary,
+    ...details ?? {},
+    resource_uri: runResourceUri(rec.runId),
+    ...rec.title ? { title: rec.title } : {},
+    ...rec.error ? { error: rec.error } : {},
+    ...rec.note ? { note: rec.note } : {},
+    ...rec.writeSummary ? { write_summary: rec.writeSummary } : {},
+    ...output2 !== void 0 ? rec.output !== void 0 ? { output: output2 } : { partial_output: output2 } : {}
+  };
+}
+function targetUrisFor(event) {
+  const uris = [];
+  if (event.kind === "run_progress") {
+    if (event.runId) uris.push(runResourceUri(event.runId));
+    return uris;
+  }
+  uris.push(RUN_EVENTS_URI);
+  if (event.kind === "run_started" || event.kind === "run_paused" || event.kind === "run_settled" || event.kind === "run_stalled") {
+    uris.push(RUN_ACTIVE_URI);
+  }
+  if (event.runId) uris.push(runResourceUri(event.runId));
+  return uris;
+}
+function registerRunResources(server, delegatorOrReady, options = {}) {
+  const redactOutput = options.redact !== false;
+  const isModern = options.era === "modern";
+  const debounceMs = options.listChangedDebounceMs ?? DEFAULT_LIST_CHANGED_DEBOUNCE_MS;
+  const resolveDelegator = () => delegatorOrReady instanceof Promise ? delegatorOrReady : Promise.resolve(delegatorOrReady);
+  const legacySubs = /* @__PURE__ */ new Set();
+  let closed = false;
+  let unsubscribeEvents;
+  let listChangedTimer;
+  server.registerResource(
+    "active-runs",
+    RUN_ACTIVE_URI,
+    {
+      title: "Active Antigravity Runs",
+      description: "Live JSON snapshot of currently queued and running Antigravity delegations owned by this bridge.",
+      mimeType: "application/json",
+      cacheHint: { ttlMs: 0, cacheScope: "private" }
+    },
+    async (uri) => {
+      const delegator = await resolveDelegator();
+      const active = delegator.listRuns({ state: "active", limit: RESOURCE_LIST_LIMIT });
+      const payload = {
+        capturedAt: Date.now(),
+        runs: active.map(structuredRunSummary),
+        live: delegator.activeRuns()
+      };
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: serializeJson(payload, redactOutput)
+          }
+        ]
+      };
+    }
+  );
+  server.registerResource(
+    "run-events",
+    RUN_EVENTS_URI,
+    {
+      title: "Antigravity Run Events",
+      description: "Bounded ring of recent run_started, run_paused, run_settled, run_stalled, and budget_threshold events. Subscribe to receive push notifications for every run.",
+      mimeType: "application/json",
+      cacheHint: { ttlMs: 0, cacheScope: "private" }
+    },
+    async (uri) => {
+      const delegator = await resolveDelegator();
+      const payload = {
+        capturedAt: Date.now(),
+        events: delegator.runEvents.recent(100)
+      };
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: serializeJson(payload, redactOutput)
+          }
+        ]
+      };
+    }
+  );
+  const template = new ResourceTemplate(RUN_URI_TEMPLATE, {
+    list: async () => {
+      const delegator = await resolveDelegator();
+      const rows = delegator.listRuns({ limit: RESOURCE_LIST_LIMIT });
+      return {
+        resources: rows.map((r) => ({
+          uri: runResourceUri(r.runId),
+          name: r.runId,
+          title: r.title ? `${r.title} (${r.state})` : `${r.tool} [${r.state}]`,
+          description: `${r.tool} (${r.lane}) state=${r.state}${r.model ? ` model=${r.model}` : ""}`,
+          mimeType: "application/json"
+        }))
+      };
+    },
+    complete: {
+      runId: async (prefix) => {
+        const delegator = await resolveDelegator();
+        return delegator.listRuns({ limit: RESOURCE_LIST_LIMIT }).map((r) => r.runId).filter((id) => id.startsWith(prefix)).slice(0, 50);
+      }
+    }
+  });
+  server.registerResource(
+    "run",
+    template,
+    {
+      title: "Antigravity Run Record",
+      description: "Detailed JSON state, checkpoint metadata, write summary, and output/partial output for a single run_id.",
+      mimeType: "application/json",
+      cacheHint: { ttlMs: 0, cacheScope: "private" }
+    },
+    async (uri, variables) => {
+      const rawId = variables.runId;
+      const runId = Array.isArray(rawId) ? rawId[0] : rawId;
+      if (typeof runId !== "string" || !isValidRunId(runId)) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `Invalid run_id in URI "${uri.href}".`
+        );
+      }
+      const delegator = await resolveDelegator();
+      const rec = delegator.peekRun(runId);
+      if (!rec) {
+        throw new ResourceNotFoundError(uri.href);
+      }
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: serializeJson(runPayload(rec, redactOutput), redactOutput)
+          }
+        ]
+      };
+    }
+  );
+  if (!isModern) {
+    server.server.setRequestHandler("resources/subscribe", (request) => {
+      const uri = request.params.uri;
+      if (!isSupportedRunUri(uri)) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `Unsupported Antigravity resource URI "${uri}".`
+        );
+      }
+      if (!legacySubs.has(uri) && legacySubs.size >= MAX_LEGACY_SUBSCRIPTIONS) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
+          `Subscription limit reached (${MAX_LEGACY_SUBSCRIPTIONS}).`
+        );
+      }
+      legacySubs.add(uri);
+      return {};
+    });
+    server.server.setRequestHandler("resources/unsubscribe", (request) => {
+      legacySubs.delete(request.params.uri);
+      return {};
+    });
+  }
+  const scheduleListChanged = () => {
+    if (closed) return;
+    if (listChangedTimer) return;
+    listChangedTimer = setTimeout(() => {
+      listChangedTimer = void 0;
+      if (closed) return;
+      server.server.sendResourceListChanged().catch(() => {
+      });
+    }, debounceMs);
+    listChangedTimer.unref?.();
+  };
+  const onEvent = (event) => {
+    if (closed) return;
+    const uris = targetUrisFor(event);
+    for (const uri of uris) {
+      if (isModern || legacySubs.has(uri)) {
+        server.server.sendResourceUpdated({ uri }).catch(() => {
+        });
+      }
+    }
+    if (event.kind === "run_started" || event.kind === "run_paused" || event.kind === "run_settled") {
+      scheduleListChanged();
+    }
+  };
+  if (delegatorOrReady instanceof Promise) {
+    void delegatorOrReady.then(
+      (delegator) => {
+        if (closed) return;
+        unsubscribeEvents = delegator.runEvents.subscribe(onEvent);
+      },
+      () => {
+      }
+    );
+  } else {
+    unsubscribeEvents = delegatorOrReady.runEvents.subscribe(onEvent);
+  }
+  const prevOnClose = server.server.onclose;
+  server.server.onclose = () => {
+    if (!closed) {
+      closed = true;
+      legacySubs.clear();
+      if (listChangedTimer) {
+        clearTimeout(listChangedTimer);
+        listChangedTimer = void 0;
+      }
+      unsubscribeEvents?.();
+      unsubscribeEvents = void 0;
+    }
+    prevOnClose?.();
+  };
+}
+
+// src/skills-status.ts
+import { lstatSync as lstatSync5, readFileSync as readFileSync11, realpathSync as realpathSync5, statSync as statSync10 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import path23 from "node:path";
+var SKILL_VERSION_FILE = ".antigravity-mcp-version";
+var BUNDLED_SKILL_NAMES = ["antigravity-mcp", "antigravity-mcp-routing"];
+var stampCache = /* @__PURE__ */ new Map();
+function defaultSkillTargets(env = process.env, home = homedir5()) {
+  const xdgConfig = env.XDG_CONFIG_HOME || path23.join(home, ".config");
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path23.join(home, ".claude");
+  return [
+    { name: "Claude Code", dir: path23.join(claudeRoot, "skills") },
+    { name: "Codex / shared agents", dir: path23.join(home, ".agents", "skills") },
+    { name: "Cursor", dir: path23.join(home, ".cursor", "skills") },
+    { name: "OpenCode", dir: path23.join(xdgConfig, "opencode", "skills") },
+    { name: "Pi", dir: path23.join(home, ".pi", "agent", "skills") },
+    { name: "Windsurf", dir: path23.join(home, ".codeium", "windsurf", "skills") },
+    { name: "GitHub Copilot", dir: path23.join(home, ".copilot", "skills") },
+    { name: "Cline", dir: path23.join(home, ".cline", "skills") },
+    { name: "Roo Code", dir: path23.join(home, ".roo", "skills") },
+    { name: "Goose", dir: path23.join(xdgConfig, "goose", "skills") },
+    { name: "zcode", dir: path23.join(home, ".zcode", "skills") }
+  ];
+}
+function safeRealpath2(p) {
+  try {
+    return realpathSync5(p);
+  } catch {
+    return null;
+  }
+}
+function readStampVersion(stampPath) {
+  try {
+    const st = statSync10(stampPath);
+    const hit = stampCache.get(stampPath);
+    if (hit && sameStat(hit.stat, st)) return hit.version;
+    const raw = JSON.parse(readFileSync11(stampPath, "utf8"));
+    const version2 = typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
+    if (stampCache.size > 64) stampCache.clear();
+    stampCache.set(stampPath, {
+      stat: { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size },
+      version: version2
+    });
+    return version2;
+  } catch {
+    stampCache.delete(stampPath);
+    return null;
+  }
+}
+function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path23.join(homedir5(), ".agents", "skills")) {
+  const canonicalRealRoot = safeRealpath2(canonicalSkillsDir);
+  const reports = [];
+  for (const target of targets) {
+    const targetRealDir = safeRealpath2(target.dir);
+    for (const skill of BUNDLED_SKILL_NAMES) {
+      const dest = path23.join(target.dir, skill);
+      let st;
+      try {
+        st = lstatSync5(dest);
+      } catch {
+        continue;
+      }
+      let inspectDir = dest;
+      if (st.isSymbolicLink()) {
+        const canonicalSkillPath = canonicalRealRoot ? path23.join(canonicalRealRoot, skill) : null;
+        let canonicalIsRealDir = false;
+        if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
+          try {
+            const canonicalStat = lstatSync5(canonicalSkillPath);
+            canonicalIsRealDir = !canonicalStat.isSymbolicLink() && canonicalStat.isDirectory();
+          } catch {
+            canonicalIsRealDir = false;
+          }
+        }
+        const realDest = canonicalIsRealDir ? safeRealpath2(dest) : null;
+        const expectedCanonical = canonicalIsRealDir && canonicalSkillPath ? safeRealpath2(canonicalSkillPath) : null;
+        if (!realDest || !expectedCanonical || realDest !== expectedCanonical) {
+          reports.push({ target: target.name, skill, state: "symlink" });
+          continue;
+        }
+        inspectDir = realDest;
+      } else if (!st.isDirectory()) {
+        continue;
+      }
+      const installedVersion = readStampVersion(path23.join(inspectDir, SKILL_VERSION_FILE));
+      reports.push(
+        installedVersion ? {
+          target: target.name,
+          skill,
+          state: installedVersion === serverVersion ? "current" : "stale",
+          installedVersion
+        } : { target: target.name, skill, state: "untracked" }
+      );
+    }
+  }
+  return reports;
+}
+function formatSkillsStatusLine(reports, serverVersion) {
+  if (!reports.length) return void 0;
+  const stale = reports.filter((r) => r.state === "stale");
+  if (stale.length) {
+    const details = stale.map((r) => `${r.target}/${r.skill} (${r.installedVersion})`).join(", ");
+    return `bundled skills: stale vs server ${serverVersion} (${details}) \u2014 run \`antigravity-mcp-install-skills\` to sync`;
+  }
+  const untracked = reports.filter((r) => r.state === "untracked").length;
+  if (untracked)
+    return `bundled skills: ${untracked} installed without version stamp \u2014 run \`antigravity-mcp-install-skills\` to refresh`;
+  const symlinks = reports.filter((r) => r.state === "symlink").length;
+  const current = reports.filter((r) => r.state === "current").length;
+  if (current && symlinks)
+    return `bundled skills: ${current} current (${serverVersion}), ${symlinks} symlinked checkout`;
+  return symlinks ? `bundled skills: ${symlinks} symlinked checkout` : `bundled skills: up to date (${serverVersion})`;
+}
+
+// src/server-handlers.ts
+import path24 from "node:path";
+
 // src/status-view.ts
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 function authFailureRunsText(failures) {
   return failures === 1 ? "the last run failed authentication" : `the last ${failures} runs failed authentication`;
 }
@@ -51601,7 +54418,7 @@ function deriveLoginStatus(input2) {
   return void 0;
 }
 function makeNonce() {
-  return randomBytes6(6).toString("hex");
+  return randomBytes8(6).toString("hex");
 }
 function buildDelegationPluginMeta(record2, redactEnabled) {
   const payload = redactEnabled ? redactDeep(record2).value : record2;
@@ -51773,6 +54590,17 @@ function buildStatusStructured(input2) {
     },
     ...input2.status.upstream ? { upstream: { ...input2.status.upstream } } : {},
     ...input2.status.drain?.draining ? { drain: { ...input2.status.drain } } : {},
+    ...input2.daemon ? {
+      daemon: {
+        mode: input2.daemon.mode,
+        pid: input2.daemon.pid,
+        bootId: input2.daemon.bootId,
+        clients: input2.daemon.clients,
+        idleSec: input2.daemon.idleSec,
+        startedAt: input2.daemon.startedAt,
+        ...input2.daemon.pendingRestart ? { pendingRestart: true } : {}
+      }
+    } : {},
     spend: {
       totalTokens: input2.status.spent,
       budgetTokens: input2.status.budget ?? null,
@@ -51843,7 +54671,12 @@ function buildSetModelStructured(pref) {
 async function handleStatusTool(input2) {
   const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version: version2, protocolLabel } = input2;
   const observedAt = Date.now();
-  const identityLines = [bridgeStatusLine(), ...input2.driftLine ? [input2.driftLine] : []];
+  const daemonLine = input2.daemon ? `daemon: ${input2.daemon.mode} pid ${input2.daemon.pid} (${input2.daemon.clients} client${input2.daemon.clients === 1 ? "" : "s"}, idle ${input2.daemon.idleSec}s${input2.daemon.pendingRestart ? ", pending restart" : ""})` : void 0;
+  const identityLines = [
+    bridgeStatusLine(),
+    ...daemonLine ? [daemonLine] : [],
+    ...input2.driftLine ? [input2.driftLine] : []
+  ];
   const activeRuns = delegator.activeRuns();
   const recentRuns = delegator.recentRuns(recentRunsLimit);
   if (detail === "live") {
@@ -51862,6 +54695,7 @@ async function handleStatusTool(input2) {
       ...liveModelsErr ? { modelsError: liveModelsErr.message } : {},
       ...login2 ? { login: login2 } : {},
       now: observedAt,
+      ...input2.daemon ? { daemon: input2.daemon } : {},
       ...input2.updateLine ? { updateLine: input2.updateLine } : {}
     });
     return {
@@ -51923,6 +54757,7 @@ async function handleStatusTool(input2) {
     ...diag,
     agents,
     now: observedAt,
+    ...input2.daemon ? { daemon: input2.daemon } : {},
     ...input2.updateLine ? { updateLine: input2.updateLine } : {},
     ...input2.skillsLine ? { skillsLine: input2.skillsLine } : {}
   });
@@ -52068,149 +54903,14 @@ ${extraLines}` : ""}`, !invalid);
   return { ...bare, ...errMeta ? { _meta: errMeta } : {}, ...extraStructured };
 }
 
-// src/skills-status.ts
-import { lstatSync as lstatSync4, readFileSync as readFileSync9, realpathSync as realpathSync5, statSync as statSync8 } from "node:fs";
-import { homedir as homedir5 } from "node:os";
-import path21 from "node:path";
-var SKILL_VERSION_FILE = ".antigravity-mcp-version";
-var BUNDLED_SKILL_NAMES = ["antigravity-mcp", "antigravity-mcp-routing"];
-var stampCache = /* @__PURE__ */ new Map();
-function defaultSkillTargets(env = process.env, home = homedir5()) {
-  const xdgConfig = env.XDG_CONFIG_HOME || path21.join(home, ".config");
-  const claudeRoot = env.CLAUDE_CONFIG_DIR || path21.join(home, ".claude");
-  return [
-    { name: "Claude Code", dir: path21.join(claudeRoot, "skills") },
-    { name: "Codex / shared agents", dir: path21.join(home, ".agents", "skills") },
-    { name: "Cursor", dir: path21.join(home, ".cursor", "skills") },
-    { name: "OpenCode", dir: path21.join(xdgConfig, "opencode", "skills") },
-    { name: "Pi", dir: path21.join(home, ".pi", "agent", "skills") },
-    { name: "Windsurf", dir: path21.join(home, ".codeium", "windsurf", "skills") },
-    { name: "GitHub Copilot", dir: path21.join(home, ".copilot", "skills") },
-    { name: "Cline", dir: path21.join(home, ".cline", "skills") },
-    { name: "Roo Code", dir: path21.join(home, ".roo", "skills") },
-    { name: "Goose", dir: path21.join(xdgConfig, "goose", "skills") },
-    { name: "zcode", dir: path21.join(home, ".zcode", "skills") }
-  ];
-}
-function safeRealpath2(p) {
-  try {
-    return realpathSync5(p);
-  } catch {
-    return null;
-  }
-}
-function readStampVersion(stampPath) {
-  try {
-    const st = statSync8(stampPath);
-    const hit = stampCache.get(stampPath);
-    if (hit && sameStat(hit.stat, st)) return hit.version;
-    const raw = JSON.parse(readFileSync9(stampPath, "utf8"));
-    const version2 = typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
-    if (stampCache.size > 64) stampCache.clear();
-    stampCache.set(stampPath, {
-      stat: { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size },
-      version: version2
-    });
-    return version2;
-  } catch {
-    stampCache.delete(stampPath);
-    return null;
-  }
-}
-function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path21.join(homedir5(), ".agents", "skills")) {
-  const canonicalRealRoot = safeRealpath2(canonicalSkillsDir);
-  const reports = [];
-  for (const target of targets) {
-    const targetRealDir = safeRealpath2(target.dir);
-    for (const skill of BUNDLED_SKILL_NAMES) {
-      const dest = path21.join(target.dir, skill);
-      let st;
-      try {
-        st = lstatSync4(dest);
-      } catch {
-        continue;
-      }
-      let inspectDir = dest;
-      if (st.isSymbolicLink()) {
-        const canonicalSkillPath = canonicalRealRoot ? path21.join(canonicalRealRoot, skill) : null;
-        let canonicalIsRealDir = false;
-        if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
-          try {
-            const canonicalStat = lstatSync4(canonicalSkillPath);
-            canonicalIsRealDir = !canonicalStat.isSymbolicLink() && canonicalStat.isDirectory();
-          } catch {
-            canonicalIsRealDir = false;
-          }
-        }
-        const realDest = canonicalIsRealDir ? safeRealpath2(dest) : null;
-        const expectedCanonical = canonicalIsRealDir && canonicalSkillPath ? safeRealpath2(canonicalSkillPath) : null;
-        if (!realDest || !expectedCanonical || realDest !== expectedCanonical) {
-          reports.push({ target: target.name, skill, state: "symlink" });
-          continue;
-        }
-        inspectDir = realDest;
-      } else if (!st.isDirectory()) {
-        continue;
-      }
-      const installedVersion = readStampVersion(path21.join(inspectDir, SKILL_VERSION_FILE));
-      reports.push(
-        installedVersion ? {
-          target: target.name,
-          skill,
-          state: installedVersion === serverVersion ? "current" : "stale",
-          installedVersion
-        } : { target: target.name, skill, state: "untracked" }
-      );
-    }
-  }
-  return reports;
-}
-function formatSkillsStatusLine(reports, serverVersion) {
-  if (!reports.length) return void 0;
-  const stale = reports.filter((r) => r.state === "stale");
-  if (stale.length) {
-    const details = stale.map((r) => `${r.target}/${r.skill} (${r.installedVersion})`).join(", ");
-    return `bundled skills: stale vs server ${serverVersion} (${details}) \u2014 run \`antigravity-mcp-install-skills\` to sync`;
-  }
-  const untracked = reports.filter((r) => r.state === "untracked").length;
-  if (untracked)
-    return `bundled skills: ${untracked} installed without version stamp \u2014 run \`antigravity-mcp-install-skills\` to refresh`;
-  const symlinks = reports.filter((r) => r.state === "symlink").length;
-  const current = reports.filter((r) => r.state === "current").length;
-  if (current && symlinks)
-    return `bundled skills: ${current} current (${serverVersion}), ${symlinks} symlinked checkout`;
-  return symlinks ? `bundled skills: ${symlinks} symlinked checkout` : `bundled skills: up to date (${serverVersion})`;
-}
-
-// src/server.ts
+// src/server-handlers.ts
 var VERSION = BRIDGE_VERSION;
 var SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
 var SERVER_CACHE_HINTS = {
   "tools/list": { ttlMs: 3e5, cacheScope: "public" },
+  "resources/templates/list": { ttlMs: 3e5, cacheScope: "public" },
   "server/discover": { ttlMs: 3e5, cacheScope: "public" }
 };
-function makeDefaultCwdResolver(server) {
-  let cached2;
-  try {
-    server.server.setNotificationHandler("notifications/roots/list_changed", () => {
-      cached2 = void 0;
-    });
-  } catch {
-  }
-  return async () => {
-    if (cached2 !== void 0) return cached2 ?? process.cwd();
-    const caps = server.server.getClientCapabilities();
-    if (!caps?.roots) return process.cwd();
-    try {
-      const result = await server.server.listRoots(void 0, { timeout: 2e3 });
-      const firstFile = result.roots.find((r) => r.uri.startsWith("file://"));
-      cached2 = firstFile ? fileURLToPath3(firstFile.uri) : null;
-      return cached2 ?? process.cwd();
-    } catch {
-      return process.cwd();
-    }
-  };
-}
 var MODEL_ELICIT_KEY = "model";
 async function buildModelElicitation(delegator) {
   const [suggested, available] = await Promise.all([
@@ -52263,10 +54963,11 @@ async function applyModelElicitationResponse(delegator, ctx) {
   return { ok: true };
 }
 function createToolHandler(tool, cfg, delegator, options = {}) {
+  const resolveCwd = (cwd) => options.clientCwd && !path24.isAbsolute(cwd) ? path24.resolve(options.clientCwd, cwd) : cwd;
   const canElicit = options.canElicit ?? (() => false);
   const unsuccessful = (rec) => isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text2, delegationFailed = true) => makeFailedToolResult(cfg, text2, delegationFailed);
-  const headerNotice = () => [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()].filter(Boolean).join("; ") || void 0;
+  const headerNotice = () => options.consumeHeaderNotice ? options.consumeHeaderNotice() : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()].filter(Boolean).join("; ") || void 0;
   const handle = async (args, ctx) => {
     const nonce = makeNonce();
     const gated = async (delegate) => {
@@ -52301,7 +55002,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           ...updateLine ? { updateLine } : {},
           ...driftLine ? { driftLine } : {},
           ...parsed.detail !== "live" && options.inspectSkills ? { skillsLine: options.inspectSkills() } : {},
-          ...options.faultLog ? { faultLog: options.faultLog } : {}
+          ...options.faultLog ? { faultLog: options.faultLog } : {},
+          ...options.daemonInfo ? { daemon: options.daemonInfo() } : {}
         });
       }
       if (tool.kind === "configure") {
@@ -52335,6 +55037,28 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
       if (tool.kind === "get_run") {
         const parsed = GET_RUN_SCHEMA.parse(args);
         const progress2 = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+        const watchedIds = new Set(parsed.run_ids ?? (parsed.run_id ? [parsed.run_id] : []));
+        const unsubProgress = progress2 && (parsed.wait_sec ?? 0) > 0 ? delegator.runEvents.subscribe((event) => {
+          if (event.kind !== "run_progress" || !event.runId || !watchedIds.has(event.runId)) {
+            return;
+          }
+          progress2.onProgress({
+            stepIndex: event.step ?? 0,
+            stepType: "running",
+            tokens: event.tokens ?? 0,
+            ...event.cacheReadTokens !== void 0 ? {
+              usage: {
+                inputTokens: 0,
+                outputTokens: 0,
+                thinkingTokens: 0,
+                cacheReadTokens: event.cacheReadTokens,
+                totalTokens: event.tokens ?? 0
+              }
+            } : {},
+            text: event.preview ?? "",
+            ...event.model ? { model: event.model } : {}
+          });
+        }) : void 0;
         try {
           if (parsed.run_ids?.length) {
             const anyRes = await delegator.getRunsAny(parsed.run_ids, {
@@ -52379,6 +55103,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
             isError: unsuccessful(record2) || void 0
           };
         } finally {
+          unsubProgress?.();
           progress2?.stop();
         }
       }
@@ -52387,7 +55112,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const records = delegator.listRuns({
           state: parsed.state,
           limit: parsed.limit,
-          cwd: parsed.cwd,
+          cwd: parsed.cwd ? resolveCwd(parsed.cwd) : void 0,
           failureKind: parsed.failure_kind
         });
         const runs = records.map(structuredRunSummary);
@@ -52400,7 +55125,12 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const parsed = STEER_RUN_SCHEMA.parse(args);
         const mode = parsed.mode ?? "append";
         if (parsed.run_id) {
-          const result = delegator.steerRun(parsed.run_id, parsed.message, mode);
+          const result = delegator.steerRun(
+            parsed.run_id,
+            parsed.message,
+            mode,
+            options.clientDepth
+          );
           return {
             content: [{ type: "text", text: renderSteerResult(result, nonce) }],
             ...result.accepted ? {} : { isError: true }
@@ -52412,7 +55142,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
             ...parsed.all_active ? { allActive: true } : {}
           },
           parsed.message,
-          mode
+          mode,
+          options.clientDepth
         );
         return {
           content: [{ type: "text", text: renderSteerBroadcast(broadcast, nonce) }],
@@ -52427,13 +55158,15 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const result = wantsCancel ? await delegator.cancelRun({
           runId: parsed.run_id,
           allQueued: parsed.all_queued,
-          all: parsed.all
+          all: parsed.all,
+          pause: parsed.pause
         }) : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
         const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : void 0;
         return {
           content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
           structuredContent: {
             ...wantsCancel ? { outcomes: structuredCancelOutcomes(result) } : {},
+            ...result.paused?.length ? { paused_count: result.paused.length } : {},
             ...drain ? {
               draining: drain.draining,
               safe_to_update: drain.safeToUpdate,
@@ -52453,7 +55186,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
       });
       const signal = signalOf(ctx);
       const settleSaved = async (rec) => isTerminalState(rec.state) ? rec : (await delegator.getRun(rec.runId, { waitSec: routing.wait_sec ?? timeoutSec, signal })).record;
-      const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
+      const cwd = routing.cwd ? resolveCwd(routing.cwd) : options.defaultCwd ? await options.defaultCwd() : process.cwd();
       const writableDirs = [
         ...routing.scratch_dir ? [routing.scratch_dir] : [],
         ...routing.writable_dirs ?? []
@@ -52489,6 +55222,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         ...routing.max_queue_wait_sec !== void 0 ? { maxQueueWaitSec: routing.max_queue_wait_sec } : {},
         ...routing.after?.length ? { after: routing.after } : {},
         ...routing.idle_timeout_sec !== void 0 ? { idleTimeoutSec: routing.idle_timeout_sec } : {},
+        ...routing.wrap_up_sec !== void 0 ? { wrapUpSec: routing.wrap_up_sec } : {},
         ...routing.idempotency_key ? { idempotencyKey: routing.idempotency_key } : {},
         ...routing.retry_failed !== void 0 ? { retryFailed: routing.retry_failed } : {},
         ...routing.client_ref ? { clientRef: routing.client_ref } : {},
@@ -52496,11 +55230,148 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         ...tool.kind !== "fanout" && routing.prompt_file ? { promptFile: routing.prompt_file } : {},
         ...tool.kind !== "fanout" && routing.output_path ? { outputPath: routing.output_path } : {},
         ...routing.allow_duplicate !== void 0 ? { allowDuplicate: routing.allow_duplicate } : {},
+        ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
         timeoutSec,
         ...signal ? { signal } : {},
         ...progress ? { onProgress: progress.onProgress } : {}
       };
       try {
+        if (tool.name === "follow_up" && (args.resume_run_id !== void 0 || args.resume_run_ids !== void 0 || args.resume_state !== void 0)) {
+          const parsed = tool.schema.parse(args);
+          if (parsed.resume_run_ids?.length || parsed.resume_state) {
+            if (!parsed.dry_run && parsed.resume_mode !== "session") {
+              const modelGate = await gated(() => delegator.ensureModelSelected(routing.model));
+              if (modelGate.kind === "input") return modelGate.result;
+            }
+            const bulk = await delegator.resumeRuns({
+              ...parsed.resume_run_ids ? { runIds: parsed.resume_run_ids } : {},
+              ...parsed.resume_state ? { state: parsed.resume_state } : {},
+              ...routing.cwd ? { cwd } : {},
+              ...parsed.max_age_sec !== void 0 ? { maxAgeSec: parsed.max_age_sec } : {},
+              ...parsed.limit !== void 0 ? { limit: parsed.limit } : {},
+              ...parsed.resume_mode ? { mode: parsed.resume_mode } : {},
+              ...parsed.question ? { question: parsed.question } : {},
+              ...routing.model ? { model: routing.model } : {},
+              ...routing.effort ? { effort: routing.effort } : {},
+              ...routing.exclude_model_family ? { excludeModelFamilies: [routing.exclude_model_family] } : {},
+              ...routing.write !== void 0 ? { write: routing.write } : {},
+              ...routing.write_scope ? { writeScope: routing.write_scope } : {},
+              ...routing.write_paths?.length ? { writePaths: routing.write_paths } : {},
+              ...routing.write_profiles?.length ? { writeProfiles: routing.write_profiles } : {},
+              ...routing.backup !== void 0 ? { backup: routing.backup } : {},
+              ...routing.brief_precedence !== void 0 ? { briefPrecedence: routing.brief_precedence } : {},
+              dryRun: parsed.dry_run === true,
+              ...routing.timeout_sec !== void 0 ? { timeoutSec: routing.timeout_sec } : {},
+              ...routing.wrap_up_sec !== void 0 ? { wrapUpSec: routing.wrap_up_sec } : {},
+              ...routing.max_tokens !== void 0 ? { maxTokens: routing.max_tokens } : {},
+              ...routing.max_cache_read_tokens !== void 0 ? { maxCacheReadTokens: routing.max_cache_read_tokens } : {},
+              ...routing.idle_timeout_sec !== void 0 ? { idleTimeoutSec: routing.idle_timeout_sec } : {},
+              ...routing.priority ? { priority: routing.priority } : {},
+              ...routing.allow_duplicate !== void 0 ? { allowDuplicate: routing.allow_duplicate } : {},
+              ...routing.client_ref ? { clientRef: routing.client_ref } : {},
+              ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {}
+            });
+            return {
+              content: [{ type: "text", text: renderBulkResumeResult(bulk, nonce, cfg.redact) }],
+              structuredContent: structuredBulkResumeResult(bulk),
+              ...bulk.total > 0 && bulk.failed === bulk.total ? { isError: true } : {}
+            };
+          }
+          const outcome2 = await gated(
+            () => delegator.resumeRun({
+              runId: parsed.resume_run_id,
+              ...parsed.resume_mode ? { mode: parsed.resume_mode } : {},
+              ...parsed.question ? { question: parsed.question } : {},
+              ...routing.model ? { model: routing.model } : {},
+              ...routing.effort ? { effort: routing.effort } : {},
+              ...routing.exclude_model_family ? { excludeModelFamilies: [routing.exclude_model_family] } : {},
+              ...routing.write !== void 0 ? { write: routing.write } : {},
+              ...routing.write_scope ? { writeScope: routing.write_scope } : {},
+              ...routing.write_paths?.length ? { writePaths: routing.write_paths } : {},
+              ...routing.write_profiles?.length ? { writeProfiles: routing.write_profiles } : {},
+              ...routing.backup !== void 0 ? { backup: routing.backup } : {},
+              ...routing.brief_precedence !== void 0 ? { briefPrecedence: routing.brief_precedence } : {},
+              ...routing.timeout_sec !== void 0 ? { timeoutSec: routing.timeout_sec } : {},
+              ...routing.wrap_up_sec !== void 0 ? { wrapUpSec: routing.wrap_up_sec } : {},
+              ...routing.max_tokens !== void 0 ? { maxTokens: routing.max_tokens } : {},
+              ...routing.max_cache_read_tokens !== void 0 ? { maxCacheReadTokens: routing.max_cache_read_tokens } : {},
+              ...routing.idle_timeout_sec !== void 0 ? { idleTimeoutSec: routing.idle_timeout_sec } : {},
+              ...routing.priority ? { priority: routing.priority } : {},
+              ...routing.background !== void 0 ? { background: routing.background } : {},
+              ...routing.wait_sec !== void 0 ? { waitSec: routing.wait_sec } : {},
+              ...routing.output_path ? { outputPath: routing.output_path } : {},
+              ...routing.allow_duplicate !== void 0 ? { allowDuplicate: routing.allow_duplicate } : {},
+              ...routing.client_ref ? { clientRef: routing.client_ref } : {},
+              ...routing.title ? { title: routing.title } : {},
+              ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
+              ...options.keepAliveOnDisconnect ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect } : {},
+              ...signal ? { signal } : {},
+              ...progress ? { onProgress: progress.onProgress } : {}
+            })
+          );
+          if (outcome2.kind === "input") return outcome2.result;
+          const dispatch2 = outcome2.value;
+          const updateNotice2 = headerNotice();
+          if (dispatch2.kind === "detached") {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: renderDetachedRun(dispatch2.record, nonce, {
+                    queuePosition: dispatch2.queuePosition,
+                    queueLoad: dispatch2.queueLoad,
+                    queueBlocker: dispatch2.queueBlocker,
+                    deduplicated: dispatch2.deduplicated,
+                    updateNotice: updateNotice2,
+                    redact: cfg.redact
+                  })
+                }
+              ]
+            };
+          }
+          if (dispatch2.kind === "saved") {
+            const saved = routing.background ? dispatch2.record : await settleSaved(dispatch2.record);
+            if (!isTerminalState(saved.state)) {
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: renderDetachedRun(saved, nonce, {
+                      deduplicated: true,
+                      updateNotice: updateNotice2,
+                      redact: cfg.redact
+                    })
+                  }
+                ]
+              };
+            }
+            const structured3 = structuredOfRecord(saved) ?? failureStructuredOfRecord(saved);
+            const savedRecord = delegator.recentRuns().find((r) => r.runId === saved.runId) ?? completedFromRunRecord(saved);
+            const text2 = renderRunRecord(saved, nonce, { deduplicated: true, redact: cfg.redact });
+            const reply = unsuccessful(saved) ? failed(text2) : { content: [{ type: "text", text: text2 }] };
+            return {
+              ...reply,
+              ...structured3 ? { structuredContent: { ...structured3, record_text: text2 } } : {},
+              _meta: buildDelegationPluginMeta(savedRecord, cfg.redact)
+            };
+          }
+          const delegation2 = dispatch2.delegation;
+          const structured2 = structuredOf(delegation2);
+          const record3 = delegation2.runId ? delegator.recentRuns(10).find((r) => r.runId === delegation2.runId) : void 0;
+          const meta4 = record3 ? buildDelegationPluginMeta(record3, cfg.redact) : void 0;
+          const effectiveTimeoutSec = (delegation2.runId ? delegator.peekRun(delegation2.runId)?.timeoutSec : void 0) ?? timeoutSec;
+          return {
+            content: [
+              {
+                type: "text",
+                text: renderDelegation(delegation2, effectiveTimeoutSec, nonce, updateNotice2)
+              }
+            ],
+            ...structured2 ? { structuredContent: structured2 } : {},
+            ...meta4 ? { _meta: meta4 } : {},
+            isError: delegation2.timedOut || void 0
+          };
+        }
         if (tool.kind === "fanout") {
           if (routing.prompt_file || routing.output_path) {
             throw new InvalidRequestError(
@@ -52513,7 +55384,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
             () => delegator.runMany(base, fanoutLegs(args), {
               modelsChosen,
               background: routing.background,
-              waitSec: routing.wait_sec
+              waitSec: routing.wait_sec,
+              ...options.keepAliveOnDisconnect ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect } : {}
             })
           );
           if (outcome2.kind === "input") return outcome2.result;
@@ -52573,7 +55445,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const outcome = await gated(
           () => delegator.dispatch(base, {
             background: routing.background,
-            waitSec: routing.wait_sec
+            waitSec: routing.wait_sec,
+            ...options.keepAliveOnDisconnect ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect } : {}
           })
         );
         if (outcome.kind === "input") return outcome.result;
@@ -52654,7 +55527,32 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
     return cfg.redact ? redactDeep(response).value : response;
   };
 }
-function createServerRuntime(env = process.env) {
+
+// src/server.ts
+function makeDefaultCwdResolver(server, fallbackCwd) {
+  const defaultDir = () => fallbackCwd ?? process.cwd();
+  let cached2;
+  try {
+    server.server.setNotificationHandler("notifications/roots/list_changed", () => {
+      cached2 = void 0;
+    });
+  } catch {
+  }
+  return async () => {
+    if (cached2 !== void 0) return cached2 ?? defaultDir();
+    const caps = server.server.getClientCapabilities();
+    if (!caps?.roots) return defaultDir();
+    try {
+      const result = await server.server.listRoots(void 0, { timeout: 2e3 });
+      const firstFile = result.roots.find((r) => r.uri.startsWith("file://"));
+      cached2 = firstFile ? fileURLToPath3(firstFile.uri) : null;
+      return cached2 ?? defaultDir();
+    } catch {
+      return defaultDir();
+    }
+  };
+}
+function createServerRuntime(env = process.env, runtimeOpts = {}) {
   const cfg = loadConfig(env);
   const faultLog = new FileFaultLog(faultsFile(env));
   const runStore = new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
@@ -52732,18 +55630,23 @@ function createServerRuntime(env = process.env) {
     activeDelegator?.shutdown();
     removeLogDir();
   };
-  unregisterShutdown = installShutdown(shutdown);
+  unregisterShutdown = runtimeOpts.installSignalHandlers === false ? () => {
+  } : installShutdown(shutdown);
   const versionDrift = new VersionDriftMonitor();
   const inspectSkills = () => formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
   return {
     shutdown,
     updateMonitor,
-    createMcpServer: (era) => {
+    ready,
+    delegator: () => activeDelegator,
+    createMcpServer: (era, clientCtx) => {
       const server = createMcpServerWithTools(cfg, ready, {
+        era,
         updateMonitor,
         versionDrift,
         inspectSkills,
-        faultLog
+        faultLog,
+        clientCtx
       });
       if (era === "modern") {
         setImmediate(() => {
@@ -52819,17 +55722,52 @@ function clientCapabilitiesFor(server, ctx) {
 function createMcpServerWithTools(cfg, delegatorOrReady, options) {
   const server = new McpServer(
     { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
-    { cacheHints: SERVER_CACHE_HINTS, instructions: SERVER_INSTRUCTIONS }
+    {
+      capabilities: { resources: { subscribe: true, listChanged: true } },
+      cacheHints: SERVER_CACHE_HINTS,
+      instructions: SERVER_INSTRUCTIONS
+    }
   );
+  registerRunResources(server, delegatorOrReady, {
+    era: options.era,
+    redact: cfg.redact
+  });
   const canElicit = (ctx) => Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);
-  const defaultCwd = makeDefaultCwdResolver(server);
+  const clientCtx = options.clientCtx;
+  const defaultCwd = makeDefaultCwdResolver(server, clientCtx?.clientCwd);
+  const perConnectionNotices = Boolean(clientCtx?.keepAliveOnDisconnect);
+  const seenNotices = /* @__PURE__ */ new Set();
+  const consumeHeaderNotice = perConnectionNotices ? () => {
+    const parts = [];
+    const drift = options.versionDrift?.statusLine();
+    if (drift && !seenNotices.has(`drift:${drift}`)) {
+      seenNotices.add(`drift:${drift}`);
+      parts.push(drift);
+    }
+    const upd = options.updateMonitor?.status;
+    if (upd?.state === "available") {
+      const key = `update:${upd.latest}`;
+      if (!seenNotices.has(key)) {
+        seenNotices.add(key);
+        parts.push(
+          `update available: v${upd.latest} (running v${VERSION}; run \`${upd.upgradeCommand}\`)`
+        );
+      }
+    }
+    return parts.join("; ") || void 0;
+  } : void 0;
   const handlerOpts = {
     canElicit,
     updateMonitor: options.updateMonitor,
     ...options.versionDrift ? { versionDrift: options.versionDrift } : {},
+    ...consumeHeaderNotice ? { consumeHeaderNotice } : {},
     inspectSkills: options.inspectSkills,
     defaultCwd,
-    faultLog: options.faultLog
+    ...clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {},
+    faultLog: options.faultLog,
+    ...clientCtx?.clientDepth !== void 0 ? { clientDepth: clientCtx.clientDepth } : {},
+    ...clientCtx?.keepAliveOnDisconnect && clientCtx.isDisconnected ? { keepAliveOnDisconnect: clientCtx.isDisconnected } : {},
+    ...clientCtx?.daemonInfo ? { daemonInfo: clientCtx.daemonInfo } : {}
   };
   for (const tool of TOOLS) {
     const meta3 = {
@@ -52859,7 +55797,950 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
   return server;
 }
 
+// src/daemon-server.ts
+function isSocketListening(socketPath) {
+  return new Promise((resolve2) => {
+    const probe = net.createConnection(socketPath);
+    let settled = false;
+    const done = (listening) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      probe.destroy();
+      resolve2(listening);
+    };
+    const timer = setTimeout(() => done(true), 300);
+    timer.unref?.();
+    probe.once("connect", () => done(true));
+    probe.once("error", () => done(false));
+  });
+}
+async function startDaemonServer(opts) {
+  const env = opts.env ?? process.env;
+  const cfg = opts.cfg ?? loadConfig(env);
+  const configDigest = daemonConfigDigest(cfg, env);
+  const entryHash = entryFileHash(opts.entryPath, VERSION);
+  const paths2 = daemonPaths(configDigest, env);
+  const token = randomBytes9(32).toString("hex");
+  const startedAt = Date.now();
+  const pidStart = currentProcessStartToken();
+  ensureSafeOwnerDir(paths2.metaDir);
+  const existing = readDaemonMeta(paths2.metaFile);
+  if (existing && existing.configDigest === configDigest && existing.pid !== process.pid && isProcessAlive(existing.pid, existing.pidStart)) {
+    throw new Error(
+      `Refusing to start daemon: pid ${existing.pid} already owns this configuration partition.`
+    );
+  }
+  if (paths2.socketDir) {
+    ensureSafeOwnerDir(paths2.socketDir);
+    if (await isSocketListening(paths2.socketPath)) {
+      throw new Error(
+        `Refusing to start daemon: another process is already listening on ${paths2.socketPath}.`
+      );
+    }
+    try {
+      rmSync11(paths2.socketPath, { force: true });
+    } catch {
+    }
+  }
+  const runtime = createServerRuntime(env, { installSignalHandlers: false });
+  const ignoreSighup = () => {
+  };
+  if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
+  const clients = /* @__PURE__ */ new Map();
+  const pendingSockets = /* @__PURE__ */ new Set();
+  let closed = false;
+  let pendingRestart = false;
+  let stopWhenDrained = false;
+  let lastBusyAt = Date.now();
+  let unsubEvents;
+  const drainCounts = () => {
+    const d = runtime.delegator();
+    if (!d) return { inFlight: 0, queued: 0, draining: false, safeToUpdate: true };
+    const st = d.drainState();
+    return {
+      inFlight: st.inFlight,
+      queued: st.queued,
+      draining: st.draining,
+      safeToUpdate: st.safeToUpdate
+    };
+  };
+  const runtimeSummary = () => ({
+    mode: "daemon",
+    pid: process.pid,
+    bootId: PROCESS_BOOT_ID,
+    clients: clients.size,
+    idleSec: cfg.daemonIdleSec,
+    startedAt,
+    socketPath: paths2.socketPath,
+    ...pendingRestart ? { pendingRestart: true } : {}
+  });
+  const buildStatus = () => {
+    const dc = drainCounts();
+    return {
+      ...runtimeSummary(),
+      version: VERSION,
+      entryHash,
+      ...dc
+    };
+  };
+  const meta3 = {
+    proto: DAEMON_PROTO_VERSION,
+    pid: process.pid,
+    ...pidStart ? { pidStart } : {},
+    bootId: PROCESS_BOOT_ID,
+    version: VERSION,
+    entryHash,
+    configDigest,
+    socketPath: paths2.socketPath,
+    token,
+    startedAt
+  };
+  const cleanupFiles = () => {
+    const current = readDaemonMeta(paths2.metaFile);
+    if (!current || current.bootId === PROCESS_BOOT_ID) {
+      try {
+        rmSync11(paths2.metaFile, { force: true });
+      } catch {
+      }
+      if (process.platform !== "win32") {
+        try {
+          rmSync11(paths2.socketPath, { force: true });
+        } catch {
+        }
+      }
+    }
+  };
+  const server = net.createServer();
+  const DRAIN_CLIENT_GRACE_MS = 500;
+  let drainGraceTimer;
+  const close = async (closeOpts = {}) => {
+    if (closed) return;
+    closed = true;
+    clearInterval(idleTimer);
+    if (drainGraceTimer) {
+      clearTimeout(drainGraceTimer);
+      drainGraceTimer = void 0;
+    }
+    if (process.platform !== "win32") process.off("SIGHUP", ignoreSighup);
+    unsubEvents?.();
+    unsubEvents = void 0;
+    cleanupFiles();
+    const serverClosed = new Promise((resolve2) => {
+      server.close(() => resolve2());
+    });
+    const pending = [...pendingSockets];
+    pendingSockets.clear();
+    for (const sock of pending) {
+      try {
+        sock.destroy();
+      } catch {
+      }
+    }
+    const handles = [...clients.entries()];
+    clients.clear();
+    await Promise.all(
+      handles.map(async ([sock, handle]) => {
+        try {
+          await handle.close();
+        } catch {
+        }
+        try {
+          sock.destroy();
+        } catch {
+        }
+      })
+    );
+    await serverClosed;
+    if (closeOpts.force !== false) {
+      runtime.shutdown();
+    }
+    opts.onStopped?.();
+  };
+  const scheduleDrainClose = () => {
+    if (closed || drainGraceTimer) return;
+    if (clients.size === 0) {
+      void close({ force: true });
+      return;
+    }
+    drainGraceTimer = setTimeout(() => {
+      drainGraceTimer = void 0;
+      void close({ force: true });
+    }, DRAIN_CLIENT_GRACE_MS);
+    drainGraceTimer.unref?.();
+  };
+  const maybeStopIfIdleOrDrained = () => {
+    if (closed) return;
+    const dc = drainCounts();
+    const busy = clients.size > 0 || dc.inFlight > 0 || dc.queued > 0;
+    if (busy) {
+      lastBusyAt = Date.now();
+      if (stopWhenDrained && dc.inFlight === 0 && dc.queued === 0) {
+        scheduleDrainClose();
+      }
+      return;
+    }
+    if (stopWhenDrained || pendingRestart) {
+      void close({ force: true });
+      return;
+    }
+    const onDisk = readDaemonMeta(paths2.metaFile);
+    if (!onDisk || onDisk.bootId !== PROCESS_BOOT_ID) {
+      void close({ force: true });
+      return;
+    }
+    if (cfg.daemonIdleSec > 0 && Date.now() - lastBusyAt >= cfg.daemonIdleSec * 1e3) {
+      void close({ force: true });
+    }
+  };
+  void runtime.ready.then(
+    (delegator) => {
+      if (closed) return;
+      unsubEvents = delegator.runEvents.subscribe((evt) => {
+        if (evt.kind === "run_settled" || evt.kind === "run_paused") {
+          lastBusyAt = Date.now();
+          maybeStopIfIdleOrDrained();
+        } else if (evt.kind === "run_started") {
+          lastBusyAt = Date.now();
+        }
+      });
+    },
+    () => {
+    }
+  );
+  const checkMs = opts.idleCheckMs ?? (cfg.daemonIdleSec > 0 ? Math.max(250, Math.min(5e3, cfg.daemonIdleSec * 500)) : 5e3);
+  const idleTimer = setInterval(maybeStopIfIdleOrDrained, checkMs);
+  idleTimer.unref?.();
+  const replyAndEnd = async (socket, payload) => {
+    try {
+      await writeNdjsonLine(socket, payload);
+    } catch {
+    } finally {
+      socket.end();
+    }
+  };
+  server.on("connection", (socket) => {
+    if (closed) {
+      socket.destroy();
+      return;
+    }
+    pendingSockets.add(socket);
+    socket.once("close", () => pendingSockets.delete(socket));
+    socket.setNoDelay?.(true);
+    void (async () => {
+      let line;
+      let leftover;
+      try {
+        ({ line, leftover } = await readOneNdjsonLine(socket));
+      } catch {
+        socket.destroy();
+        return;
+      }
+      let hello;
+      try {
+        hello = JSON.parse(line);
+      } catch {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_request",
+          message: "Malformed daemon handshake JSON."
+        });
+        return;
+      }
+      if (!hello || typeof hello !== "object" || hello.proto !== DAEMON_PROTO_VERSION) {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_proto",
+          message: `Unsupported daemon protocol version (expected ${DAEMON_PROTO_VERSION}).`
+        });
+        return;
+      }
+      if (!verifyDaemonToken(token, hello.token)) {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_token",
+          message: "Invalid daemon authentication token."
+        });
+        return;
+      }
+      if (hello.type === "ping") {
+        await replyAndEnd(socket, { ok: true, kind: "pong", pid: process.pid, version: VERSION });
+        return;
+      }
+      if (hello.type === "status") {
+        await replyAndEnd(socket, { ok: true, kind: "status", status: buildStatus() });
+        return;
+      }
+      if (hello.type === "stop") {
+        const mode = hello.mode === "force" ? "force" : "drain";
+        if (mode === "drain") {
+          const d = await runtime.ready;
+          d.setDraining(true, { lock: true });
+          stopWhenDrained = true;
+        }
+        const dc2 = drainCounts();
+        await replyAndEnd(socket, {
+          ok: true,
+          kind: "stopping",
+          mode,
+          inFlight: dc2.inFlight,
+          queued: dc2.queued
+        });
+        if (mode === "force") {
+          setImmediate(() => void close({ force: true }));
+        } else if (dc2.inFlight === 0 && dc2.queued === 0) {
+          setImmediate(() => scheduleDrainClose());
+        }
+        return;
+      }
+      if (hello.type !== "attach") {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_request",
+          message: "Unknown daemon handshake type."
+        });
+        return;
+      }
+      if (hello.configDigest !== configDigest) {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "config_mismatch",
+          message: "Daemon configuration digest mismatch."
+        });
+        return;
+      }
+      if (stopWhenDrained) {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "draining_closing",
+          message: "Daemon is draining to shut down."
+        });
+        return;
+      }
+      const versionMismatch = hello.version !== VERSION || hello.entryHash !== entryHash;
+      const dc = drainCounts();
+      if (versionMismatch) {
+        if (clients.size === 0 && dc.inFlight === 0 && dc.queued === 0) {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "version_mismatch_idle",
+            message: `Idle daemon v${VERSION} (${entryHash}) handing off to client v${hello.version} (${hello.entryHash}).`
+          });
+          setImmediate(() => void close({ force: true }));
+          return;
+        }
+        pendingRestart = true;
+      }
+      if (clients.size >= MAX_DAEMON_CLIENTS) {
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "busy_limit",
+          message: `Daemon client limit reached (${MAX_DAEMON_CLIENTS}).`
+        });
+        return;
+      }
+      try {
+        await writeNdjsonLine(socket, {
+          ok: true,
+          kind: "attached",
+          pid: process.pid,
+          bootId: PROCESS_BOOT_ID,
+          version: VERSION,
+          entryHash,
+          draining: dc.draining,
+          ...versionMismatch ? { mismatchedVersion: true } : {}
+        });
+      } catch {
+        socket.destroy();
+        return;
+      }
+      let disconnected = false;
+      const markDisconnected = () => {
+        disconnected = true;
+      };
+      socket.once("end", markDisconnected);
+      socket.once("close", markDisconnected);
+      socket.once("error", markDisconnected);
+      if (leftover.length > 0) socket.unshift(leftover);
+      const clientCwd = typeof hello.clientCwd === "string" && hello.clientCwd ? hello.clientCwd : void 0;
+      const clientDepth = typeof hello.clientDepth === "number" && Number.isInteger(hello.clientDepth) && hello.clientDepth >= 0 ? hello.clientDepth : 0;
+      const transport = new StdioServerTransport(socket, socket);
+      const handle = serveStdio(
+        ({ era }) => runtime.createMcpServer(era, {
+          clientCwd,
+          clientDepth,
+          keepAliveOnDisconnect: true,
+          isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
+          daemonInfo: runtimeSummary
+        }),
+        {
+          transport,
+          onerror: (err) => {
+            console.error(`${SERVER_NAME} daemon transport error:`, err);
+          }
+        }
+      );
+      pendingSockets.delete(socket);
+      clients.set(socket, handle);
+      lastBusyAt = Date.now();
+      socket.resume();
+      const onDetach = () => {
+        if (!clients.has(socket)) return;
+        clients.delete(socket);
+        lastBusyAt = Date.now();
+        void handle.close().catch(() => {
+        });
+        maybeStopIfIdleOrDrained();
+      };
+      socket.once("close", onDetach);
+      socket.once("end", onDetach);
+    })();
+  });
+  await new Promise((resolve2, reject) => {
+    const onErr = (err) => {
+      server.off("listening", onListen);
+      reject(err);
+    };
+    const onListen = () => {
+      server.off("error", onErr);
+      resolve2();
+    };
+    server.once("error", onErr);
+    server.once("listening", onListen);
+    server.listen(paths2.socketPath);
+  });
+  if (process.platform !== "win32") {
+    try {
+      chmodSync5(paths2.socketPath, 384);
+    } catch {
+    }
+  }
+  writeDaemonMeta(paths2.metaFile, meta3);
+  return {
+    meta: meta3,
+    socketPath: paths2.socketPath,
+    metaFile: paths2.metaFile,
+    status: buildStatus,
+    close
+  };
+}
+
+// src/daemon-client.ts
+var LOCK_STALE_MS = 15e3;
+var LOCK_WAIT_MS = 8e3;
+var SPAWN_READY_TIMEOUT_MS = 8e3;
+var HANDOFF_EXIT_WAIT_MS = 2500;
+var RELATIVE_STORAGE_ENV_KEYS = [
+  "AGY_RUN_STORE_DIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "TMPDIR",
+  "TMP",
+  "TEMP"
+];
+function resolveAgyPath(agyPath, baseCwd) {
+  if (path25.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path25.sep)) {
+    return agyPath;
+  }
+  return path25.resolve(baseCwd, agyPath);
+}
+function resolveRoots(roots, baseCwd) {
+  return roots.map((root) => path25.isAbsolute(root) ? root : path25.resolve(baseCwd, root));
+}
+function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
+  let copy;
+  for (const key of RELATIVE_STORAGE_ENV_KEYS) {
+    const raw = env[key]?.trim();
+    if (!raw || path25.isAbsolute(raw)) continue;
+    copy ??= { ...env };
+    copy[key] = path25.resolve(baseCwd, raw);
+  }
+  if (env.AGY_PATH) {
+    const executable = resolveAgyPath(env.AGY_PATH, baseCwd);
+    if (executable !== env.AGY_PATH) {
+      copy ??= { ...env };
+      copy.AGY_PATH = executable;
+    }
+  }
+  const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
+  if (roots.some((root) => !path25.isAbsolute(root))) {
+    const resolved = resolveRoots(roots, baseCwd);
+    const encoded = resolved.join(path25.delimiter);
+    const decoded = parseRoots(encoded);
+    if (decoded.length !== resolved.length || decoded.some((root, i) => root !== resolved[i])) {
+      throw new Error("Cannot represent the resolved launch directory in AGY_ALLOWED_ROOTS.");
+    }
+    copy ??= { ...env };
+    copy.AGY_ALLOWED_ROOTS = encoded;
+  }
+  return copy ?? env;
+}
+function sleep3(ms) {
+  return new Promise((resolve2) => {
+    setTimeout(resolve2, ms);
+  });
+}
+async function waitForDaemonExit(meta3, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (isProcessAlive(meta3.pid, meta3.pidStart)) {
+    if (Date.now() >= deadline) return false;
+    await sleep3(40);
+  }
+  return true;
+}
+function connectSocket(socketPath, timeoutMs = 2e3) {
+  return new Promise((resolve2, reject) => {
+    const sock = net2.createConnection(socketPath);
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      sock.off("connect", onConnect);
+      sock.off("error", onError);
+    };
+    const onConnect = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      sock.setNoDelay?.(true);
+      resolve2(sock);
+    };
+    const onError = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      sock.destroy();
+      reject(err);
+    };
+    const timer = setTimeout(() => {
+      onError(new Error(`Timed out connecting to daemon socket ${socketPath}.`));
+    }, timeoutMs);
+    timer.unref?.();
+    sock.once("connect", onConnect);
+    sock.once("error", onError);
+  });
+}
+async function sendControl(meta3, hello) {
+  const socket = await connectSocket(meta3.socketPath);
+  try {
+    await writeNdjsonLine(socket, hello);
+    const { line, leftover } = await readOneNdjsonLine(socket);
+    const reply = JSON.parse(line);
+    return { socket, reply, leftover };
+  } catch (err) {
+    socket.destroy();
+    throw err;
+  }
+}
+async function acquireStartupLock(lockDir) {
+  ensureSafeOwnerDir(path25.dirname(lockDir));
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (true) {
+    try {
+      mkdirSync9(lockDir, { mode: 448 });
+      try {
+        writeFileSync9(
+          path25.join(lockDir, "owner.json"),
+          JSON.stringify({ pid: process.pid, at: Date.now() }),
+          { mode: 384 }
+        );
+      } catch {
+      }
+      return () => {
+        try {
+          rmSync12(lockDir, { recursive: true, force: true });
+        } catch {
+        }
+      };
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      let stale = false;
+      try {
+        const ownerRaw = readFileSync12(path25.join(lockDir, "owner.json"), "utf8");
+        const owner = JSON.parse(ownerRaw);
+        if (typeof owner.pid === "number" && !isProcessAlive(owner.pid) || typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) {
+          stale = true;
+        }
+      } catch {
+        try {
+          const st = lstatSync6(lockDir);
+          if (Date.now() - st.mtimeMs > LOCK_STALE_MS) stale = true;
+        } catch {
+        }
+      }
+      if (stale) {
+        try {
+          rmSync12(lockDir, { recursive: true, force: true });
+        } catch {
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
+      }
+      await sleep3(50);
+    }
+  }
+}
+function openBoundedLogFd(logFile) {
+  ensureSafeOwnerDir(path25.dirname(logFile));
+  try {
+    const st = statSync11(logFile);
+    if (st.size > MAX_DAEMON_LOG_BYTES) {
+      rmSync12(logFile, { force: true });
+    }
+  } catch {
+  }
+  return openSync2(logFile, "a", 384);
+}
+function spawnDetachedDaemon(entryPath, logFile, env) {
+  const logFd = openBoundedLogFd(logFile);
+  const daemonEnv = {
+    ...env,
+    AGY_DELEGATION_DEPTH: "0"
+  };
+  try {
+    const child = spawn7(process.execPath, [entryPath, "daemon", "run"], {
+      detached: true,
+      cwd: os2.homedir(),
+      stdio: ["ignore", logFd, logFd],
+      windowsHide: true,
+      env: daemonEnv
+    });
+    child.unref();
+  } finally {
+    try {
+      closeSync2(logFd);
+    } catch {
+    }
+  }
+}
+async function connectOrStartDaemon(opts) {
+  const clientCwd = path25.resolve(opts.clientCwd ?? process.cwd());
+  const entryPath = path25.resolve(clientCwd, opts.entryPath);
+  const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
+  const cfg = opts.cfg ? {
+    ...opts.cfg,
+    agyPath: resolveAgyPath(opts.cfg.agyPath, clientCwd),
+    allowedRoots: resolveRoots(opts.cfg.allowedRoots, clientCwd),
+    ...opts.cfg.runStoreDir && !path25.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path25.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
+  } : loadConfig(env);
+  const configDigest = daemonConfigDigest(cfg, env);
+  const entryHash = entryFileHash(entryPath, VERSION);
+  const paths2 = daemonPaths(configDigest, env);
+  const clientDepth = opts.clientDepth ?? delegationDepth(env);
+  if (paths2.socketDir) ensureSafeOwnerDir(paths2.socketDir);
+  const tryAttach = async () => {
+    const meta3 = readDaemonMeta(paths2.metaFile);
+    if (!meta3 || meta3.configDigest !== configDigest) return { ok: false };
+    if (!isProcessAlive(meta3.pid, meta3.pidStart)) return { ok: false };
+    try {
+      const { socket, reply, leftover } = await sendControl(meta3, {
+        type: "attach",
+        proto: DAEMON_PROTO_VERSION,
+        token: meta3.token,
+        version: VERSION,
+        entryHash,
+        configDigest,
+        clientCwd,
+        clientDepth
+      });
+      if (reply.ok && reply.kind === "attached") {
+        return {
+          ok: true,
+          attached: {
+            socket,
+            leftover,
+            pid: reply.pid,
+            bootId: reply.bootId,
+            version: reply.version,
+            ...reply.mismatchedVersion ? { mismatchedVersion: true } : {}
+          }
+        };
+      }
+      socket.destroy();
+      if (!reply.ok && (reply.code === "version_mismatch_idle" || reply.code === "draining_closing")) {
+        return { ok: false, retryAfterExit: meta3 };
+      }
+      return {
+        ok: false,
+        error: !reply.ok ? `${reply.code}: ${reply.message}` : "Unexpected daemon reply."
+      };
+    } catch {
+      return { ok: false };
+    }
+  };
+  const first = await tryAttach();
+  if (first.ok) return first.attached;
+  if (first.error) throw new Error(`Daemon attach refused (${first.error}).`);
+  const releaseLock = await acquireStartupLock(paths2.lockDir);
+  try {
+    if (first.retryAfterExit) await waitForDaemonExit(first.retryAfterExit, HANDOFF_EXIT_WAIT_MS);
+    const second = await tryAttach();
+    if (second.ok) return second.attached;
+    if (second.error) throw new Error(`Daemon attach refused (${second.error}).`);
+    if (second.retryAfterExit) await waitForDaemonExit(second.retryAfterExit, HANDOFF_EXIT_WAIT_MS);
+    const ownerMeta = readDaemonMeta(paths2.metaFile);
+    if (ownerMeta && ownerMeta.configDigest === configDigest && isProcessAlive(ownerMeta.pid, ownerMeta.pidStart)) {
+      throw new Error(
+        `Existing daemon pid ${ownerMeta.pid} is still alive and unavailable for attach; wait for it to finish draining or run \`${SERVER_NAME} daemon stop --force\`.`
+      );
+    }
+    try {
+      rmSync12(paths2.metaFile, { force: true });
+    } catch {
+    }
+    if (process.platform !== "win32") {
+      try {
+        rmSync12(paths2.socketPath, { force: true });
+      } catch {
+      }
+    }
+    spawnDetachedDaemon(entryPath, paths2.logFile, env);
+    const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const attempt = await tryAttach();
+      if (attempt.ok) return attempt.attached;
+      if (attempt.error) throw new Error(`Daemon attach refused (${attempt.error}).`);
+      await sleep3(50);
+    }
+    throw new Error(
+      `Timed out waiting ${SPAWN_READY_TIMEOUT_MS}ms for local daemon to start (see ${paths2.logFile}).`
+    );
+  } finally {
+    releaseLock();
+  }
+}
+function bridgeStdioToSocket(attached, stdin = process.stdin, stdout = process.stdout) {
+  const { socket, leftover } = attached;
+  return new Promise((resolve2) => {
+    let done = false;
+    let closeTimer;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (closeTimer) clearTimeout(closeTimer);
+      stdin.off("end", onStdinClose);
+      stdin.off("close", onStdinClose);
+      stdin.off("error", onStdinClose);
+      socket.off("close", finish);
+      socket.off("end", finish);
+      socket.off("error", finish);
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      try {
+        stdin.unpipe?.(socket);
+      } catch {
+      }
+      try {
+        socket.unpipe(stdout);
+      } catch {
+      }
+      if (!socket.destroyed) socket.destroy();
+      resolve2();
+    };
+    const onStdinClose = () => {
+      if (done) return;
+      try {
+        if (!socket.writableEnded) socket.end();
+      } catch {
+      }
+      closeTimer ??= setTimeout(finish, 1e3);
+      closeTimer.unref?.();
+    };
+    const onSignal = () => {
+      finish();
+    };
+    if (leftover.length > 0) stdout.write(leftover);
+    socket.pipe(stdout, { end: false });
+    stdin.pipe(socket, { end: true });
+    socket.resume();
+    stdin.once("end", onStdinClose);
+    stdin.once("close", onStdinClose);
+    stdin.once("error", onStdinClose);
+    socket.once("close", finish);
+    socket.once("end", finish);
+    socket.once("error", finish);
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+  });
+}
+async function queryDaemonStatus(env = process.env, cwd = process.cwd()) {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const digest = daemonConfigDigest(cfg, normalized);
+  const paths2 = daemonPaths(digest, normalized);
+  const meta3 = readDaemonMeta(paths2.metaFile);
+  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) return null;
+  try {
+    const { socket, reply } = await sendControl(meta3, {
+      type: "status",
+      proto: DAEMON_PROTO_VERSION,
+      token: meta3.token
+    });
+    socket.destroy();
+    return reply.ok && reply.kind === "status" ? reply.status : null;
+  } catch {
+    return null;
+  }
+}
+async function stopDaemon(mode, env = process.env, cwd = process.cwd()) {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const digest = daemonConfigDigest(cfg, normalized);
+  const paths2 = daemonPaths(digest, normalized);
+  const meta3 = readDaemonMeta(paths2.metaFile);
+  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) {
+    return {
+      status: "stopped",
+      stopped: true,
+      inFlight: 0,
+      queued: 0,
+      message: "No running daemon for this config."
+    };
+  }
+  try {
+    const { socket, reply } = await sendControl(meta3, {
+      type: "stop",
+      proto: DAEMON_PROTO_VERSION,
+      token: meta3.token,
+      mode
+    });
+    socket.destroy();
+    if (!reply.ok || reply.kind !== "stopping") {
+      return {
+        status: "failed",
+        stopped: false,
+        inFlight: 0,
+        queued: 0,
+        pid: meta3.pid,
+        message: !reply.ok ? reply.message : "Unexpected response from daemon."
+      };
+    }
+    if (mode === "force" || reply.inFlight === 0 && reply.queued === 0) {
+      const exited = await waitForDaemonExit(meta3, 3e3);
+      return {
+        status: exited ? "stopped" : "failed",
+        stopped: exited,
+        inFlight: reply.inFlight,
+        queued: reply.queued,
+        pid: meta3.pid,
+        message: exited ? `Stopped daemon pid ${meta3.pid} (${mode}).` : `Daemon pid ${meta3.pid} did not exit within 3000ms (${mode}).`
+      };
+    }
+    return {
+      status: "draining",
+      stopped: false,
+      inFlight: reply.inFlight,
+      queued: reply.queued,
+      pid: meta3.pid,
+      message: `Daemon pid ${meta3.pid} is draining (${reply.inFlight} running, ${reply.queued} queued) and will exit once idle.`
+    };
+  } catch (err) {
+    return {
+      status: "failed",
+      stopped: false,
+      inFlight: 0,
+      queued: 0,
+      pid: meta3.pid,
+      message: `Failed to stop daemon pid ${meta3.pid}: ${err.message}`
+    };
+  }
+}
+async function runDaemonCli(args, opts) {
+  const out = opts.out ?? console.log;
+  const errOut = opts.errOut ?? console.error;
+  const env = normalizeDaemonEnv(opts.env ?? process.env);
+  const [sub, ...rest] = args;
+  if (!sub || sub === "--help" || sub === "-h" || sub === "help") {
+    out(
+      [
+        `Usage: ${SERVER_NAME} daemon <command>`,
+        "",
+        "Commands:",
+        "  status                Show running daemon PID, clients, active runs, and drain state",
+        "  start                 Start the persistent local daemon if not already running",
+        "  stop [--drain|--force]  Drain and stop the daemon (default --drain; --force stops immediately)",
+        "  run                   Run the daemon in the foreground (used by detached startup / launchd)"
+      ].join("\n")
+    );
+    return 0;
+  }
+  if (sub === "run") {
+    let resolveStop;
+    const stopped = new Promise((r) => {
+      resolveStop = r;
+    });
+    const running = await startDaemonServer({
+      env,
+      entryPath: opts.entryPath,
+      onStopped: () => resolveStop()
+    });
+    const stopNow = () => {
+      void running.close({ force: true });
+    };
+    process.once("SIGINT", stopNow);
+    process.once("SIGTERM", stopNow);
+    try {
+      await stopped;
+    } finally {
+      process.off("SIGINT", stopNow);
+      process.off("SIGTERM", stopNow);
+    }
+    return 0;
+  }
+  if (sub === "status") {
+    const st = await queryDaemonStatus(env);
+    if (!st) {
+      out(`${SERVER_NAME} daemon: not running`);
+      return 0;
+    }
+    const uptimeSec = Math.max(0, Math.round((Date.now() - st.startedAt) / 1e3));
+    out(
+      `${SERVER_NAME} daemon: running (pid ${st.pid}, v${st.version}, clients=${st.clients}, in_flight=${st.inFlight}, queued=${st.queued}, draining=${st.draining}, uptime=${uptimeSec}s, idle_timeout=${st.idleSec}s${st.pendingRestart ? ", pending_restart=true" : ""})`
+    );
+    return 0;
+  }
+  if (sub === "start") {
+    const attached = await connectOrStartDaemon({ env, entryPath: opts.entryPath });
+    attached.socket.destroy();
+    out(`${SERVER_NAME} daemon: running (pid ${attached.pid}, v${attached.version})`);
+    return 0;
+  }
+  if (sub === "stop") {
+    const force = rest.includes("--force");
+    const res = await stopDaemon(force ? "force" : "drain", env);
+    if (res.status === "failed") {
+      errOut(`${SERVER_NAME} daemon: ${res.message}`);
+      return 1;
+    }
+    out(`${SERVER_NAME} daemon: ${res.message}`);
+    return 0;
+  }
+  errOut(
+    `${SERVER_NAME} daemon: unknown subcommand "${sub}". Run \`${SERVER_NAME} daemon --help\`.`
+  );
+  return 2;
+}
+
 // src/index.ts
+var ENTRY_PATH = fileURLToPath4(import.meta.url);
+function startDirectStdio() {
+  const runtime = createServerRuntime();
+  const transport = new StdioServerTransport();
+  const handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
+    transport,
+    onerror: (err) => {
+      console.error(`${SERVER_NAME} transport error:`, err);
+    }
+  });
+  const onPipeClose = () => {
+    void handle.close().finally(() => {
+      runtime.shutdown();
+    });
+  };
+  process.stdin.once("end", onPipeClose);
+  process.stdin.once("close", onPipeClose);
+}
 async function main() {
   const args = process.argv.slice(2);
   if (args.length > 0) {
@@ -52876,25 +56757,44 @@ async function main() {
       process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
       return;
     }
+    if (cmd === "daemon") {
+      process.exitCode = await runDaemonCli(rest, { entryPath: ENTRY_PATH });
+      return;
+    }
     console.error(`${SERVER_NAME}: unknown argument "${cmd}". Run \`${SERVER_NAME} --help\`.`);
     process.exitCode = 2;
     return;
   }
-  const runtime = createServerRuntime();
-  const transport = new StdioServerTransport();
-  const handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
-    transport,
-    onerror: (err) => {
-      console.error(`${SERVER_NAME} transport error:`, err);
-    }
-  });
-  const onPipeClose = () => {
-    void handle.close().finally(() => {
-      runtime.shutdown();
+  const cfg = loadConfig();
+  if (cfg.daemon === "off") {
+    startDirectStdio();
+    return;
+  }
+  try {
+    const attached = await connectOrStartDaemon({
+      entryPath: ENTRY_PATH,
+      cfg
     });
-  };
-  process.stdin.once("end", onPipeClose);
-  process.stdin.once("close", onPipeClose);
+    await bridgeStdioToSocket(attached);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (cfg.daemon === "on") {
+      console.error(`${SERVER_NAME}: AGY_DAEMON=on requires the local daemon (${msg}).`);
+      process.exitCode = 1;
+      return;
+    }
+    const faultLog = new FileFaultLog(faultsFile());
+    faultLog.record({
+      category: "daemon_fallback",
+      component: "daemon",
+      version: VERSION,
+      summary: `local daemon unavailable; fell back to direct stdio (${msg})`
+    });
+    console.error(
+      `${SERVER_NAME}: local daemon unavailable (${msg}); falling back to direct stdio.`
+    );
+    startDirectStdio();
+  }
 }
 main().catch((err) => {
   console.error(`${SERVER_NAME} failed to start:`, err);

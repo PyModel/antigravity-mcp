@@ -13,6 +13,7 @@ import {
   NAME,
   SUBJECT_LAUNCHER,
   SUBJECT_ROOT,
+  createGitBundleRepo,
   faultCodes,
   isolatedEnv,
   makePlugin,
@@ -359,5 +360,51 @@ describe("launcher regressions (unit level, injected platform)", () => {
     expect(path.resolve(pluginMcp)).not.toBe(path.resolve(rootMcp));
     if (existsSync(rootMcp))
       expect(readFileSync(rootMcp, "utf8")).not.toContain("${CLAUDE_PLUGIN_ROOT}");
+  });
+
+  it("R18 keeps plugin-runtime/ byte-exact on Windows CRLF checkouts via root .gitattributes", async () => {
+    const root = tempDir("agy-regress-r18-");
+    const subjectAttrs = path.join(SUBJECT_ROOT, ".gitattributes");
+    const subjectIgnore = path.join(SUBJECT_ROOT, ".gitignore");
+    const repo = createGitBundleRepo({
+      root,
+      pkg: { name: NAME, version: VERSION },
+      launcherPath: SUBJECT_LAUNCHER,
+      gitattributesPath: existsSync(subjectAttrs) ? subjectAttrs : undefined,
+      gitignorePath: existsSync(subjectIgnore) ? subjectIgnore : undefined,
+    });
+    const checkedOut = repo.checkout("co", { "core.autocrlf": "true", "core.eol": "crlf" });
+    for (const file of ["index.js", "THIRD_PARTY_LICENSES.txt", "manifest.json"]) {
+      const disk = readFileSync(path.join(checkedOut, "plugin-runtime", file));
+      const blob = repo.readBlob(`plugin-runtime/${file}`);
+      expect(disk.equals(blob), `${file} must match its Git blob under core.autocrlf=true`).toBe(
+        true,
+      );
+    }
+    const verify = (await subject()).verifyPrebuiltRuntime as (
+      pluginRoot: string,
+      meta: { name: string; version: string },
+    ) => { entry?: string; code?: string } | undefined;
+    expect(verify(checkedOut, { name: NAME, version: VERSION })).toEqual({
+      entry: path.join(checkedOut, "plugin-runtime", "index.js"),
+    });
+    if (posix) {
+      const trapDir = path.join(root, "trap");
+      const trap = writeNpmTrap(trapDir);
+      const env: Record<string, string> = {
+        ...isolatedEnv(root, [trapDir]),
+        ANTIGRAVITY_MCP_LAUNCHER_TRACE: "1",
+        http_proxy: "http://127.0.0.1:9",
+        https_proxy: "http://127.0.0.1:9",
+      };
+      for (let i = 0; i < 2; i++) {
+        const res = runLauncher(checkedOut, ["--version"], { cwd: root, env });
+        expect(res.status).toBe(0);
+        expect(res.stdout).toBe(`prebuilt:${VERSION}:--version\n`);
+        expect(res.stderr).toContain("source=prebuilt");
+        expect(readJsonl(trap)).toEqual([]);
+        expect(faultCodes(env.XDG_CACHE_HOME)).toEqual([]);
+      }
+    }
   });
 });

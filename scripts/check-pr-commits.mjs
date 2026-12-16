@@ -176,6 +176,7 @@ export function defaultLintCommit(message) {
       cwd: REPO_ROOT,
       input: message,
       encoding: "utf8",
+      timeout: 30_000,
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });

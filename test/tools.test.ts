@@ -104,6 +104,31 @@ describe("prompt templates", () => {
     expect(get("follow_up").buildPrompt(args, "/repo")).toBe("and then?");
   });
 
+  it("rejects unsupported recovery options before dispatch", () => {
+    const schema = get("follow_up").schema;
+    const single = { resume_run_id: "run_one" };
+    const list = { resume_run_ids: ["run_one"] };
+    const state = { resume_state: "paused" };
+    for (const mode of [single, list, state]) {
+      for (const option of [
+        { after: ["run_previous"] },
+        { idempotency_key: "once" },
+        { dirs: ["src"] },
+      ]) {
+        expect(() => schema.parse({ ...mode, ...option })).toThrow(Object.keys(option)[0]);
+      }
+    }
+    expect(() => schema.parse({ ...single, limit: 1 })).toThrow("limit");
+    expect(() => schema.parse({ ...list, cwd: "." })).toThrow("cwd");
+    expect(() => schema.parse({ ...state, output_path: "out" })).toThrow("output_path");
+    expect(() => schema.parse({ ...list, background: false })).toThrow("background");
+    expect(schema.safeParse({ ...single, background: true, title: "Resume" }).success).toBe(true);
+    expect(schema.safeParse({ ...state, cwd: ".", dry_run: true, limit: 1 }).success).toBe(true);
+    expect(
+      schema.safeParse({ session_id: "s", question: "Next?", after: ["run_one"] }).success,
+    ).toBe(true);
+  });
+
   it("delegate passes the prompt through verbatim", () => {
     expect(get("delegate").buildPrompt({ prompt: "do x" }, "/repo")).toBe("do x");
   });

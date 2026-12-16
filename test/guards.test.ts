@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   checkAgentRuleFiles,
   checkConfigEnvParity,
+  checkGitAttributes,
   checkMarkdownLinks,
   checkNoBlockingStdinRead,
   checkPluginManifests,
@@ -554,5 +555,76 @@ describe("agent rule files", () => {
 
   it("reports a missing AGENTS.md", () => {
     expect(checkAgentRuleFiles(tempDir())).toEqual(["AGENTS.md: missing shared agent rule file"]);
+  });
+});
+
+describe("gitattributes guard", () => {
+  it("accepts plugin-runtime/** -text, binary, safe post-rules, and custom -text macros", () => {
+    for (const body of [
+      "plugin-runtime/** -text\n",
+      "/plugin-runtime/** -text\n",
+      "plugin-runtime/** binary\n",
+      "* text=auto\nplugin-runtime/** -text\n",
+      "plugin-runtime/** -text\nplugin-runtime/** -binary\n",
+      "plugin-runtime/** binary\nplugin-runtime/** -text\nplugin-runtime/** -binary\n",
+      "plugin-runtime/** text\nplugin-runtime/** binary\n",
+      '"plugin-runtime/**" -text\n',
+      "plugin-runtime/** -text\n*.txt eol=crlf\n",
+      "plugin-runtime/** -text\nplugin-runtime/[z-a]ndex.js text\n",
+      "[attr]exact -text\nplugin-runtime/** exact\n",
+    ]) {
+      const root = tempDir();
+      writeFileSync(path.join(root, ".gitattributes"), body);
+      expect(checkGitAttributes(root), body).toEqual([]);
+    }
+  });
+
+  it("rejects missing, commented, narrow, char-class/macro/quoted overridden, or standalone rules", () => {
+    expect(checkGitAttributes(tempDir())[0]).toContain(".gitattributes: missing");
+    for (const [label, body] of [
+      ["literal unset value", "plugin-runtime/** text=unset\n"],
+      ["commented out", "# plugin-runtime/** -text\n"],
+      ["non-recursive single star", "plugin-runtime/* -text\n"],
+      ["standalone -binary", "plugin-runtime/** -binary\n"],
+      ["binary unset on same line", "plugin-runtime/** binary -binary\n"],
+      ["binary unset on later rule", "plugin-runtime/** binary\nplugin-runtime/index.js -binary\n"],
+      [
+        "binary unspecified on later rule",
+        "plugin-runtime/** binary\nplugin-runtime/index.js !binary\n",
+      ],
+      [
+        "binary valued on later rule",
+        "plugin-runtime/** binary\nplugin-runtime/index.js binary=v\n",
+      ],
+      ["custom macro unset", "[attr]exact -text\nplugin-runtime/** exact -exact\n"],
+      ["nested macro inner unset", "[attr]outer binary\nplugin-runtime/** outer -binary\n"],
+      ["quoted override pattern", 'plugin-runtime/** -text\n"plugin-runtime/index.js" text\n'],
+      [
+        "quoted octal escape override",
+        'plugin-runtime/** -text\n"plugin-runtime/\\151ndex.js" text\n',
+      ],
+      ["standalone eol=crlf without -text", "*.txt eol=crlf\n"],
+      ["overridden by * text=auto", "plugin-runtime/** -text\n* text=auto\n"],
+      ["overridden by *.js text", "plugin-runtime/** -text\n*.js text\n"],
+      [
+        "overridden by char class [i]ndex.js",
+        "plugin-runtime/** -text\nplugin-runtime/[i]ndex.js text\n",
+      ],
+      [
+        "overridden by negated char class [!a]ndex.js",
+        "plugin-runtime/** -text\nplugin-runtime/[!a]ndex.js text\n",
+      ],
+      ["overridden by redefined binary macro", "[attr]binary text\nplugin-runtime/** binary\n"],
+      ["macro redefined after use", "plugin-runtime/** binary\n[attr]binary text\n"],
+      [
+        "POSIX character class",
+        "plugin-runtime/** -text\nplugin-runtime/[[:alpha:]]ndex.js text\n",
+      ],
+      ["reset by !text", "plugin-runtime/** -text\nplugin-runtime/** !text\n"],
+    ] as const) {
+      const root = tempDir();
+      writeFileSync(path.join(root, ".gitattributes"), body);
+      expect(checkGitAttributes(root).length, label).toBeGreaterThan(0);
+    }
   });
 });

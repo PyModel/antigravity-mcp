@@ -47,14 +47,16 @@ function licenseText(root, pkgRoot) {
   const files = readdirSync(dir)
     .filter((f) => LICENSE_FILE_RE.test(f))
     .sort();
-  const body = files.map((f) => readFileSync(path.join(dir, f), "utf8").trim()).join("\n\n");
+  const body = files
+    .map((f) => readFileSync(path.join(dir, f), "utf8").replaceAll("\r\n", "\n").trim())
+    .join("\n\n");
   const license = typeof pkg.license === "string" ? pkg.license : "see package";
   return `${pkg.name}@${pkg.version} (${license})\n\n${body || "No license file shipped."}`;
 }
 
 function thirdPartyLicenses(root, inputs) {
   const roots = [...new Set(inputs.map(packageRootOf).filter(Boolean))].sort();
-  const own = readFileSync(path.join(root, "LICENSE"), "utf8").trim();
+  const own = readFileSync(path.join(root, "LICENSE"), "utf8").replaceAll("\r\n", "\n").trim();
   const sections = [
     `@pymodel/antigravity-mcp\n\n${own}`,
     ...roots.map((r) => licenseText(root, r)),

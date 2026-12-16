@@ -235,6 +235,26 @@ function prebuiltFailure(error, code) {
 }
 
 /**
+ * Pure diagnostic for an already-rejected file: true only when `body` equals the recorded
+ * bytes after Git LF->CRLF conversion. Callers still reject the bundle with PREBUILT_SHA.
+ */
+function isCrlfOnlyMismatch(body, expected) {
+  if (body.length <= expected.bytes) return false;
+  let crlfCount = 0;
+  for (let i = 0; i < body.length - 1; i++) {
+    if (body[i] === 0x0d && body[i + 1] === 0x0a) crlfCount++;
+  }
+  if (crlfCount === 0 || body.length - crlfCount !== expected.bytes) return false;
+  const normalized = Buffer.allocUnsafe(expected.bytes);
+  let w = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === 0x0d && i + 1 < body.length && body[i + 1] === 0x0a) continue;
+    normalized[w++] = body[i];
+  }
+  return createHash("sha256").update(normalized).digest("hex") === expected.sha256;
+}
+
+/**
  * Checks the prebuilt runtime under `<pluginRoot>/plugin-runtime`. Returns undefined when
  * there is none, `{ entry }` when its manifest names exactly `meta.name@meta.version` and
  * every listed file matches its size and sha256, or `{ error, code }` otherwise.
@@ -263,6 +283,7 @@ export function verifyPrebuiltRuntime(pluginRoot, meta) {
     typeof manifest.entry !== "string" ||
     !files ||
     typeof files !== "object" ||
+    Array.isArray(files) ||
     !Object.hasOwn(files, manifest.entry)
   ) {
     return prebuiltFailure(`${PREBUILT_MANIFEST} has an unknown shape`, "PREBUILT_MANIFEST");
@@ -294,7 +315,10 @@ export function verifyPrebuiltRuntime(pluginRoot, meta) {
     }
     const actual = createHash("sha256").update(body).digest("hex");
     if (body.length !== expected.bytes || actual !== expected.sha256) {
-      return prebuiltFailure(`${file} does not match its recorded sha256`, "PREBUILT_SHA");
+      const hint = isCrlfOnlyMismatch(body, expected)
+        ? " (CRLF line endings; refresh the plugin checkout)"
+        : "";
+      return prebuiltFailure(`${file} does not match its recorded sha256${hint}`, "PREBUILT_SHA");
     }
   }
   return { entry: path.join(dir, ...manifest.entry.split("/")) };

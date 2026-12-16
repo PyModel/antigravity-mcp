@@ -8,6 +8,7 @@ import { recoveryFor } from "./failure.js";
 import { SERVER_NAME } from "./identity.js";
 import { bridgeField } from "./bridge-identity.js";
 import { formatTokenCount } from "./progress.js";
+import { runResourceUri } from "./run-events.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS } from "./run-manager.js";
 import { isTerminalState, recordUsageKnown, type RunRecord } from "./run-store.js";
@@ -15,7 +16,9 @@ import { formatAgeSec } from "./render-status.js";
 import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from "./render-ops.js";
 export { renderStatus } from "./render-status.js";
 export {
+  renderBulkResumeResult,
   renderCancelResult,
+  structuredBulkResumeResult,
   structuredCancelOutcomes,
   renderSeatbeltDenialLines,
   renderSteerBroadcast,
@@ -79,6 +82,9 @@ export function renderDelegation(
         : "agy default");
   const meta: string[] = [`model: ${safeField(modelLabel, 160)}`];
   if (d.runId) meta.push(`run: ${safeField(d.runId, 120, false)}`);
+  if (d.resumedFromRunId) {
+    meta.push(`resumed from: ${safeField(d.resumedFromRunId, 80, false)}`);
+  }
   if (d.attempt && d.attempt > 1) {
     meta.push(
       `attempt: #${d.attempt}${d.priorAttemptRunId ? ` (retry of ${safeField(d.priorAttemptRunId, 80, false)})` : ""}`,
@@ -166,7 +172,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
     const hasDropped = d.steering?.some((s) => s.status === "dropped" || s.status === "uncertain");
     if (!hasDropped && !d.outputError) return undefined;
     return {
-      ...(d.runId ? { run_id: d.runId } : {}),
+      ...(d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {}),
       ...(d.sessionId ? { session_id: d.sessionId } : {}),
       timed_out: d.timedOut,
       ...(hasDropped ? { steering: d.steering } : {}),
@@ -177,7 +183,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
   }
   return {
     result: d.structuredOutput,
-    ...(d.runId ? { run_id: d.runId } : {}),
+    ...(d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {}),
     ...(d.model ? { model: d.model } : {}),
     ...(d.sessionId ? { session_id: d.sessionId } : {}),
     ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
@@ -220,6 +226,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
         }
       : { result: rec.structuredOutput }),
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...(rec.model ? { model: rec.model } : {}),
     ...(rec.failureKind !== "session_not_found" && rec.sessionId
       ? { session_id: rec.sessionId }
@@ -276,6 +283,43 @@ function recoveryOf(rec: RunRecord) {
   const started =
     rec.finishedReason !== "not_started" && (rec.startedAt !== undefined || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
+  if (rec.resumedByRunId) {
+    return {
+      started,
+      retryable: false,
+      next: `Already resumed. Inspect get_run with run_id="${safeField(rec.resumedByRunId, 80, false)}".`,
+    };
+  }
+  if (rec.state === "paused") {
+    const checkpointSaved = rec.checkpoint?.saved !== false;
+    const hasUsableContext = Boolean(
+      (checkpointSaved && rec.checkpoint?.hasBrief) ||
+      rec.promptFile ||
+      rec.partialOutput ||
+      rec.output ||
+      rec.sessionId,
+    );
+    if (!hasUsableContext) {
+      return {
+        started,
+        retryable: false,
+        next:
+          "Checkpoint could not be saved and no prompt_file, partial output, or session_id is available. " +
+          "Inspect the workspace and re-dispatch the task with its full prompt.",
+      };
+    }
+    return {
+      started,
+      retryable: true,
+      next:
+        (rec.lane === "write" ? "Resume is read-only unless you pass write: true. " : "") +
+        `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from ` +
+        (checkpointSaved ? "the saved checkpoint" : "available fallback context") +
+        (rec.sessionId
+          ? ` (or pass resume_mode="session" to reopen session ${rec.sessionId}).`
+          : "."),
+    };
+  }
   if (rec.failureKind)
     return recoveryFor(rec.failureKind, {
       ...(rec.failureKind !== "session_not_found" && rec.sessionId
@@ -342,6 +386,7 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.lastStep !== undefined ? { last_step: rec.lastStep } : {}),
     ...(rec.lastProgressAt !== undefined ? { last_progress_at: rec.lastProgressAt } : {}),
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...(rec.failureKind !== "session_not_found" && rec.sessionId
       ? { session_id: rec.sessionId }
       : {}),
@@ -355,6 +400,9 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.outputPath ? { output_path: rec.outputPath } : {}),
     ...(rec.outputBytes !== undefined ? { output_bytes: rec.outputBytes } : {}),
     ...(rec.outputError ? { output_error: rec.outputError } : {}),
+    ...(rec.checkpoint ? { checkpoint: rec.checkpoint } : {}),
+    ...(rec.resumedFromRunId ? { resumed_from_run_id: rec.resumedFromRunId } : {}),
+    ...(rec.resumedByRunId ? { resumed_by_run_id: rec.resumedByRunId } : {}),
     usage_known: recordUsageKnown(rec),
     ...(recovery
       ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
@@ -585,6 +633,15 @@ export function renderRunRecord(
           `attempt: #${rec.attempt}${rec.priorAttemptRunId ? ` (retry of ${safeField(rec.priorAttemptRunId, 80, false)})` : ""}`,
         ]
       : []),
+    ...(rec.resumedFromRunId
+      ? [`resumed from: ${safeField(rec.resumedFromRunId, 80, false)}`]
+      : []),
+    ...(rec.resumedByRunId ? [`resumed by: ${safeField(rec.resumedByRunId, 80, false)}`] : []),
+    ...(rec.checkpoint
+      ? [
+          `checkpoint: ${rec.checkpoint.turnCount} turn(s) (${safeField(rec.checkpoint.reason, 40, false)})`,
+        ]
+      : []),
     ...(steered ? [steered] : []),
   ];
   const header: string[] = [];
@@ -651,6 +708,7 @@ export function renderRunRecord(
   }
   if (
     opts.deduplicated &&
+    !rec.resumedByRunId &&
     rec.idempotencyKey &&
     !rec.replayRefused &&
     !rec.treeKillUnconfirmed &&
@@ -664,14 +722,21 @@ export function renderRunRecord(
   }
   if (
     rec.sessionId &&
+    !rec.resumedByRunId &&
     rec.failureKind !== "session_not_found" &&
     !rec.treeKillUnconfirmed &&
     ranModelTurn(rec) &&
-    (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
+    (rec.state === "paused" ||
+      rec.state === "failed" ||
+      rec.state === "timed_out" ||
+      rec.state === "interrupted")
   ) {
     // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
     header.push(
       `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
+        (rec.checkpoint?.resumable
+          ? `resume_run_id="${safeField(rec.runId, 80, false)}" (checkpoint) or `
+          : "") +
         `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`,
     );
   }
@@ -715,6 +780,7 @@ export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
   const recRecovery = recoveryOf(r);
   return {
     run_id: r.runId,
+    resource_uri: runResourceUri(r.runId),
     state: r.state,
     tool: r.tool,
     lane: r.lane,
@@ -741,6 +807,9 @@ export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
     ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
     ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
     ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
+    ...(r.checkpoint ? { checkpoint: r.checkpoint } : {}),
+    ...(r.resumedFromRunId ? { resumed_from_run_id: r.resumedFromRunId } : {}),
+    ...(r.resumedByRunId ? { resumed_by_run_id: r.resumedByRunId } : {}),
     ...(recRecovery
       ? {
           retryable: recRecovery.retryable,

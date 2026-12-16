@@ -98,6 +98,19 @@ export function matrixCells() {
     network: "open",
     expect: prebuilt,
   });
+  // Fresh Git checkout with Windows CRLF filters (core.autocrlf=true, core.eol=crlf):
+  // root .gitattributes must keep plugin-runtime/ byte-exact across two offline starts.
+  add({
+    group: "stable",
+    tree: "stable-autocrlf",
+    cwd: "neutral",
+    global: "none",
+    npmrc: "none",
+    cache: "cold",
+    network: "blocked",
+    expect: { ...prebuilt, noFaults: true },
+    then: { network: "blocked", expect: { ...prebuilt, noFaults: true } },
+  });
 
   // A bundle whose bytes no longer match the manifest is never run; the launcher records
   // a fault and falls through to the next runtime, and never to a stale one.
@@ -416,6 +429,7 @@ export function buildWorld(ctx, cell, dir) {
     npm_config_userconfig: userconfig,
     npm_config_globalconfig: globalconfig,
     npm_config_update_notifier: "false",
+    AGY_DAEMON: "off",
     [TRACE_ENV]: "1",
     ...(cell.npmrc === "env-prefer-offline" ? { npm_config_prefer_offline: "true" } : {}),
     ...(cell.npmrc === "env-offline" ? { npm_config_offline: "true" } : {}),
@@ -531,13 +545,17 @@ function readLines(file) {
 }
 
 function faultCodes(xdg) {
-  return readLines(path.join(xdg, "antigravity-mcp", "faults.jsonl")).map((line) => {
+  const codes = [];
+  for (const line of readLines(path.join(xdg, "antigravity-mcp", "faults.jsonl"))) {
     try {
-      return String(JSON.parse(line).code ?? "");
+      const entry = JSON.parse(line);
+      if (entry?.component !== "launcher") continue;
+      codes.push(String(entry.code ?? "UNKNOWN"));
     } catch {
-      return "";
+      codes.push("MALFORMED");
     }
-  });
+  }
+  return codes;
 }
 
 /** Lines on stdout that are not JSON-RPC messages; the MCP channel must carry nothing else. */
@@ -604,6 +622,9 @@ export function judge(ctx, expect, run, world) {
   const junk = nonProtocolLines(run.stdout);
   if (junk.length) failures.push(`stdout carried non-protocol bytes: ${clip(junk[0], 80)}`);
   const codes = faultCodes(world.xdg);
+  if (expect.noFaults && codes.length) {
+    failures.push(`unexpected launcher fault(s) recorded (${codes.join(",")})`);
+  }
   for (const want of expect.faults ?? []) {
     if (!codes.some((code) => code.startsWith(want))) {
       failures.push(`no ${want}* fault recorded (saw ${codes.join(",") || "none"})`);

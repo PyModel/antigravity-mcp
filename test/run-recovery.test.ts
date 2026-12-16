@@ -14,7 +14,7 @@ import {
   MemoryRunStore,
   type RunRecord,
 } from "../src/run-store.js";
-import { renderRunRecord, structuredCancelOutcomes } from "../src/render.js";
+import { renderRunRecord, structuredRunSummary, structuredCancelOutcomes } from "../src/render.js";
 import { createToolHandler } from "../src/server.js";
 import { fakeAgy, makeDelegator, toolNamed, type FakeAgyOptions } from "./support.js";
 
@@ -53,6 +53,19 @@ function handler(response: FakeAgyOptions = {}, store: RunStore = new MemoryRunS
   return { store, call, delegator };
 }
 describe("saved recovery evidence", () => {
+  it("directs callers to the successor instead of retrying a resumed checkpoint", () => {
+    const paused = record({ state: "paused", sessionId: "sess", idempotencyKey: "once" });
+    const prior = { ...paused, resumedByRunId: "run_next" };
+    expect(structuredRunSummary(prior)).toMatchObject({
+      retryable: false,
+      next_action: expect.stringMatching(/get_run.*run_next/),
+    });
+    expect(renderRunRecord(prior, "nonce", { deduplicated: true })).not.toMatch(
+      /resumable:|retry_failed|resume_run_id/,
+    );
+    expect(structuredRunSummary(paused).next_action).toContain("write");
+  });
+
   it("restores the model for cancelled legacy turns only with execution evidence", () => {
     const saved = record({ state: "cancelled", sessionId: "s", model: "used" });
     for (const evidence of [

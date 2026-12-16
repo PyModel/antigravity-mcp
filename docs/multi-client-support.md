@@ -8,7 +8,7 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@2.12.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.13.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
@@ -327,6 +327,13 @@ though host wall-clock tool limits still apply.
 An interruption does not undo work already performed. Inspect partial output,
 session metadata, and changed files before deliberately continuing. Do not
 automatically resend a whole delegated task after a timeout or connection error.
+
+By default (`AGY_DAEMON=auto`), stdio launches attach to a persistent local daemon
+scoped to the effective configuration over an owner-only Unix socket (or Windows
+named pipe), so in-flight runs continue across host disconnects and restarts and
+can be fetched later with `get_run` or `list_runs`. Use `antigravity-mcp daemon status`
+or `antigravity-mcp daemon stop --drain` to inspect or shut down the daemon, or set
+`AGY_DAEMON=off` to run an isolated per-client stdio process.
 
 ## Authentication and environment settings
 

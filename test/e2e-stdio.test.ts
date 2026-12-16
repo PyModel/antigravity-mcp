@@ -63,6 +63,7 @@ function sandbox() {
     AGY_ASK_MODEL: "false",
     AGY_WARM_SESSIONS: "false",
     AGY_UPDATE_CHECK: "off",
+    AGY_DAEMON: "off",
     XDG_CONFIG_HOME: path.join(dir, "config"),
     XDG_CACHE_HOME: path.join(dir, "cache"),
     FAKE_AGY_PIDS: pids,

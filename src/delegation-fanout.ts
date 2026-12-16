@@ -215,6 +215,7 @@ async function awaitFanoutHandle(params: {
   signal?: AbortSignal;
   background?: boolean;
   waitSec?: number;
+  keepAliveOnDisconnect?: () => boolean;
   deduplicated?: boolean;
   abortHandleOnSignal: boolean;
 }): Promise<FanoutOutcome> {
@@ -225,6 +226,7 @@ async function awaitFanoutHandle(params: {
     signal,
     background,
     waitSec,
+    keepAliveOnDisconnect,
     deduplicated,
     abortHandleOnSignal,
   } = params;
@@ -260,16 +262,21 @@ async function awaitFanoutHandle(params: {
     return { kind: "completed", runId: handle.runId, results, ...dupTag };
   }
   const onClientAbort = abortHandleOnSignal
-    ? () => handle.controller.abort(signal?.reason)
+    ? () => {
+        if (!keepAliveOnDisconnect?.()) handle.controller.abort(signal?.reason);
+      }
     : undefined;
   if (onClientAbort && signal) {
     if (signal.aborted) onClientAbort();
     else signal.addEventListener("abort", onClientAbort, { once: true });
   }
-  // A retry attached to someone else's fan-out must not cancel it, but its own
-  // caller's cancel still ends this wait (as awaitDispatchHandle does).
+  // A retry attached to someone else's fan-out (or a daemon client that
+  // disconnected without cancelling) must not cancel the fan-out, while its
+  // own caller's disconnect/cancel still unwinds this wait cleanly.
   const settled =
-    signal && !abortHandleOnSignal ? raceWithAbort(handle.promise, signal) : handle.promise;
+    signal && (!abortHandleOnSignal || keepAliveOnDisconnect)
+      ? raceWithAbort(handle.promise, signal)
+      : handle.promise;
   try {
     await settled;
     const results = legsPromise ? await legsPromise : undefined;
@@ -347,6 +354,7 @@ export async function executeFanout(params: {
   redact?: boolean;
   background?: boolean;
   waitSec?: number;
+  keepAliveOnDisconnect?: () => boolean;
 }): Promise<FanoutOutcome> {
   const {
     req,
@@ -361,6 +369,7 @@ export async function executeFanout(params: {
     redact: redactErrors = true,
     background,
     waitSec,
+    keepAliveOnDisconnect,
   } = params;
   if (!background && waitSec === undefined && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
@@ -705,6 +714,7 @@ export async function executeFanout(params: {
     signal: req.signal,
     background,
     waitSec,
+    keepAliveOnDisconnect,
     abortHandleOnSignal: true,
   });
 }

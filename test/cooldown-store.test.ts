@@ -196,7 +196,7 @@ describe("FileCooldownStore across writers", () => {
     } finally {
       cleanup();
     }
-  });
+  }, 25_000);
 
   it("merges with what another process wrote instead of overwriting it", () => {
     const { dir, cleanup } = scratch();

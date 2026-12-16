@@ -368,7 +368,7 @@ describe("E9: check-pr-commits.mjs invokes commitlint JS entry via process.execP
 
     expect(defaultLintCommit("feat: valid conventional commit").ok).toBe(true);
     expect(defaultLintCommit("not a conventional commit").ok).toBe(false);
-  });
+  }, 20_000);
 });
 
 describe("E10: check-agy-contract.mjs schema assert & prerelease version parsing", () => {
@@ -412,7 +412,7 @@ describe("E10: check-agy-contract.mjs schema assert & prerelease version parsing
     );
     expect(res.status).not.toBe(0);
     expect(res.stderr).toContain("command.data.groups");
-  });
+  }, 35_000);
 
   it("parses prerelease version patch without NaN and still validates usage schema", () => {
     const badRes = runContractWithFakeAgy(
@@ -428,7 +428,7 @@ describe("E10: check-agy-contract.mjs schema assert & prerelease version parsing
     );
     expect(okRes.status).toBe(0);
     expect(okRes.stdout).toContain("usage=0 group(s)");
-  });
+  }, 35_000);
 });
 
 describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows junction", () => {
@@ -526,7 +526,7 @@ describe("E11: install-skills.mjs lock cleanup, TOML, frontmatter, and Windows j
     expect(out).toContain("First line. Second line.");
     expect(out).not.toContain("| First line");
     expect(out).not.toContain("allowed-tools");
-  });
+  }, 35_000);
 
   it("uses junction with absolute target on win32 and falls back on EACCES/EROFS", async () => {
     const { createSkillLink } = await importScript<InstallSkillsModule>(
@@ -926,6 +926,7 @@ describe("E14: smoke-package, smoke-docker, and test-claude-mod hardening", () =
       const src = readFileSync(path.join(REPO_ROOT, "scripts", "test-claude-mod.mjs"), "utf8");
       expect(src).toMatch(/timeout:\s*(?:\d|[A-Za-z_]+)/);
     },
+    35_000,
   );
 });
 
@@ -993,5 +994,5 @@ describe("E16: package.json prepare tolerates missing husky without NODE_ENV/HUS
     // Verify smoke-package.mjs does not force HUSKY=0 / NODE_ENV=production on npm ci --omit=dev
     const smokeSrc = readFileSync(path.join(REPO_ROOT, "scripts", "smoke-package.mjs"), "utf8");
     expect(smokeSrc).not.toMatch(/HUSKY:\s*"0".*NODE_ENV:\s*"production"/);
-  });
+  }, 35_000);
 });

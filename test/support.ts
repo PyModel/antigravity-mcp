@@ -1,9 +1,11 @@
 import type { AccountQuota } from "../src/account-quota.js";
-import { type ChildProcess, execFileSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
+import type { CheckpointStore } from "../src/checkpoint.js";
 import type { Config } from "../src/config.js";
 import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
@@ -54,6 +56,33 @@ export function fixtureGit(
 export function stopChildTree(child: ChildProcess): void {
   if (child.pid === undefined) return;
   signalAgyProcess(child, "SIGKILL");
+}
+
+const supportRequire = createRequire(import.meta.url);
+
+/**
+ * Lints a commit message against the repo's real `@commitlint/cli` config
+ * without blocking the Vitest worker event loop.
+ */
+export function lintCommitWithCli(message: string, cwd: string, timeoutMs = 15_000): Promise<void> {
+  const commitlintBin = supportRequire.resolve("@commitlint/cli/cli.js");
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      process.execPath,
+      [commitlintBin],
+      { cwd, encoding: "utf8", timeout: timeoutMs, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve();
+          return;
+        }
+        const detail = [stdout, stderr].filter(Boolean).join("\n").trim();
+        reject(detail ? new Error(`${err.message}\n${detail}`) : err);
+      },
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(message);
+  });
 }
 
 /** An agy that understands every flag this bridge knows how to send. */
@@ -246,6 +275,7 @@ export const testConfig: Config = {
   authStallSec: 60,
   quotaStallSec: 180,
   idleStallSec: undefined,
+  wrapUpSec: 0,
   upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
@@ -257,6 +287,8 @@ export const testConfig: Config = {
   runRetentionHours: 168,
   updateCheck: "off",
   updateCooldownHours: 24,
+  daemon: "auto",
+  daemonIdleSec: 1800,
 };
 
 /** The model listing tests resolve chains against, in agy's real tab-separated shape. */
@@ -292,6 +324,8 @@ export interface DelegatorOptions {
   now?: () => number;
   /** The run store the delegator's runs persist to (default: in memory). */
   runStore?: RunStore;
+  /** Optional checkpoint store override for AG-22 tests. */
+  checkpointStore?: CheckpointStore;
   confinement?: Confinement;
   timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
@@ -321,6 +355,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.runStore ? { runStore: opts.runStore } : {}),
+      ...(opts.checkpointStore ? { checkpointStore: opts.checkpointStore } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
       ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),

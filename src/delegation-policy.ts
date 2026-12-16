@@ -679,7 +679,7 @@ export async function awaitDispatchHandle(params: {
   preGateBlocker?: (runId: string) => QueueBlocker | undefined;
   preGateWaiting?: () => number;
   signal?: AbortSignal;
-  opts: { background?: boolean; waitSec?: number };
+  opts: { background?: boolean; waitSec?: number; keepAliveOnDisconnect?: () => boolean };
   deduplicated?: boolean;
   abortHandleOnSignal: boolean;
 }): Promise<DispatchOutcome> {
@@ -736,11 +736,15 @@ export async function awaitDispatchHandle(params: {
     const delegation = signal ? await raceWithAbort(handle.promise, signal) : await handle.promise;
     return { kind: "completed", delegation, ...dupTag };
   }
-  const onClientAbort = () => handle.controller.abort(signal?.reason);
+  const onClientAbort = () => {
+    if (!opts.keepAliveOnDisconnect?.()) handle.controller.abort(signal?.reason);
+  };
   if (signal?.aborted) onClientAbort();
   else signal?.addEventListener("abort", onClientAbort, { once: true });
   try {
-    return { kind: "completed", delegation: await handle.promise, ...dupTag };
+    const settled =
+      signal && opts.keepAliveOnDisconnect ? raceWithAbort(handle.promise, signal) : handle.promise;
+    return { kind: "completed", delegation: await settled, ...dupTag };
   } finally {
     signal?.removeEventListener("abort", onClientAbort);
   }
