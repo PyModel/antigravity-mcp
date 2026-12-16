@@ -17,6 +17,7 @@ import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
 import { ModelRegistry, listModels } from "./models.js";
 import { CooldownRegistry } from "./quota.js";
 import { FileRunStore, runsDir } from "./run-store.js";
+import { registerRunResources } from "./mcp-resources.js";
 import { TOOLS } from "./tools.js";
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
 import { VersionDriftMonitor } from "./bridge-identity.js";
@@ -188,6 +189,7 @@ export function createServerRuntime(
     updateMonitor,
     createMcpServer: (era?: "modern" | "legacy") => {
       const server = createMcpServerWithTools(cfg, ready, {
+        era,
         updateMonitor,
         versionDrift,
         inspectSkills,
@@ -250,6 +252,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
 }
 
 export interface BuildServerOptions {
+  era?: "modern" | "legacy";
   updateMonitor?: UpdateMonitor;
   versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
@@ -302,8 +305,16 @@ function createMcpServerWithTools(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
-    { cacheHints: SERVER_CACHE_HINTS, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { resources: { subscribe: true, listChanged: true } },
+      cacheHints: SERVER_CACHE_HINTS,
+      instructions: SERVER_INSTRUCTIONS,
+    },
   );
+  registerRunResources(server, delegatorOrReady, {
+    era: options.era,
+    redact: cfg.redact,
+  });
   const canElicit = (ctx?: HandlerContext): boolean =>
     Boolean(clientCapabilitiesFor(server, ctx)?.elicitation?.form);
   const defaultCwd = makeDefaultCwdResolver(server);
@@ -351,7 +362,9 @@ export function buildServer(
     removeLogDir();
   });
   const server = createMcpServerWithTools(cfg, delegator, options);
+  const prevOnClose = server.server.onclose;
   server.server.onclose = () => {
+    prevOnClose?.();
     unregisterShutdown();
     delegator.shutdown();
   };

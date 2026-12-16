@@ -1,5 +1,6 @@
 import type { RunCheckpoint } from "./checkpoint.js";
 import type { GitBeforeSnapshot } from "./git-truth.js";
+import type { RunEventHub } from "./run-events.js";
 import { cancelRuns, type CancelResult } from "./run-cancel.js";
 export type { CancelResult } from "./run-cancel.js";
 import type { SteerRecord } from "./steering.js";
@@ -143,6 +144,8 @@ export class RunManager {
     private readonly pollMs = 500,
     /** Optional max output char cap mirrored on defensive timeout partialOutput fallback. */
     private readonly maxOutputChars?: number,
+    /** Optional lifecycle event hub for server-pushed notifications (`AG-25`). */
+    private readonly events?: RunEventHub,
   ) {}
 
   private persist(rec: RunRecord): void {
@@ -255,6 +258,7 @@ export class RunManager {
 
     const markRunning = (model?: string, effort?: string) => {
       if (isTerminalState(record.state)) return;
+      const wasQueued = record.state === "queued";
       record.state = "running";
       record.startedAt ??= this.now();
       if (model && model !== record.model) delete record.effort;
@@ -262,6 +266,15 @@ export class RunManager {
       if (effort) record.effort = effort;
       this.persist(record);
       handle?.onRunning?.(model);
+      if (wasQueued) {
+        this.events?.emit({
+          kind: "run_started",
+          runId,
+          state: "running",
+          tool: record.tool,
+          ...(record.model ? { model: record.model } : {}),
+        });
+      }
     };
     // A callback that fires after the run settled (or after shutdown marked it
     // cancelled) must not rewrite the terminal record (RUN-3).
@@ -432,6 +445,19 @@ export class RunManager {
         if (tagged.outputError) record.outputError = tagged.outputError;
         this.persist(record);
         this.live.delete(runId);
+        this.events?.emit({
+          kind: "run_settled",
+          runId,
+          state: record.state,
+          tool: record.tool,
+          ...(record.model ? { model: record.model } : {}),
+          ...(record.usage?.totalTokens ? { tokens: record.usage.totalTokens } : {}),
+          ...(record.usage?.cacheReadTokens
+            ? { cacheReadTokens: record.usage.cacheReadTokens }
+            : {}),
+          ...(record.finishedReason ? { reason: record.finishedReason } : {}),
+        });
+        this.events?.clearRun(runId);
         return tagged;
       },
       (err: unknown) => {
@@ -444,6 +470,35 @@ export class RunManager {
         });
         if (settled.dirty) this.persist(record);
         this.live.delete(runId);
+        if (!settled.alreadyTerminal) {
+          if (record.finishedReason === "idle_stall") {
+            this.events?.emit({
+              kind: "run_stalled",
+              runId,
+              state: record.state,
+              tool: record.tool,
+              ...(record.model ? { model: record.model } : {}),
+              reason: "idle_stall",
+              ...(record.error ? { summary: record.error } : {}),
+            });
+          }
+          this.events?.emit({
+            kind: record.state === "paused" ? "run_paused" : "run_settled",
+            runId,
+            state: record.state,
+            tool: record.tool,
+            ...(record.model ? { model: record.model } : {}),
+            ...(record.usage?.totalTokens ? { tokens: record.usage.totalTokens } : {}),
+            ...(record.usage?.cacheReadTokens
+              ? { cacheReadTokens: record.usage.cacheReadTokens }
+              : {}),
+            ...(record.failureKind || record.finishedReason
+              ? { reason: record.failureKind ?? record.finishedReason }
+              : {}),
+            ...(record.error ? { summary: record.error } : {}),
+          });
+        }
+        this.events?.clearRun(runId);
         throw Object.assign(
           settled.error,
           settled.alreadyTerminal ? { runId } : { runId, runState: record.state },
@@ -735,6 +790,15 @@ export class RunManager {
           handle.record.fanout = settleLegs(handle.record.fanout, "Cancelled on server shutdown.");
         }
         this.persist(handle.record);
+        this.events?.emit({
+          kind: "run_settled",
+          runId: handle.runId,
+          state: handle.record.state,
+          tool: handle.record.tool,
+          ...(handle.record.model ? { model: handle.record.model } : {}),
+          reason: "server_shutdown",
+        });
+        this.events?.clearRun(handle.runId);
       }
     }
     this.live.clear();

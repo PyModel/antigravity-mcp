@@ -62,6 +62,7 @@ export const SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 202
 
 export const SERVER_CACHE_HINTS = {
   "tools/list": { ttlMs: 300_000, cacheScope: "public" as const },
+  "resources/templates/list": { ttlMs: 300_000, cacheScope: "public" as const },
   "server/discover": { ttlMs: 300_000, cacheScope: "public" as const },
 };
 
@@ -250,6 +251,33 @@ export function createToolHandler(
       if (tool.kind === "get_run") {
         const parsed = GET_RUN_SCHEMA.parse(args);
         const progress = progressReporter(ctx, cfg.redact, options.heartbeatMs);
+        const watchedIds = new Set(parsed.run_ids ?? (parsed.run_id ? [parsed.run_id] : []));
+        const unsubProgress =
+          progress && (parsed.wait_sec ?? 0) > 0
+            ? delegator.runEvents.subscribe((event) => {
+                if (event.kind !== "run_progress" || !event.runId || !watchedIds.has(event.runId)) {
+                  return;
+                }
+                progress.onProgress({
+                  stepIndex: event.step ?? 0,
+                  stepType: "running",
+                  tokens: event.tokens ?? 0,
+                  ...(event.cacheReadTokens !== undefined
+                    ? {
+                        usage: {
+                          inputTokens: 0,
+                          outputTokens: 0,
+                          thinkingTokens: 0,
+                          cacheReadTokens: event.cacheReadTokens,
+                          totalTokens: event.tokens ?? 0,
+                        },
+                      }
+                    : {}),
+                  text: event.preview ?? "",
+                  ...(event.model ? { model: event.model } : {}),
+                });
+              })
+            : undefined;
         try {
           if (parsed.run_ids?.length) {
             const anyRes = await delegator.getRunsAny(parsed.run_ids, {
@@ -298,6 +326,7 @@ export function createToolHandler(
             isError: unsuccessful(record) || undefined,
           };
         } finally {
+          unsubProgress?.();
           progress?.stop();
         }
       }

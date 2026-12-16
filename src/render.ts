@@ -8,6 +8,7 @@ import { recoveryFor } from "./failure.js";
 import { SERVER_NAME } from "./identity.js";
 import { bridgeField } from "./bridge-identity.js";
 import { formatTokenCount } from "./progress.js";
+import { runResourceUri } from "./run-events.js";
 import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS } from "./run-manager.js";
 import { isTerminalState, recordUsageKnown, type RunRecord } from "./run-store.js";
@@ -171,7 +172,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
     const hasDropped = d.steering?.some((s) => s.status === "dropped" || s.status === "uncertain");
     if (!hasDropped && !d.outputError) return undefined;
     return {
-      ...(d.runId ? { run_id: d.runId } : {}),
+      ...(d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {}),
       ...(d.sessionId ? { session_id: d.sessionId } : {}),
       timed_out: d.timedOut,
       ...(hasDropped ? { steering: d.steering } : {}),
@@ -182,7 +183,7 @@ export function structuredOf(d: Delegation): Record<string, unknown> | undefined
   }
   return {
     result: d.structuredOutput,
-    ...(d.runId ? { run_id: d.runId } : {}),
+    ...(d.runId ? { run_id: d.runId, resource_uri: runResourceUri(d.runId) } : {}),
     ...(d.model ? { model: d.model } : {}),
     ...(d.sessionId ? { session_id: d.sessionId } : {}),
     ...(d.continuation ? { resumed: d.continuation.resumed } : {}),
@@ -225,6 +226,7 @@ export function structuredOfRecord(rec: RunRecord): Record<string, unknown> | un
         }
       : { result: rec.structuredOutput }),
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...(rec.model ? { model: rec.model } : {}),
     ...(rec.failureKind !== "session_not_found" && rec.sessionId
       ? { session_id: rec.sessionId }
@@ -358,6 +360,7 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.lastStep !== undefined ? { last_step: rec.lastStep } : {}),
     ...(rec.lastProgressAt !== undefined ? { last_progress_at: rec.lastProgressAt } : {}),
     run_id: rec.runId,
+    resource_uri: runResourceUri(rec.runId),
     ...(rec.failureKind !== "session_not_found" && rec.sessionId
       ? { session_id: rec.sessionId }
       : {}),
@@ -749,6 +752,7 @@ export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
   const recRecovery = recoveryOf(r);
   return {
     run_id: r.runId,
+    resource_uri: runResourceUri(r.runId),
     state: r.state,
     tool: r.tool,
     lane: r.lane,

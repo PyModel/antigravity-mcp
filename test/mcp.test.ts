@@ -176,6 +176,7 @@ describe("the server over MCP", () => {
       "timeout_sec",
       "title",
       "wait_sec",
+      "wrap_up_sec",
       "writable_dirs",
     ]);
     // Every field is individually optional; the rule is what makes {} invalid.

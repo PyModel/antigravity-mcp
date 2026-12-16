@@ -26,6 +26,7 @@ import { resolveDefaultChoice, resolveRoute, type FanoutLeg, type Route } from "
 import { executeFanout } from "./delegation-fanout.js";
 import type { AgyProcess } from "./runner.js";
 import { assertJsonSchemaIsSendable } from "./runner-args.js";
+import { RunEventHub } from "./run-events.js";
 import { RunManager, type CancelResult } from "./run-manager.js";
 import {
   resumeBulkRuns,
@@ -94,6 +95,7 @@ export class Delegator {
   private readonly reprober: CapabilityReprober;
   private drainingSince: number | undefined;
   readonly liveRuns: LiveRunTracker;
+  readonly runEvents: RunEventHub;
 
   constructor(
     private readonly cfg: Config,
@@ -110,11 +112,21 @@ export class Delegator {
       ...(cfg.maxQueueDepth !== undefined ? { maxQueueDepth: cfg.maxQueueDepth } : {}),
       priorityAgingMs: cfg.priorityAgingSec * 1000,
     });
-    this.ledger = new UsageLedger(cfg.budgetTokens);
+    this.runEvents = new RunEventHub(cfg.redact, deps.now);
+    this.ledger = new UsageLedger(cfg.budgetTokens, (spent, limit, runId) => {
+      this.runEvents.checkSessionBudget(spent, limit, runId);
+    });
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
     const store: RunStore = deps.runStore ?? new MemoryRunStore();
-    this.runs = new RunManager(store, cfg.redact, deps.now, 500, cfg.maxOutputChars);
+    this.runs = new RunManager(
+      store,
+      cfg.redact,
+      deps.now,
+      500,
+      cfg.maxOutputChars,
+      this.runEvents,
+    );
     const cpDir = store.checkpointDir?.();
     this.checkpoints =
       deps.checkpointStore ??
@@ -183,6 +195,10 @@ export class Delegator {
         : {}),
       ...(this.runs.isUnsaved(record.runId) ? { unsaved: true } : {}),
     };
+  }
+
+  peekRun(runId: string): RunRecord | null {
+    return this.runs.get(runId);
   }
 
   getRun(
@@ -628,6 +644,7 @@ export class Delegator {
       ledger: this.ledger,
       runs: this.runs,
       checkpoints: this.checkpoints,
+      runEvents: this.runEvents,
       liveRuns: this.liveRuns,
       steers: this.steers,
       preGates: this.preGates,

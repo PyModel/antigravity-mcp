@@ -36,6 +36,7 @@ import { completedFromDelegation, completedFromError, type LiveRunTracker } from
 import type { Effort } from "./models.js";
 import { QuotaError } from "./quota.js";
 import type { Route } from "./routing.js";
+import type { RunEventHub } from "./run-events.js";
 import type { RunManager } from "./run-manager.js";
 import { applyBriefPrecedence } from "./runner-args.js";
 import { makeDenialTag } from "./sandbox-denials.js";
@@ -66,6 +67,7 @@ export interface ManagedRunHost {
   readonly ledger: UsageLedger;
   readonly runs: RunManager;
   readonly checkpoints: CheckpointStore;
+  readonly runEvents: RunEventHub;
   readonly liveRuns: LiveRunTracker;
   readonly steers: SteerBox;
   readonly preGates: PreAdmissionGates;
@@ -337,6 +339,19 @@ export async function executeManagedRun(
               ctx.onLiveUsage(combinedUsage, totalSteps);
             }
             ctx.onPartialText(p.text);
+            host.runEvents.emitProgress({
+              runId: ctx.runId,
+              tool: req.tool.name,
+              model: p.model ?? host.runs.get(ctx.runId)?.model ?? initialModel,
+              step: totalSteps,
+              tokens: combinedUsage?.totalTokens ?? p.tokens,
+              ...(combinedUsage?.cacheReadTokens !== undefined
+                ? { cacheReadTokens: combinedUsage.cacheReadTokens }
+                : {}),
+              ...(p.text ? { preview: p.text } : {}),
+              ...(maxTokens !== undefined ? { maxTokens } : {}),
+              ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+            });
             trackedProgress({
               ...p,
               tokens: combinedUsage?.totalTokens ?? p.tokens,
