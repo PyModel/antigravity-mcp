@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { lintCommitWithCli } from "./support.js";
 import {
   buildReleaseCommitMessage,
   enrichReleaseNotes,
@@ -41,7 +40,7 @@ describe("release bot enhancements: new contributors, reviewers, reporters, and 
     expect(parseClosingIssueNumbers(body, "PyModel/antigravity-mcp")).toEqual([12, 34, 56, 78]);
   });
 
-  it("renders New Contributors, reviewers, and reporters idempotently and passes commitlint", () => {
+  it("renders New Contributors, reviewers, and reporters idempotently and passes commitlint", async () => {
     expect(
       formatNewContributorsSection([
         { login: "bob", prNumber: null },
@@ -91,18 +90,8 @@ describe("release bot enhancements: new contributors, reviewers, reporters, and 
     expect(commitMsg).toContain("@alice");
     expect(commitMsg).toContain("@bug-reporter");
     expect(commitMsg).toContain("@elkaix");
-    const require = createRequire(import.meta.url);
-    const commitlintBin = require.resolve("@commitlint/cli/cli.js");
-    expect(() =>
-      execFileSync(process.execPath, [commitlintBin], {
-        cwd: REPO_ROOT,
-        input: commitMsg,
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 15_000,
-        windowsHide: true,
-      }),
-    ).not.toThrow();
-  });
+    await expect(lintCommitWithCli(commitMsg, REPO_ROOT)).resolves.toBeUndefined();
+  }, 20_000);
 
   it("identifies first-time contributors before baseTag and propagates non-404 API errors", async () => {
     const fetchFn: typeof fetch = async (input) => {

@@ -1,6 +1,7 @@
 import type { AccountQuota } from "../src/account-quota.js";
-import { type ChildProcess, execFileSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
@@ -55,6 +56,33 @@ export function fixtureGit(
 export function stopChildTree(child: ChildProcess): void {
   if (child.pid === undefined) return;
   signalAgyProcess(child, "SIGKILL");
+}
+
+const supportRequire = createRequire(import.meta.url);
+
+/**
+ * Lints a commit message against the repo's real `@commitlint/cli` config
+ * without blocking the Vitest worker event loop.
+ */
+export function lintCommitWithCli(message: string, cwd: string, timeoutMs = 15_000): Promise<void> {
+  const commitlintBin = supportRequire.resolve("@commitlint/cli/cli.js");
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      process.execPath,
+      [commitlintBin],
+      { cwd, encoding: "utf8", timeout: timeoutMs, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve();
+          return;
+        }
+        const detail = [stdout, stderr].filter(Boolean).join("\n").trim();
+        reject(detail ? new Error(`${err.message}\n${detail}`) : err);
+      },
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(message);
+  });
 }
 
 /** An agy that understands every flag this bridge knows how to send. */

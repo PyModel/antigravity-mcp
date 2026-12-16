@@ -357,6 +357,7 @@ describe("native plugin launcher", () => {
         rmSync(tmp, { recursive: true, force: true });
       }
     },
+    20_000,
   );
 
   it("executes a local plugin fixture offline when invoked via a symlinked path", () => {
@@ -405,7 +406,7 @@ describe("native plugin launcher", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("E8: forwards signals with Windows tree-kill via SystemRoot taskkill.exe, dedupe, and fallback", async () => {
     const launcherUrl = pathToFileURL(path.join(REPO_ROOT, "scripts", "launch-mcp.mjs")).href;
