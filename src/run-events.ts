@@ -57,12 +57,17 @@ function scrubClip(
   raw: string | undefined,
   maxChars: number,
   redactEnabled: boolean,
+  fromTail = false,
 ): string | undefined {
   if (!raw) return undefined;
-  const safe = redactEnabled ? redact(raw).text : raw;
-  const clean = sanitizeUiText(safe);
+  // Normalize ANSI/control escapes BEFORE redaction so escapes splitting a token
+  // cannot bypass redaction and expose a truncated credential fragment.
+  const normalized = sanitizeUiText(raw);
+  if (!normalized) return undefined;
+  const clean = redactEnabled ? redact(normalized).text : normalized;
   if (!clean) return undefined;
-  return clean.length > maxChars ? `${clean.slice(0, maxChars - 1)}…` : clean;
+  if (clean.length <= maxChars) return clean;
+  return fromTail ? `…${clean.slice(-(maxChars - 1))}` : `${clean.slice(0, maxChars - 1)}…`;
 }
 
 /**
@@ -111,7 +116,7 @@ export class RunEventHub {
         ? { reason: scrubClip(input.reason, 200, this.redactEnabled) }
         : {}),
       ...(input.preview !== undefined
-        ? { preview: scrubClip(input.preview, MAX_PREVIEW_CHARS, this.redactEnabled) }
+        ? { preview: scrubClip(input.preview, MAX_PREVIEW_CHARS, this.redactEnabled, true) }
         : {}),
       ...(input.summary !== undefined
         ? { summary: scrubClip(input.summary, MAX_SUMMARY_CHARS, this.redactEnabled) }
@@ -169,6 +174,38 @@ export class RunEventHub {
     });
   }
 
+  /** Checks per-run token and cache-read 80%/100% crossings (deduplicated per run/level). */
+  checkRunBudgets(input: {
+    runId: string;
+    tool?: string;
+    model?: string;
+    tokens?: number;
+    cacheReadTokens?: number;
+    maxTokens?: number;
+    maxCacheReadTokens?: number;
+  }): void {
+    if (input.tokens !== undefined) {
+      this.emitBudgetCrossing(input.runId, "run_tokens", input.tokens, input.maxTokens, {
+        runId: input.runId,
+        tool: input.tool,
+        model: input.model,
+      });
+    }
+    if (input.cacheReadTokens !== undefined) {
+      this.emitBudgetCrossing(
+        input.runId,
+        "run_cache_read",
+        input.cacheReadTokens,
+        input.maxCacheReadTokens,
+        {
+          runId: input.runId,
+          tool: input.tool,
+          model: input.model,
+        },
+      );
+    }
+  }
+
   /**
    * Emits throttled live progress for `runId` and checks per-run 80%/100%
    * token & cache-read budget crossings immediately (unthrottled, once per level).
@@ -184,24 +221,7 @@ export class RunEventHub {
     maxTokens?: number;
     maxCacheReadTokens?: number;
   }): void {
-    this.emitBudgetCrossing(input.runId, "run_tokens", input.tokens, input.maxTokens, {
-      runId: input.runId,
-      tool: input.tool,
-      model: input.model,
-    });
-    if (input.cacheReadTokens !== undefined) {
-      this.emitBudgetCrossing(
-        input.runId,
-        "run_cache_read",
-        input.cacheReadTokens,
-        input.maxCacheReadTokens,
-        {
-          runId: input.runId,
-          tool: input.tool,
-          model: input.model,
-        },
-      );
-    }
+    this.checkRunBudgets(input);
     const t = this.now();
     const prev = this.lastProgressAt.get(input.runId);
     if (prev !== undefined && t - prev < this.progressThrottleMs) return;

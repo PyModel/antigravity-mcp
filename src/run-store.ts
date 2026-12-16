@@ -57,6 +57,8 @@ export interface GitTruthSummary {
   /** Bounded `git status --porcelain=v1` lines. */
   porcelain?: string[];
   porcelainTruncated?: boolean;
+  /** False when `git status` failed so callers do not confuse an error with a clean tree. */
+  statusAvailable?: boolean;
 }
 
 export interface SeatbeltDenial {
@@ -679,7 +681,7 @@ export class FileRunStore implements RunStore {
   }
 
   findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
-    const all = this.list(this.maxRecords);
+    const all = this.list(Number.MAX_SAFE_INTEGER);
     return (
       all.find(
         (r) =>
@@ -689,7 +691,7 @@ export class FileRunStore implements RunStore {
   }
 
   findModelBySession(sessionId: string): string | undefined {
-    const all = this.list(this.maxRecords);
+    const all = this.list(Number.MAX_SAFE_INTEGER);
     for (const rec of all) {
       const model = modelOfSession(rec, sessionId);
       if (model) return model;
@@ -709,7 +711,11 @@ export class FileRunStore implements RunStore {
       if (stamp < cutoff || (!unresumedPaused && keptTerminal > this.maxRecords)) {
         const file = this.fileFor(rec.runId);
         if (file) rmSync(file, { force: true });
-        rmSync(path.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
+        try {
+          rmSync(path.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
+        } catch {
+          // Never turn an already-persisted run record save into a failure if checkpoint cleanup fails.
+        }
       }
     }
     let names: string[];
@@ -768,7 +774,7 @@ export class MemoryRunStore implements RunStore {
   }
 
   findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
-    for (const rec of this.list(this.maxRecords)) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
       if (
         rec.idempotencyKey === key &&
         isReusableForIdempotency(rec) &&
@@ -781,7 +787,7 @@ export class MemoryRunStore implements RunStore {
   }
 
   findModelBySession(sessionId: string): string | undefined {
-    for (const rec of this.list(this.maxRecords)) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
       const model = modelOfSession(rec, sessionId);
       if (model) return model;
     }

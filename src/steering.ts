@@ -657,8 +657,13 @@ export function steerRecord(
       record,
     };
   }
-  if (mode === "replace") {
-    const effective = record.briefPrecedence ? applyBriefPrecedence(message) : message;
+  if (mode === "replace" || mode === "interrupt") {
+    const effective =
+      mode === "replace"
+        ? record.briefPrecedence
+          ? applyBriefPrecedence(message)
+          : message
+        : steerPrompt([message]);
     try {
       assertPromptIsSendable(effective, { allowLeadingDash: opts.allowLeadingDash ?? true });
     } catch (err) {

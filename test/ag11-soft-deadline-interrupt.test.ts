@@ -94,6 +94,33 @@ describe("AG-10 warm session treeKillUnconfirmed propagation", () => {
     expect(caught).toBeInstanceOf(Error);
     expect((caught as { treeKillUnconfirmed?: boolean }).treeKillUnconfirmed).toBe(true);
   });
+
+  it("attaches treeKillUnconfirmed on AbortSignal abort before rejecting the warm turn", async () => {
+    const cfg = loadConfig({ AGY_WARM_SESSIONS: "true" });
+    const spawnSession: SpawnSession = () => ({
+      write: () => {},
+      onData: () => {},
+      onExit: () => {},
+      kill: () => false,
+    });
+    const warm = new WarmSessions(cfg, fullCaps, { spawnSession });
+    const ac = new AbortController();
+    const p = warm.turn("conv-warm-abort", process.cwd(), "hello", {
+      timeoutMs: 30_000,
+      signal: ac.signal,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    ac.abort(new Error("interrupt"));
+    let caught: unknown;
+    try {
+      await p;
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as { treeKillUnconfirmed?: boolean }).treeKillUnconfirmed).toBe(true);
+    warm.shutdown();
+  });
 });
 
 describe("AG-11 soft-deadline wrap-up and opt-in interrupt steering", () => {
@@ -329,5 +356,268 @@ describe("AG-11 soft-deadline wrap-up and opt-in interrupt steering", () => {
     expect(merged.finishedReason).toBe("soft_deadline_wrap_up");
     expect(merged.structuredOutput).toEqual({ done: ["a"], remaining: ["b"] });
     expect(merged.usage.totalTokens).toBe(25);
+  });
+
+  it("merges wrong-session wrap-up usage, seals steering during wrap-up, redacts failed wrap-up errors before slicing, and propagates treeKillUnconfirmed", async () => {
+    // 1) Wrong-session wrap-up merges usage/turns and refuses steer_run during wrap-up.
+    const cfg = loadConfig({
+      AGY_WARM_SESSIONS: "false",
+      AGY_READ_ONLY_ENFORCEMENT: "off",
+      AGY_WRAP_UP_SEC: "30",
+    });
+    let wrapReady!: () => void;
+    let releaseWrap!: () => void;
+    const wrapStarted = new Promise<void>((r) => {
+      wrapReady = r;
+    });
+    const { spawn: spawnWrong } = makeScriptedSpawn([
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({ event: "init", conversation_id: "sess-w1" })}\n` +
+              `${JSON.stringify({
+                event: "result",
+                result: {
+                  status: "ERROR",
+                  finished_reason: "print_timeout",
+                  conversation_id: "sess-w1",
+                  response: "Phase 1 partial",
+                  usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+                  num_turns: 1,
+                },
+              })}\n`,
+          );
+          c.resolveExit(3);
+        },
+      },
+      {
+        onStart: (_args, c) => {
+          releaseWrap = () => {
+            c.pushStdout(
+              `${JSON.stringify({
+                event: "result",
+                result: {
+                  status: "SUCCESS",
+                  conversation_id: "sess-WRONG",
+                  response: "Unrelated session answer",
+                  usage: { input_tokens: 40, output_tokens: 20, total_tokens: 60 },
+                  num_turns: 1,
+                },
+              })}\n`,
+            );
+            c.resolveExit(0);
+          };
+          wrapReady();
+        },
+      },
+    ]);
+    const d1 = new Delegator(cfg, new ModelRegistry(async () => MODELS_OUTPUT), fullCaps, {
+      spawn: spawnWrong,
+      timing: { pollMs: 5, graceMs: 10 },
+    });
+    const disp = await d1.dispatch(
+      {
+        tool: TOOLS_BY_NAME.get("delegate")!,
+        args: { prompt: "work" },
+        cwd: process.cwd(),
+        model: "gemini-4-neon-high",
+        timeoutSec: 90,
+      },
+      { background: true },
+    );
+    expect(disp.kind).toBe("detached");
+    if (disp.kind !== "detached") return;
+    await wrapStarted;
+    // Steering must be refused once wrap-up starts.
+    const steerDuringWrap = d1.steerRun(disp.record.runId, "redirect during wrap", "interrupt");
+    expect(steerDuringWrap.accepted).toBe(false);
+    releaseWrap();
+    const res1 = await d1.getRun(disp.record.runId, { waitSec: 5 });
+    expect(res1.record.usage?.totalTokens).toBe(210);
+    expect(res1.record.numTurns).toBe(2);
+    expect(res1.record.output).toContain("Phase 1 partial");
+    expect(res1.record.output).not.toContain("Unrelated session answer");
+
+    // 2) Failed wrap-up redacts credentials before 160-char slice.
+    const secret = "sk-ant-1234567890abcdefghij";
+    const paddedSecretErr = `${"x".repeat(145)} ${secret} tail`;
+    const { spawn: spawnErr } = makeScriptedSpawn([
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({ event: "init", conversation_id: "sess-w2" })}\n` +
+              `${JSON.stringify({
+                event: "result",
+                result: {
+                  status: "ERROR",
+                  finished_reason: "print_timeout",
+                  conversation_id: "sess-w2",
+                  response: "Work text",
+                  usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+                  num_turns: 1,
+                },
+              })}\n`,
+          );
+          c.resolveExit(3);
+        },
+      },
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({
+              event: "result",
+              result: {
+                status: "ERROR",
+                error: paddedSecretErr,
+                conversation_id: "sess-w2",
+                usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 },
+                num_turns: 1,
+              },
+            })}\n`,
+          );
+          c.resolveExit(1);
+        },
+      },
+    ]);
+    const d2 = new Delegator(cfg, new ModelRegistry(async () => MODELS_OUTPUT), fullCaps, {
+      spawn: spawnErr,
+      timing: { pollMs: 5, graceMs: 10 },
+    });
+    const out2 = await d2.dispatch({
+      tool: TOOLS_BY_NAME.get("delegate")!,
+      args: { prompt: "work 2" },
+      cwd: process.cwd(),
+      model: "gemini-4-neon-high",
+      timeoutSec: 90,
+    });
+    expect(out2.kind).toBe("completed");
+    if (out2.kind === "completed") {
+      expect(out2.delegation.note).not.toContain("sk-ant-");
+      expect(out2.delegation.usage.totalTokens).toBe(25);
+    }
+
+    // 3) Wrap-up unconfirmed tree kill propagates instead of settling with note-only fallback.
+    const { spawn: spawnUnconf } = makeScriptedSpawn([
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({ event: "init", conversation_id: "sess-w3" })}\n` +
+              `${JSON.stringify({
+                event: "result",
+                result: {
+                  status: "ERROR",
+                  finished_reason: "print_timeout",
+                  conversation_id: "sess-w3",
+                  response: "Work text 3",
+                  usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+                  num_turns: 1,
+                },
+              })}\n`,
+          );
+          c.resolveExit(3);
+        },
+      },
+      {
+        // Hang wrap-up past its deadline while kill() returns false -> treeKillUnconfirmed!
+        killResult: false,
+      },
+    ]);
+    const d3 = new Delegator(cfg, new ModelRegistry(async () => MODELS_OUTPUT), fullCaps, {
+      spawn: spawnUnconf,
+      timing: { pollMs: 5, graceMs: 10, killGraceMs: 10, idleStallMs: 40 },
+    });
+    await expect(
+      d3.dispatch({
+        tool: TOOLS_BY_NAME.get("delegate")!,
+        args: { prompt: "work 3" },
+        cwd: process.cwd(),
+        model: "gemini-4-neon-high",
+        timeoutSec: 90,
+        idleTimeoutSec: 60,
+      }),
+    ).rejects.toThrow();
+    const rec3 = d3.listRuns({ limit: 5 })[0]!;
+    expect(rec3.treeKillUnconfirmed).toBe(true);
+    expect(rec3.state).toBe("failed");
+  });
+
+  it("validates interrupt steering text before stopping the active turn and applies finishDelegation to interrupted partials", async () => {
+    const cfg = loadConfig({
+      AGY_WARM_SESSIONS: "false",
+      AGY_READ_ONLY_ENFORCEMENT: "off",
+      AGY_MAX_OUTPUT_CHARS: "500",
+    });
+    let ready!: () => void;
+    const started = new Promise<void>((r) => {
+      ready = r;
+    });
+    const { spawn, calls } = makeScriptedSpawn([
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({ event: "init", conversation_id: "sess-nul-1" })}\n` +
+              `${JSON.stringify({
+                event: "step_update",
+                step_update: {
+                  step_index: 1,
+                  state: "running",
+                  step_type: "assistant",
+                  text_delta: "A".repeat(800),
+                },
+              })}\n`,
+          );
+          setTimeout(ready, 15);
+        },
+      },
+      {
+        onStart: (_args, c) => {
+          c.pushStdout(
+            `${JSON.stringify({
+              event: "result",
+              result: {
+                status: "SUCCESS",
+                conversation_id: "sess-nul-1",
+                response: "Done after valid interrupt.",
+                usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+                num_turns: 1,
+              },
+            })}\n`,
+          );
+          c.resolveExit(0);
+        },
+      },
+    ]);
+    const delegator = new Delegator(cfg, new ModelRegistry(async () => MODELS_OUTPUT), fullCaps, {
+      spawn,
+      timing: { pollMs: 5, graceMs: 10 },
+    });
+    const disp = await delegator.dispatch(
+      {
+        tool: TOOLS_BY_NAME.get("delegate")!,
+        args: { prompt: "long work" },
+        cwd: process.cwd(),
+        model: "gemini-4-neon-high",
+        timeoutSec: 60,
+      },
+      { background: true },
+    );
+    expect(disp.kind).toBe("detached");
+    if (disp.kind !== "detached") return;
+    await started;
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Invalid NUL-byte interrupt must be refused WITHOUT aborting turn 1.
+    const bad = delegator.steerRun(disp.record.runId, "redirect\0now", "interrupt");
+    expect(bad.accepted).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(delegator.peekRun(disp.record.runId)?.state).toBe("running");
+
+    // Valid interrupt still works and output obeys maxOutputChars.
+    const ok = delegator.steerRun(disp.record.runId, "focus now", "interrupt");
+    expect(ok.accepted).toBe(true);
+    const done = await delegator.getRun(disp.record.runId, { waitSec: 5 });
+    expect(done.record.state).toBe("completed");
+    expect(done.record.truncatedFrom).toBeGreaterThan(500);
+    expect(done.record.output).not.toContain("A".repeat(800));
   });
 });

@@ -27,6 +27,7 @@ export interface WarmAttemptContext {
   cfg: Config;
   confinement?: Confinement;
   warm: WarmSessions;
+  env?: Record<string, string>;
   remainingMs: () => number;
   ledger: UsageLedger;
   knownModel?: string;
@@ -67,6 +68,7 @@ export async function runWarmAttempt(
     const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
       timeoutMs: req.timeoutSec * 1000,
       remainingMs: ctx.remainingMs,
+      ...(ctx.env ? { env: ctx.env } : {}),
       dirs,
       slashCommands: req.slashCommands,
       ...(req.agent ? { agent: req.agent } : {}),

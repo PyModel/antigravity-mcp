@@ -355,10 +355,8 @@ function createMcpServerWithTools(
           const key = `update:${upd.latest}`;
           if (!seenNotices.has(key)) {
             seenNotices.add(key);
-            const notice = options.updateMonitor?.consumeHeaderNotice();
             parts.push(
-              notice ??
-                `update available: v${upd.latest} (running v${VERSION}; run \`${SERVER_NAME} update\`)`,
+              `update available: v${upd.latest} (running v${VERSION}; run \`${upd.upgradeCommand}\`)`,
             );
           }
         }

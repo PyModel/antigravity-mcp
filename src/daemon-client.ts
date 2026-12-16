@@ -37,6 +37,30 @@ const LOCK_STALE_MS = 15_000;
 const LOCK_WAIT_MS = 8_000;
 const SPAWN_READY_TIMEOUT_MS = 8_000;
 const HANDOFF_EXIT_WAIT_MS = 2_500;
+const RELATIVE_STORAGE_ENV_KEYS = [
+  "AGY_RUN_STORE_DIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+] as const;
+
+/**
+ * Resolves relative storage env paths against `baseCwd` once so the proxy and
+ * the detached daemon (started in `os.homedir()`) always compute the exact same
+ * config digest and storage directories.
+ */
+export function normalizeDaemonEnv(
+  env: Record<string, string | undefined>,
+  baseCwd: string = process.cwd(),
+): Record<string, string | undefined> {
+  let copy: Record<string, string | undefined> | undefined;
+  for (const key of RELATIVE_STORAGE_ENV_KEYS) {
+    const raw = env[key]?.trim();
+    if (!raw || path.isAbsolute(raw)) continue;
+    copy ??= { ...env };
+    copy[key] = path.resolve(baseCwd, raw);
+  }
+  return copy ?? env;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -218,12 +242,19 @@ export interface AttachedDaemon {
  * idle daemon runs an older version/entryHash).
  */
 export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<AttachedDaemon> {
-  const env = opts.env ?? process.env;
-  const cfg = opts.cfg ?? loadConfig(env);
+  const clientCwd = opts.clientCwd ?? process.cwd();
+  const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
+  const cfg = opts.cfg
+    ? {
+        ...opts.cfg,
+        ...(opts.cfg.runStoreDir && !path.isAbsolute(opts.cfg.runStoreDir)
+          ? { runStoreDir: path.resolve(clientCwd, opts.cfg.runStoreDir) }
+          : {}),
+      }
+    : loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
   const entryHash = entryFileHash(opts.entryPath, VERSION);
   const paths = daemonPaths(configDigest, env);
-  const clientCwd = opts.clientCwd ?? process.cwd();
   const clientDepth = opts.clientDepth ?? delegationDepth(env);
 
   if (paths.socketDir) ensureSafeOwnerDir(paths.socketDir);
@@ -295,6 +326,14 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
       while (isProcessAlive(second.retryAfterExitPid) && Date.now() < waitEnd) {
         await sleep(40);
       }
+    }
+
+    // Never unlink or replace a daemon that is still alive and owns this partition.
+    const ownerMeta = readDaemonMeta(paths.metaFile);
+    if (ownerMeta && ownerMeta.configDigest === configDigest && isProcessAlive(ownerMeta.pid)) {
+      throw new Error(
+        `Existing daemon pid ${ownerMeta.pid} is still alive and unavailable for attach; wait for it to finish draining or run \`${SERVER_NAME} daemon stop --force\`.`,
+      );
     }
 
     // Clean up any stale metadata/socket left by a crashed daemon before spawning.
@@ -399,10 +438,12 @@ export function bridgeStdioToSocket(
 
 export async function queryDaemonStatus(
   env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
 ): Promise<DaemonStatusPayload | null> {
-  const cfg = loadConfig(env);
-  const digest = daemonConfigDigest(cfg, env);
-  const paths = daemonPaths(digest, env);
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const digest = daemonConfigDigest(cfg, normalized);
+  const paths = daemonPaths(digest, normalized);
   const meta = readDaemonMeta(paths.metaFile);
   if (!meta || !isProcessAlive(meta.pid)) return null;
   try {
@@ -421,13 +462,28 @@ export async function queryDaemonStatus(
 export async function stopDaemon(
   mode: "drain" | "force",
   env: Record<string, string | undefined> = process.env,
-): Promise<{ stopped: boolean; inFlight: number; queued: number; pid?: number; message: string }> {
-  const cfg = loadConfig(env);
-  const digest = daemonConfigDigest(cfg, env);
-  const paths = daemonPaths(digest, env);
+  cwd = process.cwd(),
+): Promise<{
+  status: "stopped" | "draining" | "failed";
+  stopped: boolean;
+  inFlight: number;
+  queued: number;
+  pid?: number;
+  message: string;
+}> {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const digest = daemonConfigDigest(cfg, normalized);
+  const paths = daemonPaths(digest, normalized);
   const meta = readDaemonMeta(paths.metaFile);
   if (!meta || !isProcessAlive(meta.pid)) {
-    return { stopped: true, inFlight: 0, queued: 0, message: "No running daemon for this config." };
+    return {
+      status: "stopped",
+      stopped: true,
+      inFlight: 0,
+      queued: 0,
+      message: "No running daemon for this config.",
+    };
   }
   try {
     const { socket, reply } = await sendControl(meta, {
@@ -439,6 +495,7 @@ export async function stopDaemon(
     socket.destroy();
     if (!reply.ok || reply.kind !== "stopping") {
       return {
+        status: "failed",
         stopped: false,
         inFlight: 0,
         queued: 0,
@@ -449,15 +506,20 @@ export async function stopDaemon(
     if (mode === "force" || (reply.inFlight === 0 && reply.queued === 0)) {
       const deadline = Date.now() + 3_000;
       while (isProcessAlive(meta.pid) && Date.now() < deadline) await sleep(40);
+      const exited = !isProcessAlive(meta.pid);
       return {
-        stopped: !isProcessAlive(meta.pid),
+        status: exited ? "stopped" : "failed",
+        stopped: exited,
         inFlight: reply.inFlight,
         queued: reply.queued,
         pid: meta.pid,
-        message: `Stopped daemon pid ${meta.pid} (${mode}).`,
+        message: exited
+          ? `Stopped daemon pid ${meta.pid} (${mode}).`
+          : `Daemon pid ${meta.pid} did not exit within 3000ms (${mode}).`,
       };
     }
     return {
+      status: "draining",
       stopped: false,
       inFlight: reply.inFlight,
       queued: reply.queued,
@@ -466,6 +528,7 @@ export async function stopDaemon(
     };
   } catch (err) {
     return {
+      status: "failed",
       stopped: false,
       inFlight: 0,
       queued: 0,
@@ -486,7 +549,7 @@ export async function runDaemonCli(
 ): Promise<number> {
   const out = opts.out ?? console.log;
   const errOut = opts.errOut ?? console.error;
-  const env = opts.env ?? process.env;
+  const env = normalizeDaemonEnv(opts.env ?? process.env);
   const [sub, ...rest] = args;
 
   if (!sub || sub === "--help" || sub === "-h" || sub === "help") {
@@ -553,6 +616,10 @@ export async function runDaemonCli(
   if (sub === "stop") {
     const force = rest.includes("--force");
     const res = await stopDaemon(force ? "force" : "drain", env);
+    if (res.status === "failed") {
+      errOut(`${SERVER_NAME} daemon: ${res.message}`);
+      return 1;
+    }
     out(`${SERVER_NAME} daemon: ${res.message}`);
     return 0;
   }

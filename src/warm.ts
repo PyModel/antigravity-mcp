@@ -326,6 +326,8 @@ export interface TurnOptions {
   remoteAgent?: boolean;
   mode?: RunMode;
   maxTokens?: number;
+  /** Per-request environment overrides (e.g. per-client AGY_DELEGATION_DEPTH in daemon mode). */
+  env?: Record<string, string>;
 }
 
 function usageDelta(now: AgyUsage, before: AgyUsage): AgyUsage {
@@ -411,6 +413,7 @@ export class WarmSessions {
       remoteAgent: opts.remoteAgent ?? this.cfg.remoteAgent,
       settings: this.cfg.settings ?? null,
       mode,
+      depth: opts.env?.AGY_DELEGATION_DEPTH ?? this.deps.env?.AGY_DELEGATION_DEPTH ?? null,
     });
   }
 
@@ -494,9 +497,8 @@ export class WarmSessions {
     };
     const onAbort = () => {
       const pending = session.pending;
-      pending?.reject(
-        // Output before the write callback still proves agy received the turn.
-        pending.sent || pending.usage || pending.text
+      const err =
+        pending && (pending.sent || pending.usage || pending.text)
           ? Object.assign(new AgyFailure("agy_error", "agy run cancelled by client."), {
               ...(pending.usage ? { usage: pending.usage } : {}),
               usageKnown: false,
@@ -506,9 +508,8 @@ export class WarmSessions {
                 ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) }
                 : {}),
             })
-          : new Error("agy run cancelled by client."),
-      );
-      this.drop(session, "cancelled");
+          : new Error("agy run cancelled by client.");
+      this.drop(session, "cancelled", false, err);
     };
     try {
       const envelope = await new Promise<AgyEnvelope>((rawResolve, rawReject) => {
@@ -545,7 +546,10 @@ export class WarmSessions {
           try {
             const stderrNow = session.proc.stderr?.() ?? "";
             if (!pending.text && INTERACTIVE_AUTH_PROMPT_RE.test(stderrNow)) {
-              reject(
+              this.drop(
+                session,
+                "unauthenticated",
+                false,
                 Object.assign(
                   new AgyFailure(
                     "unauthenticated",
@@ -554,7 +558,6 @@ export class WarmSessions {
                   { conversationId: session.key, usageKnown: false },
                 ),
               );
-              this.drop(session, "unauthenticated");
               return;
             }
             if (session.logTail) {
@@ -574,7 +577,10 @@ export class WarmSessions {
                 quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
                 const info = detectQuota(turnLog) ?? {};
-                reject(
+                this.drop(
+                  session,
+                  "quota stall",
+                  false,
                   Object.assign(new QuotaError(undefined, info), {
                     finishedReason: resetPastDeadline
                       ? "quota_reset_after_deadline"
@@ -587,14 +593,12 @@ export class WarmSessions {
                       : {}),
                   }),
                 );
-                this.drop(session, "quota stall");
                 return;
               }
             }
           } catch (err) {
             if (err instanceof OutputLimitError) {
-              reject(err);
-              this.drop(session, "run log limit exceeded");
+              this.drop(session, "run log limit exceeded", false, err);
             }
           } finally {
             polling = false;
@@ -603,7 +607,10 @@ export class WarmSessions {
         poller.unref?.();
         deadline = setTimeout(
           () => {
-            reject(
+            this.drop(
+              session,
+              "turn timed out",
+              false,
               Object.assign(
                 new WarmTimeout(
                   pending.text,
@@ -612,12 +619,9 @@ export class WarmSessions {
                   turnLog,
                   pending.steps,
                 ),
-                {
-                  conversationId: session.key,
-                },
+                { conversationId: session.key },
               ),
             );
-            this.drop(session, "turn timed out");
           },
           Math.max(0, turnDeadline - Date.now()),
         );
@@ -628,8 +632,12 @@ export class WarmSessions {
             if (session.pending !== pending) return;
             if (err) {
               pending.sent = false;
-              reject(new WarmUnavailable(`could not write to resident session: ${err.message}`));
-              this.drop(session, "stdin write failed");
+              this.drop(
+                session,
+                "stdin write failed",
+                false,
+                new WarmUnavailable(`could not write to resident session: ${err.message}`),
+              );
             } else {
               pending.sent = true;
             }
@@ -637,8 +645,12 @@ export class WarmSessions {
           if (!session.proc.asyncWrite && session.pending === pending) pending.sent = true;
         } catch (err) {
           // Nothing was accepted by the pipe, so a cold retry is safe.
-          reject(new WarmUnavailable(`could not write to resident session: ${String(err)}`));
-          this.drop(session, "write failed");
+          this.drop(
+            session,
+            "write failed",
+            false,
+            new WarmUnavailable(`could not write to resident session: ${String(err)}`),
+          );
         }
       });
       const turnStderr = session.proc.stderr?.() ?? "";
@@ -740,9 +752,10 @@ export class WarmSessions {
         this.deps.confinement,
         opts.confineOpts ? { readOnlyOpts: opts.confineOpts } : undefined,
       );
+      const effectiveEnv = opts.env ?? this.deps.env;
       proc = spawnFn(command.file, command.args, {
         cwd,
-        ...(this.deps.env ? { env: this.deps.env } : {}),
+        ...(effectiveEnv ? { env: effectiveEnv } : {}),
       });
     } catch (err) {
       if (logPath) void rm(logPath, { force: true }).catch(() => {});
@@ -875,25 +888,28 @@ export class WarmSessions {
     if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
   }
 
-  private uncertain(session: Session, why: string, treeKillUnconfirmed = false): WarmTurnUncertain {
+  private uncertain(
+    session: Session,
+    why: string,
+    treeKillUnconfirmed = false,
+    pending = session.pending,
+  ): WarmTurnUncertain {
     const stderr = session.proc.stderr?.().trim() ?? "";
     const details = stderr ? parseAgyError(stderr) : undefined;
     const excerpt = stderr ? stderr.split("\n").slice(-5).join("\n").slice(-500) : "";
     const reason = excerpt ? `${why}; stderr: ${excerpt}` : why;
     return Object.assign(new WarmTurnUncertain(reason), {
-      ...(session.pending?.usage ? { usage: session.pending.usage } : {}),
+      ...(pending?.usage ? { usage: pending.usage } : {}),
       usageKnown: false,
       conversationId: session.key,
       finishedReason: "interrupted",
       ...(treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {}),
       ...(details ? { details } : {}),
-      ...(session.pending?.text
-        ? { partialOutput: clipPartialOutput(session.pending.text, this.cfg.redact) }
-        : {}),
+      ...(pending?.text ? { partialOutput: clipPartialOutput(pending.text, this.cfg.redact) } : {}),
     });
   }
 
-  private drop(session: Session, why: string, hard = false): void {
+  private drop(session: Session, why: string, hard = false, rejectionError?: Error): void {
     if (session.idleTimer) clearTimeout(session.idleTimer);
     if (session.killTimer) {
       clearTimeout(session.killTimer);
@@ -905,6 +921,9 @@ export class WarmSessions {
     if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
     if (!session.exited) this.terminating.add(session);
     const pending = session.pending;
+    // Detach pending before signaling so a synchronous onExit inside proc.kill()
+    // cannot preempt rejectionError or strip treeKillUnconfirmed.
+    delete session.pending;
     let treeKillUnconfirmed = false;
     const signal = (sig: NodeJS.Signals): boolean | void => {
       try {
@@ -916,17 +935,12 @@ export class WarmSessions {
     };
     if (!session.exited) {
       if (hard) {
-        // On the way out there is no one left to escalate later, and a deferred
-        // timer would be unref'd or simply never reached. These children are
-        // detached and run with permissions skipped, so leaving one behind means
-        // leaving it behind forever: kill it outright rather than politely.
         const s1 = signal("SIGTERM");
         const s2 = signal("SIGKILL");
         if (s1 === false && s2 === false) treeKillUnconfirmed = true;
         if (!session.proc.wait) this.terminating.delete(session);
       } else {
         if (signal("SIGTERM") === false) treeKillUnconfirmed = true;
-        // Escalate like the cold path does, for a drop while the bridge keeps running.
         const escalate = setTimeout(() => {
           this.pendingKills.delete(escalate);
           delete session.killTimer;
@@ -938,11 +952,21 @@ export class WarmSessions {
         this.pendingKills.add(escalate);
       }
     }
-    pending?.reject(
-      pending.sent
-        ? this.uncertain(session, why, treeKillUnconfirmed)
-        : new WarmUnavailable(`resident session dropped: ${why}`),
-    );
+    if (pending) {
+      if (rejectionError) {
+        if (treeKillUnconfirmed) Object.assign(rejectionError, { treeKillUnconfirmed: true });
+        pending.reject(rejectionError);
+      } else {
+        pending.reject(
+          pending.sent
+            ? this.uncertain(session, why, treeKillUnconfirmed, pending)
+            : Object.assign(
+                new WarmUnavailable(`resident session dropped: ${why}`),
+                treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {},
+              ),
+        );
+      }
+    }
   }
 
   /** Stops every resident session. Safe to call more than once. */

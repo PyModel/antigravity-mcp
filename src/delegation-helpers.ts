@@ -72,8 +72,17 @@ export function extractFailureOutput(params: {
   lastStreamedText: string;
   aborted: boolean;
   paused?: boolean;
+  unconfirmedKill?: boolean;
 }): { text: string; reason: string; neverStarted: boolean } {
-  const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted, paused } = params;
+  const {
+    err,
+    acceptedTurns,
+    pendingScrubbed,
+    lastStreamedText,
+    aborted,
+    paused,
+    unconfirmedKill,
+  } = params;
   const cause = err instanceof NotRepeatedError ? err.cause : err;
   const causeObj = cause as { partialOutput?: unknown; finishedReason?: string } | undefined;
   const errObj = err as
@@ -89,7 +98,13 @@ export function extractFailureOutput(params: {
         (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "")));
   const pieces = [...acceptedTurns, ...(currentPartial ? [currentPartial] : [])];
   const text = pieces.length > 1 ? joinSteerTurns(pieces) : (pieces[0] ?? "");
-  const reason = paused ? "paused" : aborted ? "cancelled" : (finishedReason ?? "failed");
+  const reason = unconfirmedKill
+    ? "unconfirmed termination"
+    : paused
+      ? "paused"
+      : aborted
+        ? "cancelled"
+        : (finishedReason ?? "failed");
   return { text, reason, neverStarted };
 }
 
@@ -104,6 +119,7 @@ export async function finalizeFailedDelegation(params: {
   childSpawned: boolean;
   aborted: boolean;
   paused?: boolean;
+  unconfirmedKill?: boolean;
   plan: boolean;
   readOnly: ReadOnlyState | undefined;
   beforeSnap: TreeSnapshot;
@@ -127,6 +143,7 @@ export async function finalizeFailedDelegation(params: {
     lastStreamedText: params.lastStreamedText,
     aborted,
     paused: params.paused,
+    unconfirmedKill: params.unconfirmedKill,
   });
   const neverStarted = !turn1Completed && failed.neverStarted;
   if (!turn1Completed) {
@@ -134,11 +151,13 @@ export async function finalizeFailedDelegation(params: {
     params.rollbackSteers(
       uncertain
         ? "the first turn ended without confirming delivery"
-        : params.paused
-          ? "the run was paused"
-          : aborted
-            ? "the run was cancelled"
-            : "the run failed before starting",
+        : params.unconfirmedKill
+          ? "the run ended without confirming child process termination"
+          : params.paused
+            ? "the run was paused"
+            : aborted
+              ? "the run was cancelled"
+              : "the run failed before starting",
       uncertain,
     );
   }

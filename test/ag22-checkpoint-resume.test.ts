@@ -3,10 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { FileCheckpointStore, MemoryCheckpointStore } from "../src/checkpoint.js";
+import {
+  buildCheckpointHandoffPrompt,
+  FileCheckpointStore,
+  MemoryCheckpointStore,
+} from "../src/checkpoint.js";
 import { Delegator } from "../src/delegation.js";
 import { ModelRegistry } from "../src/models.js";
 import { CooldownRegistry } from "../src/quota.js";
+import { renderBulkResumeResult } from "../src/render-ops.js";
+import { MAX_PROMPT_BYTES } from "../src/runner-args.js";
 import { FileRunStore, MemoryRunStore, type RunRecord } from "../src/run-store.js";
 import type { AgyProcess, SpawnAgy } from "../src/runner.js";
 import { createToolHandler, type ToolResponse } from "../src/server.js";
@@ -631,5 +637,225 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
       completedCalls: {},
     });
     expect(tasks.finished[0]?.state).toBe("paused");
+  });
+
+  it("caps multi-byte UTF-8 checkpoint handoffs to MAX_PROMPT_BYTES and validates persisted specs", () => {
+    const dir = makeTempDir();
+    const bigUtf8Brief = "漢".repeat(32_000); // 96,000 UTF-8 bytes
+    const bigUtf8Tail = "字".repeat(12_000); // 36,000 UTF-8 bytes
+    const prior: RunRecord = {
+      runId: "run_utf8_1",
+      pid: process.pid,
+      state: "paused",
+      tool: "delegate",
+      lane: "read",
+      priority: "high",
+      cwd: dir,
+      timeoutSec: 120,
+      enqueuedAt: Date.now() - 5_000,
+      finishedAt: Date.now() - 1_000,
+    };
+    const prompt = buildCheckpointHandoffPrompt({
+      prior,
+      spec: {
+        version: 1,
+        runId: prior.runId,
+        tool: "delegate",
+        lane: "read",
+        priority: "high",
+        cwd: dir,
+        timeoutSec: 120,
+        briefExcerpt: bigUtf8Brief,
+        partialOutputTail: bigUtf8Tail,
+        turns: [],
+        updatedAt: Date.now(),
+      },
+      hasPromptFile: false,
+      question: "Keep focus tight",
+      redactOutput: true,
+      allowLeadingDash: true,
+    });
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
+    expect(prompt).toContain("Keep focus tight");
+
+    // Corrupt checkpoint with non-string briefExcerpt is treated as unavailable.
+    const cpDir = path.join(dir, "cp");
+    const fileStore = new FileCheckpointStore(cpDir);
+    fileStore.save({
+      version: 1,
+      runId: "run_corrupt_1",
+      tool: "delegate",
+      lane: "write",
+      priority: "normal",
+      cwd: dir,
+      timeoutSec: 60,
+      turns: [],
+      updatedAt: Date.now(),
+    });
+    writeFileSync(
+      path.join(cpDir, "run_corrupt_1.json"),
+      JSON.stringify({ version: 1, runId: "run_corrupt_1", briefExcerpt: 12345 }),
+    );
+    expect(fileStore.get("run_corrupt_1")).toBeNull();
+  });
+
+  it("enforces write policy when checkpoint is missing, respects explicit write_scope/bulk overrides, follows successor chains, and prevents concurrent duplicate bulk recovery", async () => {
+    const dir = makeTempDir();
+    const store = new MemoryRunStore();
+    const cpStore = new MemoryCheckpointStore();
+    const now = Date.now();
+    const mkRec = (overrides: Partial<RunRecord>): RunRecord => ({
+      runId: "run_x",
+      pid: process.pid,
+      state: "paused",
+      tool: "delegate",
+      lane: "write",
+      priority: "normal",
+      cwd: dir,
+      timeoutSec: 60,
+      enqueuedAt: now - 5_000,
+      finishedAt: now - 1_000,
+      partialOutput: "partial work",
+      ...overrides,
+    });
+
+    // 1) Missing checkpoint on write run must refuse without explicit write_scope/write_paths or write: false.
+    store.save(mkRec({ runId: "run_w_nospec" }));
+    // 2) Path-scoped run overridden with write_scope: "workspace" must not re-inherit writePaths.
+    store.save(mkRec({ runId: "run_w_scope" }));
+    cpStore.save({
+      version: 1,
+      runId: "run_w_scope",
+      tool: "delegate",
+      lane: "write",
+      priority: "normal",
+      cwd: dir,
+      writeScope: "paths",
+      writePaths: [path.join(dir, "a.ts")],
+      timeoutSec: 60,
+      briefExcerpt: "Edit file a.ts",
+      turns: [],
+      updatedAt: now - 1_000,
+    });
+    // 3) Successor chain A -> B (paused) -> C (completed): bulk request for A alone skips A!
+    store.save(mkRec({ runId: "run_chain_a", lane: "read", resumedByRunId: "run_chain_b" }));
+    store.save(mkRec({ runId: "run_chain_b", lane: "read", resumedByRunId: "run_chain_c" }));
+    store.save(mkRec({ runId: "run_chain_c", lane: "read", state: "completed" }));
+    // 4) Deleted prompt_file-only run rejected in dry_run preview & dispatch.
+    store.save(
+      mkRec({
+        runId: "run_missing_pf",
+        lane: "read",
+        partialOutput: undefined,
+        promptFile: path.join(dir, "deleted.md"),
+      }),
+    );
+    // 5) Paused read run for concurrent bulk claim + bulk write:false override test.
+    store.save(mkRec({ runId: "run_concurrent_p", lane: "read" }));
+
+    const agy = fakeAgy(() => ({
+      stdout: envelopeJson({ response: "Recovered.", conversationId: "sess-r" }),
+    }));
+    const { cfg, delegator } = makeDelegator({
+      spawn: agy.spawn,
+      runStore: store,
+      checkpointStore: cpStore,
+      timing: FAST_TIMING,
+    });
+    liveDelegators.push(delegator);
+    const followUp = createToolHandler(toolNamed("follow_up"), cfg, delegator);
+
+    // Missing spec write run refused without explicit policy, allowed with write: false.
+    const refused = asCall(await followUp({ resume_run_id: "run_w_nospec" }));
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("saved checkpoint policy is unavailable");
+    const roBulk = asCall(await followUp({ resume_run_ids: ["run_w_nospec"], write: false }));
+    expect(roBulk.isError).toBeUndefined();
+    const roSc = roBulk.structuredContent as { resumed: number; resumed_run_ids: string[] };
+    expect(roSc.resumed).toBe(1);
+    await delegator.getRun(roSc.resumed_run_ids[0]!, { waitSec: 5 });
+    expect(agy.runs[0]!).toContain("plan");
+
+    // Successor chain A -> B -> C skips A.
+    const chainRes = asCall(await followUp({ resume_run_ids: ["run_chain_a"] }));
+    const chainSc = chainRes.structuredContent as { resumed: number; skipped: number };
+    expect(chainSc.resumed).toBe(0);
+    expect(chainSc.skipped).toBe(1);
+
+    // Deleted prompt_file rejected in dry_run preview.
+    const missPreview = asCall(
+      await followUp({ resume_run_ids: ["run_missing_pf"], dry_run: true }),
+    );
+    const missSc = missPreview.structuredContent as { would_resume: number; skipped: number };
+    expect(missSc.would_resume).toBe(0);
+    expect(missSc.skipped).toBe(1);
+
+    // Concurrent bulk recovery on same paused read run dispatches at most ONE successor.
+    const [b1, b2] = await Promise.all([
+      followUp({ resume_run_ids: ["run_concurrent_p"] }),
+      followUp({ resume_run_ids: ["run_concurrent_p"] }),
+    ]);
+    const totalResumed =
+      (asCall(b1).structuredContent as { resumed: number }).resumed +
+      (asCall(b2).structuredContent as { resumed: number }).resumed;
+    expect(totalResumed).toBe(1);
+
+    // Explicit write_scope: "workspace" without write_paths overrides inherited spec.writePaths.
+    const wsRes = asCall(
+      await followUp({ resume_run_id: "run_w_scope", write_scope: "workspace" }),
+    );
+    expect(wsRes.isError).toBeUndefined();
+
+    // renderBulkResumeResult chunks >32 IDs into <=32-ID get_run calls.
+    const ids = Array.from({ length: 35 }, (_, i) => `run_batch_${i + 1}`);
+    const rendered = renderBulkResumeResult(
+      {
+        dryRun: false,
+        mode: "checkpoint",
+        total: 35,
+        resumed: 35,
+        wouldResume: 0,
+        skipped: 0,
+        failed: 0,
+        resumedRunIds: ids,
+        items: [],
+      },
+      "nonce123",
+    );
+    const getRunCalls = [...rendered.matchAll(/get_run\(run_ids=\[([^\]]+)\]/g)];
+    expect(getRunCalls.length).toBe(2);
+    expect(getRunCalls[0]![1]!.split(",").length).toBe(32);
+    expect(getRunCalls[1]![1]!.split(",").length).toBe(3);
+
+    // hooks/store.js attaches follow_up checkpoint resume to live delegate successor by clientRef.
+    const hookTasks = buildTasks({
+      snapshot: {
+        server: { features: ["client_ref"] },
+        activeRuns: [
+          {
+            runId: "run_cp_succ",
+            tool: "delegate",
+            mode: "plan",
+            state: "running",
+            clientRef: "tu-cp-1",
+            startedAt: 1000,
+          },
+        ],
+        recentRuns: [],
+      },
+      snapshotAt: 2000,
+      activeCalls: {
+        "tu-cp-1": {
+          toolUseId: "tu-cp-1",
+          tool: "follow_up",
+          clientRef: "tu-cp-1",
+          startedAt: 950,
+        },
+      },
+      completedCalls: {},
+    });
+    expect(hookTasks.active).toHaveLength(1);
+    expect(hookTasks.active[0]?.id).toBe("run_cp_succ");
+    expect(hookTasks.active[0]?.toolUseId).toBe("tu-cp-1");
   });
 });

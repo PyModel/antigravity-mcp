@@ -93,7 +93,9 @@ export class Delegator {
   private readonly steers: SteerBox;
   private readonly preGates: PreAdmissionGates;
   private readonly reprober: CapabilityReprober;
+  private readonly claimingResumes = new Set<string>();
   private drainingSince: number | undefined;
+  private drainLocked = false;
   readonly liveRuns: LiveRunTracker;
   readonly runEvents: RunEventHub;
 
@@ -267,6 +269,14 @@ export class Delegator {
     return resumeBulkRuns(this.resumeHost(), req);
   }
 
+  /** Checks `AGY_ASK_MODEL` before bulk checkpoint dispatch so capable clients see the model form once. */
+  async ensureModelSelected(explicitModel?: string): Promise<void> {
+    if (this.cfg.askModel && !this.prefs.load() && !explicitModel) {
+      const available = await this.models.available();
+      throw new ModelNotChosenError(await this.defaultChoice(available), available);
+    }
+  }
+
   private resumeHost() {
     return {
       cfg: this.cfg,
@@ -275,21 +285,38 @@ export class Delegator {
       cooldowns: this.cooldowns,
       allowLeadingDash: () => this.caps.has("--print"),
       now: () => this.deps.now?.() ?? Date.now(),
+      tryClaimResume: (priorRunId: string) => {
+        if (this.claimingResumes.has(priorRunId)) return false;
+        this.claimingResumes.add(priorRunId);
+        return true;
+      },
+      releaseResumeClaim: (priorRunId: string) => {
+        this.claimingResumes.delete(priorRunId);
+      },
       dispatch: (
         req: DelegationRequest,
         opts?: {
           background?: boolean;
           waitSec?: number;
           keepAliveOnDisconnect?: () => boolean;
+          onDispatched?: (runId: string) => void;
         },
       ) => this.dispatch(req, opts),
     };
   }
 
   /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
-  setDraining(enabled: boolean): DrainState {
-    if (enabled) this.drainingSince ??= this.deps.now?.() ?? Date.now();
-    else this.drainingSince = undefined;
+  setDraining(enabled: boolean, opts?: { lock?: boolean }): DrainState {
+    if (enabled) {
+      this.drainingSince ??= this.deps.now?.() ?? Date.now();
+      if (opts?.lock) this.drainLocked = true;
+    } else if (this.drainLocked) {
+      throw new InvalidRequestError(
+        "Drain mode was initiated by daemon shutdown and cannot be cleared via cancel_run.",
+      );
+    } else {
+      this.drainingSince = undefined;
+    }
     return this.drainState();
   }
 
@@ -457,6 +484,7 @@ export class Delegator {
       background?: boolean;
       waitSec?: number;
       keepAliveOnDisconnect?: () => boolean;
+      onDispatched?: (runId: string) => void;
     } = {},
   ): Promise<DispatchOutcome> {
     const req = normalizeDelegationRequest(rawReq);
@@ -529,6 +557,7 @@ export class Delegator {
       return { kind: "saved", record: dup.record, deduplicated: true };
     }
     if (dup?.kind === "reuse-live") {
+      opts.onDispatched?.(dup.handle.runId);
       return awaitDispatchHandle({
         handle: dup.handle,
         runs: this.runs,
@@ -611,6 +640,7 @@ export class Delegator {
           ctx,
         ),
     );
+    opts.onDispatched?.(handle.runId);
 
     return awaitDispatchHandle({
       handle,

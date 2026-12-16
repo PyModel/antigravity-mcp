@@ -284,11 +284,29 @@ function recoveryOf(rec: RunRecord) {
     rec.finishedReason !== "not_started" && (rec.startedAt !== undefined || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
   if (rec.state === "paused") {
+    const checkpointSaved = rec.checkpoint?.saved !== false;
+    const hasUsableContext = Boolean(
+      (checkpointSaved && rec.checkpoint?.hasBrief) ||
+      rec.promptFile ||
+      rec.partialOutput ||
+      rec.output ||
+      rec.sessionId,
+    );
+    if (!hasUsableContext) {
+      return {
+        started,
+        retryable: false,
+        next:
+          "Checkpoint could not be saved and no prompt_file, partial output, or session_id is available. " +
+          "Inspect the workspace and re-dispatch the task with its full prompt.",
+      };
+    }
     return {
       started,
       retryable: true,
       next:
-        `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from the saved checkpoint` +
+        `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from ` +
+        (checkpointSaved ? "the saved checkpoint" : "available fallback context") +
         (rec.sessionId
           ? ` (or pass resume_mode="session" to reopen session ${rec.sessionId}).`
           : "."),

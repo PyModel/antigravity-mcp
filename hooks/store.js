@@ -442,6 +442,32 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     if (!run.effort && call.requestedEffort) run.effort = call.requestedEffort;
     claimed.add(run.id);
   };
+  // Exact-reference pre-pass across tools so a `follow_up` checkpoint resume
+  // (which creates a live `delegate` successor carrying the same clientRef)
+  // attaches cleanly instead of leaving a ghost "starting" follow_up row.
+  const refCount = (items) => {
+    const n = new Map();
+    for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
+    return n;
+  };
+  const allLiveRuns = [...byId.values()].filter((t) => t.source === "live" && !claimed.has(t.id));
+  const allCallsByRef = refCount(inflight);
+  const allRunsByRef = refCount(allLiveRuns);
+  const matchedCalls = new Set();
+  for (const c of inflight) {
+    if (!c.clientRef) continue;
+    if (allCallsByRef.get(c.clientRef) !== 1 || allRunsByRef.get(c.clientRef) !== 1) continue;
+    const own = allLiveRuns.find(
+      (t) =>
+        !claimed.has(t.id) &&
+        t.clientRef === c.clientRef &&
+        (t.tool === c.tool || (c.tool === "follow_up" && t.tool === "delegate")),
+    );
+    if (own) {
+      attach(c, own);
+      matchedCalls.add(c);
+    }
+  }
   for (const [tool, list] of byTool) {
     const toolRuns = [...byId.values()].filter(
       (t) => t.source === "live" && t.tool === tool && !claimed.has(t.id),
@@ -449,21 +475,9 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     const unmatchedCalls = [];
     // Calls whose own run the bridge has not listed yet: never matched by timing.
     const awaitingOwnRun = [];
-    // A reference ties a call to a run only when it names exactly one of each: a
-    // caller that sent one reference twice gets neither run.
-    const refCount = (items) => {
-      const n = new Map();
-      for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
-      return n;
-    };
-    const callsByRef = refCount(list);
-    const runsByRef = refCount(toolRuns);
     for (const c of list) {
-      const unique =
-        c.clientRef && callsByRef.get(c.clientRef) === 1 && runsByRef.get(c.clientRef) === 1;
-      const own = unique ? toolRuns.find((t) => t.clientRef === c.clientRef) : undefined;
-      if (own) attach(c, own);
-      else if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
+      if (matchedCalls.has(c)) continue;
+      if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
       else unmatchedCalls.push(c);
     }
     // A run that carries a reference belongs to the call that sent it.

@@ -78,6 +78,7 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
     AGY_ASK_MODEL: "false",
     AGY_WARM_SESSIONS: "false",
     AGY_UPDATE_CHECK: "off",
+    AGY_READ_ONLY_ENFORCEMENT: "off",
     AGY_DAEMON: "auto",
     AGY_DAEMON_IDLE_SEC: "60",
     TMPDIR: tmp,
@@ -93,6 +94,7 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
           .filter((p) => Number.isFinite(p))
       : [];
   const cleanup = async () => {
+    await stopDaemon("force", env, work).catch(() => {});
     await stopDaemon("force", env).catch(() => {});
     for (const pid of agyPids()) {
       try {
@@ -383,6 +385,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(drainOut).toMatch(/is draining \(1 running/);
     expect(alive(daemonPid)).toBe(true);
 
+    // Connected client must NOT be able to clear daemon-shutdown drain via cancel_run({ drain: false }).
+    const unlockRes = (await c.client.callTool({
+      name: "cancel_run",
+      arguments: { drain: false },
+    })) as { isError?: boolean; content?: unknown };
+    expect(unlockRes.isError).toBe(true);
+    expect(textOf(unlockRes)).toContain("cannot be cleared");
+
     // The active run must still complete, and the daemon must exit cleanly once idle.
     const doneRes = await c.client.callTool({
       name: "get_run",
@@ -423,6 +433,23 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
       const faultsPath = faultsFile(s.env);
       expect(existsSync(faultsPath)).toBe(true);
       expect(readFileSync(faultsPath, "utf8")).toContain('"daemon_fallback"');
+    } finally {
+      await c.close();
+    }
+  }, 25_000);
+
+  it("attaches cleanly with relative AGY_RUN_STORE_DIR from a non-home launch directory", async () => {
+    const s = makeSandbox({ AGY_DAEMON: "on", AGY_RUN_STORE_DIR: ".agy-rel-runs" });
+    cleanups.push(s.cleanup);
+
+    const c = await openClient(s.env, s.work);
+    try {
+      const st = (await c.client.callTool({
+        name: "agy_status",
+        arguments: { detail: "live" },
+      })) as { structuredContent?: { daemon?: { mode: string; pid: number } } };
+      expect(st.structuredContent?.daemon?.mode).toBe("daemon");
+      expect(st.structuredContent?.daemon?.pid).toBeGreaterThan(0);
     } finally {
       await c.close();
     }

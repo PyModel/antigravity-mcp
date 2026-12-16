@@ -155,5 +155,6 @@ export async function captureGitAfter(
     ...(diffStat ? { diffStat } : {}),
     ...(porcelain?.length ? { porcelain } : {}),
     ...(porcelainTruncated ? { porcelainTruncated: true } : {}),
+    statusAvailable: porcelainRaw !== undefined,
   };
 }

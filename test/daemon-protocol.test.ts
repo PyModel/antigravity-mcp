@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } 
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { loadConfig } from "../src/config.js";
 import {
   DAEMON_PROTO_VERSION,
@@ -129,29 +130,46 @@ describe("daemon-protocol", () => {
   });
 
   it("reads one bounded NDJSON line while preserving leftover bytes on the socket", async () => {
+    // Deterministic shared-chunk check via PassThrough.
+    const stream = new PassThrough();
+    const pending = readOneNdjsonLine(stream as unknown as net.Socket, {
+      maxBytes: 1024,
+      timeoutMs: 2000,
+    });
+    stream.write('{"hello":1}\n{"jsonrpc":"2.0"}\n');
+    const shared = await pending;
+    expect(shared.line).toBe('{"hello":1}');
+    expect(shared.leftover.toString("utf8")).toBe('{"jsonrpc":"2.0"}\n');
+    stream.destroy();
+
+    // Live Unix socket check: reconstruct second frame across leftover + subsequent reads.
     const dir = makeTmp();
     const sockPath = path.join(dir, "ndjson.sock");
-    let serverReceived: { line: string; leftover: string } | undefined;
+    let serverReceived: { first: string; second: string } | undefined;
     const srv = net.createServer((sock) => {
       void readOneNdjsonLine(sock, { maxBytes: 1024, timeoutMs: 2000 }).then(async (res) => {
-        serverReceived = { line: res.line, leftover: res.leftover.toString("utf8") };
+        if (res.leftover.length > 0) sock.unshift(res.leftover);
+        sock.resume();
+        const next = await readOneNdjsonLine(sock, { maxBytes: 1024, timeoutMs: 2000 });
+        serverReceived = { first: res.line, second: next.line };
         await writeNdjsonLine(sock, { ok: true });
         sock.end();
       });
     });
     await new Promise<void>((r) => srv.listen(sockPath, r));
+    let client: net.Socket | undefined;
     try {
-      const client = net.createConnection(sockPath);
-      await new Promise<void>((r) => client.once("connect", r));
+      client = net.createConnection(sockPath);
+      await new Promise<void>((r) => client!.once("connect", r));
       client.write('{"hello":1}\n{"jsonrpc":"2.0"}\n');
       const reply = await readOneNdjsonLine(client, { timeoutMs: 2000 });
       expect(JSON.parse(reply.line)).toEqual({ ok: true });
       expect(serverReceived).toEqual({
-        line: '{"hello":1}',
-        leftover: '{"jsonrpc":"2.0"}\n',
+        first: '{"hello":1}',
+        second: '{"jsonrpc":"2.0"}',
       });
-      client.destroy();
     } finally {
+      client?.destroy();
       await new Promise<void>((r) => srv.close(() => r()));
     }
   });

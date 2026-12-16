@@ -445,6 +445,15 @@ export class RunManager {
         if (tagged.outputError) record.outputError = tagged.outputError;
         this.persist(record);
         this.live.delete(runId);
+        this.events?.checkRunBudgets({
+          runId,
+          tool: record.tool,
+          model: record.model,
+          tokens: record.usage?.totalTokens,
+          cacheReadTokens: record.usage?.cacheReadTokens,
+          maxTokens: record.maxTokens,
+          maxCacheReadTokens: record.maxCacheReadTokens,
+        });
         this.events?.emit({
           kind: "run_settled",
           runId,
@@ -471,6 +480,15 @@ export class RunManager {
         if (settled.dirty) this.persist(record);
         this.live.delete(runId);
         if (!settled.alreadyTerminal) {
+          this.events?.checkRunBudgets({
+            runId,
+            tool: record.tool,
+            model: record.model,
+            tokens: record.usage?.totalTokens,
+            cacheReadTokens: record.usage?.cacheReadTokens,
+            maxTokens: record.maxTokens,
+            maxCacheReadTokens: record.maxCacheReadTokens,
+          });
           if (record.finishedReason === "idle_stall") {
             this.events?.emit({
               kind: "run_stalled",

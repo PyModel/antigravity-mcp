@@ -125,6 +125,8 @@ export interface DelegationRequest {
   denialTag?: string;
   /** Prior run_id that this run is resuming (`AG-22`). */
   resumedFromRunId?: string;
+  /** Original un-wrapped task brief carried across chained checkpoint resumes (`AG-22`). */
+  originalBrief?: string;
   /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
   depthOverride?: number;
 }

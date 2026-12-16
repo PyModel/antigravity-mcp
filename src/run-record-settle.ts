@@ -1,4 +1,9 @@
-import { buildRunCheckpoint, isPauseAbortReason, shouldPauseOnFailure } from "./checkpoint.js";
+import {
+  buildRunCheckpoint,
+  hasMidRunWork,
+  isPauseAbortReason,
+  shouldPauseOnFailure,
+} from "./checkpoint.js";
 import { NotRepeatedError } from "./delegation-types.js";
 import { redact, redactDeep } from "./egress.js";
 import { AgyFailure, type FailureKind } from "./failure.js";
@@ -239,11 +244,16 @@ export function applyFailureToRecord(params: {
   if (e.seatbeltDenials?.length) record.seatbeltDenials = e.seatbeltDenials;
   applyOutputFile();
 
-  const hasWork = Boolean(
-    (record.lastStep ?? 0) > 0 || record.partialOutput || record.writeSummary,
-  );
+  const hasWork = hasMidRunWork({
+    lastStep: record.lastStep,
+    totalTokens: record.usage?.totalTokens,
+    partialOutput: record.partialOutput,
+    hasWriteSummary: Boolean(record.writeSummary),
+    failureKind,
+  });
+  const isFanout = record.fanoutParent === true || Boolean(record.fanout);
   const pauseDecision =
-    wasPaused && !record.treeKillUnconfirmed
+    wasPaused && !record.treeKillUnconfirmed && !isFanout
       ? { pause: true as const, reason: "paused_by_caller" }
       : !wasCancelled && !wasPaused
         ? shouldPauseOnFailure({
@@ -253,16 +263,21 @@ export function applyFailureToRecord(params: {
             hasWork,
             replayRefused: e instanceof NotRepeatedError,
             treeKillUnconfirmed: Boolean(record.treeKillUnconfirmed),
-            fanoutParent: record.fanoutParent === true,
+            fanoutParent: isFanout,
           })
         : { pause: false as const };
-  record.state = pauseDecision.pause ? "paused" : wasCancelled ? "cancelled" : "failed";
+  record.state = pauseDecision.pause
+    ? "paused"
+    : wasCancelled || (wasPaused && isFanout)
+      ? "cancelled"
+      : "failed";
   if (pauseDecision.pause) {
     record.finishedReason ??= pauseDecision.reason;
     const prevCp = record.checkpoint;
     const built = buildRunCheckpoint({
       capturedAt: record.finishedAt,
       reason: pauseDecision.reason,
+      ...(prevCp?.saved !== undefined ? { saved: prevCp.saved } : {}),
       record,
     });
     record.checkpoint = {
@@ -275,7 +290,7 @@ export function applyFailureToRecord(params: {
       ...record.checkpoint,
       capturedAt: record.finishedAt,
       reason: failureKind ?? record.finishedReason ?? record.state,
-      resumable: !record.treeKillUnconfirmed && !record.fanoutParent,
+      resumable: !record.treeKillUnconfirmed && !isFanout,
       ...(record.sessionId ? { sessionId: record.sessionId } : {}),
       ...(record.model ? { model: record.model } : {}),
     };

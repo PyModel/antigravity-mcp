@@ -11,6 +11,12 @@ export interface StoppedRunOutcome {
   writeSummary?: WriteSummary;
   outputPath?: string;
   checkpoint?: RunCheckpoint;
+  /** True when paused run has usable checkpoint or fallback context for `follow_up(resume_run_id=...)`. */
+  canResume?: boolean;
+  /** Set when `pause: true` targeted a fan-out parent (cancelled instead of paused). */
+  fanoutNotPausable?: boolean;
+  /** Child leg run IDs when a fan-out parent was cancelled via `pause: true`. */
+  fanoutLegs?: string[];
 }
 
 export interface CancelResult {
@@ -107,6 +113,14 @@ export async function cancelRuns(
     if (latest.treeKillUnconfirmed) (result.unconfirmed ??= []).push(observed);
     else if (!isTerminalState(latest.state)) (result.pending ??= []).push(observed);
     else if (latest.state === "paused") {
+      const saved = latest.checkpoint?.saved !== false;
+      const canResume = Boolean(
+        (saved && latest.checkpoint?.hasBrief) ||
+        latest.promptFile ||
+        latest.partialOutput ||
+        latest.output ||
+        latest.sessionId,
+      );
       (result.paused ??= []).push({
         runId: handle.runId,
         previousState: prev,
@@ -115,9 +129,15 @@ export async function cancelRuns(
         ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
         ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
         ...(latest.checkpoint ? { checkpoint: latest.checkpoint } : {}),
+        canResume,
       });
     } else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
-    else
+    else {
+      const isFanout = latest.fanoutParent === true || Boolean(latest.fanout);
+      const fanoutLegs =
+        opts.pause && isFanout
+          ? (latest.fanout?.legs ?? []).flatMap((l) => (l.runId ? [l.runId] : []))
+          : [];
       result.cancelled.push({
         runId: handle.runId,
         previousState: prev,
@@ -125,7 +145,10 @@ export async function cancelRuns(
         hadSideEffects: prev === "running" && handle.record.lane === "write",
         ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
         ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
+        ...(opts.pause && isFanout ? { fanoutNotPausable: true } : {}),
+        ...(fanoutLegs.length ? { fanoutLegs } : {}),
       });
+    }
   }
   return result;
 }

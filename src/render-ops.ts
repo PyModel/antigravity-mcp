@@ -307,14 +307,30 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   if (res.paused?.length) {
     lines.push(`paused (${res.paused.length}):`);
     for (const c of res.paused) {
-      const note =
-        c.previousState === "queued"
-          ? "paused while queued - checkpoint saved; resume with follow_up(resume_run_id=...)"
+      const saved = c.checkpoint?.saved !== false;
+      const canResume =
+        c.canResume ?? Boolean((saved && c.checkpoint?.hasBrief) || c.sessionId || c.writeSummary);
+      const resumeHint = !canResume
+        ? "no recovery brief or output available; re-dispatch with full prompt"
+        : saved
+          ? `resume with follow_up(resume_run_id="${c.runId}")`
+          : `fallback resume available via follow_up(resume_run_id="${c.runId}")`;
+      const statusPart = !saved
+        ? c.previousState === "queued"
+          ? "paused while queued - checkpoint file could not be saved"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; resume with follow_up(resume_run_id="${c.runId}")`
-              : `paused while running write turn - checkpoint saved; resume with follow_up(resume_run_id="${c.runId}")`
-            : `paused cleanly - checkpoint saved; resume with follow_up(resume_run_id="${c.runId}")`;
+              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved`
+              : "paused while running write turn - checkpoint file could not be saved"
+            : "paused - checkpoint file could not be saved"
+        : c.previousState === "queued"
+          ? "paused while queued - checkpoint saved"
+          : c.hadSideEffects
+            ? c.writeSummary
+              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              : "paused while running write turn - checkpoint saved"
+            : "paused cleanly - checkpoint saved";
+      const note = `${statusPart}; ${resumeHint}`;
       lines.push(
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
       );
@@ -328,8 +344,9 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {
-      const note =
-        c.previousState === "queued"
+      const note = c.fanoutNotPausable
+        ? `cancelled fan-out parent (not resumably pausable as a group; pause or resume individual leg run_ids${c.fanoutLegs?.length ? `: ${c.fanoutLegs.join(", ")}` : ""})`
+        : c.previousState === "queued"
           ? "dequeued before start - zero side effects"
           : c.hadSideEffects
             ? c.writeSummary
@@ -417,9 +434,22 @@ export function renderBulkResumeResult(
     );
   }
   if (res.resumedRunIds.length > 0) {
-    lines.push(
-      `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`,
-    );
+    const chunkSize = 32;
+    if (res.resumedRunIds.length <= chunkSize) {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`,
+      );
+    } else {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Poll resumed runs in batches of <=${chunkSize} (get_run accepts up to ${chunkSize} run_ids per call):`,
+      );
+      for (let i = 0; i < res.resumedRunIds.length; i += chunkSize) {
+        const batch = res.resumedRunIds.slice(i, i + chunkSize);
+        lines.push(
+          `[${SERVER_NAME} ${nonce}]   get_run(run_ids=[${batch.map((id) => `"${id}"`).join(", ")}], wait_sec=60)`,
+        );
+      }
+    }
   }
   return lines.join("\n");
 }

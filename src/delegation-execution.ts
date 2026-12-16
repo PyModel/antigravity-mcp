@@ -7,6 +7,7 @@ import {
   buildRunCheckpoint,
   buildTurnProgressEntry,
   clipCheckpointTail,
+  hasMidRunWork,
   isPauseAbortReason,
   shouldPauseOnFailure,
   type CheckpointStore,
@@ -23,13 +24,18 @@ import {
   writeDelegationOutputFile,
   type OutputFileMeta,
 } from "./delegation-helpers.js";
-import { startWriteTracking, type PreparedDispatch } from "./delegation-policy.js";
+import {
+  finishDelegation,
+  startWriteTracking,
+  type PreparedDispatch,
+} from "./delegation-policy.js";
 import {
   NotRepeatedError,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
 } from "./delegation-types.js";
+import { redact } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { AgyFailure, type FailureKind } from "./failure.js";
 import { completedFromDelegation, completedFromError, type LiveRunTracker } from "./live-runs.js";
@@ -185,11 +191,29 @@ export async function executeManagedRun(
     ...(req.title ? { title: req.title } : {}),
     ...(loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {}),
     ...(outputTarget ? { outputPath: outputTarget } : {}),
-    rawBrief: loadedPrompt ? req.tool.buildPrompt(req.args, req.cwd) : prepared.rawPrompt,
+    rawBrief:
+      req.originalBrief ??
+      (loadedPrompt ? req.tool.buildPrompt(req.args, req.cwd) : prepared.rawPrompt),
     redactOutput: host.cfg.redact,
     updatedAt: nowFn(),
   });
-  host.checkpoints.save(resumeSpec);
+  let checkpointSaved = host.checkpoints.save(resumeSpec);
+  if (!checkpointSaved) {
+    ctx.onCheckpoint(
+      buildRunCheckpoint({
+        capturedAt: resumeSpec.updatedAt,
+        reason: "initial",
+        spec: resumeSpec,
+        saved: false,
+        record: {
+          ...(loadedPrompt
+            ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 }
+            : {}),
+          ...(outputTarget ? { outputPath: outputTarget } : {}),
+        },
+      }),
+    );
+  }
   let turnSeq = 0;
   let latestPartialForCheckpoint = "";
   const recordCheckpointTurn = (
@@ -229,7 +253,7 @@ export async function executeManagedRun(
       ...(tail ? { partialOutputTail: tail } : {}),
       updatedAt: at,
     };
-    host.checkpoints.save(resumeSpec);
+    checkpointSaved = host.checkpoints.save(resumeSpec);
     const liveRec = host.runs.get(ctx.runId);
     if (liveRec) {
       ctx.onCheckpoint(
@@ -237,6 +261,7 @@ export async function executeManagedRun(
           capturedAt: at,
           reason: info.reason ?? kind,
           spec: resumeSpec,
+          saved: checkpointSaved,
           record: {
             ...liveRec,
             ...(info.sessionId ? { sessionId: info.sessionId } : {}),
@@ -316,6 +341,11 @@ export async function executeManagedRun(
           req.timeoutSec * 1000 + 60_000,
         );
         const collectSeatbeltDenials = seatbelt.collect;
+        let currentModel = initialModel;
+        const onModelChange = (model?: string, effort?: string) => {
+          if (model) currentModel = model;
+          ctx.markRunning(model, effort);
+        };
         const managedReq: DelegationRequest = {
           ...req,
           signal: ctx.signal,
@@ -342,7 +372,7 @@ export async function executeManagedRun(
             host.runEvents.emitProgress({
               runId: ctx.runId,
               tool: req.tool.name,
-              model: p.model ?? host.runs.get(ctx.runId)?.model ?? initialModel,
+              model: p.model ?? currentModel,
               step: totalSteps,
               tokens: combinedUsage?.totalTokens ?? p.tokens,
               ...(combinedUsage?.cacheReadTokens !== undefined
@@ -429,7 +459,7 @@ export async function executeManagedRun(
                 prompt: folded.prompt,
                 deadline: turn1Deadline,
                 networkRetry,
-                onModelChange: ctx.markRunning,
+                onModelChange,
                 route,
                 runId: ctx.runId,
                 onSessionId,
@@ -446,7 +476,7 @@ export async function executeManagedRun(
             if (!turn1.wasSteerInterrupted()) throw err;
             const extracted = extractInterruptedTurn(err, {
               sessionId: capturedSessionId,
-              model: initialModel,
+              model: currentModel,
               effort: initialEffort,
               partialText: lastStreamedText,
             });
@@ -456,10 +486,11 @@ export async function executeManagedRun(
               }
               throw err;
             }
-            result = extracted.delegation;
+            result = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
           } finally {
             turn1.cleanup();
           }
+          if (result.model) currentModel = result.model;
           turn1Completed = true;
           recordCheckpointTurn("work", {
             sessionId: result.sessionId ?? capturedSessionId,
@@ -505,6 +536,11 @@ export async function executeManagedRun(
             lastTurnSteps = 0;
             pendingScrubbed = "";
             lastStreamedText = "";
+            // Seal steering before the final read-only wrap-up turn so steer_run
+            // refuses messages that this timed-out path cannot deliver.
+            host.steers.seal(ctx.runId, "the run entered its final read-only wrap-up phase");
+            const sealedSteers = host.steers.log(ctx.runId);
+            if (sealedSteers) ctx.onSteering(sealedSteers);
             try {
               const wrap = await host.attemptWithInventoryRefresh(
                 {
@@ -542,7 +578,7 @@ export async function executeManagedRun(
                 result = mergeSoftDeadlineWrapUp(result, wrap, host.cfg.maxOutputChars);
                 recordCheckpointTurn("wrap_up", {
                   sessionId: result.sessionId,
-                  model: result.model ?? initialModel,
+                  model: result.model ?? currentModel,
                   tokens: wrap.usage.totalTokens || undefined,
                   timedOut: wrap.timedOut,
                   finishedReason: wrap.finishedReason,
@@ -559,6 +595,10 @@ export async function executeManagedRun(
               } else {
                 result = {
                   ...result,
+                  usage: addUsage(result.usage, wrap.usage),
+                  usageKnown: result.usageKnown !== false && wrap.usageKnown !== false,
+                  numTurns: result.numTurns + wrap.numTurns,
+                  attempts: [...result.attempts, ...wrap.attempts],
                   note: [
                     result.note,
                     "Soft-deadline wrap-up skipped: agy answered from a different session.",
@@ -568,11 +608,41 @@ export async function executeManagedRun(
                 };
               }
             } catch (wrapErr) {
-              if (ctx.signal.aborted) throw wrapErr;
-              const msg = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
+              type WrapErrMeta = {
+                treeKillUnconfirmed?: boolean;
+                usage?: AgyUsage;
+                usageKnown?: boolean;
+                numTurns?: number;
+                attempts?: string[];
+                cause?: WrapErrMeta;
+              };
+              const wErr = wrapErr as WrapErrMeta | undefined;
+              const wCause = (wrapErr instanceof NotRepeatedError ? wrapErr.cause : wErr?.cause) as
+                WrapErrMeta | undefined;
+              if (
+                ctx.signal.aborted ||
+                wErr?.treeKillUnconfirmed ||
+                wErr?.cause?.treeKillUnconfirmed ||
+                wCause?.treeKillUnconfirmed
+              ) {
+                throw wrapErr;
+              }
+              const wrapUsage = wErr?.usage ?? wCause?.usage;
+              const wrapUsageKnown = wErr?.usageKnown ?? wCause?.usageKnown;
+              const wrapTurns = wErr?.numTurns ?? wCause?.numTurns ?? 0;
+              const wrapAttempts = wErr?.attempts ?? wCause?.attempts ?? [];
+              const rawMsg = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
+              const safeMsg = host.cfg.redact ? redact(rawMsg).text : rawMsg;
               result = {
                 ...result,
-                note: [result.note, `Soft-deadline wrap-up failed: ${msg.slice(0, 160)}.`]
+                ...(wrapUsage ? { usage: addUsage(result.usage, wrapUsage) } : {}),
+                usageKnown:
+                  result.usageKnown !== false &&
+                  wrapUsageKnown !== false &&
+                  (wrapUsage !== undefined || wrapTurns === 0),
+                numTurns: result.numTurns + wrapTurns,
+                ...(wrapAttempts.length ? { attempts: [...result.attempts, ...wrapAttempts] } : {}),
+                note: [result.note, `Soft-deadline wrap-up failed: ${safeMsg.slice(0, 160)}.`]
                   .filter(Boolean)
                   .join(" "),
               };
@@ -656,19 +726,26 @@ export async function executeManagedRun(
                   partialText: lastStreamedText,
                 });
                 if (!extracted.ok) throw turnErr;
-                return extracted.delegation;
+                return finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
               } finally {
                 turnN.cleanup();
               }
             },
           });
         } catch (err) {
+          const innerMeta = err as
+            | { treeKillUnconfirmed?: boolean; cause?: { treeKillUnconfirmed?: boolean } }
+            | undefined;
+          const innerUnconfirmed = Boolean(
+            innerMeta?.treeKillUnconfirmed || innerMeta?.cause?.treeKillUnconfirmed,
+          );
           await finalizeFailedDelegation({
             err,
             turn1Completed,
             childSpawned,
             aborted: ctx.signal.aborted,
-            paused: isPauseAbortReason(ctx.signal.reason),
+            paused: isPauseAbortReason(ctx.signal.reason) && !innerUnconfirmed,
+            unconfirmedKill: innerUnconfirmed,
             plan,
             readOnly,
             beforeSnap,
@@ -773,15 +850,18 @@ export async function executeManagedRun(
       errMeta?.treeKillUnconfirmed || errMeta?.cause?.treeKillUnconfirmed,
     );
     const liveRec = host.runs.get(ctx.runId);
-    const hasWork = Boolean(
-      (liveRec?.lastStep ?? 0) > 0 ||
-      (liveRec?.liveSteps ?? 0) > 0 ||
-      (liveRec?.usage?.totalTokens ?? 0) > 0 ||
-      (liveRec?.liveUsage?.totalTokens ?? 0) > 0 ||
-      (errMeta?.usage?.totalTokens ?? errMeta?.cause?.usage?.totalTokens ?? 0) > 0 ||
-      errPartial ||
-      liveRec?.writeSummary,
-    );
+    const hasWork = hasMidRunWork({
+      lastStep: liveRec?.lastStep,
+      liveSteps: liveRec?.liveSteps,
+      totalTokens:
+        errMeta?.usage?.totalTokens ??
+        errMeta?.cause?.usage?.totalTokens ??
+        liveRec?.usage?.totalTokens ??
+        liveRec?.liveUsage?.totalTokens,
+      partialOutput: errPartial,
+      hasWriteSummary: Boolean(liveRec?.writeSummary),
+      failureKind,
+    });
     const autoPause =
       !ctx.signal.aborted &&
       shouldPauseOnFailure({
@@ -793,10 +873,11 @@ export async function executeManagedRun(
         treeKillUnconfirmed,
         fanoutParent: false,
       }).pause;
-    const isPaused = (pausedByCaller && !treeKillUnconfirmed) || autoPause;
+    const confirmedPauseByCaller = pausedByCaller && !treeKillUnconfirmed;
+    const isPaused = confirmedPauseByCaller || autoPause;
     if (isPaused || errPartial || turnSeq > 0) {
       recordCheckpointTurn(isPaused ? "pause" : "failure", {
-        reason: pausedByCaller
+        reason: confirmedPauseByCaller
           ? "paused_by_caller"
           : (failureKind ?? errFinishedReason ?? "failed"),
         sessionId: errSession,
@@ -806,17 +887,19 @@ export async function executeManagedRun(
           errMeta?.usage?.totalTokens ??
           errMeta?.cause?.usage?.totalTokens ??
           liveRec?.liveUsage?.totalTokens,
-        finishedReason: pausedByCaller ? "paused_by_caller" : errFinishedReason,
+        finishedReason: confirmedPauseByCaller ? "paused_by_caller" : errFinishedReason,
         text: errPartial,
       });
     }
     const dropped = host.steers.close(
       ctx.runId,
-      pausedByCaller
-        ? "the run was paused"
-        : ctx.signal.aborted
-          ? "the run was cancelled"
-          : "the run failed before its turn ended",
+      pausedByCaller && treeKillUnconfirmed
+        ? "the run ended without confirming child process termination"
+        : pausedByCaller
+          ? "the run was paused"
+          : ctx.signal.aborted
+            ? "the run was cancelled"
+            : "the run failed before its turn ended",
     );
     if (dropped) {
       ctx.onSteering(dropped);

@@ -518,6 +518,10 @@ export function createToolHandler(
             question?: string;
           };
           if (parsed.resume_run_ids?.length || parsed.resume_state) {
+            if (!parsed.dry_run && parsed.resume_mode !== "session") {
+              const modelGate = await gated(() => delegator.ensureModelSelected(routing.model));
+              if (modelGate.kind === "input") return modelGate.result;
+            }
             const bulk = await delegator.resumeRuns({
               ...(parsed.resume_run_ids ? { runIds: parsed.resume_run_ids } : {}),
               ...(parsed.resume_state ? { state: parsed.resume_state } : {}),
@@ -531,9 +535,28 @@ export function createToolHandler(
               ...(routing.exclude_model_family
                 ? { excludeModelFamilies: [routing.exclude_model_family] }
                 : {}),
+              ...(routing.write !== undefined ? { write: routing.write } : {}),
+              ...(routing.write_scope ? { writeScope: routing.write_scope } : {}),
+              ...(routing.write_paths?.length ? { writePaths: routing.write_paths } : {}),
+              ...(routing.write_profiles?.length ? { writeProfiles: routing.write_profiles } : {}),
+              ...(routing.backup !== undefined ? { backup: routing.backup } : {}),
+              ...(routing.brief_precedence !== undefined
+                ? { briefPrecedence: routing.brief_precedence }
+                : {}),
               dryRun: parsed.dry_run === true,
               ...(routing.timeout_sec !== undefined ? { timeoutSec: routing.timeout_sec } : {}),
+              ...(routing.wrap_up_sec !== undefined ? { wrapUpSec: routing.wrap_up_sec } : {}),
+              ...(routing.max_tokens !== undefined ? { maxTokens: routing.max_tokens } : {}),
+              ...(routing.max_cache_read_tokens !== undefined
+                ? { maxCacheReadTokens: routing.max_cache_read_tokens }
+                : {}),
+              ...(routing.idle_timeout_sec !== undefined
+                ? { idleTimeoutSec: routing.idle_timeout_sec }
+                : {}),
               ...(routing.priority ? { priority: routing.priority } : {}),
+              ...(routing.allow_duplicate !== undefined
+                ? { allowDuplicate: routing.allow_duplicate }
+                : {}),
               ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
               ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
             });
@@ -643,9 +666,15 @@ export function createToolHandler(
             ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId)
             : undefined;
           const meta = record ? buildDelegationPluginMeta(record, cfg.redact) : undefined;
+          const effectiveTimeoutSec =
+            (delegation.runId ? delegator.peekRun(delegation.runId)?.timeoutSec : undefined) ??
+            timeoutSec;
           return {
             content: [
-              { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) },
+              {
+                type: "text",
+                text: renderDelegation(delegation, effectiveTimeoutSec, nonce, updateNotice),
+              },
             ],
             ...(structured ? { structuredContent: structured } : {}),
             ...(meta ? { _meta: meta } : {}),

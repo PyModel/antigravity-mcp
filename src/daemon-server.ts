@@ -13,6 +13,7 @@ import {
   daemonPaths,
   ensureSafeOwnerDir,
   entryFileHash,
+  isProcessAlive,
   MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
@@ -57,6 +58,24 @@ export interface RunningDaemon {
  * (`2026-07-28` and `2025-11-25`) onto one shared `ServerRuntime` so runs
  * survive client disconnects and restarts.
  */
+function isSocketListening(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createConnection(socketPath);
+    let settled = false;
+    const done = (listening: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      probe.destroy();
+      resolve(listening);
+    };
+    const timer = setTimeout(() => done(true), 300);
+    timer.unref?.();
+    probe.once("connect", () => done(true));
+    probe.once("error", () => done(false));
+  });
+}
+
 export async function startDaemonServer(opts: DaemonServerOptions): Promise<RunningDaemon> {
   const env = opts.env ?? process.env;
   const cfg = opts.cfg ?? loadConfig(env);
@@ -67,20 +86,37 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
   const startedAt = Date.now();
   const pidStart = currentProcessStartToken();
 
+  ensureSafeOwnerDir(paths.metaDir);
+  const existing = readDaemonMeta(paths.metaFile);
+  if (
+    existing &&
+    existing.configDigest === configDigest &&
+    existing.pid !== process.pid &&
+    isProcessAlive(existing.pid)
+  ) {
+    throw new Error(
+      `Refusing to start daemon: pid ${existing.pid} already owns this configuration partition.`,
+    );
+  }
   if (paths.socketDir) {
     ensureSafeOwnerDir(paths.socketDir);
+    if (await isSocketListening(paths.socketPath)) {
+      throw new Error(
+        `Refusing to start daemon: another process is already listening on ${paths.socketPath}.`,
+      );
+    }
     try {
       rmSync(paths.socketPath, { force: true });
     } catch {
       // ignore missing stale socket
     }
   }
-  ensureSafeOwnerDir(paths.metaDir);
 
   const runtime: ServerRuntime = createServerRuntime(env, { installSignalHandlers: false });
   const ignoreSighup = () => {};
   if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
   const clients = new Map<net.Socket, StdioServerHandle>();
+  const pendingSockets = new Set<net.Socket>();
   let closed = false;
   let pendingRestart = false;
   let stopWhenDrained = false;
@@ -152,18 +188,33 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
   };
 
   const server = net.createServer();
+  const DRAIN_CLIENT_GRACE_MS = 500;
+  let drainGraceTimer: NodeJS.Timeout | undefined;
 
   const close = async (closeOpts: { force?: boolean } = {}) => {
     if (closed) return;
     closed = true;
     clearInterval(idleTimer);
+    if (drainGraceTimer) {
+      clearTimeout(drainGraceTimer);
+      drainGraceTimer = undefined;
+    }
     if (process.platform !== "win32") process.off("SIGHUP", ignoreSighup);
     unsubEvents?.();
     unsubEvents = undefined;
     cleanupFiles();
-    await new Promise<void>((resolve) => {
+    const serverClosed = new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
+    const pending = [...pendingSockets];
+    pendingSockets.clear();
+    for (const sock of pending) {
+      try {
+        sock.destroy();
+      } catch {
+        // ignore
+      }
+    }
     const handles = [...clients.entries()];
     clients.clear();
     await Promise.all(
@@ -180,10 +231,26 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
         }
       }),
     );
+    await serverClosed;
     if (closeOpts.force !== false) {
       runtime.shutdown();
     }
     opts.onStopped?.();
+  };
+
+  const scheduleDrainClose = () => {
+    if (closed || drainGraceTimer) return;
+    if (clients.size === 0) {
+      void close({ force: true });
+      return;
+    }
+    // Give connected clients a brief window to receive final in-flight responses
+    // (e.g., get_run / delegate replies) before closing remaining idle sockets.
+    drainGraceTimer = setTimeout(() => {
+      drainGraceTimer = undefined;
+      void close({ force: true });
+    }, DRAIN_CLIENT_GRACE_MS);
+    drainGraceTimer.unref?.();
   };
 
   const maybeStopIfIdleOrDrained = () => {
@@ -193,7 +260,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
     if (busy) {
       lastBusyAt = Date.now();
       if (stopWhenDrained && dc.inFlight === 0 && dc.queued === 0) {
-        void close({ force: true });
+        scheduleDrainClose();
       }
       return;
     }
@@ -249,6 +316,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       socket.destroy();
       return;
     }
+    pendingSockets.add(socket);
+    socket.once("close", () => pendingSockets.delete(socket));
     socket.setNoDelay?.(true);
     void (async () => {
       let line: string;
@@ -301,13 +370,13 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       }
 
       if (hello.type === "stop") {
-        const dc = drainCounts();
         const mode = hello.mode === "force" ? "force" : "drain";
         if (mode === "drain") {
           const d = await runtime.ready;
-          d.setDraining(true);
+          d.setDraining(true, { lock: true });
           stopWhenDrained = true;
         }
+        const dc = drainCounts();
         await replyAndEnd(socket, {
           ok: true,
           kind: "stopping",
@@ -315,8 +384,10 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           inFlight: dc.inFlight,
           queued: dc.queued,
         });
-        if (mode === "force" || (dc.inFlight === 0 && dc.queued === 0)) {
+        if (mode === "force") {
           setImmediate(() => void close({ force: true }));
+        } else if (dc.inFlight === 0 && dc.queued === 0) {
+          setImmediate(() => scheduleDrainClose());
         }
         return;
       }
@@ -427,6 +498,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           },
         },
       );
+      pendingSockets.delete(socket);
       clients.set(socket, handle);
       lastBusyAt = Date.now();
       socket.resume();

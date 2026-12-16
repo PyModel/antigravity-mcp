@@ -314,6 +314,17 @@ describe("AG-25: MCP resource push notifications, budget alerts & live get_run p
     const p = delegateStall({ prompt: "stall push", cwd: process.cwd(), idle_timeout_sec: 60 });
     const c = await ctrl.nextChild();
     c.emitStdout(`${JSON.stringify({ event: "init", conversation_id: "sess-st" })}\n`);
+    c.emitStdout(
+      `${JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 1,
+          state: "running",
+          step_type: "agent_response",
+          text_delta: "Halfway through analysis",
+        },
+      })}\n`,
+    );
     await p;
     expect(stallEvents.map((e) => e.kind)).toEqual(
       expect.arrayContaining(["run_started", "run_stalled", "run_paused"]),
@@ -375,5 +386,65 @@ describe("AG-25: MCP resource push notifications, budget alerts & live get_run p
       listed.structuredContent as { runs: Array<{ run_id: string; resource_uri?: string }> }
     ).runs;
     expect(runs.find((r) => r.run_id === runId)?.resource_uri).toBe(runResourceUri(runId));
+  });
+
+  it("normalizes ANSI before redaction, tail-clips cumulative preview, and fires final-usage budget thresholds", async () => {
+    const hub = new RunEventHub(true, () => 1_000, 0);
+    // ANSI escape splitting an API key must be stripped BEFORE redaction and clipping.
+    const ansiSplit = `${"x".repeat(220)} sk-ant-\x1b[31m1234567890abcdefghij`;
+    const evt = hub.emit({
+      kind: "run_progress",
+      runId: "run_ansi_1",
+      tool: "delegate",
+      preview: ansiSplit,
+      summary: `${"head-part ".repeat(35)}tail-marker`,
+    });
+    expect(evt.preview).not.toContain("sk-ant-");
+    expect(evt.preview).toContain("[redacted");
+    // Summary stays head-clipped; preview keeps the latest tail.
+    expect(evt.summary?.startsWith("head-part")).toBe(true);
+    expect(evt.summary).not.toContain("tail-marker");
+
+    const latestTail = hub.emit({
+      kind: "run_progress",
+      runId: "run_ansi_1",
+      tool: "delegate",
+      preview: `${"old-chunk ".repeat(40)}LATEST-PROGRESS-TAIL`,
+    });
+    expect(latestTail.preview).toContain("LATEST-PROGRESS-TAIL");
+
+    // Final non-streamed envelope usage must still trigger 80% per-run budget alerts.
+    const agy = fakeAgy(() => ({
+      stdout: `${JSON.stringify({
+        status: "SUCCESS",
+        conversation_id: "sess-budget-final",
+        response: "Done in single envelope",
+        num_turns: 1,
+        usage: {
+          input_tokens: 500,
+          output_tokens: 350,
+          thinking_tokens: 0,
+          cache_read_tokens: 850,
+          total_tokens: 850,
+        },
+      })}\n`,
+    }));
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn, timing: FAST_TIMING });
+    liveDelegators.push(delegator);
+    const alerts: RunEvent[] = [];
+    delegator.runEvents.subscribe((e) => {
+      if (e.kind === "budget_threshold") alerts.push(e);
+    });
+    const delegate = createToolHandler(toolNamed("delegate"), cfg, delegator);
+    await delegate({
+      prompt: "single envelope budget check",
+      cwd: process.cwd(),
+      max_tokens: 1_000,
+      max_cache_read_tokens: 1_000,
+    });
+    expect(alerts.some((a) => a.budgetKind === "run_tokens" && a.thresholdPct === 80)).toBe(true);
+    expect(alerts.some((a) => a.budgetKind === "run_cache_read" && a.thresholdPct === 80)).toBe(
+      true,
+    );
   });
 });
