@@ -582,6 +582,7 @@ describe("gitattributes guard", () => {
   it("rejects missing, commented, narrow, char-class/macro/quoted overridden, or standalone rules", () => {
     expect(checkGitAttributes(tempDir())[0]).toContain(".gitattributes: missing");
     for (const [label, body] of [
+      ["literal unset value", "plugin-runtime/** text=unset\n"],
       ["commented out", "# plugin-runtime/** -text\n"],
       ["non-recursive single star", "plugin-runtime/* -text\n"],
       ["standalone -binary", "plugin-runtime/** -binary\n"],
@@ -614,6 +615,11 @@ describe("gitattributes guard", () => {
         "plugin-runtime/** -text\nplugin-runtime/[!a]ndex.js text\n",
       ],
       ["overridden by redefined binary macro", "[attr]binary text\nplugin-runtime/** binary\n"],
+      ["macro redefined after use", "plugin-runtime/** binary\n[attr]binary text\n"],
+      [
+        "POSIX character class",
+        "plugin-runtime/** -text\nplugin-runtime/[[:alpha:]]ndex.js text\n",
+      ],
       ["reset by !text", "plugin-runtime/** -text\nplugin-runtime/** !text\n"],
     ] as const) {
       const root = tempDir();
