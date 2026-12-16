@@ -566,6 +566,9 @@ describe("gitattributes guard", () => {
       "plugin-runtime/** binary\n",
       "* text=auto\nplugin-runtime/** -text\n",
       "plugin-runtime/** -text\nplugin-runtime/** -binary\n",
+      "plugin-runtime/** binary\nplugin-runtime/** -text\nplugin-runtime/** -binary\n",
+      "plugin-runtime/** text\nplugin-runtime/** binary\n",
+      '"plugin-runtime/**" -text\n',
       "plugin-runtime/** -text\n*.txt eol=crlf\n",
       "plugin-runtime/** -text\nplugin-runtime/[z-a]ndex.js text\n",
       "[attr]exact -text\nplugin-runtime/** exact\n",
@@ -576,12 +579,29 @@ describe("gitattributes guard", () => {
     }
   });
 
-  it("rejects missing, commented, narrow, char-class/macro overridden, or standalone rules", () => {
+  it("rejects missing, commented, narrow, char-class/macro/quoted overridden, or standalone rules", () => {
     expect(checkGitAttributes(tempDir())[0]).toContain(".gitattributes: missing");
     for (const [label, body] of [
       ["commented out", "# plugin-runtime/** -text\n"],
       ["non-recursive single star", "plugin-runtime/* -text\n"],
       ["standalone -binary", "plugin-runtime/** -binary\n"],
+      ["binary unset on same line", "plugin-runtime/** binary -binary\n"],
+      ["binary unset on later rule", "plugin-runtime/** binary\nplugin-runtime/index.js -binary\n"],
+      [
+        "binary unspecified on later rule",
+        "plugin-runtime/** binary\nplugin-runtime/index.js !binary\n",
+      ],
+      [
+        "binary valued on later rule",
+        "plugin-runtime/** binary\nplugin-runtime/index.js binary=v\n",
+      ],
+      ["custom macro unset", "[attr]exact -text\nplugin-runtime/** exact -exact\n"],
+      ["nested macro inner unset", "[attr]outer binary\nplugin-runtime/** outer -binary\n"],
+      ["quoted override pattern", 'plugin-runtime/** -text\n"plugin-runtime/index.js" text\n'],
+      [
+        "quoted octal escape override",
+        'plugin-runtime/** -text\n"plugin-runtime/\\151ndex.js" text\n',
+      ],
       ["standalone eol=crlf without -text", "*.txt eol=crlf\n"],
       ["overridden by * text=auto", "plugin-runtime/** -text\n* text=auto\n"],
       ["overridden by *.js text", "plugin-runtime/** -text\n*.js text\n"],
