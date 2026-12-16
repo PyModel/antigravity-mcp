@@ -123,19 +123,37 @@ function fakeGitHub() {
   return { api, commits, refs, tags, writes, commit, ancestors };
 }
 
-/** A tag checkout of `version` with a built plugin-runtime/. */
-function checkout(version: string, opts: { tamper?: string } = {}) {
+/** A tag checkout of `version` with a built plugin-runtime/ and root .gitattributes. */
+function checkout(version: string, opts: { tamper?: string; gitattributes?: string | null } = {}) {
   const root = tempDir("agy-promote-");
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: NAME, version }));
+  if (opts.gitattributes !== null) {
+    writeFileSync(
+      path.join(root, ".gitattributes"),
+      opts.gitattributes ?? "plugin-runtime/** -text\n",
+    );
+  }
   writePrebuilt(root, { version, tamper: opts.tamper });
   return root;
 }
 
 function history() {
   const gh = fakeGitHub();
-  const v1 = gh.commit([], { "package.json": "a", "scripts/launch-mcp.mjs": "l1" });
-  const v2 = gh.commit([v1.sha], { "package.json": "b", "scripts/launch-mcp.mjs": "l2" });
-  const v3 = gh.commit([v2.sha], { "package.json": "c", "scripts/launch-mcp.mjs": "l3" });
+  const v1 = gh.commit([], {
+    ".gitattributes": "ga",
+    "package.json": "a",
+    "scripts/launch-mcp.mjs": "l1",
+  });
+  const v2 = gh.commit([v1.sha], {
+    ".gitattributes": "ga",
+    "package.json": "b",
+    "scripts/launch-mcp.mjs": "l2",
+  });
+  const v3 = gh.commit([v2.sha], {
+    ".gitattributes": "ga",
+    "package.json": "c",
+    "scripts/launch-mcp.mjs": "l3",
+  });
   gh.tags.set("v1.0.0", v1.sha);
   gh.tags.set("v1.1.0", v2.sha);
   gh.tags.set("v1.2.0", v3.sha);
@@ -160,12 +178,14 @@ describe("promoteStable", () => {
     expect(stable.parents).toEqual([v1.sha, v2.sha]);
     expect(Object.keys(stable.tree).sort()).toEqual(
       [
+        ".gitattributes",
         "package.json",
         "plugin-runtime/index.js",
         "plugin-runtime/manifest.json",
         "scripts/launch-mcp.mjs",
       ].sort(),
     );
+    expect(stable.tree[".gitattributes"]).toBe("ga");
     expect(stable.tree["package.json"]).toBe("b");
     expect(stable.message).toContain(`Release-Commit: ${v2.sha}`);
     // main (the tag history) never receives the generated files.
@@ -235,7 +255,7 @@ describe("promoteStable", () => {
 
   it("refuses a tag that does not descend from the release stable serves", async () => {
     const { gh, v1, v2 } = history();
-    const side = gh.commit([v1.sha], { "package.json": "x" });
+    const side = gh.commit([v1.sha], { ".gitattributes": "ga", "package.json": "x" });
     gh.tags.set("v1.3.0", side.sha);
     gh.refs.set("stable", v2.sha);
     await expect(
@@ -307,6 +327,42 @@ describe("promoteStable", () => {
     await expect(
       promoteStable({ api: gh.api, repo: REPO, tag: "v1.2.0", pluginRoot: root, log: quiet }),
     ).rejects.toThrow(/does not match/);
+  });
+
+  it("refuses a checkout or tag that does not protect plugin-runtime/** in .gitattributes", async () => {
+    const { gh, v1, v2 } = history();
+    gh.refs.set("stable", v1.sha);
+    await expect(
+      promoteStable({
+        api: gh.api,
+        repo: REPO,
+        tag: "v1.1.0",
+        pluginRoot: checkout("1.1.0", { gitattributes: null }),
+        log: quiet,
+      }),
+    ).rejects.toThrow(/\.gitattributes/);
+    await expect(
+      promoteStable({
+        api: gh.api,
+        repo: REPO,
+        tag: "v1.1.0",
+        pluginRoot: checkout("1.1.0", { gitattributes: "plugin-runtime/** -text\n* text=auto\n" }),
+        log: quiet,
+      }),
+    ).rejects.toThrow(/\.gitattributes/);
+    const noAttrTag = gh.commit([v2.sha], { "package.json": "d", "scripts/launch-mcp.mjs": "l4" });
+    gh.tags.set("v1.5.0", noAttrTag.sha);
+    await expect(
+      promoteStable({
+        api: gh.api,
+        repo: REPO,
+        tag: "v1.5.0",
+        pluginRoot: checkout("1.5.0"),
+        log: quiet,
+      }),
+    ).rejects.toThrow(/does not track \.gitattributes/);
+    expect(gh.writes).toEqual([]);
+    expect(gh.refs.get("stable")).toBe(v1.sha);
   });
 });
 

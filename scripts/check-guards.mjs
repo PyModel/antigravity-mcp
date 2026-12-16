@@ -13,6 +13,7 @@
  *   6. Native Claude Code & Codex plugin/marketplace manifest and Claude mod
  *      sandbox hygiene integrity.
  *   7. `CLAUDE.md` and `GEMINI.md` stay symlinks to `AGENTS.md`, the one shared rule file.
+ *   8. Root `.gitattributes` disables Git text conversion for `plugin-runtime/**`.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
@@ -799,6 +800,161 @@ export function checkAgentRuleFiles(root) {
   return errors;
 }
 
+const PREBUILT_GITATTR_PROBES = [
+  "plugin-runtime/index.js",
+  "plugin-runtime/THIRD_PARTY_LICENSES.txt",
+  "plugin-runtime/manifest.json",
+  "plugin-runtime/nested/file.js",
+];
+
+function gitAttrPatternToRegExp(pattern) {
+  let out = "^";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\" && i + 1 < pattern.length) {
+      const next = pattern[++i];
+      out += /[.+^${}()|[\]\\*?/]/.test(next) ? `\\${next}` : next;
+    } else if (ch === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          out += "(?:.*/)?";
+          i += 2;
+        } else {
+          out += ".*";
+          i += 1;
+        }
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else if (ch === "[") {
+      const cls = parseGitCharClass(pattern, i);
+      if (cls) {
+        out += cls.regex;
+        i = cls.end;
+      } else {
+        out += "\\[";
+      }
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  return new RegExp(`${out}$`);
+}
+
+function parseGitCharClass(pattern, start) {
+  let i = start + 1;
+  if (i >= pattern.length) return null;
+  let body = "";
+  if (pattern[i] === "!" || pattern[i] === "^") {
+    body += "^";
+    i++;
+  }
+  const firstPos = i;
+  for (; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "]" && i > firstPos) {
+      const regex = `(?!/)[${body}]`;
+      try {
+        new RegExp(regex);
+        return { regex, end: i };
+      } catch {
+        return null;
+      }
+    }
+    if (c === "\\" && i + 1 < pattern.length) {
+      const esc = pattern[++i];
+      body += /[\\\]\[^-]/.test(esc) ? `\\${esc}` : esc;
+    } else if (c === "]" || c === "[" || c === "\\") {
+      body += `\\${c}`;
+    } else {
+      body += c;
+    }
+  }
+  return null;
+}
+
+function expandGitAttrs(attrs, macros, seen = new Set()) {
+  const out = [];
+  for (const attr of attrs) {
+    if (
+      !attr.startsWith("-") &&
+      !attr.startsWith("!") &&
+      !attr.includes("=") &&
+      macros.has(attr) &&
+      !seen.has(attr)
+    ) {
+      const nextSeen = new Set(seen);
+      nextSeen.add(attr);
+      out.push(...expandGitAttrs(macros.get(attr), macros, nextSeen));
+    } else {
+      out.push(attr);
+    }
+  }
+  return out;
+}
+
+function gitAttrPatternMatches(rawPattern, relPath) {
+  if (!rawPattern || rawPattern.startsWith("!")) return false;
+  const anchored = rawPattern.startsWith("/");
+  const pattern = anchored ? rawPattern.slice(1) : rawPattern;
+  if (!pattern) return false;
+  const target = anchored || pattern.includes("/") ? relPath : path.posix.basename(relPath);
+  return gitAttrPatternToRegExp(pattern).test(target);
+}
+
+/**
+ * 8. Verify root `.gitattributes` disables Git text/EOL conversion for `plugin-runtime/**`.
+ * Without `-text`, Windows `core.autocrlf=true` or `core.eol=crlf` rewrites LF to CRLF on
+ * checkout and breaks the launcher's byte-exact sha256 verification (`PREBUILT_SHA`).
+ */
+export function checkGitAttributes(root) {
+  const file = path.join(root, ".gitattributes");
+  if (!existsSync(file)) {
+    return [".gitattributes: missing; add `plugin-runtime/** -text` to keep prebuilt bytes exact"];
+  }
+  const entries = [];
+  for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length < 2) continue;
+    if (tokens[0].startsWith("[attr]")) {
+      const name = tokens[0].slice("[attr]".length);
+      if (name) entries.push({ kind: "macro", name, attrs: tokens.slice(1) });
+      continue;
+    }
+    entries.push({ kind: "rule", pattern: tokens[0], attrs: tokens.slice(1) });
+  }
+  const errors = [];
+  for (const probe of PREBUILT_GITATTR_PROBES) {
+    const macros = new Map([["binary", ["-diff", "-merge", "-text"]]]);
+    let textState = "unspecified";
+    for (const entry of entries) {
+      if (entry.kind === "macro") {
+        macros.set(entry.name, entry.attrs);
+        continue;
+      }
+      if (!gitAttrPatternMatches(entry.pattern, probe)) continue;
+      for (const attr of expandGitAttrs(entry.attrs, macros)) {
+        if (attr === "-text") textState = "unset";
+        else if (attr === "!text") textState = "unspecified";
+        else if (attr === "text" || attr.startsWith("text=")) textState = "set";
+        else if (attr.startsWith("eol=") && textState !== "unset") textState = "set";
+      }
+    }
+    if (textState !== "unset") {
+      errors.push(
+        `.gitattributes: "${probe}" does not resolve to -text (got ${textState}); ensure \`plugin-runtime/** -text\` is not overridden`,
+      );
+    }
+  }
+  return errors;
+}
+
 export function runAllGuards(root = REPO_ROOT) {
   return [
     ...checkMarkdownLinks(root),
@@ -809,6 +965,7 @@ export function runAllGuards(root = REPO_ROOT) {
     ...checkWorkflows(root),
     ...checkPluginManifests(root),
     ...checkAgentRuleFiles(root),
+    ...checkGitAttributes(root),
   ];
 }
 
@@ -819,6 +976,6 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   console.log(
-    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins, agent rules).",
+    "Repository cleanup guards passed (links, env parity, pins, stdin, workflows, plugins, agent rules, gitattributes).",
   );
 }

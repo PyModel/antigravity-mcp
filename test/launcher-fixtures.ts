@@ -1,4 +1,4 @@
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -75,29 +75,121 @@ export interface PrebuiltOptions {
   version: string;
   /** Source of plugin-runtime/index.js. */
   body?: string;
+  /** Text of plugin-runtime/THIRD_PARTY_LICENSES.txt when testing the full 3-file bundle. */
+  licenses?: string;
   /** Appended to index.js after hashing, so the recorded sha256 no longer matches. */
   tamper?: string;
 }
 
-/** Writes plugin-runtime/{index.js,manifest.json} the way scripts/build-plugin-runtime.mjs does. */
+/** Writes plugin-runtime/{index.js,manifest.json} (and optional licenses) like build-plugin-runtime.mjs. */
 export function writePrebuilt(plugin: string, opts: PrebuiltOptions): string {
   const dir = path.join(plugin, "plugin-runtime");
   mkdirSync(dir, { recursive: true });
   const body =
     opts.body ??
     `console.log("prebuilt:${opts.version}:" + process.argv.slice(2).join(","));\nsetTimeout(() => {}, 50);\n`;
-  const sha256 = createHash("sha256").update(body).digest("hex");
+  const files: Record<string, { sha256: string; bytes: number }> = {
+    "index.js": {
+      sha256: createHash("sha256").update(body).digest("hex"),
+      bytes: Buffer.byteLength(body),
+    },
+  };
   writeFileSync(path.join(dir, "index.js"), body + (opts.tamper ?? ""));
+  if (opts.licenses !== undefined) {
+    files["THIRD_PARTY_LICENSES.txt"] = {
+      sha256: createHash("sha256").update(opts.licenses).digest("hex"),
+      bytes: Buffer.byteLength(opts.licenses),
+    };
+    writeFileSync(path.join(dir, "THIRD_PARTY_LICENSES.txt"), opts.licenses);
+  }
   const manifest = {
     schema: 1,
     name: opts.name ?? NAME,
     version: opts.version,
     entry: "index.js",
     node: ">=20",
-    files: { "index.js": { sha256, bytes: Buffer.byteLength(body) } },
+    files,
   };
   writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   return dir;
+}
+
+export interface GitBundleFixtureOptions {
+  root: string;
+  pkg: { name: string; version: string };
+  launcherPath?: string;
+  gitattributesPath?: string;
+  gitignorePath?: string;
+  body?: string;
+  licenses?: string;
+}
+
+/**
+ * Temporary Git repository holding a tracked, LF-built 3-file `plugin-runtime/` bundle
+ * (force-added only in this fixture) so tests exercise real Git checkout EOL filters.
+ */
+export function createGitBundleRepo(opts: GitBundleFixtureOptions) {
+  const origin = path.join(opts.root, "origin-repo");
+  const gitHome = path.join(opts.root, "git-home");
+  mkdirSync(path.join(origin, "scripts"), { recursive: true });
+  mkdirSync(gitHome, { recursive: true });
+  const emptyGlobalConfig = path.join(gitHome, "gitconfig-empty");
+  writeFileSync(emptyGlobalConfig, "");
+  cpSync(opts.launcherPath ?? SUBJECT_LAUNCHER, path.join(origin, "scripts", "launch-mcp.mjs"));
+  writeFileSync(path.join(origin, "package.json"), `${JSON.stringify(opts.pkg, null, 2)}\n`);
+  if (opts.gitignorePath && existsSync(opts.gitignorePath)) {
+    cpSync(opts.gitignorePath, path.join(origin, ".gitignore"));
+  }
+  if (opts.gitattributesPath && existsSync(opts.gitattributesPath)) {
+    cpSync(opts.gitattributesPath, path.join(origin, ".gitattributes"));
+  }
+  writePrebuilt(origin, {
+    name: opts.pkg.name,
+    version: opts.pkg.version,
+    body: opts.body,
+    licenses:
+      opts.licenses ??
+      "@pymodel/antigravity-mcp\n\nMIT License\nLine 2 of license\nLine 3 of license\n",
+  });
+
+  const gitEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: gitHome,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: emptyGlobalConfig,
+    GIT_AUTHOR_NAME: "launcher-test",
+    GIT_AUTHOR_EMAIL: "launcher-test@example.invalid",
+    GIT_COMMITTER_NAME: "launcher-test",
+    GIT_COMMITTER_EMAIL: "launcher-test@example.invalid",
+  };
+  const git = (cwd: string, args: string[]) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], {
+      cwd,
+      env: gitEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+  git(origin, ["init", "-q"]);
+  git(origin, ["config", "core.autocrlf", "false"]);
+  git(origin, ["config", "core.eol", "lf"]);
+  git(origin, ["add", "-A"]);
+  git(origin, ["add", "-f", "plugin-runtime"]);
+  git(origin, ["commit", "-q", "-m", "fixture bundle"]);
+
+  return {
+    origin,
+    readBlob: (relPath: string): Buffer => git(origin, ["cat-file", "blob", `HEAD:${relPath}`]),
+    checkout: (name: string, config: Record<string, string>): string => {
+      const dest = path.join(opts.root, name);
+      git(opts.root, ["clone", "-q", "--no-checkout", origin, dest]);
+      const fullConfig = { "core.attributesfile": "", ...config };
+      for (const [k, v] of Object.entries(fullConfig)) {
+        git(dest, ["config", k, v]);
+      }
+      git(dest, ["checkout", "-q", "HEAD"]);
+      return dest;
+    },
+  };
 }
 
 /** npm and npx stand-ins that log their argv and fail, as npm does with no registry. */
@@ -155,9 +247,9 @@ export function runLauncher(
 }
 
 export function faultCodes(xdg: string): string[] {
-  return readJsonl(path.join(xdg, "antigravity-mcp", "faults.jsonl")).map((f) =>
-    String(f.code ?? ""),
-  );
+  return readJsonl(path.join(xdg, "antigravity-mcp", "faults.jsonl"))
+    .filter((f) => f.component === "launcher")
+    .map((f) => String(f.code ?? "UNKNOWN"));
 }
 
 /** JS source of a fake release of `name@version` under `<root>/node_modules`. */
