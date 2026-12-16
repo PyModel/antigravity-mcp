@@ -526,7 +526,7 @@ export const TOOLS: ToolDef[] = [
       "(default) starts a cheap fresh session from the saved brief, live git truth, turn checkpoints, " +
       "and partial output tail (zero conversation replay, routes around cooling quota models); pass " +
       '`resume_mode: "session"` to reopen the prior agy conversation instead. ' +
-      "Read-only by default; pass `write: true` to rework edits (resuming a read-only run cannot escalate to write).",
+      "Recovery uses the saved workspace. Only `resume_state` accepts a `cwd` filter. Inspect the successor of an already resumed run. Read-only by default. Pass `write: true` to continue edits on a prior write run.",
     annotations: {
       title: "Follow Up",
       readOnlyHint: false,
@@ -612,6 +612,47 @@ export const TOOLS: ToolDef[] = [
       })
       .refine((a) => !a.dry_run || Boolean(a.resume_run_ids?.length || a.resume_state), {
         message: "`dry_run` is only supported with bulk `resume_run_ids` or `resume_state`.",
+      })
+      .superRefine((a, ctx) => {
+        const reject = (...keys: (keyof typeof a)[]) => {
+          for (const key of keys) {
+            if (a[key] !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                path: [key],
+                message: `${key} is unsupported in this follow_up mode.`,
+              });
+            }
+          }
+        };
+        if (a.session_id) {
+          reject("resume_mode", "max_age_sec", "limit");
+          return;
+        }
+        // Checkpoint recovery reuses saved routing and cannot honor new admission controls.
+        reject(
+          "dirs",
+          "reference_dirs",
+          "scratch_dir",
+          "writable_dirs",
+          "slash_commands",
+          "agent",
+          "project",
+          "remote_agent",
+          "prompt_file",
+          "schema",
+          "after",
+          "max_queue_wait_sec",
+          "idempotency_key",
+          "retry_failed",
+          "on_write_conflict",
+        );
+        if (!a.resume_state) reject("cwd", "max_age_sec");
+        if (a.resume_run_id) reject("limit");
+        else {
+          reject("wait_sec", "title", "output_path");
+          if (a.background === false) reject("background");
+        }
       }),
     privilege: "caller-chooses",
     prompt(args) {

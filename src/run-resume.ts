@@ -136,24 +136,6 @@ function extractDispatchedRunId(outcome: DispatchOutcome): string | undefined {
   return outcome.delegation.runId;
 }
 
-/** Follows `resumedByRunId` links (cycle-safe) to the newest successor in the recovery chain. */
-function resolveLatestInChain(
-  runs: RunManager,
-  start: RunRecord,
-): { latest: RunRecord; danglingSuccessorId?: string } {
-  const seen = new Set<string>([start.runId]);
-  let cur = start;
-  while (cur.resumedByRunId) {
-    const nextId = cur.resumedByRunId;
-    if (seen.has(nextId)) break;
-    seen.add(nextId);
-    const next = runs.get(nextId);
-    if (!next) return { latest: cur, danglingSuccessorId: nextId };
-    cur = next;
-  }
-  return { latest: cur };
-}
-
 function validatePriorForResume(
   prior: RunRecord,
   mode: ResumeMode,
@@ -165,6 +147,11 @@ function validatePriorForResume(
     question?: string;
   } = {},
 ): string | undefined {
+  // Only a leaf can resume. Following a link could select a different state or run
+  // than requested, and a missing or cyclic successor must not authorize replay.
+  if (prior.resumedByRunId) {
+    return `Run "${prior.runId}" was already resumed by "${prior.resumedByRunId}".`;
+  }
   if (!isTerminalState(prior.state)) {
     return `Run "${prior.runId}" is still ${prior.state}; wait for it or pause it first.`;
   }
@@ -185,9 +172,8 @@ function validatePriorForResume(
   if (opts.write === true && prior.lane !== "write") {
     return `Cannot escalate read-only run "${prior.runId}" to write mode on resume; start a new delegate call with write: true instead.`;
   }
-  const effectiveWrite = opts.write !== undefined ? opts.write : prior.lane === "write";
   const hasExplicitWritePolicy = Boolean(opts.writeScope || opts.writePaths?.length);
-  if (effectiveWrite && !spec && !hasExplicitWritePolicy) {
+  if (opts.write && !spec && !hasExplicitWritePolicy) {
     return (
       `Refusing to resume write run "${prior.runId}": saved checkpoint policy is unavailable, ` +
       "so its original write_scope/write_paths cannot be verified. Pass explicit write_scope/write_paths " +
@@ -229,36 +215,26 @@ export async function resumeSingleRun(
   host: ResumeHost,
   req: ResumeSingleRequest,
 ): Promise<DispatchOutcome> {
-  const prior = host.runs.get(req.runId);
-  if (!prior) {
-    throw new InvalidRequestError(`Unknown run_id "${req.runId}".`);
-  }
-  const mode: ResumeMode = req.mode ?? "checkpoint";
-  const spec = host.checkpoints.get(prior.runId);
-  const invalidReason = validatePriorForResume(prior, mode, spec, {
-    write: req.write,
-    writeScope: req.writeScope,
-    writePaths: req.writePaths,
-    question: req.question,
-  });
-  if (invalidReason) throw new InvalidRequestError(invalidReason);
-
   const ownClaim = !req._alreadyClaimed && Boolean(host.tryClaimResume);
-  if (ownClaim && !host.tryClaimResume!(prior.runId)) {
-    throw new InvalidRequestError(`Recovery for run "${prior.runId}" is already in progress.`);
+  if (ownClaim && !host.tryClaimResume!(req.runId)) {
+    throw new InvalidRequestError(`Recovery for run "${req.runId}" is already in progress.`);
   }
   try {
-    const latestPrior = host.runs.get(prior.runId) ?? prior;
-    if (latestPrior.resumedByRunId) {
-      const existing = host.runs.get(latestPrior.resumedByRunId);
-      if (existing && !isTerminalState(existing.state)) {
-        throw new InvalidRequestError(
-          `Run "${prior.runId}" is already being resumed by "${existing.runId}" (${existing.state}).`,
-        );
-      }
+    const prior = host.runs.get(req.runId);
+    if (!prior) {
+      throw new InvalidRequestError(`Unknown run_id "${req.runId}".`);
     }
+    const mode: ResumeMode = req.mode ?? "checkpoint";
+    const spec = host.checkpoints.get(prior.runId);
+    const invalidReason = validatePriorForResume(prior, mode, spec, req);
+    if (invalidReason) throw new InvalidRequestError(invalidReason);
 
-    const effectiveWrite = req.write !== undefined ? req.write : prior.lane === "write";
+    const effectiveWrite = req.write === true;
+    const outputPath =
+      req.outputPath ??
+      (effectiveWrite || prior.lane === "read"
+        ? (spec?.outputPath ?? prior.outputPath)
+        : undefined);
     const liveGit = prior.gitBefore ? await captureGitAfter(prior.gitBefore) : undefined;
     const promptFilePath = spec?.promptFile ?? prior.promptFile;
     const hasPromptFile = Boolean(promptFilePath && existsSync(promptFilePath));
@@ -334,9 +310,7 @@ export async function resumeSingleRun(
         ...(spec?.agent ? { agent: spec.agent } : {}),
         ...(spec?.remoteAgent !== undefined ? { remoteAgent: spec.remoteAgent } : {}),
         ...(spec?.jsonSchema ? { jsonSchema: spec.jsonSchema } : {}),
-        ...((req.outputPath ?? spec?.outputPath ?? prior.outputPath)
-          ? { outputPath: req.outputPath ?? spec?.outputPath ?? prior.outputPath }
-          : {}),
+        ...(outputPath ? { outputPath } : {}),
         timeoutSec: req.timeoutSec ?? spec?.timeoutSec ?? prior.timeoutSec,
         ...((req.wrapUpSec ?? spec?.wrapUpSec) !== undefined
           ? { wrapUpSec: req.wrapUpSec ?? spec?.wrapUpSec }
@@ -423,9 +397,7 @@ export async function resumeSingleRun(
         ...(spec?.remoteAgent !== undefined ? { remoteAgent: spec.remoteAgent } : {}),
         ...(spec?.jsonSchema ? { jsonSchema: spec.jsonSchema } : {}),
         ...(hasPromptFile ? { promptFile: promptFilePath } : {}),
-        ...((req.outputPath ?? spec?.outputPath ?? prior.outputPath)
-          ? { outputPath: req.outputPath ?? spec?.outputPath ?? prior.outputPath }
-          : {}),
+        ...(outputPath ? { outputPath } : {}),
         timeoutSec: req.timeoutSec ?? spec?.timeoutSec ?? prior.timeoutSec,
         ...((req.wrapUpSec ?? spec?.wrapUpSec) !== undefined
           ? { wrapUpSec: req.wrapUpSec ?? spec?.wrapUpSec }
@@ -473,15 +445,15 @@ export async function resumeSingleRun(
     if (newRunId && !linkedRunId) host.runs.markResumed(prior.runId, newRunId);
     return outcome;
   } finally {
-    if (ownClaim) host.releaseResumeClaim?.(prior.runId);
+    if (ownClaim) host.releaseResumeClaim?.(req.runId);
   }
 }
 
 /**
  * Bulk recovery across paused and/or interrupted runs (`AG-22`).
  *
- * Skips unconfirmed stops, fan-out parents, and runs already resumed by an
- * active or completed successor. Dispatches resumed runs in `background: true`
+ * Skips unconfirmed stops, fan-out parents, and superseded runs.
+ * Dispatches resumed runs in `background: true`
  * mode behind `Admission` concurrency/write-lock queues, or reports the exact
  * recovery plan when `dryRun: true`.
  */
@@ -519,12 +491,12 @@ export async function resumeBulkRuns(
         const stamp = r.finishedAt ?? r.enqueuedAt;
         return now - stamp <= maxAgeMs;
       })
+      // Keep skipped ancestor receipts without starving older, resumable work.
+      .sort((a, b) => Number(Boolean(a.resumedByRunId)) - Number(Boolean(b.resumedByRunId)))
       .slice(0, limit);
     candidates = matching.map((record) => ({ runId: record.runId, record }));
   }
 
-  const candidateIds = new Set(candidates.map((c) => c.runId));
-  const handledTargets = new Set<string>();
   const items: BulkResumeItem[] = [];
   const resumedRunIds: string[] = [];
   let resumed = 0;
@@ -532,60 +504,14 @@ export async function resumeBulkRuns(
   let skipped = 0;
   let failed = 0;
 
-  for (const { runId, record } of candidates) {
-    if (!record) {
+  for (const { runId, record: target } of candidates) {
+    if (!target) {
       skipped++;
       items.push({ priorRunId: runId, action: "skipped", reason: "run_id not found" });
       continue;
     }
-    const chain = resolveLatestInChain(host.runs, record);
-    if (chain.danglingSuccessorId) {
-      skipped++;
-      items.push({
-        priorRunId: record.runId,
-        priorState: record.state,
-        tool: record.tool,
-        cwd: record.cwd,
-        action: "skipped",
-        reason: `already resumed by ${chain.danglingSuccessorId}`,
-      });
-      continue;
-    }
-    let target = chain.latest;
-    if (target.runId !== record.runId) {
-      if (!isTerminalState(target.state) || target.state === "completed") {
-        skipped++;
-        items.push({
-          priorRunId: record.runId,
-          priorState: record.state,
-          tool: record.tool,
-          cwd: record.cwd,
-          action: "skipped",
-          reason: `already resumed by ${target.runId} (${target.state})`,
-        });
-        continue;
-      }
-      if (candidateIds.has(target.runId) || handledTargets.has(target.runId)) {
-        skipped++;
-        items.push({
-          priorRunId: record.runId,
-          priorState: record.state,
-          tool: record.tool,
-          cwd: record.cwd,
-          action: "skipped",
-          reason: `superseded by newer attempt ${target.runId} in this batch`,
-        });
-        continue;
-      }
-    }
-    handledTargets.add(target.runId);
     const spec = host.checkpoints.get(target.runId);
-    const invalid = validatePriorForResume(target, mode, spec, {
-      write: req.write,
-      writeScope: req.writeScope,
-      writePaths: req.writePaths,
-      question: req.question,
-    });
+    const invalid = validatePriorForResume(target, mode, spec, req);
     if (invalid) {
       skipped++;
       items.push({
@@ -624,28 +550,22 @@ export async function resumeBulkRuns(
       continue;
     }
     try {
-      // Re-check chain under the claim in case another concurrent recovery just linked a successor.
-      const freshTarget = host.runs.get(target.runId) ?? target;
-      const freshChain = resolveLatestInChain(host.runs, freshTarget);
-      if (
-        freshChain.danglingSuccessorId ||
-        (freshChain.latest.runId !== freshTarget.runId &&
-          (!isTerminalState(freshChain.latest.state) || freshChain.latest.state === "completed"))
-      ) {
-        const refId = freshChain.danglingSuccessorId ?? freshChain.latest.runId;
-        const refState = freshChain.danglingSuccessorId ? "" : ` (${freshChain.latest.state})`;
+      // Earlier dispatches yield control, so a candidate may now be superseded.
+      const freshTarget = host.runs.get(target.runId);
+      if (!freshTarget || freshTarget.resumedByRunId || freshTarget.state !== target.state) {
         skipped++;
         items.push({
-          priorRunId: freshTarget.runId,
-          priorState: freshTarget.state,
-          tool: freshTarget.tool,
-          cwd: freshTarget.cwd,
+          priorRunId: target.runId,
+          priorState: target.state,
+          tool: target.tool,
+          cwd: target.cwd,
           action: "skipped",
-          reason: `already resumed by ${refId}${refState}`,
+          reason: freshTarget?.resumedByRunId
+            ? `already resumed by ${freshTarget.resumedByRunId}`
+            : "run no longer matches the recovery selection",
         });
         continue;
       }
-      target = freshTarget;
       const outcome = await resumeSingleRun(host, {
         runId: target.runId,
         mode,

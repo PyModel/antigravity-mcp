@@ -12,7 +12,7 @@ import {
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { delegationDepth, loadConfig, type Config } from "./config.js";
+import { delegationDepth, loadConfig, parseRoots, type Config } from "./config.js";
 import {
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
@@ -41,10 +41,25 @@ const RELATIVE_STORAGE_ENV_KEYS = [
   "AGY_RUN_STORE_DIR",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
 ] as const;
 
+function resolveAgyPath(agyPath: string, baseCwd: string): string {
+  // Bare executable names still use PATH lookup.
+  if (path.isAbsolute(agyPath) || (!agyPath.includes("/") && !agyPath.includes(path.sep))) {
+    return agyPath;
+  }
+  return path.resolve(baseCwd, agyPath);
+}
+
+function resolveRoots(roots: string[], baseCwd: string): string[] {
+  return roots.map((root) => (path.isAbsolute(root) ? root : path.resolve(baseCwd, root)));
+}
+
 /**
- * Resolves relative storage env paths against `baseCwd` once so the proxy and
+ * Resolves relative daemon env paths against `baseCwd` once so the proxy and
  * the detached daemon (started in `os.homedir()`) always compute the exact same
  * config digest and storage directories.
  */
@@ -59,6 +74,24 @@ export function normalizeDaemonEnv(
     copy ??= { ...env };
     copy[key] = path.resolve(baseCwd, raw);
   }
+  if (env.AGY_PATH) {
+    const executable = resolveAgyPath(env.AGY_PATH, baseCwd);
+    if (executable !== env.AGY_PATH) {
+      copy ??= { ...env };
+      copy.AGY_PATH = executable;
+    }
+  }
+  const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
+  if (roots.some((root) => !path.isAbsolute(root))) {
+    const resolved = resolveRoots(roots, baseCwd);
+    const encoded = resolved.join(path.delimiter);
+    const decoded = parseRoots(encoded);
+    if (decoded.length !== resolved.length || decoded.some((root, i) => root !== resolved[i])) {
+      throw new Error("Cannot represent the resolved launch directory in AGY_ALLOWED_ROOTS.");
+    }
+    copy ??= { ...env };
+    copy.AGY_ALLOWED_ROOTS = encoded;
+  }
   return copy ?? env;
 }
 
@@ -66,6 +99,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+async function waitForDaemonExit(meta: DaemonMeta, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (isProcessAlive(meta.pid, meta.pidStart)) {
+    if (Date.now() >= deadline) return false;
+    await sleep(40);
+  }
+  return true;
 }
 
 function connectSocket(socketPath: string, timeoutMs = 2_000): Promise<net.Socket> {
@@ -242,18 +284,21 @@ export interface AttachedDaemon {
  * idle daemon runs an older version/entryHash).
  */
 export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<AttachedDaemon> {
-  const clientCwd = opts.clientCwd ?? process.cwd();
+  const clientCwd = path.resolve(opts.clientCwd ?? process.cwd());
+  const entryPath = path.resolve(clientCwd, opts.entryPath);
   const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
   const cfg = opts.cfg
     ? {
         ...opts.cfg,
+        agyPath: resolveAgyPath(opts.cfg.agyPath, clientCwd),
+        allowedRoots: resolveRoots(opts.cfg.allowedRoots, clientCwd),
         ...(opts.cfg.runStoreDir && !path.isAbsolute(opts.cfg.runStoreDir)
           ? { runStoreDir: path.resolve(clientCwd, opts.cfg.runStoreDir) }
           : {}),
       }
     : loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
-  const entryHash = entryFileHash(opts.entryPath, VERSION);
+  const entryHash = entryFileHash(entryPath, VERSION);
   const paths = daemonPaths(configDigest, env);
   const clientDepth = opts.clientDepth ?? delegationDepth(env);
 
@@ -261,11 +306,11 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
 
   const tryAttach = async (): Promise<
     | { ok: true; attached: AttachedDaemon }
-    | { ok: false; retryAfterExitPid?: number; stale?: boolean; error?: string }
+    | { ok: false; retryAfterExit?: DaemonMeta; error?: string }
   > => {
     const meta = readDaemonMeta(paths.metaFile);
-    if (!meta || meta.configDigest !== configDigest) return { ok: false, stale: true };
-    if (!isProcessAlive(meta.pid)) return { ok: false, stale: true };
+    if (!meta || meta.configDigest !== configDigest) return { ok: false };
+    if (!isProcessAlive(meta.pid, meta.pidStart)) return { ok: false };
     try {
       const { socket, reply, leftover } = await sendControl(meta, {
         type: "attach",
@@ -291,18 +336,18 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
         };
       }
       socket.destroy();
-      if (!reply.ok && reply.code === "version_mismatch_idle") {
-        return { ok: false, retryAfterExitPid: meta.pid };
-      }
-      if (!reply.ok && reply.code === "draining_closing") {
-        return { ok: false, retryAfterExitPid: meta.pid };
+      if (
+        !reply.ok &&
+        (reply.code === "version_mismatch_idle" || reply.code === "draining_closing")
+      ) {
+        return { ok: false, retryAfterExit: meta };
       }
       return {
         ok: false,
         error: !reply.ok ? `${reply.code}: ${reply.message}` : "Unexpected daemon reply.",
       };
     } catch {
-      return { ok: false, stale: !isProcessAlive(meta.pid) };
+      return { ok: false };
     }
   };
 
@@ -312,25 +357,19 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
 
   const releaseLock = await acquireStartupLock(paths.lockDir);
   try {
-    if (first.retryAfterExitPid) {
-      const waitEnd = Date.now() + HANDOFF_EXIT_WAIT_MS;
-      while (isProcessAlive(first.retryAfterExitPid) && Date.now() < waitEnd) {
-        await sleep(40);
-      }
-    }
+    if (first.retryAfterExit) await waitForDaemonExit(first.retryAfterExit, HANDOFF_EXIT_WAIT_MS);
     const second = await tryAttach();
     if (second.ok) return second.attached;
     if (second.error) throw new Error(`Daemon attach refused (${second.error}).`);
-    if (second.retryAfterExitPid) {
-      const waitEnd = Date.now() + HANDOFF_EXIT_WAIT_MS;
-      while (isProcessAlive(second.retryAfterExitPid) && Date.now() < waitEnd) {
-        await sleep(40);
-      }
-    }
+    if (second.retryAfterExit) await waitForDaemonExit(second.retryAfterExit, HANDOFF_EXIT_WAIT_MS);
 
     // Never unlink or replace a daemon that is still alive and owns this partition.
     const ownerMeta = readDaemonMeta(paths.metaFile);
-    if (ownerMeta && ownerMeta.configDigest === configDigest && isProcessAlive(ownerMeta.pid)) {
+    if (
+      ownerMeta &&
+      ownerMeta.configDigest === configDigest &&
+      isProcessAlive(ownerMeta.pid, ownerMeta.pidStart)
+    ) {
       throw new Error(
         `Existing daemon pid ${ownerMeta.pid} is still alive and unavailable for attach; wait for it to finish draining or run \`${SERVER_NAME} daemon stop --force\`.`,
       );
@@ -350,7 +389,7 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
       }
     }
 
-    spawnDetachedDaemon(opts.entryPath, paths.logFile, env);
+    spawnDetachedDaemon(entryPath, paths.logFile, env);
 
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -445,7 +484,7 @@ export async function queryDaemonStatus(
   const digest = daemonConfigDigest(cfg, normalized);
   const paths = daemonPaths(digest, normalized);
   const meta = readDaemonMeta(paths.metaFile);
-  if (!meta || !isProcessAlive(meta.pid)) return null;
+  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) return null;
   try {
     const { socket, reply } = await sendControl(meta, {
       type: "status",
@@ -476,7 +515,7 @@ export async function stopDaemon(
   const digest = daemonConfigDigest(cfg, normalized);
   const paths = daemonPaths(digest, normalized);
   const meta = readDaemonMeta(paths.metaFile);
-  if (!meta || !isProcessAlive(meta.pid)) {
+  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) {
     return {
       status: "stopped",
       stopped: true,
@@ -504,9 +543,7 @@ export async function stopDaemon(
       };
     }
     if (mode === "force" || (reply.inFlight === 0 && reply.queued === 0)) {
-      const deadline = Date.now() + 3_000;
-      while (isProcessAlive(meta.pid) && Date.now() < deadline) await sleep(40);
-      const exited = !isProcessAlive(meta.pid);
+      const exited = await waitForDaemonExit(meta, 3_000);
       return {
         status: exited ? "stopped" : "failed",
         stopped: exited,

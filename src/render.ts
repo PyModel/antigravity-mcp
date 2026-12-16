@@ -283,6 +283,13 @@ function recoveryOf(rec: RunRecord) {
   const started =
     rec.finishedReason !== "not_started" && (rec.startedAt !== undefined || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
+  if (rec.resumedByRunId) {
+    return {
+      started,
+      retryable: false,
+      next: `Already resumed. Inspect get_run with run_id="${safeField(rec.resumedByRunId, 80, false)}".`,
+    };
+  }
   if (rec.state === "paused") {
     const checkpointSaved = rec.checkpoint?.saved !== false;
     const hasUsableContext = Boolean(
@@ -305,6 +312,7 @@ function recoveryOf(rec: RunRecord) {
       started,
       retryable: true,
       next:
+        (rec.lane === "write" ? "Resume is read-only unless you pass write: true. " : "") +
         `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from ` +
         (checkpointSaved ? "the saved checkpoint" : "available fallback context") +
         (rec.sessionId
@@ -700,6 +708,7 @@ export function renderRunRecord(
   }
   if (
     opts.deduplicated &&
+    !rec.resumedByRunId &&
     rec.idempotencyKey &&
     !rec.replayRefused &&
     !rec.treeKillUnconfirmed &&
@@ -713,6 +722,7 @@ export function renderRunRecord(
   }
   if (
     rec.sessionId &&
+    !rec.resumedByRunId &&
     rec.failureKind !== "session_not_found" &&
     !rec.treeKillUnconfirmed &&
     ranModelTurn(rec) &&

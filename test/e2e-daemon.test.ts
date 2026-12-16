@@ -21,9 +21,11 @@ import {
   daemonPaths,
   readDaemonMeta,
   readOneNdjsonLine,
+  writeDaemonMeta,
   writeNdjsonLine,
 } from "../src/daemon-protocol.js";
-import { queryDaemonStatus, stopDaemon } from "../src/daemon-client.js";
+import { connectOrStartDaemon, queryDaemonStatus, stopDaemon } from "../src/daemon-client.js";
+import { currentProcessStartToken } from "../src/process-identity.js";
 import { faultsFile } from "../src/fault-log.js";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -270,6 +272,19 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
       expect(textOf(resA)).toContain(`cwd:${workA}`);
       expect(textOf(resB)).toContain(`cwd:${workB}`);
 
+      for (const [client, work] of [
+        [cA.client, workA],
+        [cB.client, workB],
+      ] as const) {
+        const result = await client.callTool({
+          name: "delegate",
+          arguments: { prompt: "@@CWD", cwd: "." },
+        });
+        expect(textOf(result)).toContain(`cwd:${work}`);
+        const listed = await client.callTool({ name: "list_runs", arguments: { cwd: "." } });
+        expect(listed.structuredContent).toMatchObject({ runs: [{ cwd: work }, { cwd: work }] });
+      }
+
       // Depth-1 client must be refused against maxDelegationDepth=1, while depth-0 still succeeds.
       const resDeep = (await cDeep.client.callTool({
         name: "delegate",
@@ -433,6 +448,53 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
       const faultsPath = faultsFile(s.env);
       expect(existsSync(faultsPath)).toBe(true);
       expect(readFileSync(faultsPath, "utf8")).toContain('"daemon_fallback"');
+    } finally {
+      await c.close();
+    }
+  }, 25_000);
+
+  it("replaces stale daemon metadata after another process reuses the PID", async ({ skip }) => {
+    const start = currentProcessStartToken();
+    if (!start) return skip("Process start identity unavailable");
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const configDigest = daemonConfigDigest(loadConfig(s.env), s.env);
+    const paths = daemonPaths(configDigest, s.env);
+    writeDaemonMeta(paths.metaFile, {
+      proto: DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      pidStart: `${start}-old`,
+      bootId: "old",
+      version: "0",
+      entryHash: "old",
+      configDigest,
+      socketPath: paths.socketPath,
+      token: "a".repeat(64),
+      startedAt: 0,
+    });
+    const attached = await connectOrStartDaemon({ env: s.env, entryPath: SERVER });
+    attached.socket.destroy();
+    expect(attached.pid).not.toEqual(process.pid);
+    expect(readDaemonMeta(paths.metaFile)?.pid).toEqual(attached.pid);
+  }, 15_000);
+
+  it("anchors relative allowed roots to the launching client before daemon startup", async () => {
+    const s = makeSandbox({ AGY_DAEMON: "on", AGY_ALLOWED_ROOTS: "." });
+    cleanups.push(s.cleanup);
+    const c = await openClient(s.env, s.work);
+    try {
+      const result = await c.client.callTool({
+        name: "delegate",
+        arguments: { prompt: "@@CWD", cwd: s.work },
+      });
+      expect(textOf(result)).toContain(`cwd:${s.work}`);
+      const outside = await c.client.callTool({
+        name: "delegate",
+        arguments: { prompt: "@@CWD", cwd: s.dir },
+      });
+      expect(outside.isError).toBe(true);
+      expect(await queryDaemonStatus(s.env, s.work)).not.toBeNull();
+      expect(await queryDaemonStatus(s.env, s.dir)).toBeNull();
     } finally {
       await c.close();
     }

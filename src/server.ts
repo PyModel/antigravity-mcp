@@ -370,6 +370,7 @@ function createMcpServerWithTools(
     ...(consumeHeaderNotice ? { consumeHeaderNotice } : {}),
     inspectSkills: options.inspectSkills,
     defaultCwd,
+    ...(clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {}),
     faultLog: options.faultLog,
     ...(clientCtx?.clientDepth !== undefined ? { clientDepth: clientCtx.clientDepth } : {}),
     ...(clientCtx?.keepAliveOnDisconnect && clientCtx.isDisconnected

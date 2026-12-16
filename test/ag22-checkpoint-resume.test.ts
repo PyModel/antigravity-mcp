@@ -120,6 +120,24 @@ function runIdOf(text: string): string | undefined {
   return /run:\s*(run_\S+)/.exec(text)?.[1];
 }
 
+function recoveryRecord(cwd: string, runId: string, overrides: Partial<RunRecord> = {}): RunRecord {
+  const now = Date.now();
+  return {
+    runId,
+    pid: process.pid,
+    state: "paused",
+    tool: "delegate",
+    lane: "read",
+    priority: "high",
+    cwd,
+    timeoutSec: 60,
+    enqueuedAt: now - 5_000,
+    finishedAt: now - 1_000,
+    partialOutput: "partial work",
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   while (liveDelegators.length) liveDelegators.pop()?.shutdown();
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -425,21 +443,15 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     const successor = store.get(updatedPrior.resumedByRunId!)!;
     expect(successor.resumedFromRunId).toBe(priorId);
     expect(successor.state).toBe("completed");
+    expect(successor.lane).toBe("read");
 
     // Privilege ceiling: a read-only prior run cannot escalate to write: true.
-    store.save({
-      runId: "run_ro_paused_1",
-      pid: process.pid,
-      state: "paused",
-      tool: "analyze_files",
-      lane: "read",
-      priority: "high",
-      cwd: repo,
-      timeoutSec: 60,
-      enqueuedAt: Date.now() - 5_000,
-      finishedAt: Date.now() - 1_000,
-      partialOutput: "partial analysis",
-    });
+    store.save(
+      recoveryRecord(repo, "run_ro_paused_1", {
+        tool: "analyze_files",
+        partialOutput: "partial analysis",
+      }),
+    );
     const escalated = asCall(await followUp({ resume_run_id: "run_ro_paused_1", write: true }));
     expect(escalated.isError).toBe(true);
     expect(textOf(escalated)).toContain("Cannot escalate read-only run");
@@ -449,33 +461,8 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     const dir = makeTempDir();
     const store = new MemoryRunStore();
     const cpStore = new MemoryCheckpointStore();
-    store.save({
-      runId: "run_sess_ok",
-      pid: process.pid,
-      state: "paused",
-      tool: "delegate",
-      lane: "read",
-      priority: "high",
-      cwd: dir,
-      sessionId: "sess-reopen-77",
-      timeoutSec: 60,
-      enqueuedAt: Date.now() - 5_000,
-      finishedAt: Date.now() - 1_000,
-      partialOutput: "partial",
-    });
-    store.save({
-      runId: "run_no_sess",
-      pid: process.pid,
-      state: "paused",
-      tool: "delegate",
-      lane: "read",
-      priority: "high",
-      cwd: dir,
-      timeoutSec: 60,
-      enqueuedAt: Date.now() - 5_000,
-      finishedAt: Date.now() - 1_000,
-      partialOutput: "partial",
-    });
+    store.save(recoveryRecord(dir, "run_sess_ok", { sessionId: "sess-reopen-77" }));
+    store.save(recoveryRecord(dir, "run_no_sess"));
     const agy = fakeAgy(() => ({
       stdout: envelopeJson({ response: "Continued in session.", conversationId: "sess-reopen-77" }),
     }));
@@ -508,26 +495,12 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     const dir = makeTempDir();
     const store = new MemoryRunStore();
     const cpStore = new MemoryCheckpointStore();
-    const now = Date.now();
-    const baseRec = (overrides: Partial<RunRecord>): RunRecord => ({
-      runId: "run_base_0",
-      pid: process.pid,
-      state: "paused",
-      tool: "delegate",
-      lane: "read",
-      priority: "high",
-      cwd: dir,
-      timeoutSec: 60,
-      enqueuedAt: now - 5_000,
-      finishedAt: now - 1_000,
-      partialOutput: "partial work",
-      ...overrides,
-    });
-
-    store.save(baseRec({ runId: "run_bulk_paused_1", state: "paused" }));
-    store.save(baseRec({ runId: "run_bulk_intr_2", state: "interrupted" }));
-    store.save(baseRec({ runId: "run_bulk_unconf_3", state: "paused", treeKillUnconfirmed: true }));
-    store.save(baseRec({ runId: "run_bulk_fanout_4", state: "interrupted", fanoutParent: true }));
+    store.save(recoveryRecord(dir, "run_bulk_paused_1"));
+    store.save(recoveryRecord(dir, "run_bulk_intr_2", { state: "interrupted" }));
+    store.save(recoveryRecord(dir, "run_bulk_unconf_3", { treeKillUnconfirmed: true }));
+    store.save(
+      recoveryRecord(dir, "run_bulk_fanout_4", { state: "interrupted", fanoutParent: true }),
+    );
 
     const agy = fakeAgy(() => ({
       stdout: envelopeJson({ response: "Recovered ok.", conversationId: "sess-rec" }),
@@ -582,6 +555,83 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     const secondSc = second.structuredContent as { resumed: number; skipped: number };
     expect(secondSc.resumed).toBe(0);
     expect(secondSc.skipped).toBe(4);
+  });
+
+  it("rejects superseded IDs and never follows recovery links outside the requested selection", async () => {
+    const dir = makeTempDir();
+    const store = new MemoryRunStore();
+    const now = Date.now();
+    const save = (runId: string, state: RunRecord["state"], resumedByRunId?: string) =>
+      store.save(recoveryRecord(dir, runId, { state, resumedByRunId }));
+    save("run_older", "paused", "run_cancelled");
+    save("run_cancelled", "cancelled");
+    save("run_middle", "paused", "run_done");
+    save("run_done", "completed");
+    save("run_cycle_a", "paused", "run_cycle_b");
+    save("run_cycle_b", "paused", "run_cycle_a");
+    save("run_missing", "paused", "run_pruned");
+    save("run_first", "paused", "run_last");
+    save("run_last", "interrupted");
+    const agy = fakeAgy(() => ({ stdout: envelopeJson({ response: "Recovered." }) }));
+    const { delegator } = makeDelegator({ spawn: agy.spawn, runStore: store, timing: FAST_TIMING });
+    liveDelegators.push(delegator);
+
+    const ancestors = [
+      "run_older",
+      "run_middle",
+      "run_cycle_a",
+      "run_cycle_b",
+      "run_missing",
+      "run_first",
+    ];
+    for (const runId of ancestors) {
+      await expect(delegator.resumeRun({ runId })).rejects.toThrow(/already resumed/);
+    }
+    const preview = await delegator.resumeRuns({ state: "paused", dryRun: true });
+    expect(preview).toMatchObject({ skipped: ancestors.length, wouldResume: 0 });
+    expect(preview.items.map((item) => item.priorRunId).sort()).toEqual([...ancestors].sort());
+    const actual = await delegator.resumeRuns({ state: "paused" });
+    expect(actual).toMatchObject({ skipped: ancestors.length, resumed: 0, failed: 0 });
+    const explicit = await delegator.resumeRuns({ runIds: ancestors });
+    expect(explicit).toMatchObject({ skipped: ancestors.length, resumed: 0, failed: 0 });
+    expect(agy.runs).toHaveLength(0);
+    const selected = await delegator.resumeRuns({ state: "interrupted", dryRun: true });
+    expect(selected.items).toMatchObject([{ priorRunId: "run_last", action: "would_resume" }]);
+    store.save({ ...store.get("run_last")!, enqueuedAt: now - 10_000, finishedAt: now - 8_000 });
+    const limited = await delegator.resumeRuns({
+      state: "paused_or_interrupted",
+      limit: 1,
+      dryRun: true,
+    });
+    expect(limited.items).toMatchObject([{ priorRunId: "run_last", action: "would_resume" }]);
+  });
+
+  it("defaults bulk session recovery to read-only and drops a writer's saved workspace output", async () => {
+    const dir = makeTempDir();
+    const store = new MemoryRunStore();
+    const runId = "run_saved_writer";
+    const outputPath = path.join(dir, "report.md");
+    store.save(
+      recoveryRecord(dir, runId, {
+        lane: "write",
+        sessionId: "sess-writer",
+        outputPath,
+        partialOutput: undefined,
+      }),
+    );
+    const agy = fakeAgy(() => ({ stdout: envelopeJson({ response: "Recovered." }) }));
+    const { delegator } = makeDelegator({ spawn: agy.spawn, runStore: store, timing: FAST_TIMING });
+    liveDelegators.push(delegator);
+    await expect(delegator.resumeRun({ runId, mode: "session", outputPath })).rejects.toThrow(
+      /output_path/,
+    );
+    const result = await delegator.resumeRuns({ state: "paused", mode: "session" });
+    expect(result).toMatchObject({ resumed: 1, skipped: 0, failed: 0 });
+    const successor = result.resumedRunIds[0]!;
+    await delegator.getRun(successor, { waitSec: 5 });
+    expect(store.get(successor)?.lane).toBe("read");
+    expect(store.get(successor)?.outputPath).toBeUndefined();
+    expect(agy.runs[0]).toContain("plan");
   });
 
   it("validates follow_up schema mutual exclusions and preserves Claude mod paused state support", () => {
@@ -699,30 +749,15 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     expect(fileStore.get("run_corrupt_1")).toBeNull();
   });
 
-  it("enforces write policy when checkpoint is missing, respects explicit write_scope/bulk overrides, follows successor chains, and prevents concurrent duplicate bulk recovery", async () => {
+  it("enforces write policy when checkpoint is missing, respects explicit write_scope/bulk overrides, skips superseded runs, and prevents concurrent duplicate bulk recovery", async () => {
     const dir = makeTempDir();
     const store = new MemoryRunStore();
     const cpStore = new MemoryCheckpointStore();
     const now = Date.now();
-    const mkRec = (overrides: Partial<RunRecord>): RunRecord => ({
-      runId: "run_x",
-      pid: process.pid,
-      state: "paused",
-      tool: "delegate",
-      lane: "write",
-      priority: "normal",
-      cwd: dir,
-      timeoutSec: 60,
-      enqueuedAt: now - 5_000,
-      finishedAt: now - 1_000,
-      partialOutput: "partial work",
-      ...overrides,
-    });
-
-    // 1) Missing checkpoint on write run must refuse without explicit write_scope/write_paths or write: false.
-    store.save(mkRec({ runId: "run_w_nospec" }));
+    // 1) Resuming writes without a checkpoint requires explicit write_scope or write_paths.
+    store.save(recoveryRecord(dir, "run_w_nospec", { lane: "write", priority: "normal" }));
     // 2) Path-scoped run overridden with write_scope: "workspace" must not re-inherit writePaths.
-    store.save(mkRec({ runId: "run_w_scope" }));
+    store.save(recoveryRecord(dir, "run_w_scope", { lane: "write", priority: "normal" }));
     cpStore.save({
       version: 1,
       runId: "run_w_scope",
@@ -738,20 +773,18 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
       updatedAt: now - 1_000,
     });
     // 3) Successor chain A -> B (paused) -> C (completed): bulk request for A alone skips A!
-    store.save(mkRec({ runId: "run_chain_a", lane: "read", resumedByRunId: "run_chain_b" }));
-    store.save(mkRec({ runId: "run_chain_b", lane: "read", resumedByRunId: "run_chain_c" }));
-    store.save(mkRec({ runId: "run_chain_c", lane: "read", state: "completed" }));
+    store.save(recoveryRecord(dir, "run_chain_a", { resumedByRunId: "run_chain_b" }));
+    store.save(recoveryRecord(dir, "run_chain_b", { resumedByRunId: "run_chain_c" }));
+    store.save(recoveryRecord(dir, "run_chain_c", { state: "completed" }));
     // 4) Deleted prompt_file-only run rejected in dry_run preview & dispatch.
     store.save(
-      mkRec({
-        runId: "run_missing_pf",
-        lane: "read",
+      recoveryRecord(dir, "run_missing_pf", {
         partialOutput: undefined,
         promptFile: path.join(dir, "deleted.md"),
       }),
     );
     // 5) Paused read run for concurrent bulk claim + bulk write:false override test.
-    store.save(mkRec({ runId: "run_concurrent_p", lane: "read" }));
+    store.save(recoveryRecord(dir, "run_concurrent_p"));
 
     const agy = fakeAgy(() => ({
       stdout: envelopeJson({ response: "Recovered.", conversationId: "sess-r" }),
@@ -766,7 +799,7 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     const followUp = createToolHandler(toolNamed("follow_up"), cfg, delegator);
 
     // Missing spec write run refused without explicit policy, allowed with write: false.
-    const refused = asCall(await followUp({ resume_run_id: "run_w_nospec" }));
+    const refused = asCall(await followUp({ resume_run_id: "run_w_nospec", write: true }));
     expect(refused.isError).toBe(true);
     expect(textOf(refused)).toContain("saved checkpoint policy is unavailable");
     const roBulk = asCall(await followUp({ resume_run_ids: ["run_w_nospec"], write: false }));
@@ -802,7 +835,7 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
 
     // Explicit write_scope: "workspace" without write_paths overrides inherited spec.writePaths.
     const wsRes = asCall(
-      await followUp({ resume_run_id: "run_w_scope", write_scope: "workspace" }),
+      await followUp({ resume_run_id: "run_w_scope", write: true, write_scope: "workspace" }),
     );
     expect(wsRes.isError).toBeUndefined();
 

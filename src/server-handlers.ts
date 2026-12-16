@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   inputRequired,
   inputResponse,
@@ -145,6 +146,8 @@ export interface ToolHandlerOptions {
   consumeHeaderNotice?: () => string | undefined;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
+  /** Explicit relative paths use the launch directory, even if MCP roots supply an omitted cwd. */
+  clientCwd?: string;
   heartbeatMs?: number;
   faultLog?: FaultLog;
   /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
@@ -161,6 +164,8 @@ export function createToolHandler(
   delegator: Delegator,
   options: ToolHandlerOptions = {},
 ): (args: Record<string, unknown>, ctx?: HandlerContext) => Promise<ToolResponse> {
+  const resolveCwd = (cwd: string): string =>
+    options.clientCwd && !path.isAbsolute(cwd) ? path.resolve(options.clientCwd, cwd) : cwd;
   const canElicit = options.canElicit ?? (() => false);
   /** A replayed run that did not succeed answers as an error, like the first reply. */
   const unsuccessful = (rec: RunRecord): boolean =>
@@ -347,7 +352,7 @@ export function createToolHandler(
         const records = delegator.listRuns({
           state: parsed.state,
           limit: parsed.limit,
-          cwd: parsed.cwd,
+          cwd: parsed.cwd ? resolveCwd(parsed.cwd) : undefined,
           failureKind: parsed.failure_kind,
         });
         const runs = records.map(structuredRunSummary);
@@ -432,7 +437,11 @@ export function createToolHandler(
           ? rec
           : (await delegator.getRun(rec.runId, { waitSec: routing.wait_sec ?? timeoutSec, signal }))
               .record;
-      const cwd = routing.cwd ?? (options.defaultCwd ? await options.defaultCwd() : process.cwd());
+      const cwd = routing.cwd
+        ? resolveCwd(routing.cwd)
+        : options.defaultCwd
+          ? await options.defaultCwd()
+          : process.cwd();
       const writableDirs = [
         ...(routing.scratch_dir ? [routing.scratch_dir] : []),
         ...(routing.writable_dirs ?? []),
@@ -525,7 +534,7 @@ export function createToolHandler(
             const bulk = await delegator.resumeRuns({
               ...(parsed.resume_run_ids ? { runIds: parsed.resume_run_ids } : {}),
               ...(parsed.resume_state ? { state: parsed.resume_state } : {}),
-              ...(routing.cwd ? { cwd: routing.cwd } : {}),
+              ...(routing.cwd ? { cwd } : {}),
               ...(parsed.max_age_sec !== undefined ? { maxAgeSec: parsed.max_age_sec } : {}),
               ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
               ...(parsed.resume_mode ? { mode: parsed.resume_mode } : {}),

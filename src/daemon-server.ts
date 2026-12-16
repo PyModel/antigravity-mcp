@@ -92,7 +92,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
     existing &&
     existing.configDigest === configDigest &&
     existing.pid !== process.pid &&
-    isProcessAlive(existing.pid)
+    isProcessAlive(existing.pid, existing.pidStart)
   ) {
     throw new Error(
       `Refusing to start daemon: pid ${existing.pid} already owns this configuration partition.`,

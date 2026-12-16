@@ -4,6 +4,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { normalizeDaemonEnv } from "../src/daemon-client.js";
 import { loadConfig } from "../src/config.js";
 import {
   DAEMON_PROTO_VERSION,
@@ -69,6 +70,37 @@ describe("daemon-protocol", () => {
     expect(dRoots).not.toBe(d0);
     expect(dAgy).not.toBe(d0);
     expect(dCache).not.toBe(d0);
+  });
+
+  it("anchors daemon paths once and preserves executable names for PATH lookup", () => {
+    const base = makeTmp();
+    const absolute = path.join(base, "absolute");
+    const env = {
+      AGY_ALLOWED_ROOTS: `.,../shared${path.delimiter}${absolute}`,
+      AGY_PATH: "./bin/agy",
+      TMPDIR: "tmp",
+      XDG_CACHE_HOME: ".cache",
+      AGY_RUN_STORE_DIR: ".runs",
+    };
+    const normalized = normalizeDaemonEnv(env, base);
+    expect(loadConfig(normalized).allowedRoots).toEqual([
+      base,
+      path.resolve(base, "../shared"),
+      absolute,
+    ]);
+    expect(normalized.AGY_PATH).toBe(path.join(base, "bin", "agy"));
+    expect(normalized.TMPDIR).toBe(path.join(base, "tmp"));
+    expect(normalized.XDG_CACHE_HOME).toBe(path.join(base, ".cache"));
+    expect(normalized.AGY_RUN_STORE_DIR).toBe(path.join(base, ".runs"));
+    expect(normalizeDaemonEnv(normalized, absolute)).toEqual(normalized);
+    expect(normalizeDaemonEnv({ AGY_PATH: "agy" }, base).AGY_PATH).toBe("agy");
+    expect(env.AGY_ALLOWED_ROOTS).toBe(`.,../shared${path.delimiter}${absolute}`);
+  });
+
+  it("never splits a relative allowed root into extra entries when the launch path contains a comma", () => {
+    expect(() =>
+      normalizeDaemonEnv({ AGY_ALLOWED_ROOTS: "." }, path.join(makeTmp(), "a,b")),
+    ).toThrow(/AGY_ALLOWED_ROOTS/);
   });
 
   it("keeps POSIX sun_path under 96 bytes and builds Windows named pipes cleanly", () => {

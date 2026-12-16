@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Config } from "./config.js";
 import { cacheDir, renameAtomicSync } from "./cooldown-store.js";
 import { configDir } from "./preferences.js";
+import { readProcessStartToken } from "./process-identity.js";
 import { runsDir } from "./run-store.js";
 
 export const DAEMON_PROTO_VERSION = 1;
@@ -280,14 +281,17 @@ export function readDaemonMeta(metaFile: string): DaemonMeta | null {
   }
 }
 
-export function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number, pidStart?: string): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+  // A recycled PID is not the owner. Keep the partition occupied on uncertain identity.
+  if (typeof pidStart !== "string" || !pidStart) return true;
+  const current = readProcessStartToken(pid);
+  return current === undefined || current === pidStart;
 }
 
 /**
