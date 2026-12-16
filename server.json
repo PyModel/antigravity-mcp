@@ -113,6 +113,20 @@
           "format": "number",
           "isSecret": false,
           "name": "AGY_UPDATE_COOLDOWN_HOURS"
+        },
+        {
+          "description": "Persistent local daemon mode: `auto` (default, attach or auto-start a local daemon so runs survive host disconnects, falling back to direct stdio if unavailable), `on` (require daemon), or `off` (direct stdio)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "AGY_DAEMON"
+        },
+        {
+          "description": "Idle timeout in seconds before the local daemon exits with zero clients and zero active runs (default 1800, 0 disables)",
+          "isRequired": false,
+          "format": "number",
+          "isSecret": false,
+          "name": "AGY_DAEMON_IDLE_SEC"
         }
       ]
     }

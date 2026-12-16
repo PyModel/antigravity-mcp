@@ -397,7 +397,7 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   effort: z.string().optional(),
   mode: z.enum(["plan", "accept-edits"]),
   warm: z.boolean(),
-  status: z.enum(["ok", "error", "timed_out"]),
+  status: z.enum(["ok", "error", "timed_out", "paused"]),
   startedAt: z.number(),
   finishedAt: z.number(),
   /** Run time, from leaving the queue to finishing. */
@@ -514,6 +514,18 @@ export const AGY_STATUS_OUTPUT_SCHEMA = z.object({
       inFlight: z.number(),
       queued: z.number(),
       safeToUpdate: z.boolean(),
+    })
+    .optional(),
+  /** Present when serving through the persistent local MCP daemon (`AG-21`). */
+  daemon: z
+    .object({
+      mode: z.enum(["daemon", "direct"]),
+      pid: z.number(),
+      bootId: z.string(),
+      clients: z.number().int().nonnegative(),
+      idleSec: z.number().int().nonnegative(),
+      startedAt: z.number(),
+      pendingRestart: z.boolean().optional(),
     })
     .optional(),
   spend: z.object({
@@ -825,7 +837,13 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
   const finishedAt = rec.finishedAt ?? rec.startedAt ?? rec.enqueuedAt;
   const startedAt = rec.startedAt ?? finishedAt;
   const status =
-    rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
+    rec.state === "timed_out"
+      ? "timed_out"
+      : rec.state === "paused"
+        ? "paused"
+        : rec.state === "completed"
+          ? "ok"
+          : "error";
   const denied = rec.deniedActions ?? [];
   const effort = rec.effort ?? effortFromModel(rec.model);
   return {

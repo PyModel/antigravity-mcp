@@ -33,7 +33,7 @@ export const MIN_STEER_TURN_SEC = 15;
 const RECORDED_STEER_CHARS = 500;
 
 export type SteerStatus = "pending" | "sending" | "delivered" | "dropped" | "uncertain";
-export type SteerMode = "append" | "replace";
+export type SteerMode = "append" | "replace" | "interrupt";
 
 /** What a run record keeps about one steer. */
 export interface SteerRecord {
@@ -41,7 +41,7 @@ export interface SteerRecord {
   /** Scrubbed and clipped; the full text reaches agy only. */
   text: string;
   status: SteerStatus;
-  /** Set to `"replace"` when this entry replaced a queued run's prompt in place (`AG-26`). */
+  /** Set when `"replace"` or `"interrupt"` was requested (`AG-26` / `AG-11`). */
   mode?: SteerMode;
   /** For a delivered steer: the turn after which it was sent (1 = the run's first turn). */
   afterTurn?: number;
@@ -50,7 +50,7 @@ export interface SteerRecord {
 }
 
 export type SteerOutcome =
-  | { accepted: true; position: number; mode?: SteerMode }
+  | { accepted: true; position: number; mode?: SteerMode; interrupted?: boolean }
   | { accepted: false; reason: string; mode?: SteerMode };
 
 interface Entry {
@@ -65,6 +65,8 @@ interface Box {
   /** True once turn 1 has begun; in-place prompt replacement is refused after this. */
   started: boolean;
   sealed: boolean;
+  /** Active-turn interrupt trigger used by opt-in `mode: "interrupt"` (`AG-11`). */
+  interruptTurn?: () => boolean;
 }
 
 /** A reason fit for one header field: one line, no control characters, no `|`. */
@@ -96,9 +98,16 @@ export class SteerBox {
     this.boxes.set(runId, { pending: [], all: [], started: false, sealed: false });
   }
 
+  /** Registers or clears the active-turn interrupt hook for `mode: "interrupt"` (`AG-11`). */
+  setInterruptHook(runId: string, hook: (() => boolean) | undefined): void {
+    const box = this.boxes.get(runId);
+    if (!box) return;
+    box.interruptTurn = hook;
+  }
+
   /** Accepts a steer for a run still able to take one, or says why not. */
   submit(runId: string, text: string, mode: SteerMode = "append"): SteerOutcome {
-    const modeTag = mode === "replace" ? ({ mode } as const) : {};
+    const modeTag = mode !== "append" ? ({ mode } as const) : {};
     const box = this.boxes.get(runId);
     if (!box || box.sealed) {
       return { accepted: false, ...modeTag, reason: "the run has finished its last turn" };
@@ -109,7 +118,7 @@ export class SteerBox {
           accepted: false,
           mode,
           reason:
-            'turn 1 has already started; prompt can only be replaced while queued (use mode="append" to steer at the next turn boundary)',
+            'turn 1 has already started; prompt can only be replaced while queued (use mode="append" or "interrupt" to steer a running turn)',
         };
       }
       if (box.pending.length > 0) {
@@ -130,7 +139,14 @@ export class SteerBox {
     };
     box.pending.push(entry);
     box.all.push(entry);
-    return { accepted: true, ...modeTag, position: box.pending.length };
+    const interrupted =
+      mode === "interrupt" && box.started ? Boolean(box.interruptTurn?.()) : false;
+    return {
+      accepted: true,
+      ...modeTag,
+      ...(interrupted ? { interrupted: true } : {}),
+      position: box.pending.length,
+    };
   }
 
   /**
@@ -591,6 +607,7 @@ export interface SteerReceipt {
   runId: string;
   accepted: boolean;
   mode: SteerMode;
+  interrupted?: boolean;
   state?: RunRecord["state"];
   position?: number;
   reason?: string;
@@ -616,7 +633,7 @@ export function steerRecord(
   opts: { mode?: SteerMode; allowLeadingDash?: boolean } = {},
 ): SteerOutcome & { record: RunRecord } {
   const mode: SteerMode = opts.mode ?? "append";
-  const modeTag = mode === "replace" ? ({ mode } as const) : {};
+  const modeTag = mode !== "append" ? ({ mode } as const) : {};
   const record = runs.get(runId);
   if (!record) throw new InvalidRequestError(`Unknown run_id "${runId}".`);
   if (record.fanoutParent || record.fanout) {
@@ -640,8 +657,13 @@ export function steerRecord(
       record,
     };
   }
-  if (mode === "replace") {
-    const effective = record.briefPrecedence ? applyBriefPrecedence(message) : message;
+  if (mode === "replace" || mode === "interrupt") {
+    const effective =
+      mode === "replace"
+        ? record.briefPrecedence
+          ? applyBriefPrecedence(message)
+          : message
+        : steerPrompt([message]);
     try {
       assertPromptIsSendable(effective, { allowLeadingDash: opts.allowLeadingDash ?? true });
     } catch (err) {
@@ -680,6 +702,7 @@ export function steerRecords(
           runId: id,
           accepted: true,
           mode,
+          ...(r.interrupted ? { interrupted: true } : {}),
           state: r.record.state,
           position: r.position,
         });

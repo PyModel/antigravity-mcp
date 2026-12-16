@@ -59,7 +59,10 @@ const MAX_INCOMPLETE_DETAILS = 20;
 export class UsageLedger {
   private readonly byModel = new Map<string, ModelUsage>();
 
-  constructor(private readonly budgetTokens?: number) {}
+  constructor(
+    private readonly budgetTokens?: number,
+    private readonly onSpend?: (spent: number, limit: number | undefined, runId?: string) => void,
+  ) {}
 
   record(
     model: string | undefined,
@@ -95,6 +98,7 @@ export class UsageLedger {
     row.cacheReadTokens += usage.cacheReadTokens;
     row.totalTokens += usage.totalTokens;
     this.byModel.set(key, row);
+    this.onSpend?.(this.spent, this.budgetTokens, detail?.runId);
   }
 
   get spent(): number {

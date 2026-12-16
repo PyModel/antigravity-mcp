@@ -84,6 +84,17 @@ if (prompt.includes("@@SLEEP")) {
   process.on("SIGTERM", () => {});
   setInterval(() => {}, 1000);
   setTimeout(() => process.exit(1), 60_000);
+} else if (prompt.includes("@@DELAY:")) {
+  const m = /@@DELAY:(\d+)/.exec(prompt);
+  const ms = Math.min(10_000, Math.max(50, Number(m?.[1] ?? 500)));
+  if (process.env.FAKE_AGY_PIDS) {
+    writeFileSync(path.join(process.env.FAKE_AGY_PIDS, String(process.pid)), "");
+  }
+  setTimeout(() => {
+    console.log(envelope(`delayed: ${prompt.slice(-60)}`, requested ?? "conv-delay-1"));
+  }, ms);
+} else if (prompt.includes("@@CWD")) {
+  console.log(envelope(`cwd:${process.cwd()}`, requested ?? "conv-cwd-1"));
 } else if (prompt.includes("@@FORK")) {
   console.log(envelope("answered from a new conversation", "forked-new"));
 } else {

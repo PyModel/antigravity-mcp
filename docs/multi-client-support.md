@@ -328,6 +328,13 @@ An interruption does not undo work already performed. Inspect partial output,
 session metadata, and changed files before deliberately continuing. Do not
 automatically resend a whole delegated task after a timeout or connection error.
 
+By default (`AGY_DAEMON=auto`), stdio launches attach to a persistent local daemon
+scoped to the effective configuration over an owner-only Unix socket (or Windows
+named pipe), so in-flight runs continue across host disconnects and restarts and
+can be fetched later with `get_run` or `list_runs`. Use `antigravity-mcp daemon status`
+or `antigravity-mcp daemon stop --drain` to inspect or shut down the daemon, or set
+`AGY_DAEMON=off` to run an isolated per-client stdio process.
+
 ## Authentication and environment settings
 
 There are two separate agents: the host runs its own selected model, and this

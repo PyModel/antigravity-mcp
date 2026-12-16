@@ -1,30 +1,16 @@
 #!/usr/bin/env node
+import { fileURLToPath } from "node:url";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { formatCliHelp, runUpdateCli } from "./cli-update.js";
+import { loadConfig } from "./config.js";
+import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemon-client.js";
+import { FileFaultLog, faultsFile } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import { createServerRuntime, VERSION } from "./server.js";
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  if (args.length > 0) {
-    const [cmd, ...rest] = args;
-    if (cmd === "--version" || cmd === "-v") {
-      console.log(VERSION);
-      return;
-    }
-    if (cmd === "--help" || cmd === "-h") {
-      console.log(formatCliHelp(VERSION));
-      return;
-    }
-    if (cmd === "update") {
-      process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
-      return;
-    }
-    console.error(`${SERVER_NAME}: unknown argument "${cmd}". Run \`${SERVER_NAME} --help\`.`);
-    process.exitCode = 2;
-    return;
-  }
+const ENTRY_PATH = fileURLToPath(import.meta.url);
 
+function startDirectStdio(): void {
   const runtime = createServerRuntime();
   const transport = new StdioServerTransport();
   // `serveStdio` speaks MCP 2026-07-28 (`server/discover`, stateless core,
@@ -45,6 +31,64 @@ async function main(): Promise<void> {
   };
   process.stdin.once("end", onPipeClose);
   process.stdin.once("close", onPipeClose);
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args.length > 0) {
+    const [cmd, ...rest] = args;
+    if (cmd === "--version" || cmd === "-v") {
+      console.log(VERSION);
+      return;
+    }
+    if (cmd === "--help" || cmd === "-h") {
+      console.log(formatCliHelp(VERSION));
+      return;
+    }
+    if (cmd === "update") {
+      process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
+      return;
+    }
+    if (cmd === "daemon") {
+      process.exitCode = await runDaemonCli(rest, { entryPath: ENTRY_PATH });
+      return;
+    }
+    console.error(`${SERVER_NAME}: unknown argument "${cmd}". Run \`${SERVER_NAME} --help\`.`);
+    process.exitCode = 2;
+    return;
+  }
+
+  const cfg = loadConfig();
+  if (cfg.daemon === "off") {
+    startDirectStdio();
+    return;
+  }
+
+  try {
+    const attached = await connectOrStartDaemon({
+      entryPath: ENTRY_PATH,
+      cfg,
+    });
+    await bridgeStdioToSocket(attached);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (cfg.daemon === "on") {
+      console.error(`${SERVER_NAME}: AGY_DAEMON=on requires the local daemon (${msg}).`);
+      process.exitCode = 1;
+      return;
+    }
+    const faultLog = new FileFaultLog(faultsFile());
+    faultLog.record({
+      category: "daemon_fallback",
+      component: "daemon",
+      version: VERSION,
+      summary: `local daemon unavailable; fell back to direct stdio (${msg})`,
+    });
+    console.error(
+      `${SERVER_NAME}: local daemon unavailable (${msg}); falling back to direct stdio.`,
+    );
+    startDirectStdio();
+  }
 }
 
 main().catch((err) => {

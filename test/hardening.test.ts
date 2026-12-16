@@ -653,7 +653,9 @@ describe("resident sessions", () => {
         write: () => {},
         onData: (cb) => (p.emit = cb),
         onExit: (cb) => (p.exit = cb),
-        kill: (s) => p.kills.push(s),
+        kill: (s) => {
+          p.kills.push(s);
+        },
       };
     };
     return { procs, spawnSession };

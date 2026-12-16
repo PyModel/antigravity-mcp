@@ -201,6 +201,7 @@ async function runAttemptLoop(
         cfg: host.cfg,
         confinement: host.deps.confinement,
         warm: host.warm,
+        env: host.childEnv(),
         remainingMs: () => deadline.remainingMs(),
         ledger: host.ledger,
         knownModel,

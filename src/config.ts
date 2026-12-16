@@ -4,6 +4,7 @@ import { EFFORTS, type Effort } from "./models.js";
 import { isWriteProfile, WRITE_PROFILES, type WriteProfile } from "./sandbox-profiles.js";
 
 export type WriteLockMode = "overlap" | "repo" | "off";
+export type DaemonMode = "auto" | "on" | "off";
 
 export interface Config {
   agyPath: string;
@@ -88,6 +89,8 @@ export interface Config {
   quotaStallSec: number;
   /** Optional mid-run idle/stall watchdog in seconds with zero stdout/stderr/log activity (`AGY_IDLE_STALL_SEC`). */
   idleStallSec: number | undefined;
+  /** Opt-in soft-deadline wrap-up reserve in seconds (`AGY_WRAP_UP_SEC`, 0 disables). */
+  wrapUpSec: number;
   /** Longest a run waits for agy's upstream to recover after network failures. */
   upstreamWaitSec: number;
   /**
@@ -126,6 +129,19 @@ export interface Config {
    * default (supply-chain hijack cooldown). `0` disables the age gate.
    */
   updateCooldownHours: number;
+  /**
+   * Persistent local daemon mode (`AGY_DAEMON`): `"auto"` (default, attaches or
+   * spawns daemon and falls back cleanly to in-process mode on IPC error),
+   * `"on"` (require daemon; fail loudly if unavailable), or `"off"` (direct
+   * in-process stdio server).
+   */
+  daemon: DaemonMode;
+  /**
+   * Seconds the persistent local daemon stays alive with 0 clients and 0 active
+   * or queued runs before exiting cleanly (`AGY_DAEMON_IDLE_SEC`, default 1800;
+   * `0` disables idle auto-shutdown).
+   */
+  daemonIdleSec: number;
 }
 
 /**
@@ -338,6 +354,11 @@ function updateCheck(raw: string | undefined): "notify" | "off" {
   return oneOf("AGY_UPDATE_CHECK", raw as string, ["notify", "off"] as const);
 }
 
+function daemonMode(raw: string | undefined): DaemonMode {
+  if (unset(raw)) return "auto";
+  return oneOf("AGY_DAEMON", raw as string, ["auto", "on", "off"] as const);
+}
+
 /** Longest release-age cooldown accepted (7 days in hours). */
 export const MAX_UPDATE_COOLDOWN_HOURS = 168;
 
@@ -441,6 +462,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_IDLE_STALL_SEC,
       MAX_DURATION_SEC,
     ),
+    wrapUpSec: nonNegativeInt("AGY_WRAP_UP_SEC", env.AGY_WRAP_UP_SEC, 0, 600),
     upstreamWaitSec: durationSec("AGY_UPSTREAM_WAIT_SEC", env.AGY_UPSTREAM_WAIT_SEC, 600),
     readOnlyEnforcement: readOnlyEnforcement(env.AGY_READ_ONLY_ENFORCEMENT),
     writeConfinement: writeConfinement(env.AGY_WRITE_CONFINEMENT),
@@ -461,6 +483,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.AGY_UPDATE_COOLDOWN_HOURS,
       24,
       MAX_UPDATE_COOLDOWN_HOURS,
+    ),
+    daemon: daemonMode(env.AGY_DAEMON),
+    daemonIdleSec: nonNegativeInt(
+      "AGY_DAEMON_IDLE_SEC",
+      env.AGY_DAEMON_IDLE_SEC,
+      1800,
+      MAX_DURATION_SEC,
     ),
   };
 }

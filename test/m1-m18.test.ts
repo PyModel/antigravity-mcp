@@ -379,12 +379,17 @@ describe("M9–M13: real macOS sandbox PTY, writable scratch dir, write confinem
         "/usr/bin/python3",
         [
           "-c",
-          `import os, pty, subprocess
+          `import os, pty, select, subprocess
 m, s = pty.openpty()
 p = subprocess.Popen(['/bin/sh', '-c', 'echo PTY_WORKS'], stdin=s, stdout=s, stderr=s, start_new_session=True)
-os.close(s)
+# macOS can discard queued output when the last slave descriptor closes.
+if not select.select([m], [], [], 5)[0]:
+  raise TimeoutError('No PTY output from shell')
 out = os.read(m, 1024).decode()
-p.wait()
+os.close(s)
+os.close(m)
+if p.wait() != 0:
+  raise RuntimeError('PTY shell failed')
 try:
   open(${JSON.stringify(path.join(root, "blocked.txt"))}, 'w').write('x')
   print('WRITE_LEAKED')
@@ -394,7 +399,7 @@ except PermissionError:
         [root],
       );
       const res = await runCmd(cmd.file, cmd.args);
-      expect(res.code).toBe(0);
+      expect(res.code, res.stderr).toBe(0);
       expect(res.stdout).toContain("WRITE_BLOCKED");
       expect(res.stdout).toContain("PTY_WORKS");
       expect(existsSync(path.join(root, "blocked.txt"))).toBe(false);

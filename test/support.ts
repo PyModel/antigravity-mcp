@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
+import type { CheckpointStore } from "../src/checkpoint.js";
 import type { Config } from "../src/config.js";
 import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
@@ -246,6 +247,7 @@ export const testConfig: Config = {
   authStallSec: 60,
   quotaStallSec: 180,
   idleStallSec: undefined,
+  wrapUpSec: 0,
   upstreamWaitSec: 600,
   readOnlyEnforcement: "auto",
   writeConfinement: "off",
@@ -257,6 +259,8 @@ export const testConfig: Config = {
   runRetentionHours: 168,
   updateCheck: "off",
   updateCooldownHours: 24,
+  daemon: "auto",
+  daemonIdleSec: 1800,
 };
 
 /** The model listing tests resolve chains against, in agy's real tab-separated shape. */
@@ -292,6 +296,8 @@ export interface DelegatorOptions {
   now?: () => number;
   /** The run store the delegator's runs persist to (default: in memory). */
   runStore?: RunStore;
+  /** Optional checkpoint store override for AG-22 tests. */
+  checkpointStore?: CheckpointStore;
   confinement?: Confinement;
   timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
@@ -321,6 +327,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.runStore ? { runStore: opts.runStore } : {}),
+      ...(opts.checkpointStore ? { checkpointStore: opts.checkpointStore } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
       ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),

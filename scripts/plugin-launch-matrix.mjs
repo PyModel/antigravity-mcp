@@ -429,6 +429,7 @@ export function buildWorld(ctx, cell, dir) {
     npm_config_userconfig: userconfig,
     npm_config_globalconfig: globalconfig,
     npm_config_update_notifier: "false",
+    AGY_DAEMON: "off",
     [TRACE_ENV]: "1",
     ...(cell.npmrc === "env-prefer-offline" ? { npm_config_prefer_offline: "true" } : {}),
     ...(cell.npmrc === "env-offline" ? { npm_config_offline: "true" } : {}),

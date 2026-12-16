@@ -2,6 +2,7 @@ import type { DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
+import type { BulkResumeResult } from "./run-resume.js";
 import type {
   ChangedFile,
   GitTruthSummary,
@@ -169,6 +170,7 @@ export function renderSteerResult(
   res: {
     accepted: boolean;
     mode?: SteerMode;
+    interrupted?: boolean;
     reason?: string;
     position?: number;
     record: RunRecord;
@@ -177,12 +179,19 @@ export function renderSteerResult(
 ): string {
   const rec = res.record;
   const mode = res.mode ?? "append";
-  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode === "replace" ? " | mode: replace" : ""}`;
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode !== "append" ? ` | mode: ${mode}` : ""}`;
   if (res.accepted) {
     if (mode === "replace") {
       return (
         `${head}\n[${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run ` +
         `the new prompt when this run starts. get_run shows whether it was delivered.`
+      );
+    }
+    if (mode === "interrupt" && res.interrupted) {
+      return (
+        `${head}\n[${SERVER_NAME} ${nonce}] interrupting active turn and queueing steer #${res.position}: ` +
+        `partial output is preserved and the steered turn will start immediately inside the same run, slot, and write lock. ` +
+        `get_run shows whether it was delivered.`
       );
     }
     if (rec.state === "queued") {
@@ -218,6 +227,7 @@ export function structuredSteerBroadcast(res: SteerBroadcastResult): Record<stri
       run_id: r.runId,
       accepted: r.accepted,
       mode: r.mode,
+      ...(r.interrupted ? { interrupted: true } : {}),
       ...(r.state ? { state: r.state } : {}),
       ...(r.position !== undefined ? { position: r.position } : {}),
       ...(r.reason ? { reason: r.reason } : {}),
@@ -238,7 +248,9 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
     const detail = r.accepted
       ? r.mode === "replace"
         ? "queued prompt replaced in place"
-        : `queued as steer #${r.position}`
+        : r.interrupted
+          ? `interrupting active turn (steer #${r.position})`
+          : `queued as steer #${r.position}`
       : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
     lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
   }
@@ -248,6 +260,12 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
 export function structuredCancelOutcomes(res: CancelResult) {
   return [
     ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
+    ...(res.paused ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "paused",
+      state: "paused",
+      ...(c.checkpoint ? { checkpoint: c.checkpoint } : {}),
+    })),
     ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
     ...(res.unconfirmed ?? []).map((c) => ({
       run_id: c.runId,
@@ -286,11 +304,49 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
     lines.push(
       `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`,
     );
+  if (res.paused?.length) {
+    lines.push(`paused (${res.paused.length}):`);
+    for (const c of res.paused) {
+      const saved = c.checkpoint?.saved !== false;
+      const canResume =
+        c.canResume ?? Boolean((saved && c.checkpoint?.hasBrief) || c.sessionId || c.writeSummary);
+      const resumeHint = !canResume
+        ? "no recovery brief or output available; re-dispatch with full prompt"
+        : saved
+          ? `resume with follow_up(resume_run_id="${c.runId}")`
+          : `fallback resume available via follow_up(resume_run_id="${c.runId}")`;
+      const statusPart = !saved
+        ? c.previousState === "queued"
+          ? "paused while queued - checkpoint file could not be saved"
+          : c.hadSideEffects
+            ? c.writeSummary
+              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved`
+              : "paused while running write turn - checkpoint file could not be saved"
+            : "paused - checkpoint file could not be saved"
+        : c.previousState === "queued"
+          ? "paused while queued - checkpoint saved"
+          : c.hadSideEffects
+            ? c.writeSummary
+              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              : "paused while running write turn - checkpoint saved"
+            : "paused cleanly - checkpoint saved";
+      const note = `${statusPart}; ${resumeHint}`;
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
+      );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
+    }
+  }
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {
-      const note =
-        c.previousState === "queued"
+      const note = c.fanoutNotPausable
+        ? `cancelled fan-out parent (not resumably pausable as a group; pause or resume individual leg run_ids${c.fanoutLegs?.length ? `: ${c.fanoutLegs.join(", ")}` : ""})`
+        : c.previousState === "queued"
           ? "dequeued before start - zero side effects"
           : c.hadSideEffects
             ? c.writeSummary
@@ -324,4 +380,76 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   }
   if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
   return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
+}
+
+export function structuredBulkResumeResult(res: BulkResumeResult): Record<string, unknown> {
+  return {
+    dry_run: res.dryRun,
+    mode: res.mode,
+    total: res.total,
+    resumed: res.resumed,
+    ...(res.dryRun ? { would_resume: res.wouldResume } : {}),
+    skipped: res.skipped,
+    failed: res.failed,
+    resumed_run_ids: res.resumedRunIds,
+    items: res.items.map((it) => ({
+      prior_run_id: it.priorRunId,
+      ...(it.priorState ? { prior_state: it.priorState } : {}),
+      ...(it.tool ? { tool: it.tool } : {}),
+      ...(it.cwd ? { cwd: it.cwd } : {}),
+      action: it.action,
+      ...(it.newRunId ? { new_run_id: it.newRunId } : {}),
+      ...(it.mode ? { mode: it.mode } : {}),
+      ...(it.model ? { model: it.model } : {}),
+      ...(it.reason ? { reason: it.reason } : {}),
+    })),
+  };
+}
+
+export function renderBulkResumeResult(
+  res: BulkResumeResult,
+  nonce: string,
+  redactOutput = true,
+): string {
+  const summary = res.dryRun
+    ? `${res.wouldResume} would resume, ${res.skipped} skipped (dry_run)`
+    : `${res.resumed} resumed, ${res.skipped} skipped, ${res.failed} failed`;
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] follow_up bulk recovery | mode: ${res.mode} | ${summary}`,
+  ];
+  if (res.total === 0) {
+    lines.push(`[${SERVER_NAME} ${nonce}] no matching paused or interrupted runs found.`);
+    return lines.join("\n");
+  }
+  for (const it of res.items) {
+    const st = it.priorState ? ` [${it.priorState}]` : "";
+    const detail =
+      it.action === "resumed"
+        ? `resumed -> ${safeField(it.newRunId ?? "unknown", 80, false)}${it.model ? ` (model=${safeField(it.model, 120, redactOutput)})` : ""}`
+        : it.action === "would_resume"
+          ? `would resume (${it.mode ?? res.mode})`
+          : `${it.action}: ${safeField(it.reason ?? "unknown", 240, redactOutput)}`;
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   ${safeField(it.priorRunId, 80, false)}${st}: ${detail}`,
+    );
+  }
+  if (res.resumedRunIds.length > 0) {
+    const chunkSize = 32;
+    if (res.resumedRunIds.length <= chunkSize) {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`,
+      );
+    } else {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Poll resumed runs in batches of <=${chunkSize} (get_run accepts up to ${chunkSize} run_ids per call):`,
+      );
+      for (let i = 0; i < res.resumedRunIds.length; i += chunkSize) {
+        const batch = res.resumedRunIds.slice(i, i + chunkSize);
+        lines.push(
+          `[${SERVER_NAME} ${nonce}]   get_run(run_ids=[${batch.map((id) => `"${id}"`).join(", ")}], wait_sec=60)`,
+        );
+      }
+    }
+  }
+  return lines.join("\n");
 }

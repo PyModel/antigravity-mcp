@@ -1,14 +1,15 @@
+import type { RunCheckpoint } from "./checkpoint.js";
+import type { GitBeforeSnapshot } from "./git-truth.js";
+import type { RunEventHub } from "./run-events.js";
 import { cancelRuns, type CancelResult } from "./run-cancel.js";
 export type { CancelResult } from "./run-cancel.js";
 import type { SteerRecord } from "./steering.js";
 import type { AgyUsage } from "./envelope.js";
-import { redact, redactDeep } from "./egress.js";
 import { sanitizeRunTitle } from "./live-runs.js";
-import { AgyFailure, InvalidRequestError, type FailureKind } from "./failure.js";
+import { InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
-import { NotRepeatedError, type Delegation } from "./delegation-types.js";
+import type { Delegation } from "./delegation-types.js";
 import { currentProcessStartToken } from "./process-identity.js";
-import { QuotaError } from "./quota.js";
 import {
   computeRunFingerprint,
   DuplicateRunError,
@@ -16,6 +17,12 @@ import {
   resolveDuplicate,
   type DuplicateCheckResult,
 } from "./run-idempotency.js";
+import {
+  applyFailureToRecord,
+  clipPartialOutput,
+  MAX_PARTIAL_OUTPUT_CHARS,
+  scrubRunRecord,
+} from "./run-record-settle.js";
 import {
   isTerminalState,
   isValidRunId,
@@ -29,10 +36,15 @@ import {
   settleLegs,
   modelOfSession,
   type RunStore,
-  type SeatbeltDenial,
   type WriteSummary,
 } from "./run-store.js";
-export { computeRunFingerprint, DuplicateRunError, normalizeCwdKey };
+export {
+  clipPartialOutput,
+  computeRunFingerprint,
+  DuplicateRunError,
+  MAX_PARTIAL_OUTPUT_CHARS,
+  normalizeCwdKey,
+};
 
 /** Maximum unsaved terminal records kept in memory when the disk run store fails. */
 const MAX_UNSAVED_FALLBACK = 50;
@@ -45,19 +57,6 @@ function inFinishOrder(records: RunRecord[]): string[] {
         (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || a.runId.localeCompare(b.runId),
     )
     .map((r) => r.runId);
-}
-
-/** Maximum tail characters kept for streaming `partialOutput` in memory, on disk, and in `get_run`. */
-export const MAX_PARTIAL_OUTPUT_CHARS = 16_000;
-
-/** Redacts before slicing so a credential straddling the tail boundary never leaks. */
-export function clipPartialOutput(
-  text: string,
-  redactOutput: boolean,
-  maxChars = MAX_PARTIAL_OUTPUT_CHARS,
-): string {
-  const safe = redactOutput ? redact(text).text : text;
-  return safe.length > maxChars ? safe.slice(-maxChars) : safe;
 }
 
 /**
@@ -112,6 +111,8 @@ export interface ManagedRunMeta {
   promptSha256?: string;
   /** The caller's short name for this run. */
   title?: string;
+  /** Prior run_id that this run was resumed from (`AG-22`). */
+  resumedFromRunId?: string;
 }
 
 export interface LiveRunHandle {
@@ -143,90 +144,12 @@ export class RunManager {
     private readonly pollMs = 500,
     /** Optional max output char cap mirrored on defensive timeout partialOutput fallback. */
     private readonly maxOutputChars?: number,
+    /** Optional lifecycle event hub for server-pushed notifications (`AG-25`). */
+    private readonly events?: RunEventHub,
   ) {}
 
-  private scrubText(text: string | undefined): string | undefined {
-    if (text === undefined) return undefined;
-    return this.redactOutput ? redact(text).text : text;
-  }
-
   private persist(rec: RunRecord): void {
-    const safeTitle = sanitizeRunTitle(rec.title, this.redactOutput);
-    const safe: RunRecord = {
-      ...rec,
-      ...(rec.title !== undefined ? { title: safeTitle } : {}),
-      ...(rec.output !== undefined ? { output: this.scrubText(rec.output) } : {}),
-      ...(rec.partialOutput !== undefined
-        ? { partialOutput: this.scrubText(rec.partialOutput) }
-        : {}),
-      ...(rec.error !== undefined ? { error: this.scrubText(rec.error) } : {}),
-      ...(rec.outputError !== undefined ? { outputError: this.scrubText(rec.outputError) } : {}),
-      ...(rec.writeSummary &&
-      this.redactOutput &&
-      (rec.writeSummary.git || rec.writeSummary.seatbeltDenials?.length)
-        ? {
-            writeSummary: {
-              ...rec.writeSummary,
-              ...(rec.writeSummary.git
-                ? {
-                    git: {
-                      ...rec.writeSummary.git,
-                      ...(rec.writeSummary.git.commits
-                        ? {
-                            commits: rec.writeSummary.git.commits.map((c) => ({
-                              sha: c.sha,
-                              subject: this.scrubText(c.subject)!,
-                            })),
-                          }
-                        : {}),
-                      ...(rec.writeSummary.git.diffStat !== undefined
-                        ? { diffStat: this.scrubText(rec.writeSummary.git.diffStat)! }
-                        : {}),
-                      ...(rec.writeSummary.git.porcelain
-                        ? {
-                            porcelain: rec.writeSummary.git.porcelain.map((l) =>
-                              this.scrubText(l)!,
-                            ),
-                          }
-                        : {}),
-                    },
-                  }
-                : {}),
-              ...(rec.writeSummary.seatbeltDenials?.length
-                ? {
-                    seatbeltDenials: rec.writeSummary.seatbeltDenials.map((d) => ({
-                      ...d,
-                      path: this.scrubText(d.path)!,
-                    })),
-                  }
-                : {}),
-            },
-          }
-        : {}),
-      ...(rec.seatbeltDenials?.length && this.redactOutput
-        ? {
-            seatbeltDenials: rec.seatbeltDenials.map((d) => ({
-              ...d,
-              path: this.scrubText(d.path)!,
-            })),
-          }
-        : {}),
-      ...(rec.structuredOutput !== undefined && this.redactOutput
-        ? { structuredOutput: redactDeep(rec.structuredOutput).value }
-        : {}),
-      // A leg's provider error is scrubbed in its own record; the parent's copy
-      // in the fan-out summary must be scrubbed too before it reaches disk.
-      ...(rec.fanout
-        ? {
-            fanout: {
-              ...rec.fanout,
-              legs: rec.fanout.legs.map((leg) =>
-                leg.error !== undefined ? { ...leg, error: this.scrubText(leg.error)! } : leg,
-              ),
-            },
-          }
-        : {}),
-    };
+    const safe = scrubRunRecord(rec, this.redactOutput);
     const saved = this.store.save(safe);
     if (saved === false) {
       this.unsavedFallback.delete(safe.runId);
@@ -284,6 +207,8 @@ export class RunManager {
       onPartialText: (text: string) => void;
       onLiveUsage: (usage: AgyUsage | undefined, steps: number) => void;
       onWriteSummary: (summary: WriteSummary) => void;
+      onGitBefore: (before: GitBeforeSnapshot) => void;
+      onCheckpoint: (checkpoint: RunCheckpoint) => void;
       onFanout: (summary: FanoutSummary) => void;
       onSteering: (log: SteerRecord[]) => void;
       onChildSpawn: (info: { pid: number; pgid?: number; logPath: string }) => void;
@@ -323,6 +248,7 @@ export class RunManager {
       ...(meta.promptFile ? { promptFile: meta.promptFile } : {}),
       ...(meta.promptSha256 ? { promptSha256: meta.promptSha256 } : {}),
       ...(meta.title ? { title: sanitizeRunTitle(meta.title, this.redactOutput) } : {}),
+      ...(meta.resumedFromRunId ? { resumedFromRunId: meta.resumedFromRunId } : {}),
       enqueuedAt: this.now(),
     };
     this.persist(record);
@@ -332,6 +258,7 @@ export class RunManager {
 
     const markRunning = (model?: string, effort?: string) => {
       if (isTerminalState(record.state)) return;
+      const wasQueued = record.state === "queued";
       record.state = "running";
       record.startedAt ??= this.now();
       if (model && model !== record.model) delete record.effort;
@@ -339,6 +266,15 @@ export class RunManager {
       if (effort) record.effort = effort;
       this.persist(record);
       handle?.onRunning?.(model);
+      if (wasQueued) {
+        this.events?.emit({
+          kind: "run_started",
+          runId,
+          state: "running",
+          tool: record.tool,
+          ...(record.model ? { model: record.model } : {}),
+        });
+      }
     };
     // A callback that fires after the run settled (or after shutdown marked it
     // cancelled) must not rewrite the terminal record (RUN-3).
@@ -363,10 +299,23 @@ export class RunManager {
     // Post-abort write/git summaries may arrive right after shutdown() marks the
     // record cancelled; persist them once so no cancelled write summary is lost (`AG-23`).
     const onWriteSummary = (summary: WriteSummary) => {
-      if (isTerminalState(record.state) && (record.state !== "cancelled" || record.writeSummary)) {
+      if (
+        isTerminalState(record.state) &&
+        ((record.state !== "cancelled" && record.state !== "paused") || record.writeSummary)
+      ) {
         return;
       }
       record.writeSummary = summary;
+      this.persist(record);
+    };
+    const onGitBefore = (before: GitBeforeSnapshot) => {
+      if (isTerminalState(record.state)) return;
+      record.gitBefore = before;
+      this.persist(record);
+    };
+    const onCheckpoint = (checkpoint: RunCheckpoint) => {
+      if (isTerminalState(record.state) && record.state !== "paused") return;
+      record.checkpoint = checkpoint;
       this.persist(record);
     };
     // Live spend while the run streams (`AG-19`); persisted with the same
@@ -420,6 +369,8 @@ export class RunManager {
       onPartialText,
       onLiveUsage,
       onWriteSummary,
+      onGitBefore,
+      onCheckpoint,
       onFanout,
       onSteering,
       onChildSpawn,
@@ -430,6 +381,7 @@ export class RunManager {
           runId,
           ...(record.attempt !== undefined ? { attempt: record.attempt } : {}),
           ...(record.priorAttemptRunId ? { priorAttemptRunId: record.priorAttemptRunId } : {}),
+          ...(record.resumedFromRunId ? { resumedFromRunId: record.resumedFromRunId } : {}),
         };
         // shutdown() already persisted a terminal state; never overwrite it (RUN-2).
         if (isTerminalState(record.state)) {
@@ -493,136 +445,82 @@ export class RunManager {
         if (tagged.outputError) record.outputError = tagged.outputError;
         this.persist(record);
         this.live.delete(runId);
+        this.events?.checkRunBudgets({
+          runId,
+          tool: record.tool,
+          model: record.model,
+          tokens: record.usage?.totalTokens,
+          cacheReadTokens: record.usage?.cacheReadTokens,
+          maxTokens: record.maxTokens,
+          maxCacheReadTokens: record.maxCacheReadTokens,
+        });
+        this.events?.emit({
+          kind: "run_settled",
+          runId,
+          state: record.state,
+          tool: record.tool,
+          ...(record.model ? { model: record.model } : {}),
+          ...(record.usage?.totalTokens ? { tokens: record.usage.totalTokens } : {}),
+          ...(record.usage?.cacheReadTokens
+            ? { cacheReadTokens: record.usage.cacheReadTokens }
+            : {}),
+          ...(record.finishedReason ? { reason: record.finishedReason } : {}),
+        });
+        this.events?.clearRun(runId);
         return tagged;
       },
       (err: unknown) => {
-        const e = err as Error & {
-          cause?: Error & Record<string, unknown>;
-          model?: string;
-          effort?: string;
-          treeKillUnconfirmed?: boolean;
-          attempts?: string[];
-          conversationId?: string;
-          partialOutput?: string;
-          finishedReason?: string;
-          usage?: RunRecord["usage"];
-          usageKnown?: boolean;
-          numTurns?: number;
-          deniedActions?: RunRecord["deniedActions"];
-          seatbeltDenials?: SeatbeltDenial[];
-          structuredOutput?: unknown;
-          writeSummary?: WriteSummary;
-          outputPath?: string;
-          outputBytes?: number;
-          outputError?: string;
-        };
-        // The partial report written to output_path belongs on the record
-        // whichever way the run ended, a shutdown that settled it first included.
-        const applyOutputFile = () => {
-          if (typeof e.outputPath === "string") record.outputPath = e.outputPath;
-          if (typeof e.outputBytes === "number") record.outputBytes = e.outputBytes;
-          if (typeof e.outputError === "string") record.outputError = e.outputError;
-        };
-        if (isTerminalState(record.state)) {
-          let dirty = false;
-          if (e.treeKillUnconfirmed || e.cause?.treeKillUnconfirmed === true) {
-            record.treeKillUnconfirmed = true;
-            dirty = true;
-          }
-          if (e.outputPath || e.outputError) {
-            applyOutputFile();
-            dirty = true;
-          }
-          if (e.writeSummary && !record.writeSummary) {
-            record.writeSummary = e.writeSummary;
-            dirty = true;
-          }
-          if (e.seatbeltDenials?.length && !record.seatbeltDenials) {
-            record.seatbeltDenials = e.seatbeltDenials;
-            dirty = true;
-          }
-          if (dirty) this.persist(record);
-          this.live.delete(runId);
-          throw Object.assign(e, { runId });
-        }
-        const cause = (e.cause ?? e) as Record<string, unknown>;
-        const wasCancelled =
-          controller.signal.aborted ||
-          e.name === "AbortError" ||
-          /cancelled by client/i.test(e.message ?? "");
-        record.state = wasCancelled ? "cancelled" : "failed";
-        record.finishedAt = this.now();
-        record.error = e.message || String(err);
-        delete record.childPid;
-        delete record.childPgid;
-        delete record.childLogPath;
-        const typedCause = e instanceof NotRepeatedError ? e.cause : e;
-        const failureKind: FailureKind | undefined =
-          typedCause instanceof QuotaError
-            ? "quota"
-            : typedCause instanceof AgyFailure
-              ? typedCause.kind
-              : undefined;
-        if (failureKind) record.failureKind = failureKind;
-        if (e.model && record.model !== e.model) delete record.effort;
-        if (e.model) record.model = e.model;
-        if (e.effort) record.effort = e.effort;
-        if (e.attempts?.length) record.attempts = e.attempts;
-        if (e.treeKillUnconfirmed || cause.treeKillUnconfirmed) record.treeKillUnconfirmed = true;
-        if (e instanceof NotRepeatedError) record.replayRefused = true;
-        if (typeof cause.conversationId === "string" && cause.conversationId) {
-          record.sessionId = cause.conversationId;
-        } else if (e.conversationId) {
-          record.sessionId = e.conversationId;
-        }
-        if (failureKind === "session_not_found") {
-          record.requestedSessionId ??= record.sessionId;
-          delete record.sessionId;
-        }
-        if (typeof cause.partialOutput === "string" && cause.partialOutput) {
-          record.partialOutput = clipPartialOutput(cause.partialOutput, this.redactOutput);
-        } else if (e.partialOutput) {
-          record.partialOutput = clipPartialOutput(e.partialOutput, this.redactOutput);
-        }
-        if (typeof cause.finishedReason === "string") {
-          record.finishedReason = cause.finishedReason;
-        } else if (e.finishedReason) {
-          record.finishedReason = e.finishedReason;
-        } else if (record.state === "failed" && record.startedAt === undefined) {
-          // Pre-start failures (queue wait timeout, queue full, lock/budget refusal) never spawned agy.
-          record.finishedReason = "not_started";
-        }
-        if (e.usage) {
-          record.usage = e.usage;
-        } else if (cause.usage && typeof cause.usage === "object") {
-          record.usage = cause.usage as RunRecord["usage"];
-        } else if (record.liveUsage) {
-          // The last streamed counters: a lower bound, never the whole spend.
-          record.usage = record.liveUsage;
-          record.usageKnown = false;
-        }
-        delete record.liveUsage;
-        delete record.liveSteps;
-        if (typeof e.usageKnown === "boolean") record.usageKnown = e.usageKnown;
-        else if (typeof cause.usageKnown === "boolean") record.usageKnown = cause.usageKnown;
-        if (typeof e.numTurns === "number") record.numTurns = e.numTurns;
-        else if (typeof cause.numTurns === "number") record.numTurns = cause.numTurns;
-        if (Array.isArray(cause.deniedActions) && cause.deniedActions.length) {
-          record.deniedActions = cause.deniedActions as RunRecord["deniedActions"];
-        } else if (Array.isArray(e.deniedActions) && e.deniedActions.length) {
-          record.deniedActions = e.deniedActions;
-        }
-        if (cause.structuredOutput !== undefined) {
-          record.structuredOutput = cause.structuredOutput;
-        } else if (e.structuredOutput !== undefined) {
-          record.structuredOutput = e.structuredOutput;
-        }
-        if (e.writeSummary) record.writeSummary = e.writeSummary;
-        if (e.seatbeltDenials?.length) record.seatbeltDenials = e.seatbeltDenials;
-        applyOutputFile();
-        this.persist(record);
+        const settled = applyFailureToRecord({
+          record,
+          err,
+          signal: controller.signal,
+          now: this.now(),
+          redactOutput: this.redactOutput,
+        });
+        if (settled.dirty) this.persist(record);
         this.live.delete(runId);
-        throw Object.assign(e, { runId });
+        if (!settled.alreadyTerminal) {
+          this.events?.checkRunBudgets({
+            runId,
+            tool: record.tool,
+            model: record.model,
+            tokens: record.usage?.totalTokens,
+            cacheReadTokens: record.usage?.cacheReadTokens,
+            maxTokens: record.maxTokens,
+            maxCacheReadTokens: record.maxCacheReadTokens,
+          });
+          if (record.finishedReason === "idle_stall") {
+            this.events?.emit({
+              kind: "run_stalled",
+              runId,
+              state: record.state,
+              tool: record.tool,
+              ...(record.model ? { model: record.model } : {}),
+              reason: "idle_stall",
+              ...(record.error ? { summary: record.error } : {}),
+            });
+          }
+          this.events?.emit({
+            kind: record.state === "paused" ? "run_paused" : "run_settled",
+            runId,
+            state: record.state,
+            tool: record.tool,
+            ...(record.model ? { model: record.model } : {}),
+            ...(record.usage?.totalTokens ? { tokens: record.usage.totalTokens } : {}),
+            ...(record.usage?.cacheReadTokens
+              ? { cacheReadTokens: record.usage.cacheReadTokens }
+              : {}),
+            ...(record.failureKind || record.finishedReason
+              ? { reason: record.failureKind ?? record.finishedReason }
+              : {}),
+            ...(record.error ? { summary: record.error } : {}),
+          });
+        }
+        this.events?.clearRun(runId);
+        throw Object.assign(
+          settled.error,
+          settled.alreadyTerminal ? { runId } : { runId, runState: record.state },
+        );
       },
     );
 
@@ -877,8 +775,21 @@ export class RunManager {
     return this.store.findModelBySession(sessionId);
   }
 
-  /** Deterministically cancels/dequeues one run, all queued runs, or all active runs. */
-  cancel(opts: { runId?: string; allQueued?: boolean; all?: boolean }): Promise<CancelResult> {
+  /** Marks a prior terminal run as resumed by `newRunId` so bulk recovery stays idempotent (`AG-22`). */
+  markResumed(priorRunId: string, newRunId: string): void {
+    const rec = this.get(priorRunId);
+    if (!rec || !isTerminalState(rec.state)) return;
+    if (rec.resumedByRunId === newRunId) return;
+    this.persist({ ...rec, resumedByRunId: newRunId });
+  }
+
+  /** Deterministically cancels, pauses, or dequeues one run, all queued runs, or all active runs. */
+  cancel(opts: {
+    runId?: string;
+    allQueued?: boolean;
+    all?: boolean;
+    pause?: boolean;
+  }): Promise<CancelResult> {
     return cancelRuns(this.live, (id) => this.get(id), opts);
   }
 
@@ -897,6 +808,15 @@ export class RunManager {
           handle.record.fanout = settleLegs(handle.record.fanout, "Cancelled on server shutdown.");
         }
         this.persist(handle.record);
+        this.events?.emit({
+          kind: "run_settled",
+          runId: handle.runId,
+          state: handle.record.state,
+          tool: handle.record.tool,
+          ...(handle.record.model ? { model: handle.record.model } : {}),
+          reason: "server_shutdown",
+        });
+        this.events?.clearRun(handle.runId);
       }
     }
     this.live.clear();

@@ -1,3 +1,4 @@
+import type { CheckpointStore } from "./checkpoint.js";
 import { AgyFailure, markNotStarted } from "./failure.js";
 import type { Capabilities } from "./capabilities.js";
 import type { FaultLog } from "./fault-log.js";
@@ -88,6 +89,8 @@ export interface DelegationRequest {
   briefPrecedence?: boolean;
   sandbox?: boolean;
   timeoutSec: number;
+  /** Opt-in soft-deadline wrap-up reserve in seconds (`0` disables; `AG-11`). */
+  wrapUpSec?: number;
   /** Per-call token budget ceiling; aborts the run cleanly if exceeded mid-stream. */
   maxTokens?: number;
   /** Per-call cached-read ceiling; agy counts cache reads apart from `maxTokens` (`AG-19`). */
@@ -120,6 +123,12 @@ export interface DelegationRequest {
   fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
   /** Internal per-run macOS Seatbelt denial tag (`AG-16`). */
   denialTag?: string;
+  /** Prior run_id that this run is resuming (`AG-22`). */
+  resumedFromRunId?: string;
+  /** Original un-wrapped task brief carried across chained checkpoint resumes (`AG-22`). */
+  originalBrief?: string;
+  /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
+  depthOverride?: number;
 }
 
 export interface ReadOnlyState {
@@ -138,6 +147,8 @@ export interface Delegation {
   attempt?: number;
   /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
   priorAttemptRunId?: string;
+  /** Prior run_id that this run was resumed from (`AG-22`). */
+  resumedFromRunId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
@@ -149,6 +160,8 @@ export interface Delegation {
   note?: string;
   sessionId?: string;
   timedOut: boolean;
+  /** True when a soft-deadline read-only wrap-up turn summarized partial work (`AG-11`). */
+  wrappedUp?: boolean;
   finishedReason?: string;
   /** Tool actions agy was refused. Non-empty means the answer may be incomplete. */
   deniedActions: DeniedAction[];
@@ -244,6 +257,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   upstreamStore?: CooldownStore;
   /** Persistent run store; in memory unless given. */
   runStore?: RunStore;
+  /** Persistent checkpoint store for `AG-22` resume specs; derived from `runStore` when omitted. */
+  checkpointStore?: CheckpointStore;
   /** Fingerprints the working tree; injected so tests need no real filesystem. */
   snapshot?: (cwd: string, opts?: { excludeDirs?: string[] }) => Promise<TreeSnapshot>;
   /** Reads `agy usage`; injected so tests need no real agy. */

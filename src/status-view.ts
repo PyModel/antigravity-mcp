@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { AccountQuota } from "./account-quota.js";
 import { formatQueueBlocker } from "./concurrency.js";
+import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import type { Delegator, DelegatorStatus } from "./delegation.js";
 import { redactDeep } from "./egress.js";
 import { classifyMessage } from "./failure.js";
@@ -333,6 +334,7 @@ export function buildStatusStructured(input: {
   agents?: string[];
   updateLine?: string;
   skillsLine?: string;
+  daemon?: DaemonRuntimeSummary;
   now?: number;
 }): AgyStatusStructured {
   return capStatusStructured({
@@ -363,6 +365,19 @@ export function buildStatusStructured(input: {
     },
     ...(input.status.upstream ? { upstream: { ...input.status.upstream } } : {}),
     ...(input.status.drain?.draining ? { drain: { ...input.status.drain } } : {}),
+    ...(input.daemon
+      ? {
+          daemon: {
+            mode: input.daemon.mode,
+            pid: input.daemon.pid,
+            bootId: input.daemon.bootId,
+            clients: input.daemon.clients,
+            idleSec: input.daemon.idleSec,
+            startedAt: input.daemon.startedAt,
+            ...(input.daemon.pendingRestart ? { pendingRestart: true } : {}),
+          },
+        }
+      : {}),
     spend: {
       totalTokens: input.status.spent,
       budgetTokens: input.status.budget ?? null,
@@ -456,10 +471,18 @@ export async function handleStatusTool(input: {
   driftLine?: string;
   skillsLine?: string;
   faultLog?: FaultLog;
+  daemon?: DaemonRuntimeSummary;
 }): Promise<CallToolResult> {
   const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version, protocolLabel } = input;
   const observedAt = Date.now();
-  const identityLines = [bridgeStatusLine(), ...(input.driftLine ? [input.driftLine] : [])];
+  const daemonLine = input.daemon
+    ? `daemon: ${input.daemon.mode} pid ${input.daemon.pid} (${input.daemon.clients} client${input.daemon.clients === 1 ? "" : "s"}, idle ${input.daemon.idleSec}s${input.daemon.pendingRestart ? ", pending restart" : ""})`
+    : undefined;
+  const identityLines = [
+    bridgeStatusLine(),
+    ...(daemonLine ? [daemonLine] : []),
+    ...(input.driftLine ? [input.driftLine] : []),
+  ];
   const activeRuns = delegator.activeRuns();
   const recentRuns = delegator.recentRuns(recentRunsLimit);
   if (detail === "live") {
@@ -478,6 +501,7 @@ export async function handleStatusTool(input: {
       ...(liveModelsErr ? { modelsError: liveModelsErr.message } : {}),
       ...(login ? { login } : {}),
       now: observedAt,
+      ...(input.daemon ? { daemon: input.daemon } : {}),
       ...(input.updateLine ? { updateLine: input.updateLine } : {}),
     });
     return {
@@ -542,6 +566,7 @@ export async function handleStatusTool(input: {
     ...diag,
     agents,
     now: observedAt,
+    ...(input.daemon ? { daemon: input.daemon } : {}),
     ...(input.updateLine ? { updateLine: input.updateLine } : {}),
     ...(input.skillsLine ? { skillsLine: input.skillsLine } : {}),
   });

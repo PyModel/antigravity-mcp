@@ -19,6 +19,7 @@ import { sanitizeText } from "./parser.js";
 
 export const TERMINAL_STATES = new Set([
   "completed",
+  "paused",
   "failed",
   "timed_out",
   "cancelled",
@@ -27,6 +28,7 @@ export const TERMINAL_STATES = new Set([
 export const ACTIVE_STATES = new Set(["queued", "running", "starting"]);
 /** Finished states that need a look: they never read as plain success. */
 export const PROBLEM_STATES = new Set([
+  "paused",
   "failed",
   "timed_out",
   "interrupted",
@@ -69,6 +71,7 @@ export const STATE_LOOK = {
   starting: { word: "starting", short: "init", mark: ".", color: "subtle" },
   queued: { word: "queued", short: "wait", mark: ".", color: "subtle" },
   running: { word: "running", short: "run", mark: "*", color: "warning" },
+  paused: { word: "paused", short: "paus", mark: "=", color: "warning" },
   completed: { word: "done", short: "done", mark: "+", color: "success" },
   failed: { word: "failed", short: "fail", mark: "x", color: "error" },
   timed_out: { word: "timed out", short: "time", mark: "!", color: "error" },
@@ -87,6 +90,7 @@ export function normalizeRunState(state) {
   switch (state) {
     case "queued":
     case "running":
+    case "paused":
     case "completed":
     case "failed":
     case "timed_out":
@@ -109,6 +113,7 @@ const INTERRUPTED_ERR_RE =
 
 function finishedStateOf(record) {
   if (record.status === "ok") return "completed";
+  if (record.status === "paused") return "paused";
   if (record.status === "timed_out") return "timed_out";
   if (record.status === "cancelled" || record.finishedReason === "cancelled") {
     return "cancelled";
@@ -375,7 +380,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       call.outcome === "error" &&
       call.tool === byRef.tool &&
       !callByRun.has(byRef.runId) &&
-      ["failed", "timed_out", "interrupted", "cancelled"].includes(byRef.state) &&
+      ["paused", "failed", "timed_out", "interrupted", "cancelled"].includes(byRef.state) &&
       byRef.startedAt >= call.startedAt &&
       byRef.finishedAt <= call.finishedAt;
     const known = call.runId ? byId.get(call.runId) : compatible ? byRef : undefined;
@@ -437,6 +442,32 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     if (!run.effort && call.requestedEffort) run.effort = call.requestedEffort;
     claimed.add(run.id);
   };
+  // Exact-reference pre-pass across tools so a `follow_up` checkpoint resume
+  // (which creates a live `delegate` successor carrying the same clientRef)
+  // attaches cleanly instead of leaving a ghost "starting" follow_up row.
+  const refCount = (items) => {
+    const n = new Map();
+    for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
+    return n;
+  };
+  const allLiveRuns = [...byId.values()].filter((t) => t.source === "live" && !claimed.has(t.id));
+  const allCallsByRef = refCount(inflight);
+  const allRunsByRef = refCount(allLiveRuns);
+  const matchedCalls = new Set();
+  for (const c of inflight) {
+    if (!c.clientRef) continue;
+    if (allCallsByRef.get(c.clientRef) !== 1 || allRunsByRef.get(c.clientRef) !== 1) continue;
+    const own = allLiveRuns.find(
+      (t) =>
+        !claimed.has(t.id) &&
+        t.clientRef === c.clientRef &&
+        (t.tool === c.tool || (c.tool === "follow_up" && t.tool === "delegate")),
+    );
+    if (own) {
+      attach(c, own);
+      matchedCalls.add(c);
+    }
+  }
   for (const [tool, list] of byTool) {
     const toolRuns = [...byId.values()].filter(
       (t) => t.source === "live" && t.tool === tool && !claimed.has(t.id),
@@ -444,21 +475,9 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
     const unmatchedCalls = [];
     // Calls whose own run the bridge has not listed yet: never matched by timing.
     const awaitingOwnRun = [];
-    // A reference ties a call to a run only when it names exactly one of each: a
-    // caller that sent one reference twice gets neither run.
-    const refCount = (items) => {
-      const n = new Map();
-      for (const it of items) if (it.clientRef) n.set(it.clientRef, (n.get(it.clientRef) ?? 0) + 1);
-      return n;
-    };
-    const callsByRef = refCount(list);
-    const runsByRef = refCount(toolRuns);
     for (const c of list) {
-      const unique =
-        c.clientRef && callsByRef.get(c.clientRef) === 1 && runsByRef.get(c.clientRef) === 1;
-      const own = unique ? toolRuns.find((t) => t.clientRef === c.clientRef) : undefined;
-      if (own) attach(c, own);
-      else if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
+      if (matchedCalls.has(c)) continue;
+      if (exactRefs && c.clientRef) awaitingOwnRun.push(c);
       else unmatchedCalls.push(c);
     }
     // A run that carries a reference belongs to the call that sent it.

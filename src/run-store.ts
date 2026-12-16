@@ -1,3 +1,5 @@
+import type { RunCheckpoint } from "./checkpoint.js";
+import type { GitBeforeSnapshot } from "./git-truth.js";
 import type { SteerRecord } from "./steering.js";
 import { randomBytes } from "node:crypto";
 import {
@@ -18,7 +20,14 @@ import type { ReadOnlyState } from "./delegation-types.js";
 import { readProcessStartToken, type ProcessStartLookup } from "./process-identity.js";
 
 export type RunState =
-  "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled" | "interrupted";
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "timed_out"
+  | "cancelled"
+  | "interrupted";
 
 export interface ChangedFile {
   path: string;
@@ -48,6 +57,8 @@ export interface GitTruthSummary {
   /** Bounded `git status --porcelain=v1` lines. */
   porcelain?: string[];
   porcelainTruncated?: boolean;
+  /** False when `git status` failed so callers do not confuse an error with a clean tree. */
+  statusAvailable?: boolean;
 }
 
 export interface SeatbeltDenial {
@@ -187,6 +198,14 @@ export interface RunRecord {
   outputBytes?: number;
   /** Reason `output_path` was not written after the run finished. */
   outputError?: string;
+  /** Pre-run git HEAD/branch snapshot persisted at start so crash recovery can diff live git truth (`AG-22`). */
+  gitBefore?: GitBeforeSnapshot;
+  /** Compact checkpoint metadata persisted on paused/recoverable runs (`AG-22`). */
+  checkpoint?: RunCheckpoint;
+  /** Prior run_id that this run was resumed from via `follow_up` (`AG-22`). */
+  resumedFromRunId?: string;
+  /** Successor run_id that resumed this run, preventing duplicate bulk recovery (`AG-22`). */
+  resumedByRunId?: string;
 }
 
 /**
@@ -224,6 +243,7 @@ export interface RunStore {
   findModelBySession(sessionId: string): string | undefined;
   prune(now?: number): void;
   health?(): RunStoreHealth;
+  checkpointDir?(): string;
 }
 
 const SAFE_RUN_ID = /^run_[a-z0-9_-]{4,64}$/i;
@@ -499,6 +519,10 @@ export class FileRunStore implements RunStore {
     };
   }
 
+  checkpointDir(): string {
+    return path.join(this.dir, "checkpoints");
+  }
+
   private fileFor(runId: string): string | null {
     if (!isValidRunId(runId)) return null;
     return path.join(this.dir, `${runId}.json`);
@@ -657,7 +681,7 @@ export class FileRunStore implements RunStore {
   }
 
   findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
-    const all = this.list(this.maxRecords);
+    const all = this.list(Number.MAX_SAFE_INTEGER);
     return (
       all.find(
         (r) =>
@@ -667,7 +691,7 @@ export class FileRunStore implements RunStore {
   }
 
   findModelBySession(sessionId: string): string | undefined {
-    const all = this.list(this.maxRecords);
+    const all = this.list(Number.MAX_SAFE_INTEGER);
     for (const rec of all) {
       const model = modelOfSession(rec, sessionId);
       if (model) return model;
@@ -682,10 +706,16 @@ export class FileRunStore implements RunStore {
     for (const rec of all) {
       if (!isTerminalState(rec.state)) continue;
       const stamp = rec.finishedAt ?? rec.enqueuedAt;
-      keptTerminal++;
-      if (stamp < cutoff || keptTerminal > this.maxRecords) {
+      const unresumedPaused = rec.state === "paused" && !rec.resumedByRunId;
+      if (!unresumedPaused) keptTerminal++;
+      if (stamp < cutoff || (!unresumedPaused && keptTerminal > this.maxRecords)) {
         const file = this.fileFor(rec.runId);
         if (file) rmSync(file, { force: true });
+        try {
+          rmSync(path.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
+        } catch {
+          // Never turn an already-persisted run record save into a failure if checkpoint cleanup fails.
+        }
       }
     }
     let names: string[];
@@ -744,7 +774,7 @@ export class MemoryRunStore implements RunStore {
   }
 
   findByIdempotencyKey(key: string, fanoutParent = false): RunRecord | null {
-    for (const rec of this.list(this.maxRecords)) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
       if (
         rec.idempotencyKey === key &&
         isReusableForIdempotency(rec) &&
@@ -757,7 +787,7 @@ export class MemoryRunStore implements RunStore {
   }
 
   findModelBySession(sessionId: string): string | undefined {
-    for (const rec of this.list(this.maxRecords)) {
+    for (const rec of this.list(Number.MAX_SAFE_INTEGER)) {
       const model = modelOfSession(rec, sessionId);
       if (model) return model;
     }
@@ -771,8 +801,9 @@ export class MemoryRunStore implements RunStore {
     for (const rec of all) {
       if (!isTerminalState(rec.state)) continue;
       const stamp = rec.finishedAt ?? rec.enqueuedAt;
-      keptTerminal++;
-      if (stamp < cutoff || keptTerminal > this.maxRecords) {
+      const unresumedPaused = rec.state === "paused" && !rec.resumedByRunId;
+      if (!unresumedPaused) keptTerminal++;
+      if (stamp < cutoff || (!unresumedPaused && keptTerminal > this.maxRecords)) {
         this.map.delete(rec.runId);
       }
     }
