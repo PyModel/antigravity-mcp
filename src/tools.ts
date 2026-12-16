@@ -519,11 +519,14 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "follow_up",
     description:
-      "Continue a previous Antigravity session by session_id (returned by every other tool). " +
-      "Use this for follow-up questions about a prior delegation: the full prior context " +
-      "is already on agy's side, so you don't resend anything. Pass `model` to get a second " +
-      "opinion on the same history from a different model without re-sending it. " +
-      "Read-only by default; pass `write: true` (optionally with `write_paths`/`backup`) to rework edits.",
+      "Continue a previous Antigravity session by `session_id`, OR resume paused/interrupted/failed " +
+      "work by `resume_run_id` (or bulk-recover with `resume_run_ids` / `resume_state`). " +
+      "With `session_id`, full prior context stays on agy's side; pass `model` for a second opinion " +
+      'on the same history. With `resume_run_id` / bulk recovery, `resume_mode: "checkpoint"` ' +
+      "(default) starts a cheap fresh session from the saved brief, live git truth, turn checkpoints, " +
+      "and partial output tail (zero conversation replay, routes around cooling quota models); pass " +
+      '`resume_mode: "session"` to reopen the prior agy conversation instead. ' +
+      "Read-only by default; pass `write: true` to rework edits (resuming a read-only run cannot escalate to write).",
     annotations: {
       title: "Follow Up",
       readOnlyHint: false,
@@ -531,19 +534,88 @@ export const TOOLS: ToolDef[] = [
       idempotentHint: false,
       openWorldHint: true,
     },
-    schema: z.object({
-      session_id: flagValue().describe(
-        "The session id returned by a previous Antigravity MCP call.",
-      ),
-      question: text().describe("The follow-up question."),
-      ...writeControlShape,
-      ...commonShape,
-      ...fileIoShape,
-      ...structuredShape,
-    }),
+    schema: z
+      .object({
+        session_id: flagValue()
+          .optional()
+          .describe("The session id returned by a previous Antigravity MCP call."),
+        question: text()
+          .optional()
+          .describe(
+            "The follow-up question (required with `session_id`; optional guidance when resuming via `resume_run_id`, `resume_run_ids`, or `resume_state`).",
+          ),
+        resume_run_id: flagValue()
+          .optional()
+          .describe(
+            "Resume one paused, interrupted, timed_out, or failed run by run_id (mutually exclusive with `session_id`, `resume_run_ids`, and `resume_state`).",
+          ),
+        resume_run_ids: z
+          .array(flagValue())
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(
+            "Bulk-resume a specific list of paused/interrupted/failed run_ids in background mode, returning per-run receipts and `resumed_run_ids`.",
+          ),
+        resume_state: z
+          .enum(["paused", "interrupted", "paused_or_interrupted"])
+          .optional()
+          .describe(
+            "Bulk-resume recent runs matching this recovery state (`paused`, `interrupted`, or `paused_or_interrupted`), filtered by optional `cwd`, `max_age_sec`, and `limit`.",
+          ),
+        resume_mode: z
+          .enum(["checkpoint", "session"])
+          .optional()
+          .describe(
+            'How to resume `resume_run_id` / bulk targets: "checkpoint" (default, cheap fresh session from brief + live git truth + partial output, zero L2 history replay) or "session" (reopen prior `session_id`).',
+          ),
+        dry_run: z
+          .boolean()
+          .optional()
+          .describe("Preview bulk recovery candidates without dispatching any runs."),
+        max_age_sec: z
+          .number()
+          .int()
+          .min(60)
+          .max(30 * 24 * 3600)
+          .optional()
+          .describe("Max age in seconds for `resume_state` bulk selection (default 86400 = 24h)."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("Max runs to process in one bulk recovery call (default 20, max 50)."),
+        ...writeControlShape,
+        ...commonShape,
+        ...fileIoShape,
+        ...structuredShape,
+      })
+      .refine(
+        (a) => {
+          const hasSession = Boolean(a.session_id);
+          const hasSingleResume = Boolean(a.resume_run_id);
+          const hasBulkResume = Boolean(a.resume_run_ids?.length || a.resume_state);
+          return Number(hasSession) + Number(hasSingleResume) + Number(hasBulkResume) === 1;
+        },
+        {
+          message:
+            "follow_up requires exactly one mode: `session_id` (+ `question`), `resume_run_id`, or bulk `resume_run_ids`/`resume_state`.",
+        },
+      )
+      .refine((a) => !a.session_id || Boolean(a.question?.trim()), {
+        message: "follow_up with `session_id` requires a non-empty `question`.",
+      })
+      .refine((a) => !(a.resume_run_ids?.length && a.resume_state), {
+        message: "Pass either `resume_run_ids` or `resume_state`, not both.",
+      })
+      .refine((a) => !a.dry_run || Boolean(a.resume_run_ids?.length || a.resume_state), {
+        message: "`dry_run` is only supported with bulk `resume_run_ids` or `resume_state`.",
+      }),
     privilege: "caller-chooses",
     prompt(args) {
-      return args.question;
+      return args.question ?? "";
     },
   }),
   defineTool({
@@ -719,7 +791,8 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "cancel_run",
     description:
-      "Request cancellation of an in-flight run or dequeue a waiting run. Check the outcome for pending or unconfirmed stops. Inspect write effects before retrying. You can also " +
+      "Request cancellation or checkpointed pause (`pause: true`) of an in-flight run, or dequeue a waiting run. " +
+      "Check the outcome for pending or unconfirmed stops. Inspect write effects before retrying. You can also " +
       "toggle drain mode (`drain: true`/`false`) to refuse new dispatches while letting active " +
       "runs finish until `safe_to_update` is true. Pass `run_id`, `all_queued: true`, `all: true`, or `drain`.",
     annotations: {

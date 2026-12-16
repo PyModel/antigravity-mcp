@@ -1,16 +1,21 @@
+import { PAUSE_ABORT_REASON, type RunCheckpoint } from "./checkpoint.js";
 import type { LiveRunHandle } from "./run-manager.js";
 import { isTerminalState, type RunRecord, type RunState, type WriteSummary } from "./run-store.js";
 
+export interface StoppedRunOutcome {
+  runId: string;
+  previousState: RunState;
+  sessionId?: string;
+  hadSideEffects: boolean;
+  /** Collected diff/git summary when a running write turn settled before cancel/pause returned (`AG-23`). */
+  writeSummary?: WriteSummary;
+  outputPath?: string;
+  checkpoint?: RunCheckpoint;
+}
+
 export interface CancelResult {
-  cancelled: {
-    runId: string;
-    previousState: RunState;
-    sessionId?: string;
-    hadSideEffects: boolean;
-    /** Collected diff/git summary when a running write turn settled before cancel returned (`AG-23`). */
-    writeSummary?: WriteSummary;
-    outputPath?: string;
-  }[];
+  cancelled: StoppedRunOutcome[];
+  paused?: StoppedRunOutcome[];
   alreadyFinished: { runId: string; state: RunState }[];
   /** Queued or running in another bridge process: this one cannot stop it. */
   otherProcess: { runId: string; state: RunState; pid: number }[];
@@ -26,6 +31,7 @@ export async function cancelRuns(
     runId?: string;
     allQueued?: boolean;
     all?: boolean;
+    pause?: boolean;
   },
 ): Promise<CancelResult> {
   const result: CancelResult = {
@@ -73,7 +79,9 @@ export async function cancelRuns(
   // releasing a running slot can never dequeue and spawn a queued target.
   activeTargets.sort((a, b) => (a.prev === "queued" ? 0 : 1) - (b.prev === "queued" ? 0 : 1));
   for (const { handle } of activeTargets) {
-    handle.controller.abort(new Error(`Run ${handle.runId} cancelled via cancel_run.`));
+    handle.controller.abort(
+      opts.pause ? PAUSE_ABORT_REASON : new Error(`Run ${handle.runId} cancelled via cancel_run.`),
+    );
   }
   // Wait in parallel so dequeue / kill settles and persists final state & partial output.
   await Promise.all(
@@ -98,7 +106,17 @@ export async function cancelRuns(
     const observed = { runId: handle.runId, state: latest.state };
     if (latest.treeKillUnconfirmed) (result.unconfirmed ??= []).push(observed);
     else if (!isTerminalState(latest.state)) (result.pending ??= []).push(observed);
-    else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
+    else if (latest.state === "paused") {
+      (result.paused ??= []).push({
+        runId: handle.runId,
+        previousState: prev,
+        ...(latest.sessionId ? { sessionId: latest.sessionId } : {}),
+        hadSideEffects: prev === "running" && handle.record.lane === "write",
+        ...(latest.writeSummary ? { writeSummary: latest.writeSummary } : {}),
+        ...(latest.outputPath ? { outputPath: latest.outputPath } : {}),
+        ...(latest.checkpoint ? { checkpoint: latest.checkpoint } : {}),
+      });
+    } else if (latest.state !== "cancelled") result.alreadyFinished.push(observed);
     else
       result.cancelled.push({
         runId: handle.runId,

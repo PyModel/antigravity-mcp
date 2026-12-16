@@ -481,6 +481,11 @@ export function taskLabelFromInput(tool, input) {
     pick(e.question) ??
     pick(e.query) ??
     pick(e.focus) ??
+    (pick(e.resume_run_id) ? `resume ${e.resume_run_id}` : null) ??
+    (Array.isArray(e.resume_run_ids) && e.resume_run_ids.length
+      ? `resume ${e.resume_run_ids.length} run(s)`
+      : null) ??
+    (pick(e.resume_state) ? `resume ${e.resume_state}` : null) ??
     (Array.isArray(e.tasks) && pick(e.tasks[0])
       ? `${e.tasks.length} tasks: ${e.tasks[0]}`
       : null) ??

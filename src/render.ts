@@ -15,7 +15,9 @@ import { formatAgeSec } from "./render-status.js";
 import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from "./render-ops.js";
 export { renderStatus } from "./render-status.js";
 export {
+  renderBulkResumeResult,
   renderCancelResult,
+  structuredBulkResumeResult,
   structuredCancelOutcomes,
   renderSeatbeltDenialLines,
   renderSteerBroadcast,
@@ -79,6 +81,9 @@ export function renderDelegation(
         : "agy default");
   const meta: string[] = [`model: ${safeField(modelLabel, 160)}`];
   if (d.runId) meta.push(`run: ${safeField(d.runId, 120, false)}`);
+  if (d.resumedFromRunId) {
+    meta.push(`resumed from: ${safeField(d.resumedFromRunId, 80, false)}`);
+  }
   if (d.attempt && d.attempt > 1) {
     meta.push(
       `attempt: #${d.attempt}${d.priorAttemptRunId ? ` (retry of ${safeField(d.priorAttemptRunId, 80, false)})` : ""}`,
@@ -276,6 +281,17 @@ function recoveryOf(rec: RunRecord) {
   const started =
     rec.finishedReason !== "not_started" && (rec.startedAt !== undefined || showsWork(rec));
   if (rec.treeKillUnconfirmed) return { started, retryable: false, next: unconfirmedStopAdvice };
+  if (rec.state === "paused") {
+    return {
+      started,
+      retryable: true,
+      next:
+        `Call follow_up with resume_run_id="${rec.runId}" to continue cheaply from the saved checkpoint` +
+        (rec.sessionId
+          ? ` (or pass resume_mode="session" to reopen session ${rec.sessionId}).`
+          : "."),
+    };
+  }
   if (rec.failureKind)
     return recoveryFor(rec.failureKind, {
       ...(rec.failureKind !== "session_not_found" && rec.sessionId
@@ -355,6 +371,9 @@ export function failureStructuredOfRecord(rec: RunRecord): Record<string, unknow
     ...(rec.outputPath ? { output_path: rec.outputPath } : {}),
     ...(rec.outputBytes !== undefined ? { output_bytes: rec.outputBytes } : {}),
     ...(rec.outputError ? { output_error: rec.outputError } : {}),
+    ...(rec.checkpoint ? { checkpoint: rec.checkpoint } : {}),
+    ...(rec.resumedFromRunId ? { resumed_from_run_id: rec.resumedFromRunId } : {}),
+    ...(rec.resumedByRunId ? { resumed_by_run_id: rec.resumedByRunId } : {}),
     usage_known: recordUsageKnown(rec),
     ...(recovery
       ? { retryable: recovery.retryable, started: recovery.started, next_action: recovery.next }
@@ -585,6 +604,15 @@ export function renderRunRecord(
           `attempt: #${rec.attempt}${rec.priorAttemptRunId ? ` (retry of ${safeField(rec.priorAttemptRunId, 80, false)})` : ""}`,
         ]
       : []),
+    ...(rec.resumedFromRunId
+      ? [`resumed from: ${safeField(rec.resumedFromRunId, 80, false)}`]
+      : []),
+    ...(rec.resumedByRunId ? [`resumed by: ${safeField(rec.resumedByRunId, 80, false)}`] : []),
+    ...(rec.checkpoint
+      ? [
+          `checkpoint: ${rec.checkpoint.turnCount} turn(s) (${safeField(rec.checkpoint.reason, 40, false)})`,
+        ]
+      : []),
     ...(steered ? [steered] : []),
   ];
   const header: string[] = [];
@@ -667,11 +695,17 @@ export function renderRunRecord(
     rec.failureKind !== "session_not_found" &&
     !rec.treeKillUnconfirmed &&
     ranModelTurn(rec) &&
-    (rec.state === "failed" || rec.state === "timed_out" || rec.state === "interrupted")
+    (rec.state === "paused" ||
+      rec.state === "failed" ||
+      rec.state === "timed_out" ||
+      rec.state === "interrupted")
   ) {
     // agy keeps the conversation when a run dies mid-work (a dropped connection, a timeout).
     header.push(
       `[${SERVER_NAME} ${nonce}] resumable: inspect the working tree, then follow_up with ` +
+        (rec.checkpoint?.resumable
+          ? `resume_run_id="${safeField(rec.runId, 80, false)}" (checkpoint) or `
+          : "") +
         `session_id ${safeField(rec.sessionId, 160, redactOut)} to continue this conversation`,
     );
   }
@@ -741,6 +775,9 @@ export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
     ...((r.usage ?? r.liveUsage) ? { usage: r.usage ?? r.liveUsage } : {}),
     ...(r.liveSteps !== undefined ? { live_steps: r.liveSteps } : {}),
     ...(r.numTurns !== undefined ? { num_turns: r.numTurns } : {}),
+    ...(r.checkpoint ? { checkpoint: r.checkpoint } : {}),
+    ...(r.resumedFromRunId ? { resumed_from_run_id: r.resumedFromRunId } : {}),
+    ...(r.resumedByRunId ? { resumed_by_run_id: r.resumedByRunId } : {}),
     ...(recRecovery
       ? {
           retryable: recRecovery.retryable,

@@ -1,3 +1,4 @@
+import type { CheckpointStore } from "./checkpoint.js";
 import { AgyFailure, markNotStarted } from "./failure.js";
 import type { Capabilities } from "./capabilities.js";
 import type { FaultLog } from "./fault-log.js";
@@ -122,6 +123,8 @@ export interface DelegationRequest {
   fanoutParent?: { runId: string; legIndex: number; legLabel: string; totalLegs: number };
   /** Internal per-run macOS Seatbelt denial tag (`AG-16`). */
   denialTag?: string;
+  /** Prior run_id that this run is resuming (`AG-22`). */
+  resumedFromRunId?: string;
 }
 
 export interface ReadOnlyState {
@@ -140,6 +143,8 @@ export interface Delegation {
   attempt?: number;
   /** Prior failed/timed_out/interrupted run superseded by this attempt (`AG-26`). */
   priorAttemptRunId?: string;
+  /** Prior run_id that this run was resumed from (`AG-22`). */
+  resumedFromRunId?: string;
   output: string;
   /** The model that answered; undefined when agy chose for itself. */
   model?: string;
@@ -248,6 +253,8 @@ export interface DelegationDeps extends RunnerDeps, WarmDeps {
   upstreamStore?: CooldownStore;
   /** Persistent run store; in memory unless given. */
   runStore?: RunStore;
+  /** Persistent checkpoint store for `AG-22` resume specs; derived from `runStore` when omitted. */
+  checkpointStore?: CheckpointStore;
   /** Fingerprints the working tree; injected so tests need no real filesystem. */
   snapshot?: (cwd: string, opts?: { excludeDirs?: string[] }) => Promise<TreeSnapshot>;
   /** Reads `agy usage`; injected so tests need no real agy. */

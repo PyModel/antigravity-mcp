@@ -19,6 +19,7 @@ import { sanitizeText } from "./parser.js";
 
 export const TERMINAL_STATES = new Set([
   "completed",
+  "paused",
   "failed",
   "timed_out",
   "cancelled",
@@ -27,6 +28,7 @@ export const TERMINAL_STATES = new Set([
 export const ACTIVE_STATES = new Set(["queued", "running", "starting"]);
 /** Finished states that need a look: they never read as plain success. */
 export const PROBLEM_STATES = new Set([
+  "paused",
   "failed",
   "timed_out",
   "interrupted",
@@ -69,6 +71,7 @@ export const STATE_LOOK = {
   starting: { word: "starting", short: "init", mark: ".", color: "subtle" },
   queued: { word: "queued", short: "wait", mark: ".", color: "subtle" },
   running: { word: "running", short: "run", mark: "*", color: "warning" },
+  paused: { word: "paused", short: "paus", mark: "=", color: "warning" },
   completed: { word: "done", short: "done", mark: "+", color: "success" },
   failed: { word: "failed", short: "fail", mark: "x", color: "error" },
   timed_out: { word: "timed out", short: "time", mark: "!", color: "error" },
@@ -87,6 +90,7 @@ export function normalizeRunState(state) {
   switch (state) {
     case "queued":
     case "running":
+    case "paused":
     case "completed":
     case "failed":
     case "timed_out":
@@ -109,6 +113,7 @@ const INTERRUPTED_ERR_RE =
 
 function finishedStateOf(record) {
   if (record.status === "ok") return "completed";
+  if (record.status === "paused") return "paused";
   if (record.status === "timed_out") return "timed_out";
   if (record.status === "cancelled" || record.finishedReason === "cancelled") {
     return "cancelled";
@@ -375,7 +380,7 @@ export function buildTasks({ snapshot, snapshotAt, activeCalls, completedCalls }
       call.outcome === "error" &&
       call.tool === byRef.tool &&
       !callByRun.has(byRef.runId) &&
-      ["failed", "timed_out", "interrupted", "cancelled"].includes(byRef.state) &&
+      ["paused", "failed", "timed_out", "interrupted", "cancelled"].includes(byRef.state) &&
       byRef.startedAt >= call.startedAt &&
       byRef.finishedAt <= call.finishedAt;
     const known = call.runId ? byId.get(call.runId) : compatible ? byRef : undefined;

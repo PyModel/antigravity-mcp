@@ -397,7 +397,7 @@ export const COMPLETED_RUN_SCHEMA = z.object({
   effort: z.string().optional(),
   mode: z.enum(["plan", "accept-edits"]),
   warm: z.boolean(),
-  status: z.enum(["ok", "error", "timed_out"]),
+  status: z.enum(["ok", "error", "timed_out", "paused"]),
   startedAt: z.number(),
   finishedAt: z.number(),
   /** Run time, from leaving the queue to finishing. */
@@ -825,7 +825,13 @@ export function completedFromRunRecord(rec: RunRecord): CompletedRunRecord {
   const finishedAt = rec.finishedAt ?? rec.startedAt ?? rec.enqueuedAt;
   const startedAt = rec.startedAt ?? finishedAt;
   const status =
-    rec.state === "timed_out" ? "timed_out" : rec.state === "completed" ? "ok" : "error";
+    rec.state === "timed_out"
+      ? "timed_out"
+      : rec.state === "paused"
+        ? "paused"
+        : rec.state === "completed"
+          ? "ok"
+          : "error";
   const denied = rec.deniedActions ?? [];
   const effort = rec.effort ?? effortFromModel(rec.model);
   return {

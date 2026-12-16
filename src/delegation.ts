@@ -1,4 +1,5 @@
 import { CapabilityReprober, type Capabilities } from "./capabilities.js";
+import { FileCheckpointStore, MemoryCheckpointStore, type CheckpointStore } from "./checkpoint.js";
 import { Admission, WriteConflictError, type QueueBlocker } from "./concurrency.js";
 import { delegationDepth, type Config } from "./config.js";
 import { resolveWriteLockKeys } from "./write-lock.js";
@@ -26,7 +27,14 @@ import { executeFanout } from "./delegation-fanout.js";
 import type { AgyProcess } from "./runner.js";
 import { assertJsonSchemaIsSendable } from "./runner-args.js";
 import { RunManager, type CancelResult } from "./run-manager.js";
-import { MemoryRunStore, type RunRecord } from "./run-store.js";
+import {
+  resumeBulkRuns,
+  resumeSingleRun,
+  type BulkResumeRequest,
+  type BulkResumeResult,
+  type ResumeSingleRequest,
+} from "./run-resume.js";
+import { MemoryRunStore, type RunRecord, type RunStore } from "./run-store.js";
 import { UsageLedger } from "./usage.js";
 import { WarmSessions } from "./warm.js";
 import {
@@ -75,6 +83,7 @@ export class Delegator {
   private readonly warm: WarmSessions;
   private readonly prefs: PreferenceStore;
   private readonly runs: RunManager;
+  private readonly checkpoints: CheckpointStore;
   private readonly depth: number;
   private readonly live = new Set<AgyProcess>();
   private readonly conversationModels = new Map<string, string>();
@@ -104,13 +113,12 @@ export class Delegator {
     this.ledger = new UsageLedger(cfg.budgetTokens);
     this.warm = new WarmSessions(cfg, caps, { ...deps, env: this.childEnv() });
     this.prefs = deps.preferences ?? new MemoryPreferenceStore();
-    this.runs = new RunManager(
-      deps.runStore ?? new MemoryRunStore(),
-      cfg.redact,
-      deps.now,
-      500,
-      cfg.maxOutputChars,
-    );
+    const store: RunStore = deps.runStore ?? new MemoryRunStore();
+    this.runs = new RunManager(store, cfg.redact, deps.now, 500, cfg.maxOutputChars);
+    const cpDir = store.checkpointDir?.();
+    this.checkpoints =
+      deps.checkpointStore ??
+      (cpDir ? new FileCheckpointStore(cpDir) : new MemoryCheckpointStore());
     this.liveRuns = new LiveRunTracker(cfg.redact, deps.now);
     this.inventory = new QuotaInventory(cfg, caps, models, this.cooldowns, deps);
     this.upstream = new UpstreamBreaker(deps.upstreamStore, {
@@ -222,8 +230,38 @@ export class Delegator {
     return this.runs.list(opts);
   }
 
-  cancelRun(opts: { runId?: string; allQueued?: boolean; all?: boolean }): Promise<CancelResult> {
+  cancelRun(opts: {
+    runId?: string;
+    allQueued?: boolean;
+    all?: boolean;
+    pause?: boolean;
+  }): Promise<CancelResult> {
     return this.runs.cancel(opts);
+  }
+
+  /** Resumes one paused, interrupted, timed-out, or failed run from its checkpoint (`AG-22`). */
+  resumeRun(req: ResumeSingleRequest): Promise<DispatchOutcome> {
+    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    return resumeSingleRun(this.resumeHost(), req);
+  }
+
+  /** Bulk-recovers paused/interrupted runs into the admission queue (`AG-22`). */
+  resumeRuns(req: BulkResumeRequest): Promise<BulkResumeResult> {
+    assertDepthAllowed(this.depth, this.cfg.maxDelegationDepth);
+    return resumeBulkRuns(this.resumeHost(), req);
+  }
+
+  private resumeHost() {
+    return {
+      cfg: this.cfg,
+      runs: this.runs,
+      checkpoints: this.checkpoints,
+      cooldowns: this.cooldowns,
+      allowLeadingDash: () => this.caps.has("--print"),
+      now: () => this.deps.now?.() ?? Date.now(),
+      dispatch: (req: DelegationRequest, opts?: { background?: boolean; waitSec?: number }) =>
+        this.dispatch(req, opts),
+    };
   }
 
   /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
@@ -521,6 +559,7 @@ export class Delegator {
           ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 }
           : {}),
         ...(req.title ? { title: req.title } : {}),
+        ...(req.resumedFromRunId ? { resumedFromRunId: req.resumedFromRunId } : {}),
       },
       (ctx) =>
         executeManagedRun(
@@ -588,6 +627,7 @@ export class Delegator {
       admission: this.admission,
       ledger: this.ledger,
       runs: this.runs,
+      checkpoints: this.checkpoints,
       liveRuns: this.liveRuns,
       steers: this.steers,
       preGates: this.preGates,

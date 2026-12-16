@@ -1,6 +1,17 @@
 import type { PreAdmissionGates } from "./admission-gates.js";
 import { ExecutionDeadline } from "./attempt-budget.js";
 import type { Capabilities } from "./capabilities.js";
+import {
+  appendTurnProgress,
+  buildInitialResumeSpec,
+  buildRunCheckpoint,
+  buildTurnProgressEntry,
+  clipCheckpointTail,
+  isPauseAbortReason,
+  shouldPauseOnFailure,
+  type CheckpointStore,
+  type TurnProgressEntry,
+} from "./checkpoint.js";
 import { AbortError, type Admission } from "./concurrency.js";
 import type { Config } from "./config.js";
 import type { AttemptInput } from "./delegation-attempt.js";
@@ -13,10 +24,17 @@ import {
   type OutputFileMeta,
 } from "./delegation-helpers.js";
 import { startWriteTracking, type PreparedDispatch } from "./delegation-policy.js";
-import type { Delegation, DelegationDeps, DelegationRequest } from "./delegation-types.js";
+import {
+  NotRepeatedError,
+  type Delegation,
+  type DelegationDeps,
+  type DelegationRequest,
+} from "./delegation-types.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { AgyFailure, type FailureKind } from "./failure.js";
 import { completedFromDelegation, completedFromError, type LiveRunTracker } from "./live-runs.js";
 import type { Effort } from "./models.js";
+import { QuotaError } from "./quota.js";
 import type { Route } from "./routing.js";
 import type { RunManager } from "./run-manager.js";
 import { applyBriefPrecedence } from "./runner-args.js";
@@ -47,6 +65,7 @@ export interface ManagedRunHost {
   readonly admission: Admission;
   readonly ledger: UsageLedger;
   readonly runs: RunManager;
+  readonly checkpoints: CheckpointStore;
   readonly liveRuns: LiveRunTracker;
   readonly steers: SteerBox;
   readonly preGates: PreAdmissionGates;
@@ -135,6 +154,96 @@ export async function executeManagedRun(
   };
   // Opened before the first await, so before anyone can learn the run id.
   host.steers.open(ctx.runId);
+  const nowFn = host.deps.now ?? Date.now;
+  let resumeSpec = buildInitialResumeSpec({
+    runId: ctx.runId,
+    tool: req.tool.name,
+    lane,
+    priority,
+    cwd: req.cwd,
+    ...(req.dirs?.length ? { dirs: req.dirs } : {}),
+    ...(req.referenceDirs?.length ? { referenceDirs: req.referenceDirs } : {}),
+    ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
+    ...(req.writeScope ? { writeScope: req.writeScope } : {}),
+    ...(req.writePaths?.length ? { writePaths: req.writePaths } : {}),
+    ...(req.writeProfiles?.length ? { writeProfiles: req.writeProfiles } : {}),
+    ...(req.backup !== undefined ? { backup: req.backup } : {}),
+    ...(briefPrecedence ? { briefPrecedence: true } : {}),
+    ...(req.sandbox !== undefined ? { sandbox: req.sandbox } : {}),
+    ...(req.agent ? { agent: req.agent } : {}),
+    ...(req.project ? { project: req.project } : {}),
+    ...(req.remoteAgent !== undefined ? { remoteAgent: req.remoteAgent } : {}),
+    ...(req.slashCommands !== undefined ? { slashCommands: req.slashCommands } : {}),
+    ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
+    timeoutSec: req.timeoutSec,
+    ...(req.wrapUpSec !== undefined ? { wrapUpSec: req.wrapUpSec } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxCacheReadTokens !== undefined ? { maxCacheReadTokens } : {}),
+    ...(idleStallSec !== undefined ? { idleTimeoutSec: idleStallSec } : {}),
+    ...(req.title ? { title: req.title } : {}),
+    ...(loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {}),
+    ...(outputTarget ? { outputPath: outputTarget } : {}),
+    rawBrief: loadedPrompt ? req.tool.buildPrompt(req.args, req.cwd) : prepared.rawPrompt,
+    redactOutput: host.cfg.redact,
+    updatedAt: nowFn(),
+  });
+  host.checkpoints.save(resumeSpec);
+  let turnSeq = 0;
+  let latestPartialForCheckpoint = "";
+  const recordCheckpointTurn = (
+    kind: TurnProgressEntry["kind"],
+    info: {
+      reason?: string;
+      sessionId?: string;
+      model?: string;
+      steps?: number;
+      tokens?: number;
+      timedOut?: boolean;
+      finishedReason?: string;
+      text?: string;
+    },
+  ) => {
+    turnSeq += 1;
+    const at = nowFn();
+    const entry = buildTurnProgressEntry(
+      {
+        turn: turnSeq,
+        at,
+        kind,
+        ...(info.sessionId ? { sessionId: info.sessionId } : {}),
+        ...(info.model ? { model: info.model } : {}),
+        ...(info.steps !== undefined ? { steps: info.steps } : {}),
+        ...(info.tokens !== undefined ? { tokens: info.tokens } : {}),
+        ...(info.timedOut ? { timedOut: true } : {}),
+        ...(info.finishedReason ? { finishedReason: info.finishedReason } : {}),
+        rawExcerpt: info.text,
+      },
+      host.cfg.redact,
+    );
+    const tail = clipCheckpointTail(info.text || latestPartialForCheckpoint, host.cfg.redact);
+    resumeSpec = {
+      ...resumeSpec,
+      turns: appendTurnProgress(resumeSpec.turns, entry),
+      ...(tail ? { partialOutputTail: tail } : {}),
+      updatedAt: at,
+    };
+    host.checkpoints.save(resumeSpec);
+    const liveRec = host.runs.get(ctx.runId);
+    if (liveRec) {
+      ctx.onCheckpoint(
+        buildRunCheckpoint({
+          capturedAt: at,
+          reason: info.reason ?? kind,
+          spec: resumeSpec,
+          record: {
+            ...liveRec,
+            ...(info.sessionId ? { sessionId: info.sessionId } : {}),
+            ...(info.model ? { model: info.model } : {}),
+          },
+        }),
+      );
+    }
+  };
   try {
     if (writeLockKeys.error !== undefined) throw writeLockKeys.error;
     const needsPreGate = host.preGates.needsGateWait(depsList, host.runs, host.cfg.maxHostLoad);
@@ -180,6 +289,7 @@ export async function executeManagedRun(
               scopeLabel: writePlan.label,
               allowedPaths: writePlan.allowedPaths,
               scopeOnly: writePlan.spec?.scope === "paths",
+              onGitBefore: (before) => ctx.onGitBefore(before),
               onSummary: (summary) => ctx.onWriteSummary(summary),
             });
         const acceptedTurns: string[] = [];
@@ -212,6 +322,7 @@ export async function executeManagedRun(
           ...(idleStallSec !== undefined ? { idleTimeoutSec: idleStallSec } : {}),
           ...(denialTag ? { denialTag } : {}),
           onProgress: (p) => {
+            if (p.text) latestPartialForCheckpoint = p.text;
             if (outputTarget && p.text) lastStreamedText = p.text;
             const turnSteps = p.modelSteps ?? 0;
             if (turnSteps > lastTurnSteps) lastTurnSteps = turnSteps;
@@ -335,6 +446,15 @@ export async function executeManagedRun(
             turn1.cleanup();
           }
           turn1Completed = true;
+          recordCheckpointTurn("work", {
+            sessionId: result.sessionId ?? capturedSessionId,
+            model: result.model ?? initialModel,
+            steps: lastTurnSteps || undefined,
+            tokens: result.usage.totalTokens || undefined,
+            timedOut: result.timedOut,
+            finishedReason: result.finishedReason,
+            text: result.output || lastStreamedText,
+          });
           if (result.timedOut) folded.rollback("the first turn timed out", true);
           else folded.commit();
           if (outputTarget) {
@@ -405,6 +525,14 @@ export async function executeManagedRun(
               );
               if (wrap.sessionId === result.sessionId) {
                 result = mergeSoftDeadlineWrapUp(result, wrap, host.cfg.maxOutputChars);
+                recordCheckpointTurn("wrap_up", {
+                  sessionId: result.sessionId,
+                  model: result.model ?? initialModel,
+                  tokens: wrap.usage.totalTokens || undefined,
+                  timedOut: wrap.timedOut,
+                  finishedReason: wrap.finishedReason,
+                  text: wrap.output || lastStreamedText,
+                });
                 if (outputTarget) {
                   acceptedTurns.push(
                     pendingScrubbed ||
@@ -449,16 +577,25 @@ export async function executeManagedRun(
             maxOutputChars: host.cfg.maxOutputChars,
             secondsLeft: () => deadline.remainingMs() / 1000,
             onSteering: (log) => ctx.onSteering(log),
-            onTurnMerged: outputTarget
-              ? (_turn, next) => {
-                  acceptedTurns.push(
-                    pendingScrubbed ||
-                      (next.timedOut && lastStreamedText ? lastStreamedText : next.output),
-                  );
-                  pendingScrubbed = "";
-                  lastStreamedText = "";
-                }
-              : undefined,
+            onTurnMerged: (_turn, next) => {
+              recordCheckpointTurn("steer", {
+                sessionId: next.sessionId ?? capturedSessionId,
+                model: next.model ?? result.model ?? initialModel,
+                steps: lastTurnSteps || undefined,
+                tokens: next.usage.totalTokens || undefined,
+                timedOut: next.timedOut,
+                finishedReason: next.finishedReason,
+                text: next.output || lastStreamedText,
+              });
+              if (outputTarget) {
+                acceptedTurns.push(
+                  pendingScrubbed ||
+                    (next.timedOut && lastStreamedText ? lastStreamedText : next.output),
+                );
+                pendingScrubbed = "";
+                lastStreamedText = "";
+              }
+            },
             runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
@@ -516,6 +653,7 @@ export async function executeManagedRun(
             turn1Completed,
             childSpawned,
             aborted: ctx.signal.aborted,
+            paused: isPauseAbortReason(ctx.signal.reason),
             plan,
             readOnly,
             beforeSnap,
@@ -588,21 +726,96 @@ export async function executeManagedRun(
     }
     return finished;
   } catch (err) {
+    const pausedByCaller = isPauseAbortReason(ctx.signal.reason);
+    const errMeta = err as {
+      cause?: {
+        partialOutput?: string;
+        conversationId?: string;
+        finishedReason?: string;
+        usage?: AgyUsage;
+        treeKillUnconfirmed?: boolean;
+      };
+      partialOutput?: string;
+      conversationId?: string;
+      finishedReason?: string;
+      model?: string;
+      usage?: AgyUsage;
+      treeKillUnconfirmed?: boolean;
+    };
+    const typedCause = err instanceof NotRepeatedError ? err.cause : err;
+    const failureKind: FailureKind | undefined =
+      typedCause instanceof QuotaError
+        ? "quota"
+        : typedCause instanceof AgyFailure
+          ? typedCause.kind
+          : undefined;
+    const errPartial =
+      errMeta?.cause?.partialOutput || errMeta?.partialOutput || latestPartialForCheckpoint;
+    const errSession =
+      errMeta?.cause?.conversationId || errMeta?.conversationId || capturedSessionId;
+    const errFinishedReason = errMeta?.cause?.finishedReason ?? errMeta?.finishedReason;
+    const treeKillUnconfirmed = Boolean(
+      errMeta?.treeKillUnconfirmed || errMeta?.cause?.treeKillUnconfirmed,
+    );
+    const liveRec = host.runs.get(ctx.runId);
+    const hasWork = Boolean(
+      (liveRec?.lastStep ?? 0) > 0 ||
+      (liveRec?.liveSteps ?? 0) > 0 ||
+      (liveRec?.usage?.totalTokens ?? 0) > 0 ||
+      (liveRec?.liveUsage?.totalTokens ?? 0) > 0 ||
+      (errMeta?.usage?.totalTokens ?? errMeta?.cause?.usage?.totalTokens ?? 0) > 0 ||
+      errPartial ||
+      liveRec?.writeSummary,
+    );
+    const autoPause =
+      !ctx.signal.aborted &&
+      shouldPauseOnFailure({
+        failureKind,
+        finishedReason: errFinishedReason,
+        startedAt: liveRec?.startedAt,
+        hasWork,
+        replayRefused: err instanceof NotRepeatedError,
+        treeKillUnconfirmed,
+        fanoutParent: false,
+      }).pause;
+    const isPaused = (pausedByCaller && !treeKillUnconfirmed) || autoPause;
+    if (isPaused || errPartial || turnSeq > 0) {
+      recordCheckpointTurn(isPaused ? "pause" : "failure", {
+        reason: pausedByCaller
+          ? "paused_by_caller"
+          : (failureKind ?? errFinishedReason ?? "failed"),
+        sessionId: errSession,
+        model: errMeta?.model ?? liveRec?.model ?? initialModel,
+        steps: liveRec?.lastStep ?? liveRec?.liveSteps,
+        tokens:
+          errMeta?.usage?.totalTokens ??
+          errMeta?.cause?.usage?.totalTokens ??
+          liveRec?.liveUsage?.totalTokens,
+        finishedReason: pausedByCaller ? "paused_by_caller" : errFinishedReason,
+        text: errPartial,
+      });
+    }
     const dropped = host.steers.close(
       ctx.runId,
-      ctx.signal.aborted ? "the run was cancelled" : "the run failed before its turn ended",
+      pausedByCaller
+        ? "the run was paused"
+        : ctx.signal.aborted
+          ? "the run was cancelled"
+          : "the run failed before its turn ended",
     );
     if (dropped) {
       ctx.onSteering(dropped);
       if (err instanceof Error) Object.assign(err, { steering: dropped });
     }
     if (!parent) {
+      const completed = completedFromError(req.tool.name, mode, err, {
+        model: initialModel,
+        effort: initialEffort,
+        readOnly,
+      });
       host.liveRuns.finish(ctx.runId, {
-        ...completedFromError(req.tool.name, mode, err, {
-          model: initialModel,
-          effort: initialEffort,
-          readOnly,
-        }),
+        ...completed,
+        ...(isPaused ? { status: "paused" as const } : {}),
         lastStep: host.runs.get(ctx.runId)?.lastStep,
         startedAt,
       });

@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
 import { WANTED_FLAGS } from "../src/capabilities.js";
+import type { CheckpointStore } from "../src/checkpoint.js";
 import type { Config } from "../src/config.js";
 import type { Confinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
@@ -293,6 +294,8 @@ export interface DelegatorOptions {
   now?: () => number;
   /** The run store the delegator's runs persist to (default: in memory). */
   runStore?: RunStore;
+  /** Optional checkpoint store override for AG-22 tests. */
+  checkpointStore?: CheckpointStore;
   confinement?: Confinement;
   timing?: RunTiming;
   /** Stands in for `agy usage --json`. */
@@ -322,6 +325,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.confinement ? { confinement: opts.confinement } : {}),
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.runStore ? { runStore: opts.runStore } : {}),
+      ...(opts.checkpointStore ? { checkpointStore: opts.checkpointStore } : {}),
       ...(opts.accountQuota ? { accountQuota: opts.accountQuota } : {}),
       ...(opts.faultLog ? { faultLog: opts.faultLog } : {}),
       ...(opts.reprobeCapabilities ? { reprobeCapabilities: opts.reprobeCapabilities } : {}),

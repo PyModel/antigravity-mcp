@@ -2,6 +2,7 @@ import type { DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
+import type { BulkResumeResult } from "./run-resume.js";
 import type {
   ChangedFile,
   GitTruthSummary,
@@ -259,6 +260,12 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
 export function structuredCancelOutcomes(res: CancelResult) {
   return [
     ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
+    ...(res.paused ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "paused",
+      state: "paused",
+      ...(c.checkpoint ? { checkpoint: c.checkpoint } : {}),
+    })),
     ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
     ...(res.unconfirmed ?? []).map((c) => ({
       run_id: c.runId,
@@ -297,6 +304,27 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
     lines.push(
       `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`,
     );
+  if (res.paused?.length) {
+    lines.push(`paused (${res.paused.length}):`);
+    for (const c of res.paused) {
+      const note =
+        c.previousState === "queued"
+          ? "paused while queued - checkpoint saved; resume with follow_up(resume_run_id=...)"
+          : c.hadSideEffects
+            ? c.writeSummary
+              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; resume with follow_up(resume_run_id="${c.runId}")`
+              : `paused while running write turn - checkpoint saved; resume with follow_up(resume_run_id="${c.runId}")`
+            : `paused cleanly - checkpoint saved; resume with follow_up(resume_run_id="${c.runId}")`;
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
+      );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
+    }
+  }
   if (res.cancelled.length) {
     lines.push(`cancelled (${res.cancelled.length}):`);
     for (const c of res.cancelled) {
@@ -335,4 +363,63 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   }
   if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
   return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
+}
+
+export function structuredBulkResumeResult(res: BulkResumeResult): Record<string, unknown> {
+  return {
+    dry_run: res.dryRun,
+    mode: res.mode,
+    total: res.total,
+    resumed: res.resumed,
+    ...(res.dryRun ? { would_resume: res.wouldResume } : {}),
+    skipped: res.skipped,
+    failed: res.failed,
+    resumed_run_ids: res.resumedRunIds,
+    items: res.items.map((it) => ({
+      prior_run_id: it.priorRunId,
+      ...(it.priorState ? { prior_state: it.priorState } : {}),
+      ...(it.tool ? { tool: it.tool } : {}),
+      ...(it.cwd ? { cwd: it.cwd } : {}),
+      action: it.action,
+      ...(it.newRunId ? { new_run_id: it.newRunId } : {}),
+      ...(it.mode ? { mode: it.mode } : {}),
+      ...(it.model ? { model: it.model } : {}),
+      ...(it.reason ? { reason: it.reason } : {}),
+    })),
+  };
+}
+
+export function renderBulkResumeResult(
+  res: BulkResumeResult,
+  nonce: string,
+  redactOutput = true,
+): string {
+  const summary = res.dryRun
+    ? `${res.wouldResume} would resume, ${res.skipped} skipped (dry_run)`
+    : `${res.resumed} resumed, ${res.skipped} skipped, ${res.failed} failed`;
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] follow_up bulk recovery | mode: ${res.mode} | ${summary}`,
+  ];
+  if (res.total === 0) {
+    lines.push(`[${SERVER_NAME} ${nonce}] no matching paused or interrupted runs found.`);
+    return lines.join("\n");
+  }
+  for (const it of res.items) {
+    const st = it.priorState ? ` [${it.priorState}]` : "";
+    const detail =
+      it.action === "resumed"
+        ? `resumed -> ${safeField(it.newRunId ?? "unknown", 80, false)}${it.model ? ` (model=${safeField(it.model, 120, redactOutput)})` : ""}`
+        : it.action === "would_resume"
+          ? `would resume (${it.mode ?? res.mode})`
+          : `${it.action}: ${safeField(it.reason ?? "unknown", 240, redactOutput)}`;
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   ${safeField(it.priorRunId, 80, false)}${st}: ${detail}`,
+    );
+  }
+  if (res.resumedRunIds.length > 0) {
+    lines.push(
+      `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`,
+    );
+  }
+  return lines.join("\n");
 }

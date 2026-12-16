@@ -71,8 +71,9 @@ export function extractFailureOutput(params: {
   pendingScrubbed: string;
   lastStreamedText: string;
   aborted: boolean;
+  paused?: boolean;
 }): { text: string; reason: string; neverStarted: boolean } {
-  const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted } = params;
+  const { err, acceptedTurns, pendingScrubbed, lastStreamedText, aborted, paused } = params;
   const cause = err instanceof NotRepeatedError ? err.cause : err;
   const causeObj = cause as { partialOutput?: unknown; finishedReason?: string } | undefined;
   const errObj = err as
@@ -88,7 +89,7 @@ export function extractFailureOutput(params: {
         (typeof errObj?.partialOutput === "string" ? errObj.partialOutput : "")));
   const pieces = [...acceptedTurns, ...(currentPartial ? [currentPartial] : [])];
   const text = pieces.length > 1 ? joinSteerTurns(pieces) : (pieces[0] ?? "");
-  const reason = aborted ? "cancelled" : (finishedReason ?? "failed");
+  const reason = paused ? "paused" : aborted ? "cancelled" : (finishedReason ?? "failed");
   return { text, reason, neverStarted };
 }
 
@@ -102,6 +103,7 @@ export async function finalizeFailedDelegation(params: {
   turn1Completed: boolean;
   childSpawned: boolean;
   aborted: boolean;
+  paused?: boolean;
   plan: boolean;
   readOnly: ReadOnlyState | undefined;
   beforeSnap: TreeSnapshot;
@@ -124,6 +126,7 @@ export async function finalizeFailedDelegation(params: {
     pendingScrubbed: params.pendingScrubbed,
     lastStreamedText: params.lastStreamedText,
     aborted,
+    paused: params.paused,
   });
   const neverStarted = !turn1Completed && failed.neverStarted;
   if (!turn1Completed) {
@@ -131,9 +134,11 @@ export async function finalizeFailedDelegation(params: {
     params.rollbackSteers(
       uncertain
         ? "the first turn ended without confirming delivery"
-        : aborted
-          ? "the run was cancelled"
-          : "the run failed before starting",
+        : params.paused
+          ? "the run was paused"
+          : aborted
+            ? "the run was cancelled"
+            : "the run failed before starting",
       uncertain,
     );
   }

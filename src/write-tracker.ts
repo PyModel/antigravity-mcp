@@ -8,7 +8,7 @@ import { agyStateRoots, confinedRoots } from "./confine.js";
 import { pathsOverlap } from "./concurrency.js";
 import { cacheDir } from "./cooldown-store.js";
 import { canonical } from "./egress.js";
-import { captureGitAfter, captureGitBefore } from "./git-truth.js";
+import { captureGitAfter, captureGitBefore, type GitBeforeSnapshot } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
 import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
 
@@ -847,6 +847,7 @@ export async function startWriteTracking(opts: {
    * or the other writer's files show up as this run's changes (PR #102 review).
    */
   scopeOnly?: boolean;
+  onGitBefore?: (before: GitBeforeSnapshot) => void;
   onSummary: (summary: WriteSummary) => void;
 }): Promise<() => Promise<WriteSummary | undefined>> {
   const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
@@ -871,6 +872,7 @@ export async function startWriteTracking(opts: {
     captureFileManifest(opts.roots, manifestOpts),
     captureGitBefore(opts.cwd),
   ]);
+  if (beforeGit) opts.onGitBefore?.(beforeGit);
   const backupHandle: BackupHandle | undefined = opts.backup
     ? await createPreRunBackup(opts.runId, beforeManifest)
     : undefined;
