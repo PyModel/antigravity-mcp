@@ -331,7 +331,8 @@ describe("I13/I15: idempotency_key skips not_started failures and rejects mismat
     expect(textOf(mismatch)).toMatch(/idempotency_key.*different arguments/i);
   });
 
-  it("clarifies background tool description about in-flight runs on server exit (L1)", () => {
-    expect(ROUTING_ARGS.shape.background.description).toMatch(/in-flight runs stop/i);
+  it("clarifies background tool description about daemon survival and AGY_DAEMON=off exit (L1 / AG-21)", () => {
+    expect(ROUTING_ARGS.shape.background.description).toMatch(/survive client disconnects/i);
+    expect(ROUTING_ARGS.shape.background.description).toMatch(/AGY_DAEMON=off/i);
   });
 });

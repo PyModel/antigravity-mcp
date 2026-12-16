@@ -252,7 +252,6 @@ export function shouldPauseOnFailure(opts: {
   if (!midWork) return { pause: false };
   if (opts.failureKind === "quota") return { pause: true, reason: "quota" };
   if (opts.failureKind === "unauthenticated") return { pause: true, reason: "unauthenticated" };
-  if (opts.failureKind === "network") return { pause: true, reason: "network" };
   return { pause: false };
 }
 

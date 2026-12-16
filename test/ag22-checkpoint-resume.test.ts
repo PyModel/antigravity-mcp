@@ -224,7 +224,7 @@ describe("AG-22: checkpointed pause/resume, per-turn progress & bulk recovery", 
     expect(restartedStore.get("run_done_1")).toBeNull();
   });
 
-  it("auto-pauses mid-work idle_stall and mid-work quota/network failures, keeping zero-work failures as failed", async () => {
+  it("auto-pauses mid-work idle_stall and mid-work quota/auth failures, keeping zero-work failures as failed", async () => {
     const dir = makeTempDir();
     // 1) Mid-run idle_stall -> paused
     const ctrl = controlledSpawn();

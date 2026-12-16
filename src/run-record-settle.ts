@@ -240,11 +240,7 @@ export function applyFailureToRecord(params: {
   applyOutputFile();
 
   const hasWork = Boolean(
-    (record.lastStep ?? 0) > 0 ||
-    (record.numTurns ?? 0) > 0 ||
-    (record.usage?.totalTokens ?? 0) > 0 ||
-    record.partialOutput ||
-    record.writeSummary,
+    (record.lastStep ?? 0) > 0 || record.partialOutput || record.writeSummary,
   );
   const pauseDecision =
     wasPaused && !record.treeKillUnconfirmed
