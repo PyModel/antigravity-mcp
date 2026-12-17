@@ -2,12 +2,26 @@
   "upstreamRepo": "google-antigravity/antigravity-cli",
   "upstreamGitUrl": "https://github.com/google-antigravity/antigravity-cli.git",
   "upstreamChangelogUrl": "https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md",
-  "latestVersion": "1.5.30",
-  "latestTag": "1.5.30",
-  "latestReleaseUrl": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30",
-  "publishedAt": "2026-12-12T08:02:08Z",
-  "changelogSha256": "67b439afe0a061f8d05ad4226be7ece9281189e977fa24bd91b91088783419fb",
+  "latestVersion": "1.5.32",
+  "latestTag": "1.5.32",
+  "latestReleaseUrl": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32",
+  "publishedAt": "2026-12-16T06:48:42Z",
+  "changelogSha256": "a3943f3c5e8ee222df449b1d58edaedd85620df71292ad38232c4d6ad772a624",
   "trackedReleases": [
+    {
+      "version": "1.5.32",
+      "tag": "1.5.32",
+      "publishedAt": "2026-12-16T06:48:42Z",
+      "url": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32",
+      "mcpHighlightCount": 19
+    },
+    {
+      "version": "1.5.31",
+      "tag": "1.5.31",
+      "publishedAt": "2026-12-15T01:51:04Z",
+      "url": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.31",
+      "mcpHighlightCount": 15
+    },
     {
       "version": "1.5.30",
       "tag": "1.5.30",
@@ -63,20 +77,6 @@
       "publishedAt": "2026-12-03T07:31:12Z",
       "url": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.23",
       "mcpHighlightCount": 6
-    },
-    {
-      "version": "1.5.22",
-      "tag": "1.5.22",
-      "publishedAt": "2026-12-02T07:05:10Z",
-      "url": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.22",
-      "mcpHighlightCount": 5
-    },
-    {
-      "version": "1.5.21",
-      "tag": "1.5.21",
-      "publishedAt": "2026-12-01T07:58:47Z",
-      "url": "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.21",
-      "mcpHighlightCount": 3
     }
   ]
 }
