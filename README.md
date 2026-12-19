@@ -44,7 +44,7 @@ Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live mon
 
 ## Models and plan availability
 
-**For Antigravity access, checked November 21, 2026. Google AI Pro includes some Gemini 4 families; Google AI Ultra includes all four current Gemini 4 families. Carbon is not included with personal Pro.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
+**For Antigravity access, checked December 18, 2026. Google AI Pro includes some Gemini 4 families; Google AI Ultra includes all four current Gemini 4 families. Carbon is not included with personal Pro.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
 
 | Model                        | Free / Plus | Paid Pro               | Ultra | Pro trial                           |
 | ---------------------------- | ----------- | ---------------------- | ----- | ----------------------------------- |
