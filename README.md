@@ -51,9 +51,9 @@ Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live mon
 | Gemini 4 Neon                | No          | Yes                    | Yes   | Eligible premium-device trials only |
 | Gemini 4 Carbon              | No          | No                     | Yes   | No                                  |
 | Gemini 4 Argon               | No          | Yes                    | Yes   | Eligible premium-device trials only |
-| Gemini 4 Hydrogen            | No          | Yes                    | Yes   | No                                  |
+| Gemini 4 Hydrogen            | No          | Yes                    | Yes   | Yes                                 |
+| Gemini 4 Helium              | No          | Yes                    | Yes   | Yes                                 |
 | Orchestrator                 | No          | Yes, eligible planners | Yes   | Eligible premium-device trials only |
-| Gemini 3.8 Flash             | Yes         | Yes                    | Yes   | Yes                                 |
 | Claude Sonnet 5.5 / Opus 5.5 | No          | Yes                    | Yes   | No                                  |
 
 Source: [Google Antigravity model availability](https://antigravity.google/docs/models). “All four” does not mean every historical or Enterprise-only model. Enterprise/Workspace access follows separate licensing. Older Claude 4.6 and GPT-OSS rows are scheduled for removal on November 30, 2026; the resolver therefore uses live inventory rather than a permanent allowlist.
