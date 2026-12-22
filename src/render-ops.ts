@@ -134,11 +134,18 @@ export function renderWriteSummaryLines(
           .join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
     );
   }
+  const unscanned = summary.unscannedDirs?.length
+    ? [
+        `not scanned: ${summary.unscannedDirs.map((d) => safeField(d, 200, redactOutput)).join(", ")} ` +
+          "(dependency and build folders; a change in them is listed only for files git does not ignore)",
+      ]
+    : [];
   if (summary.totalChanged === 0) {
     lines.push(
       summary.reason
         ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})`
         : "changed files: none",
+      ...unscanned,
     );
     return lines;
   }
@@ -163,6 +170,7 @@ export function renderWriteSummaryLines(
         : `  … and ${total - shown} more (inspect via get_run)`,
     );
   }
+  lines.push(...unscanned);
   return lines;
 }
 

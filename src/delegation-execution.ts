@@ -38,6 +38,7 @@ import {
 import { redact } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { AgyFailure, type FailureKind } from "./failure.js";
+import { lockedControlPaths } from "./git-control.js";
 import { completedFromDelegation, completedFromError, type LiveRunTracker } from "./live-runs.js";
 import type { Effort } from "./models.js";
 import { QuotaError } from "./quota.js";
@@ -332,8 +333,15 @@ export async function executeManagedRun(
           : undefined;
         const denialTag =
           writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
-        const writeConfinementSpec =
-          writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
+        // An allowed workspace holds its own `.git`: keep the run out of what git executes.
+        const locked = writePlan.spec ? await lockedControlPaths(roots, req.writePaths) : [];
+        const writeConfinementSpec = writePlan.spec && {
+          ...writePlan.spec,
+          ...(locked.length
+            ? { readonlyDirs: [...(writePlan.spec.readonlyDirs ?? []), ...locked] }
+            : {}),
+          ...(denialTag ? { denialTag } : {}),
+        };
         const seatbelt = seatbeltDenialCollector(
           host.deps,
           denialTag,

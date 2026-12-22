@@ -4,10 +4,21 @@ import { constants as fsConstants, createReadStream } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { agyStateRoots, confinedRoots } from "./confine.js";
+import { agyStateRoots, confinedRoots, isEqualOrInside } from "./confine.js";
 import { pathsOverlap } from "./concurrency.js";
 import { cacheDir } from "./cooldown-store.js";
 import { canonical } from "./egress.js";
+import {
+  isControlled,
+  mergeControl,
+  nestedControl,
+  readControl,
+  repoControl,
+  ROUTINE,
+  type ControlScan,
+  type ControlTarget,
+} from "./git-control.js";
+import { SAFE_GIT, safeGitEnv } from "./git-safe.js";
 import { captureGitAfter, captureGitBefore, type GitBeforeSnapshot } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
 import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
@@ -32,6 +43,8 @@ export interface FileEntry {
   mtimeMs: number;
   ino: number;
   sha256: string;
+  /** For a git control file: equal for two versions that mean the same to git. */
+  gitState?: string;
 }
 
 export interface FileManifest {
@@ -40,6 +53,10 @@ export interface FileManifest {
   incompleteReason?: string;
   /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
   gitignoredSkipped?: boolean;
+  /** Where git's hooks and configuration were read from; the next scan looks there again. */
+  control?: ControlTarget[];
+  /** Dependency and build folders at the top of a root, which the walk leaves out. */
+  unscannedDirs?: string[];
 }
 
 export interface ManifestOptions {
@@ -121,8 +138,14 @@ async function listGitNonIgnored(root: string): Promise<string[] | null> {
   try {
     const { stdout } = await exec(
       "git",
-      ["--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, timeout: 5_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+      [...SAFE_GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      {
+        cwd: root,
+        timeout: 5_000,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+        env: safeGitEnv(),
+      },
     );
     return stdout.split("\0").filter(Boolean);
   } catch {
@@ -158,6 +181,7 @@ export async function captureFileManifest(
 
   const toProcess: { absPath: string; relPath: string }[] = [];
   const seen = new Set<string>();
+  const nestedDotGits: string[] = [];
 
   const addFile = (absPath: string) => {
     if (seen.has(absPath)) return;
@@ -184,10 +208,12 @@ export async function captureFileManifest(
       return;
     }
     for (const entry of entries) {
-      if (ALWAYS_SKIP.has(entry.name) || (top && TOP_SKIP.has(entry.name))) continue;
+      if (top && TOP_SKIP.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       if (matchesAnyDir(full, excluded)) continue;
-      if (entry.isDirectory()) {
+      if (ALWAYS_SKIP.has(entry.name)) {
+        nestedDotGits.push(full);
+      } else if (entry.isDirectory()) {
         await walkDir(full, false, walkOpts);
         if (!walkOpts.ignoreIncomplete && incompleteReason) return;
       } else if (entry.isFile() || entry.isSymbolicLink()) {
@@ -208,6 +234,7 @@ export async function captureFileManifest(
   const activeRoots = (onlyIncluded ? [] : roots).filter(
     (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs)),
   );
+  const rootControl = Promise.all(activeRoots.map((root) => repoControl(root)));
   // Phase 1: seed tracked + untracked non-ignored files first inside git repos,
   // and walk non-git roots directly so another root's gitignored overflow never drops them.
   for (const root of activeRoots) {
@@ -259,6 +286,16 @@ export async function captureFileManifest(
     }
   }
 
+  const unscannedDirs: string[] = [];
+  for (const root of activeRoots) {
+    for (const name of TOP_SKIP) {
+      const full = path.join(root, name);
+      if (await lstat(full).catch(() => undefined)) {
+        unscannedDirs.push(toRelativeTrackedPath(primaryRoot, full));
+      }
+    }
+  }
+
   for (const rawTarget of opts.includePaths ?? []) {
     // Relative targets are anchored at the primary root, as documented.
     const abs = path.resolve(roots[0] ?? process.cwd(), rawTarget);
@@ -273,6 +310,19 @@ export async function captureFileManifest(
       // Target may not exist yet before the run creates it.
     }
   }
+
+  // Outside every cap: a planted hook must show however large the tree is. Beside the
+  // hashing, so that it does not use up the time the files have.
+  const scanControl = async () => {
+    const nested: ControlScan[] = [];
+    await runPool([...new Set(nestedDotGits)], IO_CONCURRENCY, async (dotGit) => {
+      nested.push(await nestedControl(dotGit));
+    });
+    const earlier = { targets: opts.previous?.control ?? [] };
+    const scan = mergeControl([earlier, ...(await rootControl), ...nested]);
+    return { targets: scan.targets, ...(await readControl(scan)) };
+  };
+  const controlScan = scanControl();
 
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
@@ -314,12 +364,20 @@ export async function captureFileManifest(
       // Vanished mid-scan; diff will reflect actual after-state.
     }
   });
+  const control = await controlScan;
+  incompleteReason ??= control.unknown;
+  for (const { path: absPath, state, late: _late, ...file } of control.files) {
+    const relPath = toRelativeTrackedPath(primaryRoot, absPath);
+    files.set(absPath, { absPath, relPath, ...file, gitState: state });
+  }
 
   return {
     roots,
     files,
+    control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
+    ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
 }
 
@@ -338,8 +396,9 @@ async function findGitignored(cwd: string, relPaths: string[]): Promise<Set<stri
         .map((p) => p.replaceAll("\\", "/")),
     );
   return new Promise((resolve) => {
-    const child = exec("git", ["--no-optional-locks", "check-ignore", "--stdin", "-z"], {
+    const child = exec("git", [...SAFE_GIT, "check-ignore", "--stdin", "-z"], {
       cwd,
+      env: safeGitEnv(),
       timeout: 5_000,
       maxBuffer: 4 * 1024 * 1024,
       windowsHide: true,
@@ -397,10 +456,17 @@ export async function diffFileManifests(
 ): Promise<WriteSummary> {
   const allPaths = new Set([...before.files.keys(), ...after.files.keys()]);
   const rawChanges: { absPath: string; entry: ChangedFile }[] = [];
+  const isOutside = (file: string) => !before.roots.some((root) => isEqualOrInside(file, root));
 
   for (const absPath of [...allPaths].sort()) {
     const b = before.files.get(absPath);
     const a = after.files.get(absPath);
+    // A linked worktree that came or went, as `git worktree add` and `remove` do.
+    if ((b ?? a)?.gitState === ROUTINE && !(b && a)) continue;
+    // The first scan did not look there, so nothing says that the file is new.
+    if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
+      continue;
+    }
     if (!b && a) {
       rawChanges.push({
         absPath,
@@ -430,7 +496,8 @@ export async function diffFileManifests(
         },
       });
     } else if (b && a) {
-      if (b.sha256 !== a.sha256) {
+      const sameToGit = b.gitState !== undefined && b.gitState === a.gitState;
+      if (b.sha256 !== a.sha256 && !sameToGit) {
         rawChanges.push({
           absPath,
           entry: {
@@ -498,6 +565,9 @@ export async function diffFileManifests(
 
   const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
   const reason = before.incompleteReason ?? after.incompleteReason;
+  const unscannedDirs = [
+    ...new Set([...(before.unscannedDirs ?? []), ...(after.unscannedDirs ?? [])]),
+  ];
   const allEntries = rawChanges.map((c) => c.entry);
   const summary: WriteSummary = {
     changedFiles: allEntries.slice(0, MAX_REPORTED_CHANGES),
@@ -507,6 +577,7 @@ export async function diffFileManifests(
     ...(opts.scopeLabel ? { scope: opts.scopeLabel } : {}),
     ...(violations.length ? { scopeViolations: violations } : {}),
     ...(reason ? { reason } : {}),
+    ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
   fullChangesBySummary.set(summary, allEntries);
   return summary;

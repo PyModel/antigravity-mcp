@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { NO_SUBMODULE_GIT, SAFE_DIFF, SAFE_GIT, safeContentGit, safeGitEnv } from "./git-safe.js";
 import type { GitCommitRef, GitTruthSummary } from "./run-store.js";
 
 const GIT_TIMEOUT_MS = 4_000;
@@ -17,16 +18,21 @@ export interface GitBeforeSnapshot {
   beforeHead?: string;
 }
 
-function runGit(cwd: string, args: string[]): Promise<string | undefined> {
+/** Runs git with `options` that keep the repository's own configuration from starting programs. */
+function runGit(
+  cwd: string,
+  args: string[],
+  options: readonly string[] = SAFE_GIT,
+): Promise<string | undefined> {
   return new Promise((resolve) => {
     execFile(
       "git",
-      args,
+      [...options, ...args],
       {
         cwd,
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+        env: safeGitEnv(),
       },
       (err, stdout) => {
         if (err) {
@@ -92,10 +98,13 @@ export async function captureGitAfter(
 ): Promise<GitTruthSummary | undefined> {
   if (!before) return undefined;
   const { root, beforeHead } = before;
+  const content = await safeContentGit(root);
+  const read = (args: string[]) =>
+    content ? runGit(root, args, content) : Promise.resolve(undefined);
   const [afterHead, branch, porcelainRaw] = await Promise.all([
     revParseHead(root),
     currentBranch(root),
-    runGit(root, ["status", "--porcelain=v1"]),
+    read(["status", "--porcelain=v1", NO_SUBMODULE_GIT]),
   ]);
 
   let commits: GitCommitRef[] | undefined;
@@ -103,7 +112,15 @@ export async function captureGitAfter(
   if (afterHead && afterHead !== beforeHead) {
     const range = beforeHead ? `${beforeHead}..${afterHead}` : afterHead;
     const [logRaw, countRaw] = await Promise.all([
-      runGit(root, ["log", "--format=%H%x09%s", `-n`, String(MAX_COMMITS), range, "--"]),
+      runGit(root, [
+        "log",
+        "--no-show-signature",
+        "--format=%H%x09%s",
+        "-n",
+        String(MAX_COMMITS),
+        range,
+        "--",
+      ]),
       runGit(root, ["rev-list", "--count", range, "--"]),
     ]);
     if (logRaw) {
@@ -126,13 +143,13 @@ export async function captureGitAfter(
 
   let diffRaw: string | undefined;
   if (beforeHead) {
-    diffRaw = await runGit(root, ["diff", "--stat", beforeHead, "--"]);
+    diffRaw = await read(["diff", "--stat", ...SAFE_DIFF, beforeHead, "--"]);
   } else if (afterHead) {
-    diffRaw = await runGit(root, ["diff", "--stat", EMPTY_TREE_SHA, "--"]);
+    diffRaw = await read(["diff", "--stat", ...SAFE_DIFF, EMPTY_TREE_SHA, "--"]);
   } else {
     diffRaw =
-      (await runGit(root, ["diff", "--stat", "--cached", "--"])) ||
-      (await runGit(root, ["diff", "--stat", "--"]));
+      (await read(["diff", "--stat", ...SAFE_DIFF, "--cached", "--"])) ||
+      (await read(["diff", "--stat", ...SAFE_DIFF, "--"]));
   }
   const diffStat = boundDiffStat(diffRaw);
 

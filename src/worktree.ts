@@ -5,6 +5,15 @@ import { lstat, readdir, readlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
+import { controlDigest, nestedControl, repoControl } from "./git-control.js";
+import {
+  NO_SUBMODULE_GIT,
+  SAFE_DIFF,
+  SAFE_GIT,
+  listGitConfig,
+  safeContentGit,
+  safeGitEnv,
+} from "./git-safe.js";
 
 const exec = promisify(execFile);
 
@@ -23,6 +32,10 @@ export interface TreeSnapshot {
   methods?: string;
   /** Why coverage is incomplete, when it is. */
   reason?: string;
+  /** Digest of git's hooks and configuration, also when the tree itself is uncovered. */
+  control?: string;
+  /** Why `control` proves nothing, when it does not. */
+  controlUnknown?: string;
 }
 
 export interface SnapshotOptions {
@@ -43,6 +56,7 @@ const MAX_ENTRIES = 20_000;
 const IGNORED_DIR_ENTRIES = 1_000;
 const DEADLINE_MS = 10_000;
 const GIT_TIMEOUT_MS = DEADLINE_MS;
+const MAX_SUBMODULE_DEPTH = 10;
 
 function normalizeDirPath(p: string, isWin: boolean): string {
   const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
@@ -75,11 +89,12 @@ export function matchesAnyDir(
 }
 
 /** Streams `git <args>` into a SHA-256 hex digest; resolves undefined on failure/timeout. */
-function hashGitDigest(cwd: string, args: string[]): Promise<string | undefined> {
+function hashGitDigest(cwd: string, args: readonly string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     const hash = createHash("sha256");
-    const child = spawn("git", ["--no-optional-locks", ...args], {
+    const child = spawn("git", args, {
       cwd,
+      env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
@@ -100,12 +115,13 @@ function hashGitDigest(cwd: string, args: string[]): Promise<string | undefined>
 const MAX_LISTING_BYTES = 64 * 1024 * 1024;
 
 /** Collects `git <args>` stdout; resolves undefined on failure, timeout, or past 64 MiB. */
-function gitStdout(cwd: string, args: string[]): Promise<string | undefined> {
+function gitStdout(cwd: string, args: readonly string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
-    const child = spawn("git", ["--no-optional-locks", ...args], {
+    const child = spawn("git", args, {
       cwd,
+      env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
@@ -123,6 +139,38 @@ function gitStdout(cwd: string, args: string[]): Promise<string | undefined> {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       resolve(code === 0 && signal === null ? Buffer.concat(chunks).toString("utf8") : undefined);
+    });
+  });
+}
+
+/** The submodule folders in the index of `root`, or undefined when git fails. */
+function submodulesIn(root: string): Promise<string[] | undefined> {
+  return new Promise((resolve) => {
+    const found: string[] = [];
+    let rest = "";
+    const child = spawn("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
+      cwd: root,
+      env: safeGitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    timer.unref();
+    // Filtered as it streams: the index of a large repository can pass any buffer limit.
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const fields = (rest + text).split("\0");
+      rest = fields.pop()!;
+      for (const field of fields) {
+        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("\t") + 1));
+      }
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve(code === 0 && signal === null ? found : undefined);
     });
   });
 }
@@ -169,9 +217,15 @@ async function walk(
 
   const kept: { full: string; isDir: boolean }[] = [];
   for (const e of entries) {
-    if (ALWAYS_SKIP.has(e.name) || (top && TOP_SKIP.has(e.name))) continue;
+    if (top && TOP_SKIP.has(e.name)) continue;
     const full = path.join(dir, e.name);
     if (matchesAnyDir(full, excludedDirs)) continue;
+    if (ALWAYS_SKIP.has(e.name)) {
+      const control = await controlDigest(await nestedControl(full));
+      if (control.unknown) return "unreadable";
+      hash.update(control.digest).update("\0");
+      continue;
+    }
     kept.push({ full, isDir: e.isDirectory() });
   }
 
@@ -303,9 +357,10 @@ function hashContentsDigest(root: string, files: string[]): Promise<string | und
     const hash = createHash("sha256");
     const child = spawn(
       "git",
-      ["--no-optional-locks", "-c", "core.quotePath=false", "hash-object", "--stdin-paths"],
+      [...SAFE_GIT, "-c", "core.quotePath=false", "hash-object", "--no-filters", "--stdin-paths"],
       {
         cwd: root,
+        env: safeGitEnv(),
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true,
       },
@@ -326,26 +381,69 @@ function hashContentsDigest(root: string, files: string[]): Promise<string | und
   });
 }
 
+/**
+ * Fingerprints each submodule by its own repository. `git status` in the outer one
+ * would do that with the filters the submodule configures. One without a repository
+ * goes to `plain`, for a walk by metadata.
+ */
+async function hashSubmodules(
+  hash: Hash,
+  root: string,
+  submodules: readonly string[],
+  excludedDirs: readonly string[],
+  plain: string[],
+  depth: number,
+): Promise<boolean> {
+  if (depth > MAX_SUBMODULE_DEPTH) return false;
+  for (const rel of submodules) {
+    const dir = path.join(root, rel);
+    if (matchesAnyDir(dir, excludedDirs)) continue;
+    const dotGit = path.join(dir, ".git");
+    const st = await lstat(dir).catch(() => undefined);
+    hash.update(rel).update("\0");
+    if (!st?.isDirectory()) continue;
+    if (!(await lstat(dotGit).catch(() => undefined))) {
+      plain.push(`${rel}/`);
+      continue;
+    }
+    const [tree, control] = await Promise.all([
+      gitSnapshot(dir, excludedDirs, undefined, depth),
+      nestedControl(dotGit).then(controlDigest),
+    ]);
+    if (!tree?.digest || control.unknown) return false;
+    hash.update(tree.digest).update(control.digest).update("\0");
+  }
+  return true;
+}
+
 async function gitSnapshot(
   cwd: string,
   excludedDirs: readonly string[],
+  listing = listGitConfig(cwd),
+  depth = 0,
 ): Promise<TreeSnapshot | undefined> {
   try {
     const budget: Budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
-    const { stdout: top } = await exec("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      timeout: GIT_TIMEOUT_MS,
-      windowsHide: true,
-    });
+    const [{ stdout: top }, git] = await Promise.all([
+      exec("git", ["rev-parse", "--show-toplevel"], {
+        cwd,
+        timeout: GIT_TIMEOUT_MS,
+        windowsHide: true,
+      }),
+      safeContentGit(cwd, listing),
+    ]);
+    if (!git) return undefined;
     const root = path.resolve(top.trim());
+    // A submodule whose `.git` leads nowhere answers for the repository around it.
+    if (depth > 0 && root !== realpathSync.native(cwd)) return undefined;
     const skip = gitExclusions(root, excludedDirs);
 
     // Wave 1: one status walk lists tracked changes, untracked files (`??`) and
     // ignored paths (`!!`, a matching directory collapsed to `dir/`), replacing
     // the separate status and two ls-files walks. `diff HEAD` starts at once too;
     // only an unborn HEAD needs the `--cached` form, rerun below.
-    const diffTail = ["--binary", "--no-ext-diff", "--no-color", ...skip];
-    const [head, statusOut, headDiff] = await Promise.all([
+    const diffTail = ["--binary", ...SAFE_DIFF, "--no-color", ...skip];
+    const [head, statusOut, headDiff, submodules] = await Promise.all([
       exec("git", ["rev-parse", "HEAD"], {
         cwd: root,
         timeout: GIT_TIMEOUT_MS,
@@ -354,16 +452,19 @@ async function gitSnapshot(
         .then((r) => r.stdout)
         .catch(() => ""),
       gitStdout(root, [
+        ...git,
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
         "--ignored=matching",
+        NO_SUBMODULE_GIT,
         ...skip,
       ]),
-      hashGitDigest(root, ["diff", "HEAD", ...diffTail]),
+      hashGitDigest(root, [...git, "diff", "HEAD", ...diffTail]),
+      submodulesIn(root),
     ]);
-    if (statusOut === undefined) return undefined;
+    if (statusOut === undefined || !submodules) return undefined;
     // Ignored entries stay out of the status digest: git does not apply the
     // exclude pathspecs to them, and they are hashed by metadata below, where
     // excluded directories are dropped.
@@ -419,13 +520,19 @@ async function gitSnapshot(
         else byMeta.push(batch[i]!);
       }
     }
+    const inner = createHash("sha256");
+    if (!(await hashSubmodules(inner, root, submodules, excludedDirs, byMeta, depth + 1))) {
+      return undefined;
+    }
     byMeta.sort();
 
     // Wave 2: untracked content hashing + metadata walks run in parallel (the
     // diff already ran in wave 1 unless HEAD is unborn).
     const metaHash = createHash("sha256");
     const [diffDigest, contentDigest, metaStop] = await Promise.all([
-      head ? Promise.resolve(headDiff) : hashGitDigest(root, ["diff", "--cached", ...diffTail]),
+      head
+        ? Promise.resolve(headDiff)
+        : hashGitDigest(root, [...git, "diff", "--cached", ...diffTail]),
       byContent.length ? hashContentsDigest(root, byContent) : Promise.resolve(""),
       (async (): Promise<Stop | undefined> => {
         const s1 = await hashListed(metaHash, root, byMeta, budget, excludedDirs);
@@ -447,7 +554,9 @@ async function gitSnapshot(
       .update("\0")
       .update(contentDigest)
       .update("\0")
-      .update(metaHash.digest("hex"));
+      .update(metaHash.digest("hex"))
+      .update("\0")
+      .update(inner.digest("hex"));
     return { method: "git", digest: hash.digest("hex") };
   } catch {
     return undefined;
@@ -484,26 +593,53 @@ export async function snapshotTree(
   const excludedDirs = opts.excludeDirs?.length
     ? [...new Set([...stateDirs, ...confinedRoots(opts.excludeDirs)])]
     : stateDirs;
-  return (await gitSnapshot(cwd, excludedDirs)) ?? (await scanSnapshot(cwd, excludedDirs));
+  const listing = listGitConfig(cwd);
+  const [tree, control] = await Promise.all([
+    gitSnapshot(cwd, excludedDirs, listing).then((snap) => snap ?? scanSnapshot(cwd, excludedDirs)),
+    repoControl(cwd, listing).then(controlDigest),
+  ]);
+  return {
+    ...tree,
+    control: control.digest,
+    ...(control.unknown ? { controlUnknown: control.unknown } : {}),
+  };
 }
 
 export function combineSnapshots(snaps: TreeSnapshot[]): TreeSnapshot {
+  if (snaps.length === 1) return snaps[0]!;
+  const control = createHash("sha256");
+  for (const s of snaps) control.update(s.control ?? "").update("\0");
+  const controlUnknown = snaps.find((s) => s.controlUnknown)?.controlUnknown;
+  const combined = {
+    control: control.digest("hex"),
+    ...(controlUnknown ? { controlUnknown } : {}),
+  };
   const uncovered = snaps.find((s) => !s.digest);
   if (uncovered) {
-    return { method: "none", ...(uncovered.reason ? { reason: uncovered.reason } : {}) };
+    return {
+      method: "none",
+      ...(uncovered.reason ? { reason: uncovered.reason } : {}),
+      ...combined,
+    };
   }
-  if (snaps.length === 1) return snaps[0]!;
   const hash = createHash("sha256");
   for (const s of snaps) hash.update(s.method).update(":").update(s.digest!).update("\0");
   return {
     method: snaps[0]!.method,
     methods: snaps.map((s) => s.method).join(","),
     digest: hash.digest("hex"),
+    ...combined,
   };
 }
 
 export function treeChanged(before: TreeSnapshot, after: TreeSnapshot): boolean | undefined {
+  const unknown = before.controlUnknown ?? after.controlUnknown;
+  // First, because a run can break the coverage of the tree with the same change.
+  if (!unknown && before.control && after.control && before.control !== after.control) {
+    return true;
+  }
   if (!before.digest || !after.digest) return undefined;
   if ((before.methods ?? before.method) !== (after.methods ?? after.method)) return undefined;
-  return before.digest !== after.digest;
+  if (before.digest !== after.digest) return true;
+  return unknown ? undefined : false;
 }

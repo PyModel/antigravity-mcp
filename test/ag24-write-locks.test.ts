@@ -88,6 +88,7 @@ describe("AG-24a: reference_dirs are context, not write-lock roots", () => {
     const second = textOf(
       await delegate({ prompt: "b", cwd: laneB, write: true, background: true, dirs: [briefs] }),
     );
+    await expect.poll(() => agy.runs.length, { timeout: 5_000 }).toBe(1);
     await tick(100);
     expect(agy.runs.length).toBe(1);
     expect(textOf(await getRun({ run_id: runIdOf(second)! }))).toMatch(/blocked by write lock/);
