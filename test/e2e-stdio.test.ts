@@ -330,7 +330,11 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
 
   describe.concurrent("when the client goes away mid-run", () => {
     /** Handshake by hand, so the test controls exactly how the pipe closes. */
-    async function startRaw(env: Record<string, string>, work: string) {
+    async function startRaw(
+      env: Record<string, string>,
+      work: string,
+      extra: { background?: boolean } = {},
+    ) {
       const child = spawn(process.execPath, [SERVER], { env, stdio: ["pipe", "pipe", "ignore"] });
       try {
         let out = "";
@@ -365,7 +369,7 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
-          params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work } },
+          params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work, ...extra } },
         });
         return child;
       } catch (err) {
@@ -374,23 +378,27 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
       }
     }
 
-    it("exits and reaps agy when stdin closes", async () => {
-      const s = sandbox();
-      let child: Awaited<ReturnType<typeof startRaw>> | undefined;
-      try {
-        child = await startRaw(s.env, s.work);
-        expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
-        child.stdin.end();
-        expect(
-          await until(() => child!.exitCode !== null || child!.signalCode !== null, 15_000),
-        ).toBe(true);
-        const [pid] = s.agyPids();
-        expect(await until(() => !alive(pid!), 5_000)).toBe(true);
-      } finally {
-        if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
-        s.cleanup();
-      }
-    }, 40_000);
+    it.each([{}, { background: true }])(
+      "exits and reaps agy when stdin closes: %j",
+      async (extra) => {
+        const s = sandbox();
+        let child: Awaited<ReturnType<typeof startRaw>> | undefined;
+        try {
+          child = await startRaw(s.env, s.work, extra);
+          expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
+          child.stdin.end();
+          expect(
+            await until(() => child!.exitCode !== null || child!.signalCode !== null, 15_000),
+          ).toBe(true);
+          const [pid] = s.agyPids();
+          expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+        } finally {
+          if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
+          s.cleanup();
+        }
+      },
+      40_000,
+    );
 
     it("reaps agy when the server is sent SIGTERM", async () => {
       const s = sandbox();
