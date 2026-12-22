@@ -8,7 +8,7 @@ var __export = (target, all) => {
 // src/index.ts
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
-// node_modules/@modelcontextprotocol/server/dist/chunk-vYduTEsO.mjs
+// node_modules/@modelcontextprotocol/server/dist/chunk-DW13PfO2.mjs
 var __create = Object.create;
 var __defProp2 = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -16,19 +16,6 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJSMin = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
-var __exportAll = (all, symbols) => {
-  let target = {};
-  for (var name in all) {
-    __defProp2(target, name, {
-      get: all[name],
-      enumerable: true
-    });
-  }
-  if (symbols) {
-    __defProp2(target, Symbol.toStringTag, { value: "Module" });
-  }
-  return target;
-};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
@@ -48,7 +35,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   enumerable: true
 }) : target, mod));
 
-// node_modules/@modelcontextprotocol/server/dist/dialects-CDpMbily.mjs
+// node_modules/@modelcontextprotocol/server/dist/dialects-DUu5i6nd.mjs
 var DRAFT_2020_12_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft/2020-12/schema"]);
 var DRAFT_2019_09_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft/2019-09/schema", "http://json-schema.org/draft/2019-09/schema"]);
 var DRAFT_07_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft-07/schema", "http://json-schema.org/draft-07/schema"]);
@@ -882,10 +869,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path26) {
-  if (!path26)
+function getElementAtPath(obj, path29) {
+  if (!path29)
     return obj;
-  return path26.reduce((acc, key) => acc?.[key], obj);
+  return path29.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1225,11 +1212,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path26, issues) {
+function prefixIssues(path29, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path26);
+    iss.path.unshift(path29);
     return iss;
   });
 }
@@ -1691,16 +1678,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path26 = []) => {
+  const processError = (error63, path29 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path29, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else {
-        const fullpath = [...path26, ...issue2.path];
+        const fullpath = [...path29, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1739,17 +1726,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path26 = []) => {
+  const processError = (error63, path29 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path26, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path29, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path26, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path29, ...issue2.path]);
       } else {
-        const fullpath = [...path26, ...issue2.path];
+        const fullpath = [...path29, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1788,8 +1775,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path26 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path26) {
+  const path29 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path29) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -17274,15 +17261,15 @@ var initializer2 = (inst, issues) => {
   if (_installedErrorProtos.has(proto))
     return;
   _installedErrorProtos.add(proto);
-  _lazyMethod(proto, "format", (self) => (mapper) => formatError(self, mapper));
-  _lazyMethod(proto, "flatten", (self) => (mapper) => flattenError(self, mapper));
-  _lazyMethod(proto, "addIssue", (self) => (issue2) => {
-    self.issues.push(issue2);
-    self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+  _lazyMethod(proto, "format", (self2) => (mapper) => formatError(self2, mapper));
+  _lazyMethod(proto, "flatten", (self2) => (mapper) => flattenError(self2, mapper));
+  _lazyMethod(proto, "addIssue", (self2) => (issue2) => {
+    self2.issues.push(issue2);
+    self2.message = JSON.stringify(self2.issues, jsonStringifyReplacer, 2);
   });
-  _lazyMethod(proto, "addIssues", (self) => (issues2) => {
-    self.issues.push(...issues2);
-    self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+  _lazyMethod(proto, "addIssues", (self2) => (issues2) => {
+    self2.issues.push(...issues2);
+    self2.message = JSON.stringify(self2.issues, jsonStringifyReplacer, 2);
   });
   Object.defineProperty(proto, "isEmpty", {
     configurable: true,
@@ -18128,7 +18115,7 @@ var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
   $ZodObjectJIT.init(inst, def);
   ZodType.init(inst, def);
   inst._zod.processJSONSchema = (ctx, json2, params) => objectProcessor(inst, ctx, json2, params);
-  util_exports.installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+  util_exports.installLazyProp(inst, "shape", (self2) => self2._zod.def.shape, false);
 }, {
   keyof() {
     return _enum2(Object.keys(this._zod.def.shape));
@@ -18927,13 +18914,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path26 = ref.slice(1).split("/").filter(Boolean);
-  if (path26.length === 0) {
+  const path29 = ref.slice(1).split("/").filter(Boolean);
+  if (path29.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path26[0] === defsKey) {
-    const key = path26[1] === void 0 ? void 0 : decodeJSONPointerSegment(path26[1]);
+  if (path29[0] === defsKey) {
+    const key = path29[1] === void 0 ? void 0 : decodeJSONPointerSegment(path29[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -19782,7 +19769,7 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// node_modules/@modelcontextprotocol/core/dist/schemas-DscsoNZN.mjs
+// node_modules/@modelcontextprotocol/core/dist/schemas-BYQFHtSy.mjs
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var SUPPORTED_PROTOCOL_VERSIONS = [
   LATEST_PROTOCOL_VERSION,
@@ -19798,15 +19785,65 @@ var SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo";
 var CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities";
 var SUBSCRIPTION_ID_META_KEY = "io.modelcontextprotocol/subscriptionId";
 var LOG_LEVEL_META_KEY = "io.modelcontextprotocol/logLevel";
+var TRACEPARENT_META_KEY = "traceparent";
+var TRACESTATE_META_KEY = "tracestate";
+var BAGGAGE_META_KEY = "baggage";
 var JSONRPC_VERSION = "2.0";
+var MAX_ISSUES = 10;
+function limitIssues(schema) {
+  let count = 0;
+  let limited;
+  function build2() {
+    const def = schema._zod.def;
+    const item = def.type === "array" ? def.element : def.valueType;
+    const counted = clone(item);
+    counted._zod.run = (payload, ctx) => {
+      if (count >= MAX_ISSUES) return payload;
+      const result = item._zod.run(payload, ctx);
+      count += result.issues.length;
+      return result;
+    };
+    return clone(schema, {
+      ...def,
+      [def.type === "array" ? "element" : "valueType"]: counted
+    });
+  }
+  schema._zod.run = (payload, ctx) => {
+    const outer = count;
+    count = 0;
+    try {
+      const result = (limited ??= build2())._zod.run(payload, ctx);
+      if (count >= MAX_ISSUES) {
+        if (result.issues.length === 0) result.issues.push({
+          code: "custom",
+          input: payload.value
+        });
+        for (const issue2 of result.issues) Object.assign(issue2, { continue: false });
+      }
+      return result;
+    } finally {
+      count = outer;
+    }
+  };
+  return schema;
+}
+function arrayOf(item) {
+  return limitIssues(array(item));
+}
+function recordOf(value) {
+  return limitIssues(record(string2(), value));
+}
+var JSONNumberSchema = any().refine((value) => typeof value === "number" && !Number.isNaN(value)).meta({ type: "number" });
 var JSONValueSchema = lazy(() => union([
   string2(),
-  number2(),
+  JSONNumberSchema,
   boolean2(),
   _null3(),
   record(string2(), JSONValueSchema),
   array(JSONValueSchema)
-]));
+]).check((ctx) => {
+  for (const issue2 of ctx.issues) Object.assign(issue2, { continue: false });
+}));
 var JSONObjectSchema = record(string2(), JSONValueSchema);
 var JSONArraySchema = array(JSONValueSchema);
 var ProgressTokenSchema = union([string2(), number2().int()]);
@@ -19875,10 +19912,10 @@ var CancelledNotificationSchema = NotificationSchema.extend({
 var IconSchema = object({
   src: string2(),
   mimeType: string2().optional(),
-  sizes: array(string2()).optional(),
+  sizes: arrayOf(string2()).optional(),
   theme: _enum2(["light", "dark"]).optional()
 });
-var IconsSchema = object({ icons: array(IconSchema).optional() });
+var IconsSchema = object({ icons: arrayOf(IconSchema).optional() });
 var BaseMetadataSchema = object({
   name: string2(),
   title: string2().optional()
@@ -19890,14 +19927,14 @@ var ImplementationSchema = BaseMetadataSchema.extend({
   websiteUrl: string2().optional(),
   description: string2().optional()
 });
-var FormElicitationCapabilitySchema = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema);
+var FormElicitationCapabilitySchema = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema.overwrite(({ applyDefaults: _applyDefaults, ...rest }) => rest));
 var ElicitationCapabilitySchema = preprocess((value) => {
   if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return { form: {} };
   return value;
 }, intersection(object({
   form: FormElicitationCapabilitySchema.optional(),
   url: JSONObjectSchema.optional()
-}), JSONObjectSchema.optional()));
+}), JSONObjectSchema.overwrite(({ form: _form, url: _url2, ...rest }) => rest).optional()));
 var ClientTasksCapabilitySchema = looseObject({
   list: JSONObjectSchema.optional(),
   cancel: JSONObjectSchema.optional(),
@@ -19912,7 +19949,7 @@ var ServerTasksCapabilitySchema = looseObject({
   requests: looseObject({ tools: looseObject({ call: JSONObjectSchema.optional() }).optional() }).optional()
 });
 var ClientCapabilitiesSchema = object({
-  experimental: record(string2(), JSONObjectSchema).optional(),
+  experimental: recordOf(JSONObjectSchema).optional(),
   sampling: object({
     context: JSONObjectSchema.optional(),
     tools: JSONObjectSchema.optional()
@@ -19920,7 +19957,7 @@ var ClientCapabilitiesSchema = object({
   elicitation: ElicitationCapabilitySchema.optional(),
   roots: object({ listChanged: boolean2().optional() }).optional(),
   tasks: ClientTasksCapabilitySchema.optional(),
-  extensions: record(string2(), JSONObjectSchema).optional()
+  extensions: recordOf(JSONObjectSchema).optional()
 });
 var InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
   protocolVersion: string2(),
@@ -19932,7 +19969,7 @@ var InitializeRequestSchema = RequestSchema.extend({
   params: InitializeRequestParamsSchema
 });
 var ServerCapabilitiesSchema = object({
-  experimental: record(string2(), JSONObjectSchema).optional(),
+  experimental: recordOf(JSONObjectSchema).optional(),
   logging: JSONObjectSchema.optional(),
   completions: JSONObjectSchema.optional(),
   prompts: object({ listChanged: boolean2().optional() }).optional(),
@@ -19942,7 +19979,7 @@ var ServerCapabilitiesSchema = object({
   }).optional(),
   tools: object({ listChanged: boolean2().optional() }).optional(),
   tasks: ServerTasksCapabilitySchema.optional(),
-  extensions: record(string2(), JSONObjectSchema).optional()
+  extensions: recordOf(JSONObjectSchema).optional()
 });
 var InitializeResultSchema = ResultSchema.extend({
   protocolVersion: string2(),
@@ -19959,7 +19996,7 @@ var DiscoverRequestSchema = RequestSchema.extend({
   params: BaseRequestParamsSchema.optional()
 });
 var DiscoverResultSchema = ResultSchema.extend({
-  supportedVersions: array(string2()),
+  supportedVersions: arrayOf(string2()),
   capabilities: ServerCapabilitiesSchema,
   instructions: string2().optional()
 });
@@ -20001,7 +20038,7 @@ var Base64Schema = string2().refine((val) => {
 var BlobResourceContentsSchema = ResourceContentsSchema.extend({ blob: Base64Schema });
 var RoleSchema = _enum2(["user", "assistant"]);
 var AnnotationsSchema = object({
-  audience: array(RoleSchema).optional(),
+  audience: arrayOf(RoleSchema).optional(),
   priority: number2().min(0).max(1).optional(),
   lastModified: iso_exports.datetime({ offset: true }).optional()
 });
@@ -20025,16 +20062,16 @@ var ResourceTemplateSchema = object({
   _meta: optional(looseObject({}))
 });
 var ListResourcesRequestSchema = PaginatedRequestSchema.extend({ method: literal("resources/list") });
-var ListResourcesResultSchema = PaginatedResultSchema.extend({ resources: array(ResourceSchema) });
+var ListResourcesResultSchema = PaginatedResultSchema.extend({ resources: arrayOf(ResourceSchema) });
 var ListResourceTemplatesRequestSchema = PaginatedRequestSchema.extend({ method: literal("resources/templates/list") });
-var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({ resourceTemplates: array(ResourceTemplateSchema) });
+var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({ resourceTemplates: arrayOf(ResourceTemplateSchema) });
 var ResourceRequestParamsSchema = BaseRequestParamsSchema.extend({ uri: string2() });
 var ReadResourceRequestParamsSchema = ResourceRequestParamsSchema;
 var ReadResourceRequestSchema = RequestSchema.extend({
   method: literal("resources/read"),
   params: ReadResourceRequestParamsSchema
 });
-var ReadResourceResultSchema = ResultSchema.extend({ contents: array(union([TextResourceContentsSchema, BlobResourceContentsSchema])) });
+var ReadResourceResultSchema = ResultSchema.extend({ contents: arrayOf(union([TextResourceContentsSchema, BlobResourceContentsSchema])) });
 var ResourceListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/list_changed"),
   params: NotificationsParamsSchema.optional()
@@ -20053,7 +20090,7 @@ var SubscriptionFilterSchema = object({
   toolsListChanged: boolean2().optional(),
   promptsListChanged: boolean2().optional(),
   resourcesListChanged: boolean2().optional(),
-  resourceSubscriptions: array(string2()).optional()
+  resourceSubscriptions: arrayOf(string2()).optional()
 });
 var SubscriptionsListenRequestParamsSchema = BaseRequestParamsSchema.extend({ notifications: SubscriptionFilterSchema });
 var SubscriptionsListenRequestSchema = RequestSchema.extend({
@@ -20081,14 +20118,14 @@ var PromptSchema = object({
   ...BaseMetadataSchema.shape,
   ...IconsSchema.shape,
   description: optional(string2()),
-  arguments: optional(array(PromptArgumentSchema)),
+  arguments: optional(arrayOf(PromptArgumentSchema)),
   _meta: optional(looseObject({}))
 });
 var ListPromptsRequestSchema = PaginatedRequestSchema.extend({ method: literal("prompts/list") });
-var ListPromptsResultSchema = PaginatedResultSchema.extend({ prompts: array(PromptSchema) });
+var ListPromptsResultSchema = PaginatedResultSchema.extend({ prompts: arrayOf(PromptSchema) });
 var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   name: string2(),
-  arguments: record(string2(), string2()).optional()
+  arguments: recordOf(string2()).optional()
 });
 var GetPromptRequestSchema = RequestSchema.extend({
   method: literal("prompts/get"),
@@ -20141,7 +20178,7 @@ var PromptMessageSchema = object({
 });
 var GetPromptResultSchema = ResultSchema.extend({
   description: string2().optional(),
-  messages: array(PromptMessageSchema)
+  messages: arrayOf(PromptMessageSchema)
 });
 var PromptListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/prompts/list_changed"),
@@ -20165,8 +20202,8 @@ var ToolSchema = object({
   description: string2().optional(),
   inputSchema: object({
     type: literal("object"),
-    properties: record(string2(), JSONValueSchema).optional(),
-    required: array(string2()).optional()
+    properties: recordOf(JSONValueSchema).optional(),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown()),
   outputSchema: looseObject({ $schema: string2().optional() }).optional(),
   annotations: ToolAnnotationsSchema.optional(),
@@ -20174,9 +20211,9 @@ var ToolSchema = object({
   _meta: record(string2(), unknown()).optional()
 });
 var ListToolsRequestSchema = PaginatedRequestSchema.extend({ method: literal("tools/list") });
-var ListToolsResultSchema = PaginatedResultSchema.extend({ tools: array(ToolSchema) });
+var ListToolsResultSchema = PaginatedResultSchema.extend({ tools: arrayOf(ToolSchema) });
 var CallToolResultSchema = ResultSchema.extend({
-  content: array(ContentBlockSchema).default([]),
+  content: arrayOf(ContentBlockSchema).default([]),
   structuredContent: unknown().optional(),
   isError: boolean2().optional()
 });
@@ -20223,7 +20260,7 @@ var LoggingMessageNotificationSchema = NotificationSchema.extend({
 });
 var ModelHintSchema = object({ name: string2().optional() });
 var ModelPreferencesSchema = object({
-  hints: array(ModelHintSchema).optional(),
+  hints: arrayOf(ModelHintSchema).optional(),
   costPriority: number2().min(0).max(1).optional(),
   speedPriority: number2().min(0).max(1).optional(),
   intelligencePriority: number2().min(0).max(1).optional()
@@ -20236,7 +20273,7 @@ var ToolChoiceSchema = object({ mode: _enum2([
 var ToolResultContentSchema = object({
   type: literal("tool_result"),
   toolUseId: string2().describe("The unique identifier for the corresponding tool call."),
-  content: array(ContentBlockSchema),
+  content: arrayOf(ContentBlockSchema),
   structuredContent: unknown().optional(),
   isError: boolean2().optional(),
   _meta: record(string2(), unknown()).optional()
@@ -20255,11 +20292,11 @@ var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
 ]);
 var SamplingMessageSchema = object({
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)]),
   _meta: record(string2(), unknown()).optional()
 });
 var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
-  messages: array(SamplingMessageSchema),
+  messages: arrayOf(SamplingMessageSchema),
   modelPreferences: ModelPreferencesSchema.optional(),
   systemPrompt: string2().optional(),
   includeContext: _enum2([
@@ -20269,9 +20306,9 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
   ]).optional(),
   temperature: number2().optional(),
   maxTokens: number2().int(),
-  stopSequences: array(string2()).optional(),
+  stopSequences: arrayOf(string2()).optional(),
   metadata: JSONObjectSchema.optional(),
-  tools: array(ToolSchema).optional(),
+  tools: arrayOf(ToolSchema).optional(),
   toolChoice: ToolChoiceSchema.optional()
 });
 var CreateMessageRequestSchema = RequestSchema.extend({
@@ -20297,7 +20334,7 @@ var CreateMessageResultWithToolsSchema = ResultSchema.extend({
     "toolUse"
   ]).or(string2())),
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)])
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)])
 });
 var BooleanSchemaSchema = object({
   type: literal("boolean"),
@@ -20331,14 +20368,14 @@ var UntitledSingleSelectEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
+  enum: arrayOf(string2()),
   default: string2().optional()
 });
 var TitledSingleSelectEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  oneOf: array(object({
+  oneOf: arrayOf(object({
     const: string2(),
     title: string2()
   })),
@@ -20348,8 +20385,8 @@ var LegacyTitledEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
-  enumNames: array(string2()).optional(),
+  enum: arrayOf(string2()),
+  enumNames: arrayOf(string2()).optional(),
   default: string2().optional()
 });
 var SingleSelectEnumSchemaSchema = union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]);
@@ -20361,9 +20398,9 @@ var UntitledMultiSelectEnumSchemaSchema = object({
   maxItems: number2().optional(),
   items: object({
     type: literal("string"),
-    enum: array(string2())
+    enum: arrayOf(string2())
   }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var TitledMultiSelectEnumSchemaSchema = object({
   type: literal("array"),
@@ -20371,11 +20408,11 @@ var TitledMultiSelectEnumSchemaSchema = object({
   description: string2().optional(),
   minItems: number2().optional(),
   maxItems: number2().optional(),
-  items: object({ anyOf: array(object({
+  items: object({ anyOf: arrayOf(object({
     const: string2(),
     title: string2()
   })) }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var MultiSelectEnumSchemaSchema = union([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema]);
 var EnumSchemaSchema = union([
@@ -20394,8 +20431,8 @@ var ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
   message: string2(),
   requestedSchema: object({
     type: literal("object"),
-    properties: record(string2(), PrimitiveSchemaDefinitionSchema),
-    required: array(string2()).optional()
+    properties: recordOf(PrimitiveSchemaDefinitionSchema),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown())
 });
 var ElicitRequestURLParamsSchema = TaskAugmentedRequestParamsSchema.extend({
@@ -20420,11 +20457,11 @@ var ElicitResultSchema = ResultSchema.extend({
     "decline",
     "cancel"
   ]),
-  content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([
+  content: preprocess((val) => val === null ? void 0 : val, recordOf(union([
     string2(),
     number2(),
     boolean2(),
-    array(string2())
+    arrayOf(string2())
   ])).optional())
 });
 var ResourceTemplateReferenceSchema = object({
@@ -20441,14 +20478,14 @@ var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
     name: string2(),
     value: string2()
   }),
-  context: object({ arguments: record(string2(), string2()).optional() }).optional()
+  context: object({ arguments: recordOf(string2()).optional() }).optional()
 });
 var CompleteRequestSchema = RequestSchema.extend({
   method: literal("completion/complete"),
   params: CompleteRequestParamsSchema
 });
 var CompleteResultSchema = ResultSchema.extend({ completion: looseObject({
-  values: array(string2()).max(100),
+  values: limitIssues(array(string2()).max(100)),
   total: optional(number2().int()),
   hasMore: optional(boolean2())
 }) });
@@ -20461,7 +20498,7 @@ var ListRootsRequestSchema = RequestSchema.extend({
   method: literal("roots/list"),
   params: BaseRequestParamsSchema.optional()
 });
-var ListRootsResultSchema = ResultSchema.extend({ roots: array(RootSchema) });
+var ListRootsResultSchema = ResultSchema.extend({ roots: arrayOf(RootSchema) });
 var RootsListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/roots/list_changed"),
   params: NotificationsParamsSchema.optional()
@@ -20503,7 +20540,7 @@ var GetTaskPayloadRequestSchema = RequestSchema.extend({
 });
 var GetTaskPayloadResultSchema = ResultSchema.loose();
 var ListTasksRequestSchema = PaginatedRequestSchema.extend({ method: literal("tasks/list") });
-var ListTasksResultSchema = PaginatedResultSchema.extend({ tasks: array(TaskSchema) });
+var ListTasksResultSchema = PaginatedResultSchema.extend({ tasks: arrayOf(TaskSchema) });
 var CancelTaskRequestSchema = RequestSchema.extend({
   method: literal("tasks/cancel"),
   params: BaseRequestParamsSchema.extend({ taskId: string2() })
@@ -20571,161 +20608,1049 @@ var ServerResultSchema = union([
   SubscriptionsListenResultSchema
 ]);
 
-// node_modules/@modelcontextprotocol/core/dist/auth-UMQCo-ad.mjs
-var SafeUrlSchema = url().superRefine((val, ctx) => {
-  if (!URL.canParse(val)) {
-    ctx.addIssue({
-      code: ZodIssueCode.custom,
-      message: "URL must be parseable",
-      fatal: true
-    });
-    return NEVER;
-  }
-}).refine((url2) => {
-  const u = new URL(url2);
-  return u.protocol !== "javascript:" && u.protocol !== "data:" && u.protocol !== "vbscript:";
-}, { message: "URL cannot use javascript:, data:, or vbscript: scheme" });
-var OAuthProtectedResourceMetadataSchema = looseObject({
-  resource: string2().url(),
-  authorization_servers: array(SafeUrlSchema).optional(),
-  jwks_uri: string2().url().optional(),
-  scopes_supported: array(string2()).optional(),
-  bearer_methods_supported: array(string2()).optional(),
-  resource_signing_alg_values_supported: array(string2()).optional(),
-  resource_name: string2().optional(),
-  resource_documentation: string2().optional(),
-  resource_policy_uri: string2().url().optional(),
-  resource_tos_uri: string2().url().optional(),
-  tls_client_certificate_bound_access_tokens: boolean2().optional(),
-  authorization_details_types_supported: array(string2()).optional(),
-  dpop_signing_alg_values_supported: array(string2()).optional(),
-  dpop_bound_access_tokens_required: boolean2().optional()
-});
-var OAuthMetadataSchema = looseObject({
-  issuer: string2(),
-  authorization_endpoint: SafeUrlSchema,
-  token_endpoint: SafeUrlSchema,
-  registration_endpoint: SafeUrlSchema.optional(),
-  scopes_supported: array(string2()).optional(),
-  response_types_supported: array(string2()),
-  response_modes_supported: array(string2()).optional(),
-  grant_types_supported: array(string2()).optional(),
-  token_endpoint_auth_methods_supported: array(string2()).optional(),
-  token_endpoint_auth_signing_alg_values_supported: array(string2()).optional(),
-  service_documentation: SafeUrlSchema.optional(),
-  revocation_endpoint: SafeUrlSchema.optional(),
-  revocation_endpoint_auth_methods_supported: array(string2()).optional(),
-  revocation_endpoint_auth_signing_alg_values_supported: array(string2()).optional(),
-  introspection_endpoint: string2().optional(),
-  introspection_endpoint_auth_methods_supported: array(string2()).optional(),
-  introspection_endpoint_auth_signing_alg_values_supported: array(string2()).optional(),
-  code_challenge_methods_supported: array(string2()).optional(),
-  client_id_metadata_document_supported: boolean2().optional(),
-  authorization_response_iss_parameter_supported: boolean2().optional().catch(void 0),
-  dpop_signing_alg_values_supported: array(string2()).optional()
-});
-var OpenIdProviderMetadataSchema = looseObject({
-  issuer: string2(),
-  authorization_endpoint: SafeUrlSchema,
-  token_endpoint: SafeUrlSchema,
-  userinfo_endpoint: SafeUrlSchema.optional(),
-  jwks_uri: SafeUrlSchema,
-  registration_endpoint: SafeUrlSchema.optional(),
-  scopes_supported: array(string2()).optional(),
-  response_types_supported: array(string2()),
-  response_modes_supported: array(string2()).optional(),
-  grant_types_supported: array(string2()).optional(),
-  acr_values_supported: array(string2()).optional(),
-  subject_types_supported: array(string2()),
-  id_token_signing_alg_values_supported: array(string2()),
-  id_token_encryption_alg_values_supported: array(string2()).optional(),
-  id_token_encryption_enc_values_supported: array(string2()).optional(),
-  userinfo_signing_alg_values_supported: array(string2()).optional(),
-  userinfo_encryption_alg_values_supported: array(string2()).optional(),
-  userinfo_encryption_enc_values_supported: array(string2()).optional(),
-  request_object_signing_alg_values_supported: array(string2()).optional(),
-  request_object_encryption_alg_values_supported: array(string2()).optional(),
-  request_object_encryption_enc_values_supported: array(string2()).optional(),
-  token_endpoint_auth_methods_supported: array(string2()).optional(),
-  token_endpoint_auth_signing_alg_values_supported: array(string2()).optional(),
-  display_values_supported: array(string2()).optional(),
-  claim_types_supported: array(string2()).optional(),
-  claims_supported: array(string2()).optional(),
-  service_documentation: string2().optional(),
-  claims_locales_supported: array(string2()).optional(),
-  ui_locales_supported: array(string2()).optional(),
-  claims_parameter_supported: boolean2().optional(),
-  request_parameter_supported: boolean2().optional(),
-  request_uri_parameter_supported: boolean2().optional(),
-  require_request_uri_registration: boolean2().optional(),
-  op_policy_uri: SafeUrlSchema.optional(),
-  op_tos_uri: SafeUrlSchema.optional(),
-  client_id_metadata_document_supported: boolean2().optional(),
-  authorization_response_iss_parameter_supported: boolean2().optional().catch(void 0)
-});
-var OpenIdProviderDiscoveryMetadataSchema = object({
-  ...OpenIdProviderMetadataSchema.shape,
-  ...OAuthMetadataSchema.pick({ code_challenge_methods_supported: true }).shape
-});
-var OAuthTokensSchema = object({
-  access_token: string2(),
-  id_token: string2().optional(),
-  token_type: string2(),
-  expires_in: coerce_exports.number().optional(),
-  scope: string2().optional(),
-  refresh_token: string2().optional(),
-  issuer: string2().optional().catch(void 0)
-}).strip();
-var IdJagTokenExchangeResponseSchema = object({
-  issued_token_type: literal("urn:ietf:params:oauth:token-type:id-jag"),
-  access_token: string2(),
-  token_type: string2().optional(),
-  expires_in: number2().optional(),
-  scope: string2().optional()
-}).strip();
-var OAuthErrorResponseSchema = object({
-  error: string2(),
-  error_description: string2().optional(),
-  error_uri: string2().optional()
-});
-var OptionalSafeUrlSchema = SafeUrlSchema.optional().or(literal("").transform(() => void 0));
-var OAuthClientMetadataSchema = object({
-  redirect_uris: array(SafeUrlSchema),
-  token_endpoint_auth_method: string2().optional(),
-  grant_types: array(string2()).optional(),
-  response_types: array(string2()).optional(),
-  application_type: string2().optional(),
-  client_name: string2().optional(),
-  client_uri: SafeUrlSchema.optional(),
-  logo_uri: OptionalSafeUrlSchema,
-  scope: string2().optional(),
-  contacts: array(string2()).optional(),
-  tos_uri: OptionalSafeUrlSchema,
-  policy_uri: string2().optional(),
-  jwks_uri: SafeUrlSchema.optional(),
-  jwks: any().optional(),
-  software_id: string2().optional(),
-  software_version: string2().optional(),
-  software_statement: string2().optional()
-}).strip();
-var OAuthClientInformationSchema = object({
-  client_id: string2(),
-  client_secret: string2().optional(),
-  client_id_issued_at: number2().optional(),
-  client_secret_expires_at: number2().optional(),
-  issuer: string2().optional().catch(void 0)
-}).strip();
-var OAuthClientInformationFullSchema = OAuthClientMetadataSchema.merge(OAuthClientInformationSchema);
-var OAuthClientRegistrationErrorSchema = object({
-  error: string2(),
-  error_description: string2().optional()
-}).strip();
-var OAuthTokenRevocationRequestSchema = object({
-  token: string2(),
-  token_type_hint: string2().optional()
-}).strip();
+// node_modules/@opentelemetry/api/build/esm/version.js
+var VERSION = "1.9.1";
 
-// node_modules/@modelcontextprotocol/server/dist/src-DdvbAHrR.mjs
+// node_modules/@opentelemetry/api/build/esm/internal/semver.js
+var re = /^(\d+)\.(\d+)\.(\d+)(-(.+))?$/;
+function _makeCompatibilityCheck(ownVersion) {
+  const acceptedVersions = /* @__PURE__ */ new Set([ownVersion]);
+  const rejectedVersions = /* @__PURE__ */ new Set();
+  const myVersionMatch = ownVersion.match(re);
+  if (!myVersionMatch) {
+    return () => false;
+  }
+  const ownVersionParsed = {
+    major: +myVersionMatch[1],
+    minor: +myVersionMatch[2],
+    patch: +myVersionMatch[3],
+    prerelease: myVersionMatch[4]
+  };
+  if (ownVersionParsed.prerelease != null) {
+    return function isExactmatch(globalVersion) {
+      return globalVersion === ownVersion;
+    };
+  }
+  function _reject(v) {
+    rejectedVersions.add(v);
+    return false;
+  }
+  function _accept(v) {
+    acceptedVersions.add(v);
+    return true;
+  }
+  return function isCompatible2(globalVersion) {
+    if (acceptedVersions.has(globalVersion)) {
+      return true;
+    }
+    if (rejectedVersions.has(globalVersion)) {
+      return false;
+    }
+    const globalVersionMatch = globalVersion.match(re);
+    if (!globalVersionMatch) {
+      return _reject(globalVersion);
+    }
+    const globalVersionParsed = {
+      major: +globalVersionMatch[1],
+      minor: +globalVersionMatch[2],
+      patch: +globalVersionMatch[3],
+      prerelease: globalVersionMatch[4]
+    };
+    if (globalVersionParsed.prerelease != null) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major !== globalVersionParsed.major) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major === 0) {
+      if (ownVersionParsed.minor === globalVersionParsed.minor && ownVersionParsed.patch <= globalVersionParsed.patch) {
+        return _accept(globalVersion);
+      }
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.minor <= globalVersionParsed.minor) {
+      return _accept(globalVersion);
+    }
+    return _reject(globalVersion);
+  };
+}
+var isCompatible = _makeCompatibilityCheck(VERSION);
+
+// node_modules/@opentelemetry/api/build/esm/internal/global-utils.js
+var major = VERSION.split(".")[0];
+var GLOBAL_OPENTELEMETRY_API_KEY = /* @__PURE__ */ Symbol.for(`opentelemetry.js.api.${major}`);
+var _global = typeof globalThis === "object" ? globalThis : typeof self === "object" ? self : typeof window === "object" ? window : typeof global === "object" ? global : {};
+function registerGlobal(type, instance, diag2, allowOverride = false) {
+  var _a3;
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY] = (_a3 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) !== null && _a3 !== void 0 ? _a3 : {
+    version: VERSION
+  };
+  if (!allowOverride && api[type]) {
+    const err = new Error(`@opentelemetry/api: Attempted duplicate registration of API: ${type}`);
+    diag2.error(err.stack || err.message);
+    return false;
+  }
+  if (api.version !== VERSION) {
+    const err = new Error(`@opentelemetry/api: Registration of version v${api.version} for ${type} does not match previously registered API v${VERSION}`);
+    diag2.error(err.stack || err.message);
+    return false;
+  }
+  api[type] = instance;
+  diag2.debug(`@opentelemetry/api: Registered a global for ${type} v${VERSION}.`);
+  return true;
+}
+function getGlobal(type) {
+  var _a3, _b;
+  const globalVersion = (_a3 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _a3 === void 0 ? void 0 : _a3.version;
+  if (!globalVersion || !isCompatible(globalVersion)) {
+    return;
+  }
+  return (_b = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _b === void 0 ? void 0 : _b[type];
+}
+function unregisterGlobal(type, diag2) {
+  diag2.debug(`@opentelemetry/api: Unregistering a global for ${type} v${VERSION}.`);
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY];
+  if (api) {
+    delete api[type];
+  }
+}
+
+// node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js
+var DiagComponentLogger = class {
+  constructor(props) {
+    this._namespace = props.namespace || "DiagComponentLogger";
+  }
+  debug(...args) {
+    return logProxy("debug", this._namespace, args);
+  }
+  error(...args) {
+    return logProxy("error", this._namespace, args);
+  }
+  info(...args) {
+    return logProxy("info", this._namespace, args);
+  }
+  warn(...args) {
+    return logProxy("warn", this._namespace, args);
+  }
+  verbose(...args) {
+    return logProxy("verbose", this._namespace, args);
+  }
+};
+function logProxy(funcName, namespace, args) {
+  const logger = getGlobal("diag");
+  if (!logger) {
+    return;
+  }
+  return logger[funcName](namespace, ...args);
+}
+
+// node_modules/@opentelemetry/api/build/esm/diag/types.js
+var DiagLogLevel;
+(function(DiagLogLevel2) {
+  DiagLogLevel2[DiagLogLevel2["NONE"] = 0] = "NONE";
+  DiagLogLevel2[DiagLogLevel2["ERROR"] = 30] = "ERROR";
+  DiagLogLevel2[DiagLogLevel2["WARN"] = 50] = "WARN";
+  DiagLogLevel2[DiagLogLevel2["INFO"] = 60] = "INFO";
+  DiagLogLevel2[DiagLogLevel2["DEBUG"] = 70] = "DEBUG";
+  DiagLogLevel2[DiagLogLevel2["VERBOSE"] = 80] = "VERBOSE";
+  DiagLogLevel2[DiagLogLevel2["ALL"] = 9999] = "ALL";
+})(DiagLogLevel || (DiagLogLevel = {}));
+
+// node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js
+function createLogLevelDiagLogger(maxLevel, logger) {
+  if (maxLevel < DiagLogLevel.NONE) {
+    maxLevel = DiagLogLevel.NONE;
+  } else if (maxLevel > DiagLogLevel.ALL) {
+    maxLevel = DiagLogLevel.ALL;
+  }
+  logger = logger || {};
+  function _filterFunc(funcName, theLevel) {
+    const theFunc = logger[funcName];
+    if (typeof theFunc === "function" && maxLevel >= theLevel) {
+      return theFunc.bind(logger);
+    }
+    return function() {
+    };
+  }
+  return {
+    error: _filterFunc("error", DiagLogLevel.ERROR),
+    warn: _filterFunc("warn", DiagLogLevel.WARN),
+    info: _filterFunc("info", DiagLogLevel.INFO),
+    debug: _filterFunc("debug", DiagLogLevel.DEBUG),
+    verbose: _filterFunc("verbose", DiagLogLevel.VERBOSE)
+  };
+}
+
+// node_modules/@opentelemetry/api/build/esm/api/diag.js
+var API_NAME = "diag";
+var DiagAPI = class _DiagAPI {
+  /** Get the singleton instance of the DiagAPI API */
+  static instance() {
+    if (!this._instance) {
+      this._instance = new _DiagAPI();
+    }
+    return this._instance;
+  }
+  /**
+   * Private internal constructor
+   * @private
+   */
+  constructor() {
+    function _logProxy(funcName) {
+      return function(...args) {
+        const logger = getGlobal("diag");
+        if (!logger)
+          return;
+        return logger[funcName](...args);
+      };
+    }
+    const self2 = this;
+    const setLogger = (logger, optionsOrLogLevel = { logLevel: DiagLogLevel.INFO }) => {
+      var _a3, _b, _c;
+      if (logger === self2) {
+        const err = new Error("Cannot use diag as the logger for itself. Please use a DiagLogger implementation like ConsoleDiagLogger or a custom implementation");
+        self2.error((_a3 = err.stack) !== null && _a3 !== void 0 ? _a3 : err.message);
+        return false;
+      }
+      if (typeof optionsOrLogLevel === "number") {
+        optionsOrLogLevel = {
+          logLevel: optionsOrLogLevel
+        };
+      }
+      const oldLogger = getGlobal("diag");
+      const newLogger = createLogLevelDiagLogger((_b = optionsOrLogLevel.logLevel) !== null && _b !== void 0 ? _b : DiagLogLevel.INFO, logger);
+      if (oldLogger && !optionsOrLogLevel.suppressOverrideMessage) {
+        const stack = (_c = new Error().stack) !== null && _c !== void 0 ? _c : "<failed to generate stacktrace>";
+        oldLogger.warn(`Current logger will be overwritten from ${stack}`);
+        newLogger.warn(`Current logger will overwrite one already registered from ${stack}`);
+      }
+      return registerGlobal("diag", newLogger, self2, true);
+    };
+    self2.setLogger = setLogger;
+    self2.disable = () => {
+      unregisterGlobal(API_NAME, self2);
+    };
+    self2.createComponentLogger = (options) => {
+      return new DiagComponentLogger(options);
+    };
+    self2.verbose = _logProxy("verbose");
+    self2.debug = _logProxy("debug");
+    self2.info = _logProxy("info");
+    self2.warn = _logProxy("warn");
+    self2.error = _logProxy("error");
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js
+var BaggageImpl = class _BaggageImpl {
+  constructor(entries) {
+    this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
+  }
+  getEntry(key) {
+    const entry = this._entries.get(key);
+    if (!entry) {
+      return void 0;
+    }
+    return Object.assign({}, entry);
+  }
+  getAllEntries() {
+    return Array.from(this._entries.entries());
+  }
+  setEntry(key, entry) {
+    const newBaggage = new _BaggageImpl(this._entries);
+    newBaggage._entries.set(key, entry);
+    return newBaggage;
+  }
+  removeEntry(key) {
+    const newBaggage = new _BaggageImpl(this._entries);
+    newBaggage._entries.delete(key);
+    return newBaggage;
+  }
+  removeEntries(...keys) {
+    const newBaggage = new _BaggageImpl(this._entries);
+    for (const key of keys) {
+      newBaggage._entries.delete(key);
+    }
+    return newBaggage;
+  }
+  clear() {
+    return new _BaggageImpl();
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/baggage/utils.js
+var diag = DiagAPI.instance();
+function createBaggage(entries = {}) {
+  return new BaggageImpl(new Map(Object.entries(entries)));
+}
+
+// node_modules/@opentelemetry/api/build/esm/context/context.js
+function createContextKey(description) {
+  return Symbol.for(description);
+}
+var BaseContext = class _BaseContext {
+  /**
+   * Construct a new context which inherits values from an optional parent context.
+   *
+   * @param parentContext a context from which to inherit values
+   */
+  constructor(parentContext) {
+    const self2 = this;
+    self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
+    self2.getValue = (key) => self2._currentContext.get(key);
+    self2.setValue = (key, value) => {
+      const context2 = new _BaseContext(self2._currentContext);
+      context2._currentContext.set(key, value);
+      return context2;
+    };
+    self2.deleteValue = (key) => {
+      const context2 = new _BaseContext(self2._currentContext);
+      context2._currentContext.delete(key);
+      return context2;
+    };
+  }
+};
+var ROOT_CONTEXT = new BaseContext();
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js
+var NoopMeter = class {
+  constructor() {
+  }
+  /**
+   * @see {@link Meter.createGauge}
+   */
+  createGauge(_name, _options) {
+    return NOOP_GAUGE_METRIC;
+  }
+  /**
+   * @see {@link Meter.createHistogram}
+   */
+  createHistogram(_name, _options) {
+    return NOOP_HISTOGRAM_METRIC;
+  }
+  /**
+   * @see {@link Meter.createCounter}
+   */
+  createCounter(_name, _options) {
+    return NOOP_COUNTER_METRIC;
+  }
+  /**
+   * @see {@link Meter.createUpDownCounter}
+   */
+  createUpDownCounter(_name, _options) {
+    return NOOP_UP_DOWN_COUNTER_METRIC;
+  }
+  /**
+   * @see {@link Meter.createObservableGauge}
+   */
+  createObservableGauge(_name, _options) {
+    return NOOP_OBSERVABLE_GAUGE_METRIC;
+  }
+  /**
+   * @see {@link Meter.createObservableCounter}
+   */
+  createObservableCounter(_name, _options) {
+    return NOOP_OBSERVABLE_COUNTER_METRIC;
+  }
+  /**
+   * @see {@link Meter.createObservableUpDownCounter}
+   */
+  createObservableUpDownCounter(_name, _options) {
+    return NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
+  }
+  /**
+   * @see {@link Meter.addBatchObservableCallback}
+   */
+  addBatchObservableCallback(_callback, _observables) {
+  }
+  /**
+   * @see {@link Meter.removeBatchObservableCallback}
+   */
+  removeBatchObservableCallback(_callback) {
+  }
+};
+var NoopMetric = class {
+};
+var NoopCounterMetric = class extends NoopMetric {
+  add(_value, _attributes) {
+  }
+};
+var NoopUpDownCounterMetric = class extends NoopMetric {
+  add(_value, _attributes) {
+  }
+};
+var NoopGaugeMetric = class extends NoopMetric {
+  record(_value, _attributes) {
+  }
+};
+var NoopHistogramMetric = class extends NoopMetric {
+  record(_value, _attributes) {
+  }
+};
+var NoopObservableMetric = class {
+  addCallback(_callback) {
+  }
+  removeCallback(_callback) {
+  }
+};
+var NoopObservableCounterMetric = class extends NoopObservableMetric {
+};
+var NoopObservableGaugeMetric = class extends NoopObservableMetric {
+};
+var NoopObservableUpDownCounterMetric = class extends NoopObservableMetric {
+};
+var NOOP_METER = new NoopMeter();
+var NOOP_COUNTER_METRIC = new NoopCounterMetric();
+var NOOP_GAUGE_METRIC = new NoopGaugeMetric();
+var NOOP_HISTOGRAM_METRIC = new NoopHistogramMetric();
+var NOOP_UP_DOWN_COUNTER_METRIC = new NoopUpDownCounterMetric();
+var NOOP_OBSERVABLE_COUNTER_METRIC = new NoopObservableCounterMetric();
+var NOOP_OBSERVABLE_GAUGE_METRIC = new NoopObservableGaugeMetric();
+var NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC = new NoopObservableUpDownCounterMetric();
+
+// node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js
+var defaultTextMapGetter = {
+  get(carrier, key) {
+    if (carrier == null) {
+      return void 0;
+    }
+    return carrier[key];
+  },
+  keys(carrier) {
+    if (carrier == null) {
+      return [];
+    }
+    return Object.keys(carrier);
+  }
+};
+var defaultTextMapSetter = {
+  set(carrier, key, value) {
+    if (carrier == null) {
+      return;
+    }
+    carrier[key] = value;
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js
+var NoopContextManager = class {
+  active() {
+    return ROOT_CONTEXT;
+  }
+  with(_context, fn, thisArg, ...args) {
+    return fn.call(thisArg, ...args);
+  }
+  bind(_context, target) {
+    return target;
+  }
+  enable() {
+    return this;
+  }
+  disable() {
+    return this;
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/api/context.js
+var API_NAME2 = "context";
+var NOOP_CONTEXT_MANAGER = new NoopContextManager();
+var ContextAPI = class _ContextAPI {
+  /** Empty private constructor prevents end users from constructing a new instance of the API */
+  constructor() {
+  }
+  /** Get the singleton instance of the Context API */
+  static getInstance() {
+    if (!this._instance) {
+      this._instance = new _ContextAPI();
+    }
+    return this._instance;
+  }
+  /**
+   * Set the current context manager.
+   *
+   * @returns true if the context manager was successfully registered, else false
+   */
+  setGlobalContextManager(contextManager) {
+    return registerGlobal(API_NAME2, contextManager, DiagAPI.instance());
+  }
+  /**
+   * Get the currently active context
+   */
+  active() {
+    return this._getContextManager().active();
+  }
+  /**
+   * Execute a function with an active context
+   *
+   * @param context context to be active during function execution
+   * @param fn function to execute in a context
+   * @param thisArg optional receiver to be used for calling fn
+   * @param args optional arguments forwarded to fn
+   */
+  with(context2, fn, thisArg, ...args) {
+    return this._getContextManager().with(context2, fn, thisArg, ...args);
+  }
+  /**
+   * Bind a context to a target function or event emitter
+   *
+   * @param context context to bind to the event emitter or function. Defaults to the currently active context
+   * @param target function or event emitter to bind
+   */
+  bind(context2, target) {
+    return this._getContextManager().bind(context2, target);
+  }
+  _getContextManager() {
+    return getGlobal(API_NAME2) || NOOP_CONTEXT_MANAGER;
+  }
+  /** Disable and remove the global context manager */
+  disable() {
+    this._getContextManager().disable();
+    unregisterGlobal(API_NAME2, DiagAPI.instance());
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js
+var TraceFlags;
+(function(TraceFlags2) {
+  TraceFlags2[TraceFlags2["NONE"] = 0] = "NONE";
+  TraceFlags2[TraceFlags2["SAMPLED"] = 1] = "SAMPLED";
+})(TraceFlags || (TraceFlags = {}));
+
+// node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js
+var INVALID_SPANID = "0000000000000000";
+var INVALID_TRACEID = "00000000000000000000000000000000";
+var INVALID_SPAN_CONTEXT = {
+  traceId: INVALID_TRACEID,
+  spanId: INVALID_SPANID,
+  traceFlags: TraceFlags.NONE
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js
+var NonRecordingSpan = class {
+  constructor(spanContext = INVALID_SPAN_CONTEXT) {
+    this._spanContext = spanContext;
+  }
+  // Returns a SpanContext.
+  spanContext() {
+    return this._spanContext;
+  }
+  // By default does nothing
+  setAttribute(_key, _value) {
+    return this;
+  }
+  // By default does nothing
+  setAttributes(_attributes) {
+    return this;
+  }
+  // By default does nothing
+  addEvent(_name, _attributes) {
+    return this;
+  }
+  addLink(_link) {
+    return this;
+  }
+  addLinks(_links) {
+    return this;
+  }
+  // By default does nothing
+  setStatus(_status) {
+    return this;
+  }
+  // By default does nothing
+  updateName(_name) {
+    return this;
+  }
+  // By default does nothing
+  end(_endTime) {
+  }
+  // isRecording always returns false for NonRecordingSpan.
+  isRecording() {
+    return false;
+  }
+  // By default does nothing
+  recordException(_exception, _time) {
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/context-utils.js
+var SPAN_KEY = createContextKey("OpenTelemetry Context Key SPAN");
+function getSpan(context2) {
+  return context2.getValue(SPAN_KEY) || void 0;
+}
+function getActiveSpan() {
+  return getSpan(ContextAPI.getInstance().active());
+}
+function setSpan(context2, span) {
+  return context2.setValue(SPAN_KEY, span);
+}
+function deleteSpan(context2) {
+  return context2.deleteValue(SPAN_KEY);
+}
+function setSpanContext(context2, spanContext) {
+  return setSpan(context2, new NonRecordingSpan(spanContext));
+}
+function getSpanContext(context2) {
+  var _a3;
+  return (_a3 = getSpan(context2)) === null || _a3 === void 0 ? void 0 : _a3.spanContext();
+}
+
+// node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js
+var isHex = new Uint8Array([
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1
+]);
+function isValidHex(id, length) {
+  if (typeof id !== "string" || id.length !== length)
+    return false;
+  let r = 0;
+  for (let i = 0; i < id.length; i += 4) {
+    r += (isHex[id.charCodeAt(i)] | 0) + (isHex[id.charCodeAt(i + 1)] | 0) + (isHex[id.charCodeAt(i + 2)] | 0) + (isHex[id.charCodeAt(i + 3)] | 0);
+  }
+  return r === length;
+}
+function isValidTraceId(traceId) {
+  return isValidHex(traceId, 32) && traceId !== INVALID_TRACEID;
+}
+function isValidSpanId(spanId) {
+  return isValidHex(spanId, 16) && spanId !== INVALID_SPANID;
+}
+function isSpanContextValid(spanContext) {
+  return isValidTraceId(spanContext.traceId) && isValidSpanId(spanContext.spanId);
+}
+function wrapSpanContext(spanContext) {
+  return new NonRecordingSpan(spanContext);
+}
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js
+var contextApi = ContextAPI.getInstance();
+var NoopTracer = class {
+  // startSpan starts a noop span.
+  startSpan(name, options, context2 = contextApi.active()) {
+    const root = Boolean(options === null || options === void 0 ? void 0 : options.root);
+    if (root) {
+      return new NonRecordingSpan();
+    }
+    const parentFromContext = context2 && getSpanContext(context2);
+    if (isSpanContext(parentFromContext) && isSpanContextValid(parentFromContext)) {
+      return new NonRecordingSpan(parentFromContext);
+    } else {
+      return new NonRecordingSpan();
+    }
+  }
+  startActiveSpan(name, arg2, arg3, arg4) {
+    let opts;
+    let ctx;
+    let fn;
+    if (arguments.length < 2) {
+      return;
+    } else if (arguments.length === 2) {
+      fn = arg2;
+    } else if (arguments.length === 3) {
+      opts = arg2;
+      fn = arg3;
+    } else {
+      opts = arg2;
+      ctx = arg3;
+      fn = arg4;
+    }
+    const parentContext = ctx !== null && ctx !== void 0 ? ctx : contextApi.active();
+    const span = this.startSpan(name, opts, parentContext);
+    const contextWithSpanSet = setSpan(parentContext, span);
+    return contextApi.with(contextWithSpanSet, fn, void 0, span);
+  }
+};
+function isSpanContext(spanContext) {
+  return spanContext !== null && typeof spanContext === "object" && "spanId" in spanContext && typeof spanContext["spanId"] === "string" && "traceId" in spanContext && typeof spanContext["traceId"] === "string" && "traceFlags" in spanContext && typeof spanContext["traceFlags"] === "number";
+}
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js
+var NOOP_TRACER = new NoopTracer();
+var ProxyTracer = class {
+  constructor(provider, name, version2, options) {
+    this._provider = provider;
+    this.name = name;
+    this.version = version2;
+    this.options = options;
+  }
+  startSpan(name, options, context2) {
+    return this._getTracer().startSpan(name, options, context2);
+  }
+  startActiveSpan(_name, _options, _context, _fn) {
+    const tracer = this._getTracer();
+    return Reflect.apply(tracer.startActiveSpan, tracer, arguments);
+  }
+  /**
+   * Try to get a tracer from the proxy tracer provider.
+   * If the proxy tracer provider has no delegate, return a noop tracer.
+   */
+  _getTracer() {
+    if (this._delegate) {
+      return this._delegate;
+    }
+    const tracer = this._provider.getDelegateTracer(this.name, this.version, this.options);
+    if (!tracer) {
+      return NOOP_TRACER;
+    }
+    this._delegate = tracer;
+    return this._delegate;
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js
+var NoopTracerProvider = class {
+  getTracer(_name, _version, _options) {
+    return new NoopTracer();
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js
+var NOOP_TRACER_PROVIDER = new NoopTracerProvider();
+var ProxyTracerProvider = class {
+  /**
+   * Get a {@link ProxyTracer}
+   */
+  getTracer(name, version2, options) {
+    var _a3;
+    return (_a3 = this.getDelegateTracer(name, version2, options)) !== null && _a3 !== void 0 ? _a3 : new ProxyTracer(this, name, version2, options);
+  }
+  getDelegate() {
+    var _a3;
+    return (_a3 = this._delegate) !== null && _a3 !== void 0 ? _a3 : NOOP_TRACER_PROVIDER;
+  }
+  /**
+   * Set the delegate tracer provider
+   */
+  setDelegate(delegate) {
+    this._delegate = delegate;
+  }
+  getDelegateTracer(name, version2, options) {
+    var _a3;
+    return (_a3 = this._delegate) === null || _a3 === void 0 ? void 0 : _a3.getTracer(name, version2, options);
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace/span_kind.js
+var SpanKind;
+(function(SpanKind2) {
+  SpanKind2[SpanKind2["INTERNAL"] = 0] = "INTERNAL";
+  SpanKind2[SpanKind2["SERVER"] = 1] = "SERVER";
+  SpanKind2[SpanKind2["CLIENT"] = 2] = "CLIENT";
+  SpanKind2[SpanKind2["PRODUCER"] = 3] = "PRODUCER";
+  SpanKind2[SpanKind2["CONSUMER"] = 4] = "CONSUMER";
+})(SpanKind || (SpanKind = {}));
+
+// node_modules/@opentelemetry/api/build/esm/trace/status.js
+var SpanStatusCode;
+(function(SpanStatusCode2) {
+  SpanStatusCode2[SpanStatusCode2["UNSET"] = 0] = "UNSET";
+  SpanStatusCode2[SpanStatusCode2["OK"] = 1] = "OK";
+  SpanStatusCode2[SpanStatusCode2["ERROR"] = 2] = "ERROR";
+})(SpanStatusCode || (SpanStatusCode = {}));
+
+// node_modules/@opentelemetry/api/build/esm/context-api.js
+var context = ContextAPI.getInstance();
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js
+var NoopMeterProvider = class {
+  getMeter(_name, _version, _options) {
+    return NOOP_METER;
+  }
+};
+var NOOP_METER_PROVIDER = new NoopMeterProvider();
+
+// node_modules/@opentelemetry/api/build/esm/api/metrics.js
+var API_NAME3 = "metrics";
+var MetricsAPI = class _MetricsAPI {
+  /** Empty private constructor prevents end users from constructing a new instance of the API */
+  constructor() {
+  }
+  /** Get the singleton instance of the Metrics API */
+  static getInstance() {
+    if (!this._instance) {
+      this._instance = new _MetricsAPI();
+    }
+    return this._instance;
+  }
+  /**
+   * Set the current global meter provider.
+   * Returns true if the meter provider was successfully registered, else false.
+   */
+  setGlobalMeterProvider(provider) {
+    return registerGlobal(API_NAME3, provider, DiagAPI.instance());
+  }
+  /**
+   * Returns the global meter provider.
+   */
+  getMeterProvider() {
+    return getGlobal(API_NAME3) || NOOP_METER_PROVIDER;
+  }
+  /**
+   * Returns a meter from the global meter provider.
+   */
+  getMeter(name, version2, options) {
+    return this.getMeterProvider().getMeter(name, version2, options);
+  }
+  /** Remove the global meter provider */
+  disable() {
+    unregisterGlobal(API_NAME3, DiagAPI.instance());
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/metrics-api.js
+var metrics = MetricsAPI.getInstance();
+
+// node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js
+var NoopTextMapPropagator = class {
+  /** Noop inject function does nothing */
+  inject(_context, _carrier) {
+  }
+  /** Noop extract function does nothing and returns the input context */
+  extract(context2, _carrier) {
+    return context2;
+  }
+  fields() {
+    return [];
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js
+var BAGGAGE_KEY = createContextKey("OpenTelemetry Baggage Key");
+function getBaggage(context2) {
+  return context2.getValue(BAGGAGE_KEY) || void 0;
+}
+function getActiveBaggage() {
+  return getBaggage(ContextAPI.getInstance().active());
+}
+function setBaggage(context2, baggage) {
+  return context2.setValue(BAGGAGE_KEY, baggage);
+}
+function deleteBaggage(context2) {
+  return context2.deleteValue(BAGGAGE_KEY);
+}
+
+// node_modules/@opentelemetry/api/build/esm/api/propagation.js
+var API_NAME4 = "propagation";
+var NOOP_TEXT_MAP_PROPAGATOR = new NoopTextMapPropagator();
+var PropagationAPI = class _PropagationAPI {
+  /** Empty private constructor prevents end users from constructing a new instance of the API */
+  constructor() {
+    this.createBaggage = createBaggage;
+    this.getBaggage = getBaggage;
+    this.getActiveBaggage = getActiveBaggage;
+    this.setBaggage = setBaggage;
+    this.deleteBaggage = deleteBaggage;
+  }
+  /** Get the singleton instance of the Propagator API */
+  static getInstance() {
+    if (!this._instance) {
+      this._instance = new _PropagationAPI();
+    }
+    return this._instance;
+  }
+  /**
+   * Set the current propagator.
+   *
+   * @returns true if the propagator was successfully registered, else false
+   */
+  setGlobalPropagator(propagator) {
+    return registerGlobal(API_NAME4, propagator, DiagAPI.instance());
+  }
+  /**
+   * Inject context into a carrier to be propagated inter-process
+   *
+   * @param context Context carrying tracing data to inject
+   * @param carrier carrier to inject context into
+   * @param setter Function used to set values on the carrier
+   */
+  inject(context2, carrier, setter = defaultTextMapSetter) {
+    return this._getGlobalPropagator().inject(context2, carrier, setter);
+  }
+  /**
+   * Extract context from a carrier
+   *
+   * @param context Context which the newly created context will inherit from
+   * @param carrier Carrier to extract context from
+   * @param getter Function used to extract keys from a carrier
+   */
+  extract(context2, carrier, getter = defaultTextMapGetter) {
+    return this._getGlobalPropagator().extract(context2, carrier, getter);
+  }
+  /**
+   * Return a list of all fields which may be used by the propagator.
+   */
+  fields() {
+    return this._getGlobalPropagator().fields();
+  }
+  /** Remove the global propagator */
+  disable() {
+    unregisterGlobal(API_NAME4, DiagAPI.instance());
+  }
+  _getGlobalPropagator() {
+    return getGlobal(API_NAME4) || NOOP_TEXT_MAP_PROPAGATOR;
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/propagation-api.js
+var propagation = PropagationAPI.getInstance();
+
+// node_modules/@opentelemetry/api/build/esm/api/trace.js
+var API_NAME5 = "trace";
+var TraceAPI = class _TraceAPI {
+  /** Empty private constructor prevents end users from constructing a new instance of the API */
+  constructor() {
+    this._proxyTracerProvider = new ProxyTracerProvider();
+    this.wrapSpanContext = wrapSpanContext;
+    this.isSpanContextValid = isSpanContextValid;
+    this.deleteSpan = deleteSpan;
+    this.getSpan = getSpan;
+    this.getActiveSpan = getActiveSpan;
+    this.getSpanContext = getSpanContext;
+    this.setSpan = setSpan;
+    this.setSpanContext = setSpanContext;
+  }
+  /** Get the singleton instance of the Trace API */
+  static getInstance() {
+    if (!this._instance) {
+      this._instance = new _TraceAPI();
+    }
+    return this._instance;
+  }
+  /**
+   * Set the current global tracer.
+   *
+   * @returns true if the tracer provider was successfully registered, else false
+   */
+  setGlobalTracerProvider(provider) {
+    const success2 = registerGlobal(API_NAME5, this._proxyTracerProvider, DiagAPI.instance());
+    if (success2) {
+      this._proxyTracerProvider.setDelegate(provider);
+    }
+    return success2;
+  }
+  /**
+   * Returns the global tracer provider.
+   */
+  getTracerProvider() {
+    return getGlobal(API_NAME5) || this._proxyTracerProvider;
+  }
+  /**
+   * Returns a tracer from the global tracer provider.
+   */
+  getTracer(name, version2) {
+    return this.getTracerProvider().getTracer(name, version2);
+  }
+  /** Remove the global tracer provider */
+  disable() {
+    unregisterGlobal(API_NAME5, DiagAPI.instance());
+    this._proxyTracerProvider = new ProxyTracerProvider();
+  }
+};
+
+// node_modules/@opentelemetry/api/build/esm/trace-api.js
+var trace = TraceAPI.getInstance();
+
+// node_modules/@modelcontextprotocol/server/dist/src-Bhyim4Xz.mjs
 var BRANDS = /* @__PURE__ */ Symbol.for("mcp.sdk.errorBrands");
 function stampErrorBrands(instance, ctor) {
   const brands = /* @__PURE__ */ new Set();
@@ -20925,18 +21850,49 @@ function legacyProtocolVersions(versions) {
 function modernProtocolVersions(versions) {
   return versions.filter((version2) => isModernProtocolVersion(version2));
 }
-function appendTextFallbackForNonObject(result) {
-  const sc = result.structuredContent;
-  if (sc === void 0) return result;
-  if (!(typeof sc !== "object" || sc === null || Array.isArray(sc))) return result;
-  if (result.content?.some((c) => c.type === "text") ?? false) return result;
-  return {
-    ...result,
-    content: [...result.content ?? [], {
-      type: "text",
-      text: JSON.stringify(sc)
-    }]
+var MAX_ISSUES2 = 10;
+function limitIssues2(schema) {
+  let count = 0;
+  let limited;
+  function build$2() {
+    const def = schema._zod.def;
+    const item = def.type === "array" ? def.element : def.valueType;
+    const counted = clone(item);
+    counted._zod.run = (payload, ctx) => {
+      if (count >= MAX_ISSUES2) return payload;
+      const result = item._zod.run(payload, ctx);
+      count += result.issues.length;
+      return result;
+    };
+    return clone(schema, {
+      ...def,
+      [def.type === "array" ? "element" : "valueType"]: counted
+    });
+  }
+  schema._zod.run = (payload, ctx) => {
+    const outer = count;
+    count = 0;
+    try {
+      const result = (limited ??= build$2())._zod.run(payload, ctx);
+      if (count >= MAX_ISSUES2) {
+        if (result.issues.length === 0) result.issues.push({
+          code: "custom",
+          input: payload.value
+        });
+        for (const issue2 of result.issues) Object.assign(issue2, { continue: false });
+      }
+      return result;
+    } finally {
+      count = outer;
+    }
   };
+  return schema;
+}
+function arrayOf2(item) {
+  return limitIssues2(array(item));
+}
+function recordOf2(value) {
+  return limitIssues2(record(string2(), value));
 }
 var TOOL_RESULT_FOREIGN_FAMILY_KEYS = [
   "task",
@@ -20951,14 +21907,17 @@ function normalizeContentlessToolResult(value) {
   };
 }
 function build$1() {
+  const JSONNumberSchema2 = any().refine((value) => typeof value === "number" && !Number.isNaN(value)).meta({ type: "number" });
   const JSONValueSchema$1 = lazy(() => union([
     string2(),
-    number2(),
+    JSONNumberSchema2,
     boolean2(),
     _null3(),
     record(string2(), JSONValueSchema$1),
     array(JSONValueSchema$1)
-  ]));
+  ]).check((ctx) => {
+    for (const issue2 of ctx.issues) Object.assign(issue2, { continue: false });
+  }));
   const JSONObjectSchema$1 = record(string2(), JSONValueSchema$1);
   const ProgressTokenSchema$1 = union([string2(), number2().int()]);
   const CursorSchema$1 = string2();
@@ -20993,10 +21952,10 @@ function build$1() {
   const IconSchema$1 = object({
     src: string2(),
     mimeType: string2().optional(),
-    sizes: array(string2()).optional(),
+    sizes: arrayOf2(string2()).optional(),
     theme: _enum2(["light", "dark"]).optional()
   });
-  const IconsSchema$1 = object({ icons: array(IconSchema$1).optional() });
+  const IconsSchema$1 = object({ icons: arrayOf2(IconSchema$1).optional() });
   const BaseMetadataSchema$1 = object({
     name: string2(),
     title: string2().optional()
@@ -21008,14 +21967,14 @@ function build$1() {
     websiteUrl: string2().optional(),
     description: string2().optional()
   });
-  const FormElicitationCapabilitySchema2 = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema$1);
+  const FormElicitationCapabilitySchema2 = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema$1.overwrite(({ applyDefaults: _applyDefaults, ...rest }) => rest));
   const ElicitationCapabilitySchema2 = preprocess((value) => {
     if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return { form: {} };
     return value;
   }, intersection(object({
     form: FormElicitationCapabilitySchema2.optional(),
     url: JSONObjectSchema$1.optional()
-  }), JSONObjectSchema$1.optional()));
+  }), JSONObjectSchema$1.overwrite(({ form: _form, url: _url2, ...rest }) => rest).optional()));
   const ClientTasksCapabilitySchema$1 = looseObject({
     list: JSONObjectSchema$1.optional(),
     cancel: JSONObjectSchema$1.optional(),
@@ -21030,7 +21989,7 @@ function build$1() {
     requests: looseObject({ tools: looseObject({ call: JSONObjectSchema$1.optional() }).optional() }).optional()
   });
   const ClientCapabilitiesSchema$1 = object({
-    experimental: record(string2(), JSONObjectSchema$1).optional(),
+    experimental: recordOf2(JSONObjectSchema$1).optional(),
     sampling: object({
       context: JSONObjectSchema$1.optional(),
       tools: JSONObjectSchema$1.optional()
@@ -21038,7 +21997,7 @@ function build$1() {
     elicitation: ElicitationCapabilitySchema2.optional(),
     roots: object({ listChanged: boolean2().optional() }).optional(),
     tasks: ClientTasksCapabilitySchema$1.optional(),
-    extensions: record(string2(), JSONObjectSchema$1).optional()
+    extensions: recordOf2(JSONObjectSchema$1).optional()
   });
   const InitializeRequestParamsSchema$1 = BaseRequestParamsSchema$1.extend({
     protocolVersion: string2(),
@@ -21050,7 +22009,7 @@ function build$1() {
     params: InitializeRequestParamsSchema$1
   });
   const ServerCapabilitiesSchema$1 = object({
-    experimental: record(string2(), JSONObjectSchema$1).optional(),
+    experimental: recordOf2(JSONObjectSchema$1).optional(),
     logging: JSONObjectSchema$1.optional(),
     completions: JSONObjectSchema$1.optional(),
     prompts: object({ listChanged: boolean2().optional() }).optional(),
@@ -21060,7 +22019,7 @@ function build$1() {
     }).optional(),
     tools: object({ listChanged: boolean2().optional() }).optional(),
     tasks: ServerTasksCapabilitySchema$1.optional(),
-    extensions: record(string2(), JSONObjectSchema$1).optional()
+    extensions: recordOf2(JSONObjectSchema$1).optional()
   });
   const InitializeResultSchema$1 = ResultSchema$1.extend({
     protocolVersion: string2(),
@@ -21110,7 +22069,7 @@ function build$1() {
   const BlobResourceContentsSchema$1 = ResourceContentsSchema$1.extend({ blob: Base64Schema2 });
   const RoleSchema$1 = _enum2(["user", "assistant"]);
   const AnnotationsSchema$1 = object({
-    audience: array(RoleSchema$1).optional(),
+    audience: arrayOf2(RoleSchema$1).optional(),
     priority: number2().min(0).max(1).optional(),
     lastModified: iso_exports.datetime({ offset: true }).optional()
   });
@@ -21134,16 +22093,16 @@ function build$1() {
     _meta: optional(looseObject({}))
   });
   const ListResourcesRequestSchema$1 = PaginatedRequestSchema$1.extend({ method: literal("resources/list") });
-  const ListResourcesResultSchema$1 = PaginatedResultSchema$1.extend({ resources: array(ResourceSchema$1) });
+  const ListResourcesResultSchema$1 = PaginatedResultSchema$1.extend({ resources: arrayOf2(ResourceSchema$1) });
   const ListResourceTemplatesRequestSchema$1 = PaginatedRequestSchema$1.extend({ method: literal("resources/templates/list") });
-  const ListResourceTemplatesResultSchema$1 = PaginatedResultSchema$1.extend({ resourceTemplates: array(ResourceTemplateSchema$1) });
+  const ListResourceTemplatesResultSchema$1 = PaginatedResultSchema$1.extend({ resourceTemplates: arrayOf2(ResourceTemplateSchema$1) });
   const ResourceRequestParamsSchema$1 = BaseRequestParamsSchema$1.extend({ uri: string2() });
   const ReadResourceRequestParamsSchema$1 = ResourceRequestParamsSchema$1;
   const ReadResourceRequestSchema$1 = RequestSchema$1.extend({
     method: literal("resources/read"),
     params: ReadResourceRequestParamsSchema$1
   });
-  const ReadResourceResultSchema$1 = ResultSchema$1.extend({ contents: array(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1])) });
+  const ReadResourceResultSchema$1 = ResultSchema$1.extend({ contents: arrayOf2(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1])) });
   const ResourceListChangedNotificationSchema$1 = NotificationSchema$1.extend({
     method: literal("notifications/resources/list_changed"),
     params: NotificationsParamsSchema$1.optional()
@@ -21172,14 +22131,14 @@ function build$1() {
     ...BaseMetadataSchema$1.shape,
     ...IconsSchema$1.shape,
     description: optional(string2()),
-    arguments: optional(array(PromptArgumentSchema$1)),
+    arguments: optional(arrayOf2(PromptArgumentSchema$1)),
     _meta: optional(looseObject({}))
   });
   const ListPromptsRequestSchema$1 = PaginatedRequestSchema$1.extend({ method: literal("prompts/list") });
-  const ListPromptsResultSchema$1 = PaginatedResultSchema$1.extend({ prompts: array(PromptSchema$1) });
+  const ListPromptsResultSchema$1 = PaginatedResultSchema$1.extend({ prompts: arrayOf2(PromptSchema$1) });
   const GetPromptRequestParamsSchema$1 = BaseRequestParamsSchema$1.extend({
     name: string2(),
-    arguments: record(string2(), string2()).optional()
+    arguments: recordOf2(string2()).optional()
   });
   const GetPromptRequestSchema$1 = RequestSchema$1.extend({
     method: literal("prompts/get"),
@@ -21232,7 +22191,7 @@ function build$1() {
   });
   const GetPromptResultSchema$1 = ResultSchema$1.extend({
     description: string2().optional(),
-    messages: array(PromptMessageSchema$1)
+    messages: arrayOf2(PromptMessageSchema$1)
   });
   const PromptListChangedNotificationSchema$1 = NotificationSchema$1.extend({
     method: literal("notifications/prompts/list_changed"),
@@ -21256,22 +22215,22 @@ function build$1() {
     description: string2().optional(),
     inputSchema: object({
       type: literal("object"),
-      properties: record(string2(), JSONValueSchema$1).optional(),
-      required: array(string2()).optional()
+      properties: recordOf2(JSONValueSchema$1).optional(),
+      required: arrayOf2(string2()).optional()
     }).catchall(unknown()),
     outputSchema: object({
       type: literal("object"),
-      properties: record(string2(), JSONValueSchema$1).optional(),
-      required: array(string2()).optional()
+      properties: recordOf2(JSONValueSchema$1).optional(),
+      required: arrayOf2(string2()).optional()
     }).catchall(unknown()).optional(),
     annotations: ToolAnnotationsSchema$1.optional(),
     execution: ToolExecutionSchema$1.optional(),
     _meta: record(string2(), unknown()).optional()
   });
   const ListToolsRequestSchema$1 = PaginatedRequestSchema$1.extend({ method: literal("tools/list") });
-  const ListToolsResultSchema$1 = PaginatedResultSchema$1.extend({ tools: array(ToolSchema$1) });
+  const ListToolsResultSchema$1 = PaginatedResultSchema$1.extend({ tools: arrayOf2(ToolSchema$1) });
   const CallToolResultSchema$1 = ResultSchema$1.extend({
-    content: array(ContentBlockSchema$1),
+    content: arrayOf2(ContentBlockSchema$1),
     structuredContent: record(string2(), unknown()).optional(),
     isError: boolean2().optional()
   });
@@ -21313,7 +22272,7 @@ function build$1() {
   });
   const ModelHintSchema$1 = object({ name: string2().optional() });
   const ModelPreferencesSchema$1 = object({
-    hints: array(ModelHintSchema$1).optional(),
+    hints: arrayOf2(ModelHintSchema$1).optional(),
     costPriority: number2().min(0).max(1).optional(),
     speedPriority: number2().min(0).max(1).optional(),
     intelligencePriority: number2().min(0).max(1).optional()
@@ -21326,7 +22285,7 @@ function build$1() {
   const ToolResultContentSchema$1 = object({
     type: literal("tool_result"),
     toolUseId: string2().describe("The unique identifier for the corresponding tool call."),
-    content: array(ContentBlockSchema$1),
+    content: arrayOf2(ContentBlockSchema$1),
     structuredContent: object({}).loose().optional(),
     isError: boolean2().optional(),
     _meta: record(string2(), unknown()).optional()
@@ -21345,11 +22304,11 @@ function build$1() {
   ]);
   const SamplingMessageSchema$1 = object({
     role: RoleSchema$1,
-    content: union([SamplingMessageContentBlockSchema$1, array(SamplingMessageContentBlockSchema$1)]),
+    content: union([SamplingMessageContentBlockSchema$1, arrayOf2(SamplingMessageContentBlockSchema$1)]),
     _meta: record(string2(), unknown()).optional()
   });
   const CreateMessageRequestParamsSchema$1 = TaskAugmentedRequestParamsSchema$1.extend({
-    messages: array(SamplingMessageSchema$1),
+    messages: arrayOf2(SamplingMessageSchema$1),
     modelPreferences: ModelPreferencesSchema$1.optional(),
     systemPrompt: string2().optional(),
     includeContext: _enum2([
@@ -21359,9 +22318,9 @@ function build$1() {
     ]).optional(),
     temperature: number2().optional(),
     maxTokens: number2().int(),
-    stopSequences: array(string2()).optional(),
+    stopSequences: arrayOf2(string2()).optional(),
     metadata: JSONObjectSchema$1.optional(),
-    tools: array(ToolSchema$1).optional(),
+    tools: arrayOf2(ToolSchema$1).optional(),
     toolChoice: ToolChoiceSchema$1.optional()
   });
   const CreateMessageRequestSchema$1 = RequestSchema$1.extend({
@@ -21387,7 +22346,7 @@ function build$1() {
       "toolUse"
     ]).or(string2())),
     role: RoleSchema$1,
-    content: union([SamplingMessageContentBlockSchema$1, array(SamplingMessageContentBlockSchema$1)])
+    content: union([SamplingMessageContentBlockSchema$1, arrayOf2(SamplingMessageContentBlockSchema$1)])
   });
   const BooleanSchemaSchema$1 = object({
     type: literal("boolean"),
@@ -21421,14 +22380,14 @@ function build$1() {
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    enum: array(string2()),
+    enum: arrayOf2(string2()),
     default: string2().optional()
   });
   const TitledSingleSelectEnumSchemaSchema$1 = object({
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    oneOf: array(object({
+    oneOf: arrayOf2(object({
       const: string2(),
       title: string2()
     })),
@@ -21438,8 +22397,8 @@ function build$1() {
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    enum: array(string2()),
-    enumNames: array(string2()).optional(),
+    enum: arrayOf2(string2()),
+    enumNames: arrayOf2(string2()).optional(),
     default: string2().optional()
   });
   const SingleSelectEnumSchemaSchema$1 = union([UntitledSingleSelectEnumSchemaSchema$1, TitledSingleSelectEnumSchemaSchema$1]);
@@ -21451,9 +22410,9 @@ function build$1() {
     maxItems: number2().optional(),
     items: object({
       type: literal("string"),
-      enum: array(string2())
+      enum: arrayOf2(string2())
     }),
-    default: array(string2()).optional()
+    default: arrayOf2(string2()).optional()
   });
   const TitledMultiSelectEnumSchemaSchema$1 = object({
     type: literal("array"),
@@ -21461,11 +22420,11 @@ function build$1() {
     description: string2().optional(),
     minItems: number2().optional(),
     maxItems: number2().optional(),
-    items: object({ anyOf: array(object({
+    items: object({ anyOf: arrayOf2(object({
       const: string2(),
       title: string2()
     })) }),
-    default: array(string2()).optional()
+    default: arrayOf2(string2()).optional()
   });
   const MultiSelectEnumSchemaSchema$1 = union([UntitledMultiSelectEnumSchemaSchema$1, TitledMultiSelectEnumSchemaSchema$1]);
   const EnumSchemaSchema$1 = union([
@@ -21484,8 +22443,8 @@ function build$1() {
     message: string2(),
     requestedSchema: object({
       type: literal("object"),
-      properties: record(string2(), PrimitiveSchemaDefinitionSchema$1),
-      required: array(string2()).optional()
+      properties: recordOf2(PrimitiveSchemaDefinitionSchema$1),
+      required: arrayOf2(string2()).optional()
     }).catchall(unknown())
   });
   const ElicitRequestURLParamsSchema$1 = TaskAugmentedRequestParamsSchema$1.extend({
@@ -21510,11 +22469,11 @@ function build$1() {
       "decline",
       "cancel"
     ]),
-    content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([
+    content: preprocess((val) => val === null ? void 0 : val, recordOf2(union([
       string2(),
       number2(),
       boolean2(),
-      array(string2())
+      arrayOf2(string2())
     ])).optional())
   });
   const ResourceTemplateReferenceSchema$1 = object({
@@ -21531,14 +22490,14 @@ function build$1() {
       name: string2(),
       value: string2()
     }),
-    context: object({ arguments: record(string2(), string2()).optional() }).optional()
+    context: object({ arguments: recordOf2(string2()).optional() }).optional()
   });
   const CompleteRequestSchema$1 = RequestSchema$1.extend({
     method: literal("completion/complete"),
     params: CompleteRequestParamsSchema$1
   });
   const CompleteResultSchema$1 = ResultSchema$1.extend({ completion: looseObject({
-    values: array(string2()).max(100),
+    values: limitIssues2(array(string2()).max(100)),
     total: optional(number2().int()),
     hasMore: optional(boolean2())
   }) });
@@ -21551,7 +22510,7 @@ function build$1() {
     method: literal("roots/list"),
     params: BaseRequestParamsSchema$1.optional()
   });
-  const ListRootsResultSchema$1 = ResultSchema$1.extend({ roots: array(RootSchema$1) });
+  const ListRootsResultSchema$1 = ResultSchema$1.extend({ roots: arrayOf2(RootSchema$1) });
   const RootsListChangedNotificationSchema$1 = NotificationSchema$1.extend({
     method: literal("notifications/roots/list_changed"),
     params: NotificationsParamsSchema$1.optional()
@@ -21593,7 +22552,7 @@ function build$1() {
   });
   const GetTaskPayloadResultSchema$1 = ResultSchema$1.loose();
   const ListTasksRequestSchema$1 = PaginatedRequestSchema$1.extend({ method: literal("tasks/list") });
-  const ListTasksResultSchema$1 = PaginatedResultSchema$1.extend({ tasks: array(TaskSchema$1) });
+  const ListTasksResultSchema$1 = PaginatedResultSchema$1.extend({ tasks: arrayOf2(TaskSchema$1) });
   const CancelTaskRequestSchema$1 = RequestSchema$1.extend({
     method: literal("tasks/cancel"),
     params: BaseRequestParamsSchema$1.extend({ taskId: string2() })
@@ -21828,6 +22787,25 @@ var memo$1;
 function buildSchemas2025() {
   return memo$1 ??= build$1();
 }
+function appendTextFallbackForNonObject(result) {
+  const sc = result.structuredContent;
+  if (sc === void 0) return result;
+  if (!(typeof sc !== "object" || sc === null || Array.isArray(sc))) return result;
+  if (result.content?.some((c) => c.type === "text") ?? false) return result;
+  return {
+    ...result,
+    content: [...result.content ?? [], {
+      type: "text",
+      text: JSON.stringify(sc)
+    }]
+  };
+}
+var MAX_LENGTH = 8192;
+function validationMessage(error62) {
+  const text2 = String(error62);
+  if (text2.length <= MAX_LENGTH) return text2;
+  return text2.slice(0, MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, "") + "... (truncated)";
+}
 function isNonObjectJsonSchemaRoot(json2) {
   return json2["type"] !== "object";
 }
@@ -22029,7 +23007,7 @@ function triState$1(schema, raw) {
   } : {
     ok: false,
     reason: "invalid",
-    message: String(parsed.error)
+    message: validationMessage(parsed.error)
   };
 }
 var NOT_IN_ERA$1 = {
@@ -22100,14 +23078,17 @@ var rev2025Codec = {
   checkInboundEnvelope: (_material) => void 0
 };
 function build() {
+  const JSONNumberSchema2 = any().refine((value) => typeof value === "number" && !Number.isNaN(value)).meta({ type: "number" });
   const JSONValueSchema$1 = lazy(() => union([
     string2(),
-    number2(),
+    JSONNumberSchema2,
     boolean2(),
     _null3(),
     record(string2(), JSONValueSchema$1),
     array(JSONValueSchema$1)
-  ]));
+  ]).check((ctx) => {
+    for (const issue2 of ctx.issues) Object.assign(issue2, { continue: false });
+  }));
   const JSONObjectSchema$1 = record(string2(), JSONValueSchema$1);
   const ProgressTokenSchema$1 = union([string2(), number2().int()]);
   const CursorSchema$1 = string2();
@@ -22147,10 +23128,10 @@ function build() {
   const IconSchema$1 = object({
     src: string2(),
     mimeType: string2().optional(),
-    sizes: array(string2()).optional(),
+    sizes: arrayOf2(string2()).optional(),
     theme: _enum2(["light", "dark"]).optional()
   });
-  const IconsSchema$1 = object({ icons: array(IconSchema$1).optional() });
+  const IconsSchema$1 = object({ icons: arrayOf2(IconSchema$1).optional() });
   const BaseMetadataSchema$1 = object({
     name: string2(),
     title: string2().optional()
@@ -22162,14 +23143,14 @@ function build() {
     websiteUrl: string2().optional(),
     description: string2().optional()
   });
-  const FormElicitationCapabilitySchema2 = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema$1);
+  const FormElicitationCapabilitySchema2 = intersection(object({ applyDefaults: boolean2().optional() }), JSONObjectSchema$1.overwrite(({ applyDefaults: _applyDefaults, ...rest }) => rest));
   const ElicitationCapabilitySchema2 = preprocess((value) => {
     if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return { form: {} };
     return value;
   }, intersection(object({
     form: FormElicitationCapabilitySchema2.optional(),
     url: JSONObjectSchema$1.optional()
-  }), JSONObjectSchema$1.optional()));
+  }), JSONObjectSchema$1.overwrite(({ form: _form, url: _url2, ...rest }) => rest).optional()));
   const ClientTasksCapabilitySchema$1 = looseObject({
     list: JSONObjectSchema$1.optional(),
     cancel: JSONObjectSchema$1.optional(),
@@ -22184,7 +23165,7 @@ function build() {
     requests: looseObject({ tools: looseObject({ call: JSONObjectSchema$1.optional() }).optional() }).optional()
   });
   const ClientCapabilitiesSchema$1 = object({
-    experimental: record(string2(), JSONObjectSchema$1).optional(),
+    experimental: recordOf2(JSONObjectSchema$1).optional(),
     sampling: object({
       context: JSONObjectSchema$1.optional(),
       tools: JSONObjectSchema$1.optional()
@@ -22192,10 +23173,10 @@ function build() {
     elicitation: ElicitationCapabilitySchema2.optional(),
     roots: object({ listChanged: boolean2().optional() }).optional(),
     tasks: ClientTasksCapabilitySchema$1.optional(),
-    extensions: record(string2(), JSONObjectSchema$1).optional()
+    extensions: recordOf2(JSONObjectSchema$1).optional()
   });
   const ServerCapabilitiesSchema$1 = object({
-    experimental: record(string2(), JSONObjectSchema$1).optional(),
+    experimental: recordOf2(JSONObjectSchema$1).optional(),
     logging: JSONObjectSchema$1.optional(),
     completions: JSONObjectSchema$1.optional(),
     prompts: object({ listChanged: boolean2().optional() }).optional(),
@@ -22205,7 +23186,7 @@ function build() {
     }).optional(),
     tools: object({ listChanged: boolean2().optional() }).optional(),
     tasks: ServerTasksCapabilitySchema$1.optional(),
-    extensions: record(string2(), JSONObjectSchema$1).optional()
+    extensions: recordOf2(JSONObjectSchema$1).optional()
   });
   const ProgressSchema$1 = object({
     progress: number2(),
@@ -22238,7 +23219,7 @@ function build() {
   const TextResourceContentsSchema$1 = ResourceContentsSchema$1.extend({ text: string2() });
   const BlobResourceContentsSchema$1 = ResourceContentsSchema$1.extend({ blob: Base64Schema2 });
   const AnnotationsSchema$1 = object({
-    audience: array(RoleSchema$1).optional(),
+    audience: arrayOf2(RoleSchema$1).optional(),
     priority: number2().min(0).max(1).optional(),
     lastModified: iso_exports.datetime({ offset: true }).optional()
   });
@@ -22279,7 +23260,7 @@ function build() {
     ...BaseMetadataSchema$1.shape,
     ...IconsSchema$1.shape,
     description: optional(string2()),
-    arguments: optional(array(PromptArgumentSchema$1)),
+    arguments: optional(arrayOf2(PromptArgumentSchema$1)),
     _meta: optional(looseObject({}))
   });
   const PromptListChangedNotificationSchema$1 = NotificationSchema$1.extend({
@@ -22344,7 +23325,7 @@ function build() {
   });
   const ModelHintSchema$1 = object({ name: string2().optional() });
   const ModelPreferencesSchema$1 = object({
-    hints: array(ModelHintSchema$1).optional(),
+    hints: arrayOf2(ModelHintSchema$1).optional(),
     costPriority: number2().min(0).max(1).optional(),
     speedPriority: number2().min(0).max(1).optional(),
     intelligencePriority: number2().min(0).max(1).optional()
@@ -22386,14 +23367,14 @@ function build() {
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    enum: array(string2()),
+    enum: arrayOf2(string2()),
     default: string2().optional()
   });
   const TitledSingleSelectEnumSchemaSchema$1 = object({
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    oneOf: array(object({
+    oneOf: arrayOf2(object({
       const: string2(),
       title: string2()
     })),
@@ -22403,8 +23384,8 @@ function build() {
     type: literal("string"),
     title: string2().optional(),
     description: string2().optional(),
-    enum: array(string2()),
-    enumNames: array(string2()).optional(),
+    enum: arrayOf2(string2()),
+    enumNames: arrayOf2(string2()).optional(),
     default: string2().optional()
   });
   const SingleSelectEnumSchemaSchema$1 = union([UntitledSingleSelectEnumSchemaSchema$1, TitledSingleSelectEnumSchemaSchema$1]);
@@ -22416,9 +23397,9 @@ function build() {
     maxItems: number2().optional(),
     items: object({
       type: literal("string"),
-      enum: array(string2())
+      enum: arrayOf2(string2())
     }),
-    default: array(string2()).optional()
+    default: arrayOf2(string2()).optional()
   });
   const TitledMultiSelectEnumSchemaSchema$1 = object({
     type: literal("array"),
@@ -22426,11 +23407,11 @@ function build() {
     description: string2().optional(),
     minItems: number2().optional(),
     maxItems: number2().optional(),
-    items: object({ anyOf: array(object({
+    items: object({ anyOf: arrayOf2(object({
       const: string2(),
       title: string2()
     })) }),
-    default: array(string2()).optional()
+    default: arrayOf2(string2()).optional()
   });
   const MultiSelectEnumSchemaSchema$1 = union([UntitledMultiSelectEnumSchemaSchema$1, TitledMultiSelectEnumSchemaSchema$1]);
   const EnumSchemaSchema$1 = union([
@@ -22449,8 +23430,8 @@ function build() {
     message: string2(),
     requestedSchema: object({
       type: literal("object"),
-      properties: record(string2(), PrimitiveSchemaDefinitionSchema$1),
-      required: array(string2()).optional()
+      properties: recordOf2(PrimitiveSchemaDefinitionSchema$1),
+      required: arrayOf2(string2()).optional()
     }).catchall(unknown())
   });
   const ResourceTemplateReferenceSchema$1 = object({
@@ -22506,7 +23487,7 @@ function build() {
   const ToolResultContentSchema$1 = object({
     type: literal("tool_result"),
     toolUseId: string2(),
-    content: array(ContentBlockSchema$1),
+    content: arrayOf2(ContentBlockSchema$1),
     structuredContent: unknown().optional(),
     isError: boolean2().optional(),
     _meta: record(string2(), unknown()).optional()
@@ -22520,7 +23501,7 @@ function build() {
   ]);
   const SamplingMessageSchema$1 = object({
     role: RoleSchema$1,
-    content: union([SamplingMessageContentBlockSchema$1, array(SamplingMessageContentBlockSchema$1)]),
+    content: union([SamplingMessageContentBlockSchema$1, arrayOf2(SamplingMessageContentBlockSchema$1)]),
     _meta: record(string2(), unknown()).optional()
   });
   const ResultTypeSchema = string2();
@@ -22536,45 +23517,45 @@ function build() {
   const ResultSchema$1 = wireResult({});
   const PaginatedResultSchema$1 = wireResult({ nextCursor: CursorSchema$1.optional() });
   const CallToolResultSchema$1 = wireResult({
-    content: array(ContentBlockSchema$1),
+    content: arrayOf2(ContentBlockSchema$1),
     structuredContent: unknown().optional(),
     isError: boolean2().optional()
   });
   const ListToolsResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0),
     cacheScope: _enum2(["public", "private"]),
-    tools: array(ToolSchema$1),
+    tools: arrayOf2(ToolSchema$1),
     nextCursor: CursorSchema$1.optional()
   });
   const ListPromptsResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0),
     cacheScope: _enum2(["public", "private"]),
-    prompts: array(PromptSchema$1),
+    prompts: arrayOf2(PromptSchema$1),
     nextCursor: CursorSchema$1.optional()
   });
   const GetPromptResultSchema$1 = wireResult({
     description: string2().optional(),
-    messages: array(PromptMessageSchema$1)
+    messages: arrayOf2(PromptMessageSchema$1)
   });
   const ListResourcesResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0),
     cacheScope: _enum2(["public", "private"]),
-    resources: array(ResourceSchema$1),
+    resources: arrayOf2(ResourceSchema$1),
     nextCursor: CursorSchema$1.optional()
   });
   const ListResourceTemplatesResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0),
     cacheScope: _enum2(["public", "private"]),
-    resourceTemplates: array(ResourceTemplateSchema$1),
+    resourceTemplates: arrayOf2(ResourceTemplateSchema$1),
     nextCursor: CursorSchema$1.optional()
   });
   const ReadResourceResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0),
     cacheScope: _enum2(["public", "private"]),
-    contents: array(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1]))
+    contents: arrayOf2(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1]))
   });
   const CompleteResultSchema$1 = wireResult({ completion: object({
-    values: array(string2()).max(100),
+    values: limitIssues2(array(string2()).max(100)),
     total: number2().int().optional(),
     hasMore: boolean2().optional()
   }).loose() });
@@ -22585,12 +23566,12 @@ function build() {
   const DiscoverResultSchema$1 = wireResult({
     ttlMs: number2().int().min(0).catch(0),
     cacheScope: _enum2(["public", "private"]).catch("private"),
-    supportedVersions: array(string2()),
+    supportedVersions: arrayOf2(string2()),
     capabilities: ServerCapabilities2026Schema,
     instructions: string2().optional()
   });
   const CreateMessageRequestParamsSchema$1 = object({
-    messages: array(SamplingMessageSchema$1),
+    messages: arrayOf2(SamplingMessageSchema$1),
     modelPreferences: ModelPreferencesSchema$1.optional(),
     systemPrompt: string2().optional(),
     includeContext: _enum2([
@@ -22600,9 +23581,9 @@ function build() {
     ]).optional(),
     temperature: number2().optional(),
     maxTokens: number2().int(),
-    stopSequences: array(string2()).optional(),
+    stopSequences: arrayOf2(string2()).optional(),
     metadata: JSONObjectSchema$1.optional(),
-    tools: array(ToolSchema$1).optional(),
+    tools: arrayOf2(ToolSchema$1).optional(),
     toolChoice: ToolChoiceSchema$1.optional()
   });
   const CreateMessageRequestSchema$1 = object({
@@ -22618,18 +23599,18 @@ function build() {
     model: string2(),
     stopReason: string2().optional()
   });
-  const ListRootsResultSchema$1 = object({ roots: array(RootSchema$1) });
+  const ListRootsResultSchema$1 = object({ roots: arrayOf2(RootSchema$1) });
   const ElicitResultSchema$1 = object({
     action: _enum2([
       "accept",
       "decline",
       "cancel"
     ]),
-    content: record(string2(), union([
+    content: recordOf2(union([
       string2(),
       number2(),
       boolean2(),
-      array(string2())
+      arrayOf2(string2())
     ])).optional()
   });
   const ElicitRequestURLParamsSchema$1 = object({
@@ -22652,8 +23633,8 @@ function build() {
     ListRootsResultSchema$1,
     ElicitResultSchema$1
   ]);
-  const InputRequestsSchema = record(string2(), InputRequestSchema);
-  const InputResponsesSchema = record(string2(), InputResponseSchema);
+  const InputRequestsSchema = recordOf2(InputRequestSchema);
+  const InputResponsesSchema = recordOf2(InputResponseSchema);
   const InputRequiredResultSchema = wireResult({
     inputRequests: InputRequestsSchema.optional(),
     requestState: string2().optional()
@@ -22696,7 +23677,7 @@ function build() {
   const ListPromptsRequestSchema$1 = wireRequest("prompts/list", paginatedParamsShape);
   const GetPromptRequestSchema$1 = wireRequest("prompts/get", {
     name: string2(),
-    arguments: record(string2(), string2()).optional(),
+    arguments: recordOf2(string2()).optional(),
     ...retryParamsShape
   });
   const ListResourcesRequestSchema$1 = wireRequest("resources/list", paginatedParamsShape);
@@ -22711,7 +23692,7 @@ function build() {
       name: string2(),
       value: string2()
     }),
-    context: object({ arguments: record(string2(), string2()).optional() }).optional()
+    context: object({ arguments: recordOf2(string2()).optional() }).optional()
   };
   const CompleteRequestSchema$1 = wireRequest("completion/complete", completeParamsShape);
   const DiscoverRequestSchema$1 = wireRequest("server/discover", {});
@@ -22719,7 +23700,7 @@ function build() {
     toolsListChanged: boolean2().optional(),
     promptsListChanged: boolean2().optional(),
     resourcesListChanged: boolean2().optional(),
-    resourceSubscriptions: array(string2()).optional()
+    resourceSubscriptions: arrayOf2(string2()).optional()
   });
   const subscriptionsListenParamsShape = { notifications: SubscriptionFilterSchema$1 };
   const SubscriptionsListenRequestSchema$1 = wireRequest("subscriptions/listen", subscriptionsListenParamsShape);
@@ -22733,7 +23714,7 @@ function build() {
     "tools/list": dispatchRequest("tools/list", paginatedParamsShape),
     "prompts/get": dispatchRequest("prompts/get", {
       name: string2(),
-      arguments: record(string2(), string2()).optional()
+      arguments: recordOf2(string2()).optional()
     }),
     "prompts/list": dispatchRequest("prompts/list", paginatedParamsShape),
     "resources/list": dispatchRequest("resources/list", paginatedParamsShape),
@@ -22751,52 +23732,52 @@ function build() {
   }
   const dispatchResultSchemas = {
     "tools/call": liftedResult({
-      content: array(ContentBlockSchema$1),
+      content: arrayOf2(ContentBlockSchema$1),
       structuredContent: unknown().optional(),
       isError: boolean2().optional()
     }),
     "tools/list": liftedResult({
       ttlMs: number2().int().min(0),
       cacheScope: _enum2(["public", "private"]),
-      tools: array(ToolSchema$1),
+      tools: arrayOf2(ToolSchema$1),
       nextCursor: CursorSchema$1.optional()
     }),
     "prompts/get": liftedResult({
       description: string2().optional(),
-      messages: array(PromptMessageSchema$1)
+      messages: arrayOf2(PromptMessageSchema$1)
     }),
     "prompts/list": liftedResult({
       ttlMs: number2().int().min(0),
       cacheScope: _enum2(["public", "private"]),
-      prompts: array(PromptSchema$1),
+      prompts: arrayOf2(PromptSchema$1),
       nextCursor: CursorSchema$1.optional()
     }),
     "resources/list": liftedResult({
       ttlMs: number2().int().min(0),
       cacheScope: _enum2(["public", "private"]),
-      resources: array(ResourceSchema$1),
+      resources: arrayOf2(ResourceSchema$1),
       nextCursor: CursorSchema$1.optional()
     }),
     "resources/templates/list": liftedResult({
       ttlMs: number2().int().min(0),
       cacheScope: _enum2(["public", "private"]),
-      resourceTemplates: array(ResourceTemplateSchema$1),
+      resourceTemplates: arrayOf2(ResourceTemplateSchema$1),
       nextCursor: CursorSchema$1.optional()
     }),
     "resources/read": liftedResult({
       ttlMs: number2().int().min(0),
       cacheScope: _enum2(["public", "private"]),
-      contents: array(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1]))
+      contents: arrayOf2(union([TextResourceContentsSchema$1, BlobResourceContentsSchema$1]))
     }),
     "completion/complete": liftedResult({ completion: object({
-      values: array(string2()).max(100),
+      values: limitIssues2(array(string2()).max(100)),
       total: number2().int().optional(),
       hasMore: boolean2().optional()
     }).loose() }),
     "server/discover": liftedResult({
       ttlMs: number2().int().min(0).catch(0),
       cacheScope: _enum2(["public", "private"]).catch("private"),
-      supportedVersions: array(string2()),
+      supportedVersions: arrayOf2(string2()),
       capabilities: ServerCapabilities2026Schema,
       instructions: string2().optional()
     }),
@@ -23014,9 +23995,9 @@ function isValidCacheTtlMs(value) {
 function isValidCacheScope(value) {
   return value === "public" || value === "private";
 }
-function assertValidCacheHint(hint, context) {
-  if (hint.ttlMs !== void 0 && !isValidCacheTtlMs(hint.ttlMs)) throw new RangeError(`Invalid cache hint for ${context}: ttlMs must be a non-negative safe integer (got ${String(hint.ttlMs)})`);
-  if (hint.cacheScope !== void 0 && !isValidCacheScope(hint.cacheScope)) throw new RangeError(`Invalid cache hint for ${context}: cacheScope must be 'public' or 'private' (got ${String(hint.cacheScope)})`);
+function assertValidCacheHint(hint, context$1) {
+  if (hint.ttlMs !== void 0 && !isValidCacheTtlMs(hint.ttlMs)) throw new RangeError(`Invalid cache hint for ${context$1}: ttlMs must be a non-negative safe integer (got ${String(hint.ttlMs)})`);
+  if (hint.cacheScope !== void 0 && !isValidCacheScope(hint.cacheScope)) throw new RangeError(`Invalid cache hint for ${context$1}: cacheScope must be 'public' or 'private' (got ${String(hint.cacheScope)})`);
 }
 var ProtocolErrorCode = /* @__PURE__ */ (function(ProtocolErrorCode$1) {
   ProtocolErrorCode$1[ProtocolErrorCode$1["ParseError"] = -32700] = "ParseError";
@@ -23301,7 +24282,7 @@ function triState(schema, raw) {
   } : {
     ok: false,
     reason: "invalid",
-    message: String(parsed.error)
+    message: validationMessage(parsed.error)
   };
 }
 var NOT_IN_ERA = {
@@ -23361,9 +24342,9 @@ var rev2026Codec = {
     });
     const parsed = buildSchemas2026().RequestMetaEnvelopeSchema.safeParse(meta3);
     if (!parsed.success) for (const issue2 of parsed.error.issues) {
-      const path26 = issue2.path.map(String);
-      const key = path26.length > 0 ? path26.join(".") : "_meta";
-      if (path26.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
+      const path29 = issue2.path.map(String);
+      const key = path29.length > 0 ? path29.join(".") : "_meta";
+      if (path29.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
       issues.push({
         key,
         problem: issue2.message
@@ -23426,7 +24407,7 @@ var rev2026Codec = {
       const parsed = wireSchema.safeParse(raw);
       if (!parsed.success) return {
         kind: "invalid",
-        error: new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${method}: ${parsed.error}`, { method })
+        error: new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${method}: ${validationMessage(parsed.error)}`, { method })
       };
     }
     const lifted = { ...raw };
@@ -23443,7 +24424,7 @@ var rev2026Codec = {
   checkInboundEnvelope(material) {
     if (material.envelope === void 0) return "Request is missing the required _meta envelope for protocol revision 2026-07-28 (io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities)";
     const parsed = buildSchemas2026().RequestMetaEnvelopeSchema.safeParse(material.envelope);
-    if (!parsed.success) return `Invalid _meta envelope for protocol revision 2026-07-28: ${parsed.error.issues.map((issue2) => issue2.message).join("; ")}`;
+    if (!parsed.success) return `Invalid _meta envelope for protocol revision 2026-07-28: ${validationMessage(parsed.error.issues.map((issue2) => issue2.message).join("; "))}`;
   }
 };
 var wireResultSchemasMemo;
@@ -23477,6 +24458,15 @@ function isSpecRequestMethod(method) {
 function isSpecNotificationMethod(method) {
   return ALL_CODECS.some((codec2) => codec2.hasNotificationMethod(method));
 }
+var methodsOf = (union2) => union2.options.map((option) => String(option.shape.method.value));
+var coreRequestsReceived;
+function isCoreRequestReceivedBy(side, method) {
+  coreRequestsReceived ??= {
+    server: /* @__PURE__ */ new Set([...methodsOf(buildSchemas2025().ClientRequestSchema), ...rev2026RequestMethods]),
+    client: new Set(methodsOf(buildSchemas2025().ServerRequestSchema))
+  };
+  return coreRequestsReceived[side].has(method);
+}
 function isExtensionReusedRequestMethod(method) {
   return method === "tasks/get" || method === "tasks/cancel";
 }
@@ -23500,174 +24490,88 @@ function envelopeClaimVersion(params) {
 function validateEnvelopeMeta(meta3) {
   return codecForVersion(MODERN_WIRE_REVISION).validateEnvelopeMeta(meta3);
 }
-var schemas_exports3 = /* @__PURE__ */ __exportAll({
-  AnnotationsSchema: () => AnnotationsSchema,
-  AudioContentSchema: () => AudioContentSchema,
-  BaseMetadataSchema: () => BaseMetadataSchema,
-  BaseRequestParamsSchema: () => BaseRequestParamsSchema,
-  BlobResourceContentsSchema: () => BlobResourceContentsSchema,
-  BooleanSchemaSchema: () => BooleanSchemaSchema,
-  CallToolRequestParamsSchema: () => CallToolRequestParamsSchema,
-  CallToolRequestSchema: () => CallToolRequestSchema,
-  CallToolResultSchema: () => CallToolResultSchema,
-  CancelTaskRequestSchema: () => CancelTaskRequestSchema,
-  CancelTaskResultSchema: () => CancelTaskResultSchema,
-  CancelledNotificationParamsSchema: () => CancelledNotificationParamsSchema,
-  CancelledNotificationSchema: () => CancelledNotificationSchema,
-  ClientCapabilitiesSchema: () => ClientCapabilitiesSchema,
-  ClientNotificationSchema: () => ClientNotificationSchema,
-  ClientRequestSchema: () => ClientRequestSchema,
-  ClientResultSchema: () => ClientResultSchema,
-  ClientTasksCapabilitySchema: () => ClientTasksCapabilitySchema,
-  CompatibilityCallToolResultSchema: () => CompatibilityCallToolResultSchema,
-  CompleteRequestParamsSchema: () => CompleteRequestParamsSchema,
-  CompleteRequestSchema: () => CompleteRequestSchema,
-  CompleteResultSchema: () => CompleteResultSchema,
-  ContentBlockSchema: () => ContentBlockSchema,
-  CreateMessageRequestParamsSchema: () => CreateMessageRequestParamsSchema,
-  CreateMessageRequestSchema: () => CreateMessageRequestSchema,
-  CreateMessageResultSchema: () => CreateMessageResultSchema,
-  CreateMessageResultWithToolsSchema: () => CreateMessageResultWithToolsSchema,
-  CreateTaskResultSchema: () => CreateTaskResultSchema,
-  CursorSchema: () => CursorSchema,
-  DiscoverRequestSchema: () => DiscoverRequestSchema,
-  DiscoverResultSchema: () => DiscoverResultSchema,
-  ElicitRequestFormParamsSchema: () => ElicitRequestFormParamsSchema,
-  ElicitRequestParamsSchema: () => ElicitRequestParamsSchema,
-  ElicitRequestSchema: () => ElicitRequestSchema,
-  ElicitRequestURLParamsSchema: () => ElicitRequestURLParamsSchema,
-  ElicitResultSchema: () => ElicitResultSchema,
-  ElicitationCompleteNotificationParamsSchema: () => ElicitationCompleteNotificationParamsSchema,
-  ElicitationCompleteNotificationSchema: () => ElicitationCompleteNotificationSchema,
-  EmbeddedResourceSchema: () => EmbeddedResourceSchema,
-  EmptyResultSchema: () => EmptyResultSchema,
-  EnumSchemaSchema: () => EnumSchemaSchema,
-  GetPromptRequestParamsSchema: () => GetPromptRequestParamsSchema,
-  GetPromptRequestSchema: () => GetPromptRequestSchema,
-  GetPromptResultSchema: () => GetPromptResultSchema,
-  GetTaskPayloadRequestSchema: () => GetTaskPayloadRequestSchema,
-  GetTaskPayloadResultSchema: () => GetTaskPayloadResultSchema,
-  GetTaskRequestSchema: () => GetTaskRequestSchema,
-  GetTaskResultSchema: () => GetTaskResultSchema,
-  IconSchema: () => IconSchema,
-  IconsSchema: () => IconsSchema,
-  ImageContentSchema: () => ImageContentSchema,
-  ImplementationSchema: () => ImplementationSchema,
-  InitializeRequestParamsSchema: () => InitializeRequestParamsSchema,
-  InitializeRequestSchema: () => InitializeRequestSchema,
-  InitializeResultSchema: () => InitializeResultSchema,
-  InitializedNotificationSchema: () => InitializedNotificationSchema,
-  JSONArraySchema: () => JSONArraySchema,
-  JSONObjectSchema: () => JSONObjectSchema,
-  JSONRPCErrorResponseSchema: () => JSONRPCErrorResponseSchema,
-  JSONRPCMessageSchema: () => JSONRPCMessageSchema,
-  JSONRPCNotificationSchema: () => JSONRPCNotificationSchema,
-  JSONRPCRequestSchema: () => JSONRPCRequestSchema,
-  JSONRPCResponseSchema: () => JSONRPCResponseSchema,
-  JSONRPCResultResponseSchema: () => JSONRPCResultResponseSchema,
-  JSONValueSchema: () => JSONValueSchema,
-  LegacyTitledEnumSchemaSchema: () => LegacyTitledEnumSchemaSchema,
-  ListChangedOptionsBaseSchema: () => ListChangedOptionsBaseSchema,
-  ListPromptsRequestSchema: () => ListPromptsRequestSchema,
-  ListPromptsResultSchema: () => ListPromptsResultSchema,
-  ListResourceTemplatesRequestSchema: () => ListResourceTemplatesRequestSchema,
-  ListResourceTemplatesResultSchema: () => ListResourceTemplatesResultSchema,
-  ListResourcesRequestSchema: () => ListResourcesRequestSchema,
-  ListResourcesResultSchema: () => ListResourcesResultSchema,
-  ListRootsRequestSchema: () => ListRootsRequestSchema,
-  ListRootsResultSchema: () => ListRootsResultSchema,
-  ListTasksRequestSchema: () => ListTasksRequestSchema,
-  ListTasksResultSchema: () => ListTasksResultSchema,
-  ListToolsRequestSchema: () => ListToolsRequestSchema,
-  ListToolsResultSchema: () => ListToolsResultSchema,
-  LoggingLevelSchema: () => LoggingLevelSchema,
-  LoggingMessageNotificationParamsSchema: () => LoggingMessageNotificationParamsSchema,
-  LoggingMessageNotificationSchema: () => LoggingMessageNotificationSchema,
-  ModelHintSchema: () => ModelHintSchema,
-  ModelPreferencesSchema: () => ModelPreferencesSchema,
-  MultiSelectEnumSchemaSchema: () => MultiSelectEnumSchemaSchema,
-  NotificationSchema: () => NotificationSchema,
-  NotificationsParamsSchema: () => NotificationsParamsSchema,
-  NumberSchemaSchema: () => NumberSchemaSchema,
-  PaginatedRequestParamsSchema: () => PaginatedRequestParamsSchema,
-  PaginatedRequestSchema: () => PaginatedRequestSchema,
-  PaginatedResultSchema: () => PaginatedResultSchema,
-  PingRequestSchema: () => PingRequestSchema,
-  PrimitiveSchemaDefinitionSchema: () => PrimitiveSchemaDefinitionSchema,
-  ProgressNotificationParamsSchema: () => ProgressNotificationParamsSchema,
-  ProgressNotificationSchema: () => ProgressNotificationSchema,
-  ProgressSchema: () => ProgressSchema,
-  ProgressTokenSchema: () => ProgressTokenSchema,
-  PromptArgumentSchema: () => PromptArgumentSchema,
-  PromptListChangedNotificationSchema: () => PromptListChangedNotificationSchema,
-  PromptMessageSchema: () => PromptMessageSchema,
-  PromptReferenceSchema: () => PromptReferenceSchema,
-  PromptSchema: () => PromptSchema,
-  ReadResourceRequestParamsSchema: () => ReadResourceRequestParamsSchema,
-  ReadResourceRequestSchema: () => ReadResourceRequestSchema,
-  ReadResourceResultSchema: () => ReadResourceResultSchema,
-  RelatedTaskMetadataSchema: () => RelatedTaskMetadataSchema,
-  RequestIdSchema: () => RequestIdSchema,
-  RequestMetaSchema: () => RequestMetaSchema,
-  RequestSchema: () => RequestSchema,
-  ResourceContentsSchema: () => ResourceContentsSchema,
-  ResourceLinkSchema: () => ResourceLinkSchema,
-  ResourceListChangedNotificationSchema: () => ResourceListChangedNotificationSchema,
-  ResourceRequestParamsSchema: () => ResourceRequestParamsSchema,
-  ResourceSchema: () => ResourceSchema,
-  ResourceTemplateReferenceSchema: () => ResourceTemplateReferenceSchema,
-  ResourceTemplateSchema: () => ResourceTemplateSchema,
-  ResourceUpdatedNotificationParamsSchema: () => ResourceUpdatedNotificationParamsSchema,
-  ResourceUpdatedNotificationSchema: () => ResourceUpdatedNotificationSchema,
-  ResultMetaObjectSchema: () => ResultMetaObjectSchema,
-  ResultSchema: () => ResultSchema,
-  RoleSchema: () => RoleSchema,
-  RootSchema: () => RootSchema,
-  RootsListChangedNotificationSchema: () => RootsListChangedNotificationSchema,
-  SamplingContentSchema: () => SamplingContentSchema,
-  SamplingMessageContentBlockSchema: () => SamplingMessageContentBlockSchema,
-  SamplingMessageSchema: () => SamplingMessageSchema,
-  ServerCapabilitiesSchema: () => ServerCapabilitiesSchema,
-  ServerNotificationSchema: () => ServerNotificationSchema,
-  ServerRequestSchema: () => ServerRequestSchema,
-  ServerResultSchema: () => ServerResultSchema,
-  ServerTasksCapabilitySchema: () => ServerTasksCapabilitySchema,
-  SetLevelRequestParamsSchema: () => SetLevelRequestParamsSchema,
-  SetLevelRequestSchema: () => SetLevelRequestSchema,
-  SingleSelectEnumSchemaSchema: () => SingleSelectEnumSchemaSchema,
-  StringSchemaSchema: () => StringSchemaSchema,
-  SubscribeRequestParamsSchema: () => SubscribeRequestParamsSchema,
-  SubscribeRequestSchema: () => SubscribeRequestSchema,
-  SubscriptionFilterSchema: () => SubscriptionFilterSchema,
-  SubscriptionsAcknowledgedNotificationParamsSchema: () => SubscriptionsAcknowledgedNotificationParamsSchema,
-  SubscriptionsAcknowledgedNotificationSchema: () => SubscriptionsAcknowledgedNotificationSchema,
-  SubscriptionsListenRequestParamsSchema: () => SubscriptionsListenRequestParamsSchema,
-  SubscriptionsListenRequestSchema: () => SubscriptionsListenRequestSchema,
-  SubscriptionsListenResultMetaSchema: () => SubscriptionsListenResultMetaSchema,
-  SubscriptionsListenResultSchema: () => SubscriptionsListenResultSchema,
-  TaskAugmentedRequestParamsSchema: () => TaskAugmentedRequestParamsSchema,
-  TaskCreationParamsSchema: () => TaskCreationParamsSchema,
-  TaskMetadataSchema: () => TaskMetadataSchema,
-  TaskSchema: () => TaskSchema,
-  TaskStatusNotificationParamsSchema: () => TaskStatusNotificationParamsSchema,
-  TaskStatusNotificationSchema: () => TaskStatusNotificationSchema,
-  TaskStatusSchema: () => TaskStatusSchema,
-  TextContentSchema: () => TextContentSchema,
-  TextResourceContentsSchema: () => TextResourceContentsSchema,
-  TitledMultiSelectEnumSchemaSchema: () => TitledMultiSelectEnumSchemaSchema,
-  TitledSingleSelectEnumSchemaSchema: () => TitledSingleSelectEnumSchemaSchema,
-  ToolAnnotationsSchema: () => ToolAnnotationsSchema,
-  ToolChoiceSchema: () => ToolChoiceSchema,
-  ToolExecutionSchema: () => ToolExecutionSchema,
-  ToolListChangedNotificationSchema: () => ToolListChangedNotificationSchema,
-  ToolResultContentSchema: () => ToolResultContentSchema,
-  ToolSchema: () => ToolSchema,
-  ToolUseContentSchema: () => ToolUseContentSchema,
-  UnsubscribeRequestParamsSchema: () => UnsubscribeRequestParamsSchema,
-  UnsubscribeRequestSchema: () => UnsubscribeRequestSchema,
-  UntitledMultiSelectEnumSchemaSchema: () => UntitledMultiSelectEnumSchemaSchema,
-  UntitledSingleSelectEnumSchemaSchema: () => UntitledSingleSelectEnumSchemaSchema
-});
+var states = /* @__PURE__ */ new WeakMap();
+function extensionStateOf(protocol) {
+  return states.get(protocol);
+}
+async function extensionsSettled(protocol) {
+  const ready = states.get(protocol)?.ready;
+  if (ready !== void 0) await ready;
+}
+function assertExtensionCapabilitiesUnowned(protocol, capabilities) {
+  const state = states.get(protocol);
+  if (state === void 0 || capabilities.extensions === void 0) return;
+  for (const id of Object.keys(capabilities.extensions)) if (state.owned.has(id) && state.writing !== id) throw new Error(`capabilities.extensions["${id}"] belongs to the installed "${id}" extension; set it from the extension with ctx.capability`);
+}
+function writeExtensionCapability(protocol, id, settings, register) {
+  const state = states.get(protocol);
+  if (state !== void 0) state.writing = id;
+  try {
+    register({ extensions: { [id]: settings } });
+  } finally {
+    if (state !== void 0) state.writing = void 0;
+  }
+}
+function assertWrappable(side, method) {
+  if (side === "server" && method === "subscriptions/listen") throw new TypeError("use: subscriptions/listen is answered by the HTTP and stdio entries before middleware runs");
+  if (isSpecNotificationMethod(method)) throw new TypeError(`use: "${method}" is a notification; use() wraps requests this ${side} receives`);
+  if (isSpecRequestMethod(method) && !isCoreRequestReceivedBy(side, method)) throw new TypeError(`use: this ${side} never receives "${method}"; use() wraps requests this ${side} receives`);
+}
+function installExtensions(protocol, extensions, existing, register, contextFor2) {
+  const ids = uniqueExtensionIds(extensions);
+  for (const extension of extensions) if (typeof extension.setup !== "function") throw new TypeError(`Extension "${String(extension.id)}" has no setup`);
+  for (const id of ids) if (existing?.extensions !== void 0 && id in existing.extensions) throw new Error(`Extension "${id}" is also set in capabilities.extensions; drop that entry and set its settings from the extension with ctx.capability`);
+  if (ids.size === 0) return;
+  const state = {
+    owned: ids,
+    extensions: [...extensions]
+  };
+  states.set(protocol, state);
+  const setUp = (extension) => {
+    writeExtensionCapability(protocol, extension.id, {}, register);
+    return extension.setup(contextFor2(extension.id, ids));
+  };
+  let pending;
+  for (const extension of extensions) {
+    if (pending !== void 0) {
+      pending = pending.then(() => setUp(extension));
+      continue;
+    }
+    const result = setUp(extension);
+    if (isThenable(result)) pending = Promise.resolve(result);
+  }
+  if (pending !== void 0) {
+    state.ready = pending;
+    pending.then(() => {
+      state.ready = void 0;
+    }, () => {
+    });
+  }
+}
+function isThenable(value) {
+  return (typeof value === "object" || typeof value === "function") && value !== null && typeof value.then === "function";
+}
+function uniqueExtensionIds(extensions) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const { id } of extensions) {
+    if (ids.has(id)) throw new Error(`Extension "${id}" is listed more than once; pass each extension once`);
+    ids.add(id);
+  }
+  return ids;
+}
+function requireExtension(side, installed, extension, required2) {
+  if (!installed.has(required2)) throw new Error(`Extension "${extension}" requires the "${required2}" extension, which this ${side} does not install`);
+}
+function setExtensionRequestHandler(protocol, extension, name, schemas, handler) {
+  if (isSpecNotificationMethod(name)) throw new Error(`Extension "${extension}" cannot register "${name}": it is a core notification`);
+  if (isSpecRequestMethod(name) && !isExtensionReusedRequestMethod(name)) throw new Error(`Extension "${extension}" cannot register "${name}": it is a core method; wrap it with use() instead`);
+  try {
+    protocol.assertCanSetRequestHandler(name);
+  } catch {
+    throw new Error(`Extension "${extension}" cannot register "${name}": another handler already serves it`);
+  }
+  protocol.setRequestHandler(name, schemas, handler);
+}
 var isJSONRPCRequest = (value) => JSONRPCRequestSchema.safeParse(value).success;
 var isJSONRPCNotification = (value) => JSONRPCNotificationSchema.safeParse(value).success;
 var isJSONRPCResultResponse = (value) => JSONRPCResultResponseSchema.safeParse(value).success;
@@ -23690,17 +24594,17 @@ function scanXMcpHeaderDeclarations(inputSchema) {
   const declarations = [];
   const seenLower = /* @__PURE__ */ new Map();
   let numberFault;
-  const visit2 = (node2, path26, reachable) => {
+  const visit2 = (node2, path29, reachable) => {
     if (node2 === null || typeof node2 !== "object") return void 0;
     const schema = node2;
     if (X_MCP_HEADER_KEY in schema) {
-      if (!reachable || path26.length === 0) return `${pathName(path26)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
+      if (!reachable || path29.length === 0) return `${pathName(path29)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
       const raw = schema[X_MCP_HEADER_KEY];
-      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path26)}: x-mcp-header MUST be a non-empty string`;
-      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path26)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
+      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path29)}: x-mcp-header MUST be a non-empty string`;
+      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path29)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
       const type = typeof schema.type === "string" ? schema.type : void 0;
       if (type === void 0 || !PERMITTED_X_MCP_HEADER_TYPES.has(type)) {
-        const fault$1 = `${pathName(path26)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
+        const fault$1 = `${pathName(path29)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
         if (type !== "number") return fault$1;
         numberFault ??= fault$1;
       }
@@ -23709,14 +24613,14 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (prior !== void 0) return `x-mcp-header '${raw}' is not case-insensitively unique (also declared as '${prior}')`;
       seenLower.set(lower, raw);
       declarations.push({
-        path: path26,
+        path: path29,
         headerName: raw,
         type
       });
     }
     const properties = schema.properties;
     if (properties !== null && typeof properties === "object") for (const [key, child] of Object.entries(properties)) {
-      const fault$1 = visit2(child, [...path26, key], reachable);
+      const fault$1 = visit2(child, [...path29, key], reachable);
       if (fault$1 !== void 0) return fault$1;
     }
     for (const k of NON_REACHABLE_SUBSCHEMA_KEYWORDS) {
@@ -23724,7 +24628,7 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (sub === void 0) continue;
       const branches = Array.isArray(sub) ? sub : sub !== null && typeof sub === "object" && OBJECT_VALUED_SUBSCHEMA_KEYWORDS.has(k) ? Object.values(sub) : [sub];
       for (const branch of branches) {
-        const fault$1 = visit2(branch, [...path26, `<${k}>`], false);
+        const fault$1 = visit2(branch, [...path29, `<${k}>`], false);
         if (fault$1 !== void 0) return fault$1;
       }
     }
@@ -23769,88 +24673,10 @@ var OBJECT_VALUED_SUBSCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
   "$defs",
   "definitions"
 ]);
-function pathName(path26) {
-  return path26.length === 0 ? "<root>" : path26.join(".");
+function pathName(path29) {
+  return path29.length === 0 ? "<root>" : path29.join(".");
 }
 var HEADER_MISMATCH_ERROR_CODE = -32020;
-var INBOUND_VALIDATION_LADDER = [
-  {
-    rung: "http-method",
-    order: 1,
-    evaluatedAt: "edge",
-    codes: [-32e3],
-    conformance: [],
-    rationale: "The modern era is POST-only; GET/DELETE are body-less 2025-era session operations and are method-routed to legacy serving (405 when legacy serving is not configured), before any body is read."
-  },
-  {
-    rung: "jsonrpc-shape",
-    order: 2,
-    evaluatedAt: "edge",
-    codes: [ProtocolErrorCode.InvalidRequest],
-    conformance: ["server-stateless"],
-    rationale: "The body must be a JSON-RPC request or notification: posted responses and batch arrays containing a modern or invalid element are rejected before classification (element-wise batch rule); all-legacy arrays stay legacy traffic."
-  },
-  {
-    rung: "era-classification",
-    order: 3,
-    evaluatedAt: "edge",
-    codes: [HEADER_MISMATCH_ERROR_CODE, ProtocolErrorCode.UnsupportedProtocolVersion],
-    conformance: [
-      "server-stateless",
-      "http-header-validation",
-      "http-custom-header-server-validation"
-    ],
-    rationale: "Body-primary era classification with the protocol-version header as a cross-check; a header/body disagreement is rejected with -32020 (HeaderMismatch), and an envelope-less request on a modern-only endpoint is answered with the unsupported-protocol-version error naming the supported revisions."
-  },
-  {
-    rung: "envelope",
-    order: 4,
-    evaluatedAt: "edge",
-    codes: [ProtocolErrorCode.InvalidParams],
-    conformance: ["server-stateless"],
-    rationale: "A present envelope claim with a malformed envelope \u2014 and a missing envelope on a request whose protocol-version header names a modern revision \u2014 is an invalid-params rejection naming the offending or missing key(s); never a silent fall back to legacy handling. This is the only place an invalid-params rejection maps to HTTP 400."
-  },
-  {
-    rung: "method-registry",
-    order: 5,
-    evaluatedAt: "dispatch",
-    codes: [ProtocolErrorCode.MethodNotFound],
-    conformance: ["server-stateless"],
-    rationale: "Method existence outranks parameter validity: a method absent from the negotiated revision\u2019s registry (or with no handler installed) answers method-not-found before params or capabilities are looked at."
-  },
-  {
-    rung: "request-params",
-    order: 6,
-    evaluatedAt: "dispatch",
-    codes: [ProtocolErrorCode.InvalidParams],
-    conformance: [],
-    rationale: "Per-method params validation; emitted in-band by the dispatch layer (HTTP 200), never via the ladder status table."
-  },
-  {
-    rung: "standard-header-validation",
-    order: 7,
-    evaluatedAt: "pre-dispatch",
-    codes: [HEADER_MISMATCH_ERROR_CODE],
-    conformance: ["http-header-validation"],
-    rationale: "SEP-2243 standard `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` headers \u2014 presence, sentinel decoding, and `Mcp-Name` \u2194 body cross-check \u2014 are validated by the HTTP entry on a modern-classified request after the supported-revision gate and before dispatch. The spec requires `MCP-Protocol-Version` and `Mcp-Method` on every modern *request* POST (`Mcp-Name` only for the methods that mirror `params.name` / `params.uri` / `params.taskId`, see `MCP_NAME_HEADER_SOURCE`) and names them in that order, so a request missing several is answered by the earliest. Notification POSTs are exempt: the presence half runs on requests only, so a modern-enveloped notification is dispatched even with no standard headers at all. The classifier\u2019s own header-mismatch cells (protocol-version, `Mcp-Method` mismatch) stay on the edge `era-classification` rung; this rung carries the entry-layer presence/`Mcp-Name` half \u2014 including the missing `MCP-Protocol-Version` cell, which cannot live on the edge rung without breaking body-primary classification. Evaluated before the capability gate, the factory call, and the `Mcp-Param-*` rung so a request that fails several rungs is answered by the standard-header rung first. The documented order (after method-registry 5 and request-params 6) is NOT the observed precedence: serveModern evaluates this rung immediately after the supported-revision gate, so a request that also fails a dispatch rung is answered here before the dispatch rungs (5\u20136) are consulted."
-  },
-  {
-    rung: "client-capabilities",
-    order: 8,
-    evaluatedAt: "pre-dispatch",
-    codes: [ProtocolErrorCode.MissingRequiredClientCapability],
-    conformance: ["server-stateless"],
-    rationale: "The capability requirement is checked by the HTTP entry, pre-dispatch, against the validated envelope the classifier produced \u2014 pinning the spec-mandated HTTP 400 independently of how dispatch- and handler-produced errors are mapped. The documented order (after method resolution and params validation) is preserved observably only while the requirement table is empty: once a served method gains a requirement entry, a request that is missing the capability and would also fail a dispatch rung is answered by this gate first, so the entry must consult the method registry before the gate if the documented precedence is to stay observable."
-  },
-  {
-    rung: "param-header-validation",
-    order: 9,
-    evaluatedAt: "pre-dispatch",
-    codes: [HEADER_MISMATCH_ERROR_CODE],
-    conformance: ["http-custom-header-server-validation"],
-    rationale: "SEP-2243 `Mcp-Param-*` headers are validated against the named tool\u2019s `x-mcp-header` declarations and the body `arguments` after the tool registry is known and before dispatch reaches the handler; a missing/disagreeing/malformed header is rejected 400 / -32020 with the same shape as the standard-header cross-checks. The documented order (after method resolution and params validation) is preserved observably only when the body `arguments` would otherwise validate: the check runs pre-dispatch, so a `tools/call` that fails BOTH this rung and a dispatch-time rung (e.g. order-6 `request-params`, -32602) is answered by this gate first with 400 / -32020, not by the earlier-ordered rung."
-  }
-];
 var LADDER_ERROR_HTTP_STATUS = {
   [ProtocolErrorCode.ParseError]: 400,
   [ProtocolErrorCode.InvalidRequest]: 400,
@@ -23913,7 +24739,7 @@ function isStandardSchema(schema) {
 }
 var warnedZodFallback = false;
 var JSON_SCHEMA_CONVERSION_TARGET = "draft-2020-12";
-function standardSchemaToJsonSchema(schema, io = "input") {
+function standardSchemaToJsonSchema(schema, io = "input", logger = console) {
   const std = schema["~standard"];
   let result;
   if (std.jsonSchema) result = std.jsonSchema[io]({ target: JSON_SCHEMA_CONVERSION_TARGET });
@@ -23921,7 +24747,7 @@ function standardSchemaToJsonSchema(schema, io = "input") {
     if (!("_zod" in schema)) throw new Error("Schema appears to be from zod 3, which the SDK cannot convert to JSON Schema. Upgrade to zod >=4.2.0, or wrap your JSON Schema with fromJsonSchema().");
     if (!warnedZodFallback) {
       warnedZodFallback = true;
-      console.warn("[mcp-sdk] Your zod version does not implement `~standard.jsonSchema` (added in zod 4.2.0). Falling back to z.toJSONSchema(). Upgrade to zod >=4.2.0 to silence this warning.");
+      logger.warn?.("[mcp-sdk] Your zod version does not implement `~standard.jsonSchema` (added in zod 4.2.0). Falling back to z.toJSONSchema(). Upgrade to zod >=4.2.0 to silence this warning.");
     }
     result = toJSONSchema(schema, {
       target: JSON_SCHEMA_CONVERSION_TARGET,
@@ -24015,8 +24841,8 @@ function isLibraryFormatPattern(format, pattern, vendor) {
   if (vendor !== "zod") return true;
   return referencePatternsForFormat(format, pattern).has(pattern);
 }
-function promptArgumentsFromStandardSchema(schema) {
-  const jsonSchema = standardSchemaToJsonSchema(schema, "input");
+function promptArgumentsFromStandardSchema(schema, logger = console) {
+  const jsonSchema = standardSchemaToJsonSchema(schema, "input", logger);
   const properties = jsonSchema.properties || {};
   const required2 = jsonSchema.required || [];
   return Object.entries(properties).map(([name, prop]) => ({
@@ -24048,21 +24874,21 @@ var ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
 function isAnnotationOnlyJsonSchemaKeyword(key) {
   return ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS.has(key) || key.startsWith("x-");
 }
-var ROOT_KEYS = /* @__PURE__ */ new Set(["$schema", ...Object.keys(ElicitRequestFormParamsSchema.shape.requestedSchema.shape)]);
+var ROOT_KEYS = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["$schema", ...Object.keys(ElicitRequestFormParamsSchema.shape.requestedSchema.shape)]))();
 var PROPERTY_KEYS_BY_TYPE = {
-  string: shapeKeys([
+  string: /* @__PURE__ */ shapeKeys([
     StringSchemaSchema,
     UntitledSingleSelectEnumSchemaSchema,
     TitledSingleSelectEnumSchemaSchema,
     LegacyTitledEnumSchemaSchema
   ]),
-  number: shapeKeys([NumberSchemaSchema]),
-  integer: shapeKeys([NumberSchemaSchema]),
-  boolean: shapeKeys([BooleanSchemaSchema]),
-  array: shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
+  number: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+  integer: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+  boolean: /* @__PURE__ */ shapeKeys([BooleanSchemaSchema]),
+  array: /* @__PURE__ */ shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
 };
-var SUPPORTED_STRING_FORMATS = new Set(StringSchemaSchema.shape.format.unwrap().options);
-function walkProperty(node2, path26, vendor, unsupported) {
+var SUPPORTED_STRING_FORMATS = /* @__PURE__ */ (() => new Set(StringSchemaSchema.shape.format.unwrap().options))();
+function walkProperty(node2, path29, vendor, unsupported) {
   if (!isJsonObject(node2)) return node2;
   const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
   if (allowedKeys === void 0) return node2;
@@ -24070,8 +24896,8 @@ function walkProperty(node2, path26, vendor, unsupported) {
   for (const [key, value] of Object.entries(node2)) if (allowedKeys.has(key) || isAnnotationOnlyJsonSchemaKeyword(key)) pruned[key] = value;
   else if (key === "pattern" && node2.type === "string" && typeof node2.format === "string") {
     if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key] = value;
-    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path26}.${key}`);
-  } else unsupported.push(`${path26}.${key}`);
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path29}.${key}`);
+  } else unsupported.push(`${path29}.${key}`);
   return pruned;
 }
 function walkRequestedSchema(converted, vendor) {
@@ -24088,11 +24914,11 @@ function describeUnsupportedProperties(pruned, fallback) {
   const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name]) => `properties.${name}`);
   return offenders.length > 0 ? offenders.join(", ") : fallback;
 }
-function findDroppedConstraintPaths(original, parsed, path26 = "") {
-  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path26}[${index}]`));
+function findDroppedConstraintPaths(original, parsed, path29 = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path29}[${index}]`));
   if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
   return Object.entries(original).flatMap(([key, value]) => {
-    const childPath = path26 ? `${path26}.${key}` : key;
+    const childPath = path29 ? `${path29}.${key}` : key;
     if (!Object.prototype.hasOwnProperty.call(parsed, key)) return isAnnotationOnlyJsonSchemaKeyword(key) ? [] : [childPath];
     return findDroppedConstraintPaths(value, parsed[key], childPath);
   });
@@ -24127,7 +24953,7 @@ function buildInputRequired(spec) {
     ...spec.requestState !== void 0 && { requestState: spec.requestState }
   };
 }
-var inputRequired = Object.assign(buildInputRequired, {
+var inputRequired = /* @__PURE__ */ Object.assign(buildInputRequired, {
   elicit(params) {
     try {
       return {
@@ -24212,194 +25038,6 @@ function linkedRoundAbort(outer) {
     dispose: () => outer?.removeEventListener("abort", onOuterAbort)
   };
 }
-var SPEC_SCHEMA_KEYS = [
-  "AnnotationsSchema",
-  "AudioContentSchema",
-  "BaseMetadataSchema",
-  "BlobResourceContentsSchema",
-  "BooleanSchemaSchema",
-  "CallToolRequestSchema",
-  "CallToolRequestParamsSchema",
-  "CallToolResultSchema",
-  "CancelledNotificationSchema",
-  "CancelledNotificationParamsSchema",
-  "CancelTaskRequestSchema",
-  "CancelTaskResultSchema",
-  "ClientCapabilitiesSchema",
-  "ClientNotificationSchema",
-  "ClientRequestSchema",
-  "ClientResultSchema",
-  "CompatibilityCallToolResultSchema",
-  "CompleteRequestSchema",
-  "CompleteRequestParamsSchema",
-  "CompleteResultSchema",
-  "ContentBlockSchema",
-  "CreateMessageRequestSchema",
-  "CreateMessageRequestParamsSchema",
-  "CreateMessageResultSchema",
-  "CreateMessageResultWithToolsSchema",
-  "CreateTaskResultSchema",
-  "CursorSchema",
-  "DiscoverRequestSchema",
-  "DiscoverResultSchema",
-  "ElicitationCompleteNotificationSchema",
-  "ElicitationCompleteNotificationParamsSchema",
-  "ElicitRequestSchema",
-  "ElicitRequestFormParamsSchema",
-  "ElicitRequestParamsSchema",
-  "ElicitRequestURLParamsSchema",
-  "ElicitResultSchema",
-  "EmbeddedResourceSchema",
-  "EmptyResultSchema",
-  "EnumSchemaSchema",
-  "GetPromptRequestSchema",
-  "GetPromptRequestParamsSchema",
-  "GetPromptResultSchema",
-  "GetTaskPayloadRequestSchema",
-  "GetTaskPayloadResultSchema",
-  "GetTaskRequestSchema",
-  "GetTaskResultSchema",
-  "IconSchema",
-  "IconsSchema",
-  "ImageContentSchema",
-  "ImplementationSchema",
-  "InitializedNotificationSchema",
-  "InitializeRequestSchema",
-  "InitializeRequestParamsSchema",
-  "InitializeResultSchema",
-  "JSONArraySchema",
-  "JSONObjectSchema",
-  "JSONRPCErrorResponseSchema",
-  "JSONRPCMessageSchema",
-  "JSONRPCNotificationSchema",
-  "JSONRPCRequestSchema",
-  "JSONRPCResponseSchema",
-  "JSONRPCResultResponseSchema",
-  "JSONValueSchema",
-  "LegacyTitledEnumSchemaSchema",
-  "ListPromptsRequestSchema",
-  "ListPromptsResultSchema",
-  "ListResourcesRequestSchema",
-  "ListResourcesResultSchema",
-  "ListResourceTemplatesRequestSchema",
-  "ListResourceTemplatesResultSchema",
-  "ListRootsRequestSchema",
-  "ListRootsResultSchema",
-  "ListTasksRequestSchema",
-  "ListTasksResultSchema",
-  "ListToolsRequestSchema",
-  "ListToolsResultSchema",
-  "LoggingLevelSchema",
-  "LoggingMessageNotificationSchema",
-  "LoggingMessageNotificationParamsSchema",
-  "ModelHintSchema",
-  "ModelPreferencesSchema",
-  "MultiSelectEnumSchemaSchema",
-  "NotificationSchema",
-  "NumberSchemaSchema",
-  "PaginatedRequestSchema",
-  "PaginatedRequestParamsSchema",
-  "PaginatedResultSchema",
-  "PingRequestSchema",
-  "PrimitiveSchemaDefinitionSchema",
-  "ProgressSchema",
-  "ProgressNotificationSchema",
-  "ProgressNotificationParamsSchema",
-  "ProgressTokenSchema",
-  "PromptSchema",
-  "PromptArgumentSchema",
-  "PromptListChangedNotificationSchema",
-  "PromptMessageSchema",
-  "PromptReferenceSchema",
-  "ReadResourceRequestSchema",
-  "ReadResourceRequestParamsSchema",
-  "ReadResourceResultSchema",
-  "RelatedTaskMetadataSchema",
-  "RequestSchema",
-  "RequestIdSchema",
-  "RequestMetaSchema",
-  "ResourceSchema",
-  "ResourceContentsSchema",
-  "ResourceLinkSchema",
-  "ResourceListChangedNotificationSchema",
-  "ResourceRequestParamsSchema",
-  "ResourceTemplateSchema",
-  "ResourceTemplateReferenceSchema",
-  "ResourceUpdatedNotificationSchema",
-  "ResourceUpdatedNotificationParamsSchema",
-  "ResultMetaObjectSchema",
-  "ResultSchema",
-  "RoleSchema",
-  "RootSchema",
-  "RootsListChangedNotificationSchema",
-  "SamplingContentSchema",
-  "SamplingMessageSchema",
-  "SamplingMessageContentBlockSchema",
-  "ServerCapabilitiesSchema",
-  "ServerNotificationSchema",
-  "ServerRequestSchema",
-  "ServerResultSchema",
-  "SetLevelRequestSchema",
-  "SetLevelRequestParamsSchema",
-  "SingleSelectEnumSchemaSchema",
-  "StringSchemaSchema",
-  "SubscribeRequestSchema",
-  "SubscribeRequestParamsSchema",
-  "SubscriptionFilterSchema",
-  "SubscriptionsAcknowledgedNotificationSchema",
-  "SubscriptionsAcknowledgedNotificationParamsSchema",
-  "SubscriptionsListenRequestSchema",
-  "SubscriptionsListenRequestParamsSchema",
-  "SubscriptionsListenResultSchema",
-  "SubscriptionsListenResultMetaSchema",
-  "TaskAugmentedRequestParamsSchema",
-  "TaskCreationParamsSchema",
-  "TaskMetadataSchema",
-  "TaskSchema",
-  "TaskStatusSchema",
-  "TaskStatusNotificationSchema",
-  "TaskStatusNotificationParamsSchema",
-  "TextContentSchema",
-  "TextResourceContentsSchema",
-  "TitledMultiSelectEnumSchemaSchema",
-  "TitledSingleSelectEnumSchemaSchema",
-  "ToolSchema",
-  "ToolAnnotationsSchema",
-  "ToolChoiceSchema",
-  "ToolExecutionSchema",
-  "ToolListChangedNotificationSchema",
-  "ToolResultContentSchema",
-  "ToolUseContentSchema",
-  "UnsubscribeRequestSchema",
-  "UnsubscribeRequestParamsSchema",
-  "UntitledMultiSelectEnumSchemaSchema",
-  "UntitledSingleSelectEnumSchemaSchema"
-];
-var authSchemas = {
-  IdJagTokenExchangeResponseSchema,
-  OAuthClientInformationFullSchema,
-  OAuthClientInformationSchema,
-  OAuthClientMetadataSchema,
-  OAuthClientRegistrationErrorSchema,
-  OAuthErrorResponseSchema,
-  OAuthMetadataSchema,
-  OAuthProtectedResourceMetadataSchema,
-  OAuthTokenRevocationRequestSchema,
-  OAuthTokensSchema,
-  OpenIdProviderDiscoveryMetadataSchema,
-  OpenIdProviderMetadataSchema
-};
-var _specTypeSchemas = {};
-var _isSpecType = {};
-function register(key, schema) {
-  const name = key.slice(0, -6);
-  _specTypeSchemas[name] = schema;
-  _isSpecType[name] = (v) => schema.safeParse(v).success;
-}
-for (const key of SPEC_SCHEMA_KEYS) register(key, schemas_exports3[key]);
-for (const [key, schema] of Object.entries(authSchemas)) register(key, schema);
-var specTypeSchemas = Object.freeze(_specTypeSchemas);
-var isSpecType = Object.freeze(_isSpecType);
 function bootstrapOutboundCodec(method) {
   switch (method) {
     case "initialize":
@@ -24411,6 +25049,97 @@ function bootstrapOutboundCodec(method) {
       return;
   }
 }
+var TRACE_CONTEXT_META_KEYS = [
+  TRACEPARENT_META_KEY,
+  TRACESTATE_META_KEY,
+  BAGGAGE_META_KEY
+];
+function traceContextCarrier(meta3) {
+  const carrier = {};
+  if (meta3 === null || typeof meta3 !== "object") return carrier;
+  for (const key of TRACE_CONTEXT_META_KEYS) {
+    const value = meta3[key];
+    if (typeof value === "string") carrier[key] = value;
+  }
+  return carrier;
+}
+function startScope(start, report2) {
+  let scope;
+  try {
+    scope = start();
+  } catch (error62) {
+    report2(asInstrumentationError(error62));
+    return;
+  }
+  return scope === void 0 ? void 0 : guardScope(scope, report2);
+}
+function runInScope(scope, fn) {
+  return scope === void 0 ? fn() : scope.run(fn);
+}
+function outcomeForError(error62) {
+  if (error62 instanceof ProtocolError) return {
+    type: "error",
+    error: {
+      code: error62.code,
+      message: error62.message
+    },
+    cause: error62
+  };
+  if (error62 instanceof SdkError) {
+    if (error62.code === SdkErrorCode.ConnectionClosed) return { type: "closed" };
+    if (error62.code === SdkErrorCode.RequestTimeout) return { type: "timeout" };
+  }
+  return {
+    type: "failed",
+    error: error62
+  };
+}
+function outcomeForAbort(reason) {
+  return reason instanceof SdkError && reason.code === SdkErrorCode.ConnectionClosed ? { type: "closed" } : { type: "cancelled" };
+}
+function guardScope(scope, report2) {
+  let settled = false;
+  return {
+    run(fn) {
+      let state = "pending";
+      let value;
+      let thrown;
+      let runError;
+      try {
+        scope.run(() => {
+          try {
+            value = fn();
+            state = "ok";
+            return value;
+          } catch (error62) {
+            state = "threw";
+            thrown = error62;
+            throw error62;
+          }
+        });
+      } catch (error62) {
+        if (state !== "threw") runError = error62;
+      }
+      if (runError !== void 0) report2(asInstrumentationError(runError));
+      if (state === "ok") return value;
+      if (state === "threw") throw thrown;
+      if (runError === void 0) report2(/* @__PURE__ */ new Error("Instrumentation failed: scope.run() did not call fn"));
+      return fn();
+    },
+    end(outcome) {
+      if (settled) return;
+      settled = true;
+      try {
+        scope.end(outcome);
+      } catch (error62) {
+        report2(asInstrumentationError(error62));
+      }
+    }
+  };
+}
+function asInstrumentationError(error62) {
+  return new Error(`Instrumentation failed: ${error62 instanceof Error ? error62.message : String(error62)}`, { cause: error62 });
+}
 var DEFAULT_REQUEST_TIMEOUT_MSEC = 6e4;
 var RESERVED_ENVELOPE_META_KEYS = [
   PROTOCOL_VERSION_META_KEY,
@@ -24419,6 +25148,15 @@ var RESERVED_ENVELOPE_META_KEYS = [
   LOG_LEVEL_META_KEY
 ];
 var RETRY_PARAMS_KEYS = ["inputResponses", "requestState"];
+var noHandlerErrors = /* @__PURE__ */ new WeakSet();
+var noHandlerResponses = /* @__PURE__ */ new WeakSet();
+function isNoHandlerResponse(message) {
+  return noHandlerResponses.has(message);
+}
+var addExtensionMiddleware;
+function useAsExtension(protocol, method, middleware) {
+  addExtensionMiddleware(protocol, method, middleware);
+}
 function liftWireOnlyMaterial(message, kind) {
   const params = message.params;
   if (!isPlainObject$1(params)) return {
@@ -24488,12 +25226,22 @@ var writeNegotiatedProtocolVersion;
 function setNegotiatedProtocolVersion(instance, version2) {
   writeNegotiatedProtocolVersion(instance, version2);
 }
+var writeInstrumentation;
+function setProtocolInstrumentation(instance, instrumentation) {
+  writeInstrumentation(instance, instrumentation);
+}
 var Protocol = class {
   _transport;
   _requestMessageId = 0;
   _requestHandlers = /* @__PURE__ */ new Map();
   /** Methods registered with an explicit schema; the era gate in `_onrequest` reads it for the Tasks extension names. */
   _customSchemaRequestMethods = /* @__PURE__ */ new Set();
+  /** Middleware installed by `use`, in registration order across every method (see `_resolveRequestHandler`). */
+  _requestMiddleware = [];
+  /** Middleware installed by extensions with `ctx.use`; it runs outside `_requestMiddleware`. */
+  _extensionMiddleware = [];
+  /** Extension result kinds accepted per method (see `acceptResultType`). */
+  _acceptedResultTypes = /* @__PURE__ */ new Map();
   _requestHandlerAbortControllers = /* @__PURE__ */ new Map();
   _notificationHandlers = /* @__PURE__ */ new Map();
   _responseHandlers = /* @__PURE__ */ new Map();
@@ -24511,7 +25259,11 @@ var Protocol = class {
     writeNegotiatedProtocolVersion = (instance, version2) => {
       instance._negotiatedProtocolVersion = version2;
     };
+    writeInstrumentation = (instance, instrumentation) => {
+      instance._instrumentation = instrumentation;
+    };
   }
+  _instrumentation;
   _supportedProtocolVersions;
   /**
   * Callback for when the connection is closed for any reason.
@@ -24540,7 +25292,7 @@ var Protocol = class {
       this._oncancel(notification);
     });
     this.setNotificationHandler("notifications/progress", (notification) => {
-      this._onprogress(notification);
+      return this._onprogress(notification);
     });
     this.setRequestHandler("ping", (_request) => ({}));
   }
@@ -24627,7 +25379,8 @@ var Protocol = class {
   * input request).
   */
   _getRequestHandler(method) {
-    return this._requestHandlers.get(method);
+    const handler = this._requestHandlers.get(method);
+    return handler === void 0 ? void 0 : this._withMiddleware(method, handler);
   }
   async _oncancel(notification) {
     if (notification.params.requestId === void 0) return;
@@ -24671,6 +25424,8 @@ var Protocol = class {
   * The caller assumes ownership of the {@linkcode Transport}, replacing any callbacks that have already been set, and expects that it is the only user of the {@linkcode Transport} instance going forward.
   */
   async connect(transport) {
+    const extensionsReady = extensionStateOf(this)?.ready;
+    if (extensionsReady !== void 0) await extensionsReady;
     this._transport = transport;
     const _onclose = this.transport?.onclose;
     this._transport.onclose = () => {
@@ -24743,7 +25498,14 @@ var Protocol = class {
     const handler = this._notificationHandlers.get(notification.method);
     const fallback = this.fallbackNotificationHandler;
     if (handler === void 0 && fallback === void 0) return;
-    Promise.resolve().then(() => handler === void 0 ? fallback(notification) : handler(notification, codec2)).catch((error62) => this._onerror(/* @__PURE__ */ new Error(`Uncaught error in notification handler: ${error62}`)));
+    const scope = this._startInbound(rawNotification, this._notificationHandlers.has(notification.method) || isSpecNotificationMethod(notification.method), extra);
+    runInScope(scope, () => Promise.resolve().then(() => handler === void 0 ? fallback(notification) : handler(notification, codec2))).then(() => scope?.end({ type: "delivered" }), (error62) => {
+      scope?.end({
+        type: "failed",
+        error: error62
+      });
+      this._onerror(new Error(`Uncaught error in notification handler: ${error62}`, { cause: error62 }));
+    });
   }
   _onrequest(rawRequest, extra) {
     const { message: request, lifted } = liftWireOnlyMaterial(rawRequest, "request");
@@ -24753,7 +25515,15 @@ var Protocol = class {
       return;
     }
     const capturedTransport = this._transport;
+    const scope = this._startInbound(rawRequest, this._requestHandlers.has(request.method) || isSpecRequestMethod(request.method), extra);
     const sendErrorResponse = (code, message, data) => {
+      scope?.end({
+        type: "error",
+        error: {
+          code,
+          message
+        }
+      });
       const errorResponse = {
         jsonrpc: "2.0",
         id: request.id,
@@ -24763,7 +25533,7 @@ var Protocol = class {
           ...data !== void 0 && { data }
         }
       };
-      capturedTransport?.send(errorResponse).catch((error62) => this._onerror(/* @__PURE__ */ new Error(`Failed to send an error response: ${error62}`)));
+      capturedTransport?.send(errorResponse).catch((error62) => this._onerror(new Error(`Failed to send an error response: ${error62}`, { cause: error62 })));
     };
     if (extra?.classification !== void 0) {
       const classified = classifiedWireEra(extra.classification);
@@ -24781,7 +25551,7 @@ var Protocol = class {
       sendErrorResponse(ProtocolErrorCode.MethodNotFound, "Method not found");
       return;
     }
-    const handler = this._requestHandlers.get(request.method) ?? this.fallbackRequestHandler;
+    const handler = this._resolveRequestHandler(request.method);
     if (handler === void 0) {
       sendErrorResponse(ProtocolErrorCode.MethodNotFound, "Method not found");
       return;
@@ -24795,10 +25565,10 @@ var Protocol = class {
       ...options,
       relatedRequestId: request.id
     });
-    const sendRequest = (r, resultSchema, options) => this._requestWithSchemaViaCodec(this._resolveOutboundCodec(r.method), r, resultSchema, {
+    const sendRequest = (r, resultSchema, options, explicitSchema = false) => this._requestWithSchemaViaCodec(this._resolveOutboundCodec(r.method), r, resultSchema, {
       ...options,
       relatedRequestId: request.id
-    });
+    }, explicitSchema);
     const abortController = new AbortController();
     this._requestHandlerAbortControllers.set(request.id, abortController);
     const partitionedInputResponses = lifted.inputResponses === void 0 ? void 0 : partitionInputResponses(lifted.inputResponses);
@@ -24816,7 +25586,7 @@ var Protocol = class {
         send: ((r, schemaOrOptions, maybeOptions) => {
           const sendCodec = this._resolveOutboundCodec(r.method);
           this._assertOutboundRequestInEra(sendCodec, r.method);
-          if (isStandardSchema(schemaOrOptions)) return sendRequest(r, schemaOrOptions, maybeOptions);
+          if (isStandardSchema(schemaOrOptions)) return sendRequest(r, schemaOrOptions, maybeOptions, true);
           const validate2 = codecResultValidator(sendCodec, r.method);
           if (validate2 === void 0) throw new TypeError(`'${r.method}' is not a spec method; pass a result schema as the second argument to ctx.mcpReq.send().`);
           return sendRequest(r, validate2, schemaOrOptions);
@@ -24826,16 +25596,21 @@ var Protocol = class {
       http: extra?.authInfo ? { authInfo: extra.authInfo } : void 0
     };
     const ctx = this.buildContext(baseCtx, extra);
-    Promise.resolve().then(() => handler(request, ctx)).then(async (result) => {
+    if (scope !== void 0) abortController.signal.addEventListener("abort", () => scope.end(outcomeForAbort(abortController.signal.reason)), { once: true });
+    runInScope(scope, () => Promise.resolve().then(() => handler(request, ctx))).then(async (result) => {
       if (abortController.signal.aborted) return;
       let encoded;
       try {
         encoded = codec2.encodeResult(request.method, result, this._outboundServerInfo());
       } catch (error62) {
-        this._onerror(/* @__PURE__ */ new Error(`Failed to encode result for ${request.method}: ${error62}`));
+        this._onerror(new Error(`Failed to encode result for ${request.method}: ${error62}`, { cause: error62 }));
         sendErrorResponse(ProtocolErrorCode.InternalError, "Internal error");
         return;
       }
+      scope?.end({
+        type: "result",
+        result: encoded
+      });
       const response = {
         result: encoded,
         jsonrpc: "2.0",
@@ -24854,8 +25629,17 @@ var Protocol = class {
           ...error62["data"] !== void 0 && { data: error62["data"] }
         }
       };
+      if (noHandlerErrors.has(error62)) noHandlerResponses.add(errorResponse);
+      scope?.end({
+        type: "error",
+        error: {
+          code: errorResponse.error.code,
+          message: errorResponse.error.message
+        },
+        cause: error62
+      });
       await capturedTransport?.send(errorResponse);
-    }).catch((error62) => this._onerror(/* @__PURE__ */ new Error(`Failed to send response: ${error62}`))).finally(() => {
+    }).catch((error62) => this._onerror(new Error(`Failed to send response: ${error62}`, { cause: error62 }))).finally(() => {
       if (this._requestHandlerAbortControllers.get(request.id) === abortController) this._requestHandlerAbortControllers.delete(request.id);
     });
   }
@@ -24878,7 +25662,7 @@ var Protocol = class {
       responseHandler(error62);
       return;
     }
-    handler(params);
+    return handler(params);
   }
   /**
   * Inbound-response dispatch. Subclass overrides MUST delegate unmatched
@@ -24895,7 +25679,7 @@ var Protocol = class {
     }
     this._responseHandlers.delete(messageId);
     this._cleanupTimeout(messageId);
-    this._progressHandlers.delete(messageId);
+    Promise.resolve().then(() => this._progressHandlers.delete(messageId));
     if (isJSONRPCResultResponse(response)) handler(response);
     else handler(ProtocolError.fromError(response.error.code, response.error.message, response.error.data));
   }
@@ -24912,7 +25696,7 @@ var Protocol = class {
     const codec2 = this._resolveOutboundCodec(request.method);
     if (isStandardSchema(schemaOrOptions)) {
       if (!isExtensionReusedRequestMethod(request.method)) this._assertOutboundRequestInEra(codec2, request.method);
-      return this._requestWithSchemaViaCodec(codec2, request, schemaOrOptions, maybeOptions);
+      return this._requestWithSchemaViaCodec(codec2, request, schemaOrOptions, maybeOptions, true);
     }
     this._assertOutboundRequestInEra(codec2, request.method);
     const validate2 = codecResultValidator(codec2, request.method);
@@ -24986,7 +25770,7 @@ var Protocol = class {
   * owns result decoding (raw-first `resultType` discrimination — V-1 —
   * and the era's lift posture) before the schema validation step.
   */
-  _requestWithSchemaViaCodec(codec2, request, resultSchema, options) {
+  _requestWithSchemaViaCodec(codec2, request, resultSchema, options, acceptExtensionResultTypes = false) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, headers } = options ?? {};
     const flowStartedAt = Date.now();
     let onAbort;
@@ -25027,13 +25811,14 @@ var Protocol = class {
           }
         };
       }
-      const outbound = this._envelopeOutbound(jsonrpcRequest);
+      const { message: outbound, scope } = this._startOutbound(this._envelopeOutbound(jsonrpcRequest));
       let responseReceived = false;
-      const cancel = (reason) => {
+      const cancel = (reason, outcome) => {
         if (responseReceived) return;
         this._progressHandlers.delete(messageId);
+        scope?.end({ type: outcome });
         if (requestAbort === void 0) {
-          if (request.method !== "initialize") this._transport?.send(this._envelopeOutbound({
+          if (request.method !== "initialize") this._sendNotificationMessage(this._envelopeOutbound({
             jsonrpc: "2.0",
             method: "notifications/cancelled",
             params: {
@@ -25044,22 +25829,55 @@ var Protocol = class {
             relatedRequestId,
             resumptionToken,
             onresumptiontoken
-          }).catch((error62) => this._onerror(/* @__PURE__ */ new Error(`Failed to send cancellation: ${error62}`)));
+          }).catch((error62) => this._onerror(new Error(`Failed to send cancellation: ${error62}`, { cause: error62 })));
         } else requestAbort.abort();
         reject(reason instanceof SdkError ? reason : new SdkError(SdkErrorCode.RequestTimeout, String(reason)));
       };
       this._responseHandlers.set(messageId, (response) => {
         if (options?.signal?.aborted) return;
         responseReceived = true;
-        if (response instanceof Error) return reject(response);
+        if (response instanceof Error) {
+          scope?.end(outcomeForError(response));
+          return reject(response);
+        }
+        if (this._isAcceptedResultType(request.method, response.result)) {
+          if (!acceptExtensionResultTypes) {
+            const resultType = response.result.resultType;
+            reject(new SdkError(SdkErrorCode.UnsupportedResultType, `Unsupported result type '${resultType}' for ${request.method}: pass a result schema to request() to receive it`, {
+              resultType,
+              method: request.method
+            }));
+            return;
+          }
+          validateStandardSchema(resultSchema, response.result).then((parseResult) => {
+            if (parseResult.success) resolve2(parseResult.data);
+            else reject(new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
+          }, reject);
+          return;
+        }
         let decoded;
         try {
           decoded = codec2.decodeResult(request.method, response.result);
         } catch (error62) {
-          return reject(error62 instanceof Error ? error62 : new Error(String(error62)));
+          const decodeError = error62 instanceof Error ? error62 : new Error(String(error62));
+          scope?.end({
+            type: "failed",
+            error: decodeError
+          });
+          return reject(decodeError);
         }
-        if (decoded.kind === "invalid") return reject(decoded.error);
+        if (decoded.kind === "invalid") {
+          scope?.end({
+            type: "failed",
+            error: decoded.error
+          });
+          return reject(decoded.error);
+        }
         if (decoded.kind === "input_required") {
+          scope?.end({
+            type: "result",
+            result: response.result
+          });
           if (options?.allowInputRequired === true) return resolve2(manualInputRequiredValue(decoded));
           const flow = {
             codec: codec2,
@@ -25070,29 +25888,53 @@ var Protocol = class {
             retry: (params, legOptions) => this._requestWithSchemaViaCodec(codec2, params === void 0 ? { method: request.method } : {
               method: request.method,
               params
-            }, resultSchema, legOptions)
+            }, resultSchema, legOptions, acceptExtensionResultTypes)
           };
-          return resolve2(this._resolveNonCompleteResult(decoded, flow));
+          const inputRequired$1 = decoded;
+          return resolve2(runInScope(scope, () => this._resolveNonCompleteResult(inputRequired$1, flow)));
         }
         const result = decoded.result;
         validateStandardSchema(resultSchema, result).then((parseResult) => {
-          if (parseResult.success) resolve2(parseResult.data);
-          else reject(new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
-        }, reject);
+          if (parseResult.success) {
+            scope?.end({
+              type: "result",
+              result: response.result
+            });
+            resolve2(parseResult.data);
+          } else {
+            const error62 = new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`);
+            scope?.end({
+              type: "failed",
+              error: error62
+            });
+            reject(error62);
+          }
+        }, (error62) => {
+          scope?.end({
+            type: "failed",
+            error: error62
+          });
+          reject(error62);
+        });
       });
-      onAbort = () => cancel(options?.signal?.reason);
+      onAbort = () => cancel(options?.signal?.reason, "cancelled");
       options?.signal?.addEventListener("abort", onAbort, { once: true });
       const timeout = options?.timeout ?? DEFAULT_REQUEST_TIMEOUT_MSEC;
-      const timeoutHandler = () => cancel(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out", { timeout }));
+      const timeoutHandler = () => cancel(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out", { timeout }), "timeout");
       this._setupTimeout(messageId, timeout, options?.maxTotalTimeout, timeoutHandler, options?.resetTimeoutOnProgress ?? false);
-      this._transport.send(outbound, {
+      const transport = this._transport;
+      runInScope(scope, () => transport.send(outbound, {
         relatedRequestId,
         resumptionToken,
         onresumptiontoken,
         headers,
         requestSignal: requestAbort?.signal
-      }).catch((error62) => {
+      })).catch((error62) => {
         this._progressHandlers.delete(messageId);
+        scope?.end({
+          type: "failed",
+          error: error62
+        });
         reject(error62);
       });
     }).finally(() => {
@@ -25131,11 +25973,86 @@ var Protocol = class {
       Promise.resolve().then(() => {
         this._pendingDebouncedNotifications.delete(notification.method);
         if (!this._transport) return;
-        this._transport?.send(jsonrpcNotification, options).catch((error62) => this._onerror(error62));
+        this._sendNotificationMessage(jsonrpcNotification, options).catch((error62) => this._onerror(error62));
       });
       return;
     }
-    await this._transport.send(jsonrpcNotification, options);
+    await this._sendNotificationMessage(jsonrpcNotification, options);
+  }
+  /** Writes an outbound notification to the transport, observed by the instrumentation when one is configured. */
+  async _sendNotificationMessage(message, options) {
+    const transport = this._transport;
+    if (!transport) return;
+    const { message: outbound, scope } = this._startOutbound(message);
+    if (scope === void 0) return transport.send(outbound, options);
+    try {
+      await scope.run(() => transport.send(outbound, options));
+    } catch (error62) {
+      scope.end({
+        type: "failed",
+        error: error62
+      });
+      throw error62;
+    }
+    scope.end({ type: "delivered" });
+  }
+  /** Starts the instrumentation scope for an outbound message and merges its trace-context carrier into `params._meta`. */
+  _startOutbound(message) {
+    const instrumentation = this._instrumentation;
+    if (instrumentation?.send === void 0) return {
+      message,
+      scope: void 0
+    };
+    const params = message.params;
+    const carrier = traceContextCarrier(params?._meta);
+    const scope = startScope(() => instrumentation.send?.({
+      method: message.method,
+      ..."id" in message && { id: message.id },
+      ...params !== void 0 && { params },
+      ...this._operationSession(),
+      carrier
+    }), (error62) => this._onerror(error62));
+    if (Object.keys(carrier).length === 0) return {
+      message,
+      scope
+    };
+    return {
+      message: {
+        ...message,
+        params: {
+          ...params,
+          _meta: {
+            ...params?._meta,
+            ...carrier
+          }
+        }
+      },
+      scope
+    };
+  }
+  /** Starts the instrumentation scope for an inbound request or notification. */
+  _startInbound(message, knownMethod, extra) {
+    const instrumentation = this._instrumentation;
+    if (instrumentation?.receive === void 0) return void 0;
+    const params = message.params;
+    const meta3 = params?._meta;
+    return startScope(() => instrumentation.receive?.({
+      method: message.method,
+      ..."id" in message && { id: message.id },
+      ...params !== void 0 && { params },
+      ...isPlainObject$1(meta3) && { meta: meta3 },
+      ...this._operationSession(),
+      knownMethod,
+      ...extra?.request !== void 0 && { httpRequest: extra.request }
+    }), this._onerror.bind(this));
+  }
+  _operationSession() {
+    const sessionId = this._transport?.sessionId;
+    const protocolVersion = this._negotiatedProtocolVersion;
+    return {
+      ...sessionId !== void 0 && { sessionId },
+      ...protocolVersion !== void 0 && { protocolVersion }
+    };
   }
   setRequestHandler(method, schemasOrHandler, maybeHandler) {
     this.assertRequestHandlerCapability(method);
@@ -25148,7 +26065,7 @@ var Protocol = class {
         if (!outcome.ok && outcome.reason === "not-in-era") outcome = dispatchCodec.validateInputRequest(method, request);
         if (!outcome.ok) {
           if (outcome.reason === "not-in-era") throw new ProtocolError(ProtocolErrorCode.InternalError, `No wire schema for ${method} in the resolved era`);
-          throw new Error(outcome.message);
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid params for ${method}: ${outcome.message}`);
         }
         return Promise.resolve(schemasOrHandler(outcome.value, ctx));
       };
@@ -25161,6 +26078,128 @@ var Protocol = class {
     if (typeof schemasOrHandler === "function") this._customSchemaRequestMethods.delete(method);
     else this._customSchemaRequestMethods.add(method);
     this._requestHandlers.set(method, this._wrapHandler(method, stored));
+  }
+  /**
+  * Installs middleware on the request handler for `method`. The middleware
+  * receives the JSON-RPC request, the context, and `next` —
+  * the handler it wraps — and may answer itself, transform what `next`
+  * returns, or throw a `ProtocolError` that becomes the JSON-RPC error
+  * response. `setRequestHandler` is the route handler; this is the
+  * middleware around it, Koa-shaped: `await next(request, ctx)` yields the
+  * result and the middleware returns what goes on the wire.
+  *
+  * It wraps requests this side receives. A core notification,
+  * `subscriptions/listen` on a server (the HTTP and stdio entries answer
+  * it before any middleware) and a core request this side is never sent
+  * throw a `TypeError`.
+  *
+  * Middleware sits at the JSON-RPC level, before the handler's own
+  * steps: wire-only material (the reserved `_meta` envelope keys,
+  * `inputResponses`, `requestState`) is already lifted onto `ctx.mcpReq`,
+  * params are not validated yet, `ctx.mcpReq.requestState()` is
+  * the raw wire value (the server's `requestState.verify` hook has not run),
+  * and a result the middleware returns without calling `next` skips the
+  * handler's result validation.
+  *
+  * Middleware composes at dispatch time, so middleware installed before
+  * the underlying handler exists (e.g. `tools/call`, which `McpServer`
+  * registers on the first tool registration) still applies. With no
+  * underlying handler and no fallback, `next` throws `MethodNotFound`;
+  * passed through, it is answered as an unknown method (HTTP 404 on a
+  * per-request HTTP exchange), as a web framework answers 404 through route
+  * middleware. Middleware runs in registration order, the first installed
+  * outermost, and all of it inside middleware extensions add with
+  * `ctx.use`. Method names are exact — there is no wildcard; what an
+  * extension needs every peer to know belongs in its advertised
+  * capability, not in per-request middleware.
+  *
+  * Experimental: may change in a minor release while the extensions SEPs settle.
+  *
+  * @returns A function that removes the middleware.
+  * @experimental
+  */
+  use(method, middleware) {
+    if (typeof middleware !== "function") throw new TypeError("use: middleware is required");
+    this.assertMiddlewareMethod(method);
+    const entry = {
+      method,
+      middleware
+    };
+    this._requestMiddleware.push(entry);
+    return () => {
+      const index = this._requestMiddleware.indexOf(entry);
+      if (index !== -1) this._requestMiddleware.splice(index, 1);
+    };
+  }
+  /**
+  * Declares that results of `method` may carry `resultType` — a kind an
+  * extension defines beyond the spec's `complete` / `input_required`
+  * vocabulary (the Tasks extension answers `tools/call` with
+  * `resultType: "task"`). A raw response with that discriminator skips the
+  * era codec's decode and is validated against the caller's explicit
+  * result schema as-is, discriminator included, on the explicit-schema
+  * `request(request, resultSchema)` path. Typed spec calls such as
+  * `callTool` reject it with `UnsupportedResultType` on either protocol
+  * version. Client extensions reach this through
+  * `ctx.acceptResultType` in their `setup`.
+  *
+  * Experimental: may change in a minor release while the extensions SEPs settle.
+  *
+  * @returns A function that withdraws the declaration.
+  * @experimental
+  */
+  acceptResultType(method, resultType) {
+    const accepted = this._acceptedResultTypes.get(method) ?? /* @__PURE__ */ new Set();
+    accepted.add(resultType);
+    this._acceptedResultTypes.set(method, accepted);
+    return () => {
+      const current = this._acceptedResultTypes.get(method);
+      current?.delete(resultType);
+      if (current?.size === 0) this._acceptedResultTypes.delete(method);
+    };
+  }
+  _isAcceptedResultType(method, raw) {
+    const accepted = this._acceptedResultTypes.get(method);
+    if (accepted === void 0 || !isPlainObject$1(raw)) return false;
+    const resultType = raw["resultType"];
+    return typeof resultType === "string" && accepted.has(resultType);
+  }
+  /** The handler `_onrequest` dispatches `method` to, middleware included; `undefined` when there is none. */
+  _resolveRequestHandler(method) {
+    const base = this._requestHandlers.get(method) ?? this.fallbackRequestHandler;
+    if (this._middlewareFor(method).length === 0) return base;
+    return this._withMiddleware(method, base ?? (async () => {
+      const error62 = new ProtocolError(ProtocolErrorCode.MethodNotFound, "Method not found");
+      noHandlerErrors.add(error62);
+      throw error62;
+    }));
+  }
+  static {
+    addExtensionMiddleware = (protocol, method, middleware) => {
+      if (typeof middleware !== "function") throw new TypeError("use: middleware is required");
+      protocol.assertMiddlewareMethod(method);
+      protocol._extensionMiddleware.push({
+        method,
+        middleware
+      });
+    };
+  }
+  /** Throws when middleware on `method` could never run on this side; `Client` and `Server` check. */
+  assertMiddlewareMethod(_method) {
+  }
+  /** The middleware for `method`, outermost first: extension middleware (`ctx.use`), then `use()`. */
+  _middlewareFor(method) {
+    return [...this._extensionMiddleware, ...this._requestMiddleware].filter((entry) => entry.method === method).map((entry) => entry.middleware);
+  }
+  /** `handler` with the middleware for `method` composed around it, outermost first. */
+  _withMiddleware(method, handler) {
+    const stack = this._middlewareFor(method);
+    let composed = handler;
+    for (const middleware of stack.toReversed()) {
+      const next = composed;
+      composed = async (request, ctx) => middleware(request, ctx, next);
+    }
+    return composed;
   }
   /**
   * Hook for subclasses to wrap a registered request handler with role-specific
@@ -25245,10 +26284,10 @@ function isPlainObject2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function partitionInputResponses(inputResponses) {
-  const accepted = {};
+  const acceptedEntries = [];
   const droppedKeys = [];
   if (!isPlainObject2(inputResponses)) return {
-    accepted,
+    accepted: {},
     droppedKeys
   };
   for (const [key, entry] of Object.entries(inputResponses)) {
@@ -25256,10 +26295,10 @@ function partitionInputResponses(inputResponses) {
       droppedKeys.push(key);
       continue;
     }
-    accepted[key] = entry;
+    acceptedEntries.push([key, entry]);
   }
   return {
-    accepted,
+    accepted: Object.fromEntries(acceptedEntries),
     droppedKeys
   };
 }
@@ -25270,6 +26309,37 @@ function manualInputRequiredValue(decoded) {
     ...decoded.requestState !== void 0 && { requestState: decoded.requestState },
     ...decoded._meta !== void 0 && { _meta: decoded._meta }
   };
+}
+function guardLogger(logger) {
+  if (logger === null || logger === void 0) return {
+    debug: (...args) => console.debug(...args),
+    warn: (...args) => console.warn(...args)
+  };
+  const target = logger;
+  return {
+    debug: (...args) => {
+      try {
+        target.debug?.(...args);
+      } catch {
+      }
+    },
+    warn: (...args) => {
+      try {
+        target.warn?.(...args);
+      } catch {
+      }
+    }
+  };
+}
+var LOGGER = /* @__PURE__ */ Symbol("sdkLogger");
+function setInstanceLogger(instance, logger) {
+  Object.defineProperty(instance, LOGGER, {
+    value: guardLogger(logger),
+    configurable: true
+  });
+}
+function instanceLogger(instance) {
+  return instance[LOGGER] ?? guardLogger(void 0);
 }
 var require_content_type = /* @__PURE__ */ __commonJSMin(((exports) => {
   var PARAM_REGEXP = /; *([!#$%&'*+.^_`|~0-9A-Za-z-]+) *= *("(?:[\u000b\u0020\u0021\u0023-\u005b\u005d-\u007e\u0080-\u00ff]|\\[\u000b\u0020-\u00ff])*"|[!#$%&'*+.^_`|~0-9A-Za-z-]+) */g;
@@ -25317,26 +26387,275 @@ var require_content_type = /* @__PURE__ */ __commonJSMin(((exports) => {
   }
 }));
 var import_content_type = /* @__PURE__ */ __toESM(require_content_type(), 1);
+var DURATION_BUCKETS = [
+  0.01,
+  0.02,
+  0.05,
+  0.1,
+  0.2,
+  0.5,
+  1,
+  2,
+  5,
+  10,
+  30,
+  60,
+  120,
+  300
+];
+var NOT_RECEIVER_ERRORS = /* @__PURE__ */ new Set([
+  -32700,
+  -32600,
+  -32601,
+  -32602,
+  -32002
+]);
+var INVALID_PARAMS2 = -32602;
+var RESOURCE_URI_METHODS = /* @__PURE__ */ new Set([
+  "resources/read",
+  "resources/subscribe",
+  "resources/unsubscribe",
+  "notifications/resources/updated"
+]);
+var SKIPPED_METHODS = /* @__PURE__ */ new Set(["notifications/message"]);
+var KNOWN_PROTOCOL_VERSIONS = /* @__PURE__ */ new Set([...SUPPORTED_PROTOCOL_VERSIONS, ...SUPPORTED_MODERN_PROTOCOL_VERSIONS]);
+var STANDARD_ERROR_NAMES = /* @__PURE__ */ new Set([
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "AbortError",
+  "TimeoutError"
+]);
+var METRIC_ATTRIBUTES = [
+  "mcp.method.name",
+  "mcp.protocol.version",
+  "gen_ai.operation.name",
+  "gen_ai.tool.name",
+  "gen_ai.prompt.name",
+  "network.transport",
+  "network.protocol.name"
+];
+var metaGetter = {
+  keys: (carrier) => Object.keys(carrier),
+  get: (carrier, key) => {
+    const value = carrier[key];
+    return typeof value === "string" ? value : void 0;
+  }
+};
+function openTelemetryInstrumentation(scopeName) {
+  const tracer = () => trace.getTracer(scopeName);
+  let durations;
+  let durationsProvider;
+  const duration3 = (side) => {
+    const provider = metrics.getMeterProvider();
+    if (durations === void 0 || durationsProvider !== provider) {
+      durationsProvider = provider;
+      const meter = provider.getMeter(scopeName);
+      const histogram = (name, description) => meter.createHistogram(name, {
+        unit: "s",
+        description,
+        advice: { explicitBucketBoundaries: DURATION_BUCKETS }
+      });
+      durations = {
+        client: histogram("mcp.client.operation.duration", "The duration of the MCP request or notification as observed on the sender from the time it was sent until the response or ack is received."),
+        server: histogram("mcp.server.operation.duration", "MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.")
+      };
+    }
+    return durations[side];
+  };
+  const extract = (ctx, carrier) => propagation.extract(ctx, carrier, metaGetter);
+  const finish = (span, side, method, target, metricAttributes, outcome, started) => {
+    let errorType;
+    switch (outcome.type) {
+      case "result":
+        if (method === "tools/call" && outcome.result.isError === true) {
+          errorType = "tool_error";
+          span.setStatus({ code: SpanStatusCode.ERROR });
+        }
+        break;
+      case "error": {
+        const { code, message } = outcome.error;
+        span.setAttribute("rpc.response.status_code", String(code));
+        const metricCode = side === "client" && !isReservedErrorCode(code) ? "_OTHER" : String(code);
+        metricAttributes["rpc.response.status_code"] = metricCode;
+        if (side === "client" || !NOT_RECEIVER_ERRORS.has(code)) {
+          errorType = String(code);
+          metricAttributes["error.type"] = metricCode;
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message
+          });
+          if (side === "server" && isUnexpectedException(outcome.cause)) span.recordException(outcome.cause);
+        }
+        break;
+      }
+      case "timeout":
+      case "cancelled":
+        errorType = outcome.type;
+        span.setStatus({ code: SpanStatusCode.ERROR });
+        break;
+      case "closed":
+        errorType = "connection_closed";
+        span.setStatus({ code: SpanStatusCode.ERROR });
+        break;
+      case "failed":
+        errorType = errorTypeOf(outcome.error);
+        span.setStatus({
+          code: SpanStatusCode.ERROR,
+          ...outcome.error instanceof Error && { message: outcome.error.message }
+        });
+        break;
+      case "delivered":
+        break;
+    }
+    if (errorType !== void 0) {
+      span.setAttribute("error.type", errorType);
+      metricAttributes["error.type"] ??= errorType;
+    }
+    if (side === "server" && target !== void 0 && !recognisedTarget(outcome)) {
+      span.updateName(method);
+      delete metricAttributes["gen_ai.tool.name"];
+      delete metricAttributes["gen_ai.prompt.name"];
+    }
+    span.end();
+    duration3(side).record((performance.now() - started) / 1e3, metricAttributes);
+  };
+  return {
+    send(operation) {
+      if (SKIPPED_METHODS.has(operation.method)) return;
+      const target = targetOf(operation);
+      const attributes = startAttributes(operation, operation.method, target, "client");
+      const parent = extract(context.active(), operation.carrier);
+      const span = tracer().startSpan(spanName(operation.method, target), {
+        kind: SpanKind.CLIENT,
+        attributes
+      }, parent);
+      const spanContext = trace.setSpan(parent, span);
+      const injected = {};
+      context.with(spanContext, () => propagation.inject(spanContext, injected, defaultTextMapSetter));
+      Object.assign(operation.carrier, injected);
+      const metricAttributes = pickMetricAttributes(attributes);
+      const started = performance.now();
+      return {
+        run: (fn) => context.with(spanContext, fn),
+        end: (outcome) => finish(span, "client", operation.method, target, metricAttributes, outcome, started)
+      };
+    },
+    receive(operation) {
+      if (SKIPPED_METHODS.has(operation.method)) return;
+      const method = operation.knownMethod ? operation.method : "_OTHER";
+      const target = operation.knownMethod ? targetOf(operation) : void 0;
+      const attributes = startAttributes(operation, method, target, "server");
+      if (operation.httpRequest !== void 0) {
+        attributes["network.protocol.name"] = "http";
+        attributes["network.transport"] = "tcp";
+      }
+      const active = context.active();
+      const parent = operation.meta === void 0 ? active : extract(active, operation.meta);
+      const ambient = trace.getSpanContext(active);
+      const remote = trace.getSpanContext(parent);
+      const links = remote !== void 0 && remote !== ambient && isSpanContextValid(remote) && ambient !== void 0 && isSpanContextValid(ambient) ? [{ context: ambient }] : [];
+      const span = tracer().startSpan(spanName(method, target), {
+        kind: SpanKind.SERVER,
+        attributes,
+        links
+      }, parent);
+      const spanContext = trace.setSpan(parent, span);
+      const metricAttributes = pickMetricAttributes(attributes);
+      const started = performance.now();
+      return {
+        run: (fn) => context.with(spanContext, fn),
+        end: (outcome) => finish(span, "server", method, target, metricAttributes, outcome, started)
+      };
+    }
+  };
+}
+function targetOf(operation) {
+  if (operation.method !== "tools/call" && operation.method !== "prompts/get") return void 0;
+  const name = operation.params?.name;
+  return typeof name === "string" ? name : void 0;
+}
+function spanName(method, target) {
+  return target === void 0 ? method : `${method} ${target}`;
+}
+function startAttributes(operation, method, target, side) {
+  const attributes = { "mcp.method.name": method };
+  if (operation.id !== void 0) attributes["jsonrpc.request.id"] = String(operation.id);
+  const requested = operation.method === "initialize" ? operation.params?.protocolVersion : void 0;
+  const requestedVersion = typeof requested === "string" && (side === "client" || KNOWN_PROTOCOL_VERSIONS.has(requested)) ? requested : void 0;
+  const protocolVersion = operation.protocolVersion ?? requestedVersion;
+  if (protocolVersion !== void 0) attributes["mcp.protocol.version"] = protocolVersion;
+  if (operation.sessionId !== void 0) attributes["mcp.session.id"] = operation.sessionId;
+  if (method === "tools/call") {
+    attributes["gen_ai.operation.name"] = "execute_tool";
+    if (target !== void 0) attributes["gen_ai.tool.name"] = target;
+  }
+  if (method === "prompts/get" && target !== void 0) attributes["gen_ai.prompt.name"] = target;
+  if (RESOURCE_URI_METHODS.has(method)) {
+    const uri = operation.params?.uri;
+    if (typeof uri === "string") attributes["mcp.resource.uri"] = uri;
+  }
+  return attributes;
+}
+function pickMetricAttributes(attributes) {
+  const picked = {};
+  for (const key of METRIC_ATTRIBUTES) if (attributes[key] !== void 0) picked[key] = attributes[key];
+  return picked;
+}
+function recognisedTarget(outcome) {
+  return outcome.type === "result" || outcome.type === "error" && outcome.cause !== void 0 && outcome.error.code !== INVALID_PARAMS2;
+}
+function isReservedErrorCode(code) {
+  return Number.isInteger(code) && code >= -32768 && code <= -32e3;
+}
+function isUnexpectedException(cause) {
+  return cause instanceof Error && typeof cause.code !== "number";
+}
+function errorTypeOf(error62) {
+  if (!(error62 instanceof Error)) return "_OTHER";
+  const code = error62.code;
+  if (typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)) return code;
+  return STANDARD_ERROR_NAMES.has(error62.name) ? error62.name : "_OTHER";
+}
 var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
 var ReadBuffer = class {
   _buffer;
+  _length = 0;
+  _scanned = 0;
   _maxBufferSize;
   constructor(options) {
     this._maxBufferSize = options?.maxBufferSize ?? STDIO_DEFAULT_MAX_BUFFER_SIZE;
   }
   append(chunk) {
-    if ((this._buffer?.length ?? 0) + chunk.length > this._maxBufferSize) {
+    if (typeof chunk === "string") chunk = Buffer.from(chunk, "utf8");
+    else if (!ArrayBuffer.isView(chunk)) throw new TypeError("ReadBuffer expects Buffer or string chunks");
+    const newSize = this._length + chunk.length;
+    if (newSize > this._maxBufferSize) {
       this.clear();
       throw new Error(`ReadBuffer exceeded maximum size of ${this._maxBufferSize} bytes`);
     }
-    this._buffer = this._buffer ? Buffer.concat([this._buffer, chunk]) : chunk;
+    if (!this._buffer || newSize > this._buffer.length) {
+      const grown = Buffer.allocUnsafe(Math.max(newSize, 2 * this._length));
+      this._buffer?.copy(grown, 0, 0, this._length);
+      this._buffer = grown;
+    }
+    this._buffer.set(chunk, this._length);
+    this._length = newSize;
   }
   readMessage() {
     while (this._buffer) {
-      const index = this._buffer.indexOf("\n");
-      if (index === -1) return null;
-      const line = this._buffer.toString("utf8", 0, index).replace(/\r$/, "");
-      this._buffer = this._buffer.subarray(index + 1);
+      const offset = this._buffer.subarray(this._scanned, this._length).indexOf("\n");
+      if (offset === -1) {
+        this._scanned = this._length;
+        return null;
+      }
+      const index = this._scanned + offset;
+      const bytes = this._buffer;
+      this._length -= index + 1;
+      this._scanned = 0;
+      this._buffer = this._length > 0 ? this._buffer.subarray(index + 1) : void 0;
+      const line = bytes.toString("utf8", 0, index).replace(/\r$/, "");
       try {
         return deserializeMessage(line);
       } catch (error62) {
@@ -25348,6 +26667,8 @@ var ReadBuffer = class {
   }
   clear() {
     this._buffer = void 0;
+    this._length = 0;
+    this._scanned = 0;
   }
 };
 function deserializeMessage(line) {
@@ -25384,18 +26705,18 @@ function validateToolName(name) {
     warnings
   };
 }
-function issueToolNameWarning(name, warnings) {
+function issueToolNameWarning(name, warnings, logger = console) {
   if (warnings.length > 0) {
-    console.warn(`Tool name validation warning for "${name}":`);
-    for (const warning of warnings) console.warn(`  - ${warning}`);
-    console.warn("Tool registration will proceed, but this may cause compatibility issues.");
-    console.warn("Consider updating the tool name to conform to the MCP tool naming standard.");
-    console.warn("See SEP: Specify Format for Tool Names (https://github.com/modelcontextprotocol/modelcontextprotocol/issues/986) for more details.");
+    logger.warn?.(`Tool name validation warning for "${name}":`);
+    for (const warning of warnings) logger.warn?.(`  - ${warning}`);
+    logger.warn?.("Tool registration will proceed, but this may cause compatibility issues.");
+    logger.warn?.("Consider updating the tool name to conform to the MCP tool naming standard.");
+    logger.warn?.("See SEP: Specify Format for Tool Names (https://github.com/modelcontextprotocol/modelcontextprotocol/issues/986) for more details.");
   }
 }
-function validateAndWarnToolName(name) {
+function validateAndWarnToolName(name, logger) {
   const result = validateToolName(name);
-  issueToolNameWarning(name, result.warnings);
+  issueToolNameWarning(name, result.warnings, logger);
   return result.isValid;
 }
 var MAX_TEMPLATE_LENGTH = 1e6;
@@ -25411,8 +26732,8 @@ var UriTemplate = class UriTemplate2 {
   static isTemplate(str2) {
     return /\{[^}\s]+\}/.test(str2);
   }
-  static validateLength(str2, max, context) {
-    if (str2.length > max) throw new Error(`${context} exceeds maximum length of ${max} characters (got ${str2.length})`);
+  static validateLength(str2, max, context$1) {
+    if (str2.length > max) throw new Error(`${context$1} exceeds maximum length of ${max} characters (got ${str2.length})`);
   }
   template;
   parts;
@@ -25531,6 +26852,9 @@ var UriTemplate = class UriTemplate2 {
   escapeRegExp(str2) {
     return str2.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   }
+  literalToRegExp(literal2) {
+    return this.escapeRegExp(literal2).replaceAll(/[^!-~\uD800-\uDFFF]/gu, (char) => `(?:${char}|${encodeURIComponent(char)})`);
+  }
   partToRegExp(part) {
     const patterns = [];
     for (const name$1 of part.names) UriTemplate2.validateLength(name$1, MAX_VARIABLE_LENGTH, "Variable name");
@@ -25574,8 +26898,10 @@ var UriTemplate = class UriTemplate2 {
     UriTemplate2.validateLength(uri, MAX_TEMPLATE_LENGTH, "URI");
     let pattern = "^";
     const names = [];
-    for (const part of this.parts) if (typeof part === "string") pattern += this.escapeRegExp(part);
-    else {
+    for (const [index, part] of this.parts.entries()) if (typeof part === "string") {
+      const isSeparator = index > 0 && index < this.parts.length - 1 && !part.includes("/");
+      pattern += isSeparator ? this.escapeRegExp(part) : this.literalToRegExp(part);
+    } else {
       const patterns = this.partToRegExp(part);
       for (const { pattern: partPattern2, name } of patterns) {
         pattern += partPattern2;
@@ -25621,7 +26947,296 @@ function normalizeRawShapeSchema(schema) {
   return schema;
 }
 
-// node_modules/@modelcontextprotocol/server/dist/ajvProvider-DyjnscPj.mjs
+// node_modules/@modelcontextprotocol/server/dist/modernOnlyExtensions-Cyp7Rv2W.mjs
+var DEFAULT_SSE_KEEP_ALIVE_MS = 15e3;
+var MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+function armSseKeepAlive(intervalMs, onTick) {
+  if (!Number.isFinite(intervalMs) || intervalMs < 1) return;
+  const timer = setInterval(onTick, Math.min(intervalMs, MAX_TIMER_DELAY_MS));
+  timer.unref?.();
+  return timer;
+}
+var readClassification;
+var readFlow;
+var PerRequestHTTPServerTransport = class {
+  static {
+    readClassification = (transport) => transport._classification;
+    readFlow = (transport) => ({
+      backlog: () => transport.backlog(),
+      drained: () => transport.drained(),
+      abort: () => transport.abortStream()
+    });
+  }
+  onclose;
+  onerror;
+  onmessage;
+  _classification;
+  _responseMode;
+  _started = false;
+  _used = false;
+  _closed = false;
+  _terminalDelivered = false;
+  /**
+  * `true` only while the inbound message is being delivered synchronously
+  * to the connected protocol layer. The pre-handler gates (the era
+  * registry gate, the edge→instance handoff check, the missing-handler
+  * rejection) answer inside this window; request handlers always run
+  * after it (the protocol layer defers them to a microtask). An error
+  * sent inside the window is therefore ladder-originated, and an error
+  * sent after it is handler-produced.
+  */
+  _dispatchWindowOpen = false;
+  _requestId;
+  _deferredResponse;
+  _sse;
+  _abortCleanup;
+  _keepAliveMs;
+  _drained;
+  constructor(options) {
+    this._classification = options.classification;
+    this._responseMode = options.responseMode ?? "auto";
+    this._keepAliveMs = options.keepAliveMs ?? DEFAULT_SSE_KEEP_ALIVE_MS;
+  }
+  async start() {
+    if (this._started) throw new Error("PerRequestHTTPServerTransport is already started");
+    this._started = true;
+  }
+  /**
+  * Serves the single exchange: delivers the classified message to the
+  * connected server instance and resolves with the HTTP response.
+  *
+  * Throws when called a second time (the transport is strictly
+  * single-use), or before a server has been connected to the transport.
+  * The returned promise rejects with a connection-closed error when the
+  * transport is closed before a response was produced (for example because
+  * the client disconnected).
+  */
+  async handleMessage(message, extra) {
+    if (this._used) throw new Error("PerRequestHTTPServerTransport serves exactly one exchange; construct a new transport per request");
+    if (!this._started || this.onmessage === void 0) throw new Error("PerRequestHTTPServerTransport is not connected: connect a server to this transport before handling a message");
+    if (this._closed) throw new Error("PerRequestHTTPServerTransport is closed");
+    this._used = true;
+    const signal = extra?.request?.signal;
+    if (signal?.aborted) {
+      await this.close();
+      throw new SdkError(SdkErrorCode.ConnectionClosed, "The request was aborted before it could be handled");
+    }
+    const messageExtra = {
+      classification: this._classification,
+      ...extra?.request !== void 0 && { request: extra.request },
+      ...extra?.authInfo !== void 0 && { authInfo: extra.authInfo }
+    };
+    if (isJSONRPCRequest(message)) {
+      this._requestId = message.id;
+      let resolve2;
+      let reject;
+      const promise2 = new Promise((promiseResolve, promiseReject) => {
+        resolve2 = promiseResolve;
+        reject = promiseReject;
+      });
+      this._deferredResponse = {
+        promise: promise2,
+        resolve: resolve2,
+        reject,
+        settled: false
+      };
+      if (signal !== void 0) {
+        const onAbort = () => void this.close();
+        signal.addEventListener("abort", onAbort, { once: true });
+        this._abortCleanup = () => signal.removeEventListener("abort", onAbort);
+      }
+      this._dispatchWindowOpen = true;
+      try {
+        this.onmessage(message, messageExtra);
+      } finally {
+        this._dispatchWindowOpen = false;
+      }
+      if (this._responseMode === "sse" && !this._closed && !this._deferredResponse.settled) this.upgradeToSse();
+      return promise2;
+    }
+    this.onmessage(message, messageExtra);
+    return new Response(null, { status: 202 });
+  }
+  async send(message, options) {
+    if (this._closed) return;
+    const isResponse = isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message);
+    const relatedId = isResponse ? message.id : options?.relatedRequestId;
+    if (this._requestId === void 0 || relatedId === void 0 || relatedId !== this._requestId) {
+      if (isResponse) this.onerror?.(/* @__PURE__ */ new Error(`Received a response for an unknown request id: ${String(message.id)}`));
+      return;
+    }
+    if (isResponse) {
+      if (this._terminalDelivered) return;
+      this._terminalDelivered = true;
+      const errorCode = isJSONRPCErrorResponse(message) ? message.error.code : void 0;
+      const ladderStatus = errorCode !== void 0 && (this._dispatchWindowOpen || errorCode === ProtocolErrorCode.MissingRequiredClientCapability || isNoHandlerResponse(message)) ? LADDER_ERROR_HTTP_STATUS[errorCode] : void 0;
+      if (ladderStatus !== void 0 && this._sse === void 0) {
+        this.settleResponse(Response.json(message, {
+          status: ladderStatus,
+          headers: { "Content-Type": "application/json" }
+        }));
+        queueMicrotask(() => void this.close());
+        return;
+      }
+      if (this._sse !== void 0 || this._responseMode === "sse") {
+        if (this._sse === void 0) this.upgradeToSse();
+        this.writeMessageFrame(message);
+        this.finalizeStream();
+        return;
+      }
+      this.settleResponse(Response.json(message, {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      }));
+      queueMicrotask(() => void this.close());
+      return;
+    }
+    if (this._responseMode === "json") return;
+    if (this._sse === void 0) this.upgradeToSse();
+    this.writeMessageFrame(message);
+  }
+  /**
+  * Writes an SSE comment frame (a keep-alive heartbeat). Dropped when the
+  * exchange is not currently streaming.
+  */
+  writeCommentFrame(comment) {
+    if (this._closed || this._sse === void 0 || this._sse.closed) return;
+    const frame = comment.split("\n").map((line) => `: ${line}`).join("\n");
+    this.writeFrame(`${frame}
+
+`);
+  }
+  async close() {
+    if (this._closed) return;
+    this._closed = true;
+    this._abortCleanup?.();
+    this._abortCleanup = void 0;
+    if (this._sse?.keepAliveTimer !== void 0) clearInterval(this._sse.keepAliveTimer);
+    if (this._sse !== void 0 && !this._sse.closed) {
+      this._sse.closed = true;
+      try {
+        this._sse.controller.close();
+      } catch {
+      }
+    }
+    this.releaseDrained();
+    if (this._deferredResponse !== void 0 && !this._deferredResponse.settled) {
+      this._deferredResponse.settled = true;
+      this._deferredResponse.reject(new SdkError(SdkErrorCode.ConnectionClosed, "Connection closed before a response was produced"));
+    }
+    this.onclose?.();
+  }
+  settleResponse(response) {
+    if (this._deferredResponse === void 0 || this._deferredResponse.settled) return;
+    this._deferredResponse.settled = true;
+    this._deferredResponse.resolve(response);
+  }
+  upgradeToSse() {
+    let controller;
+    const readable = new ReadableStream({
+      start: (streamController) => {
+        controller = streamController;
+      },
+      pull: () => this.releaseDrained(),
+      cancel: () => {
+        this.close();
+      }
+    }, {
+      highWaterMark: 0,
+      size: (chunk) => chunk?.byteLength ?? 0
+    });
+    this._sse = {
+      controller,
+      encoder: new TextEncoder(),
+      closed: false
+    };
+    this._sse.keepAliveTimer = armSseKeepAlive(this._keepAliveMs, () => this.writeCommentFrame("keepalive"));
+    this.settleResponse(new Response(readable, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no"
+      }
+    }));
+  }
+  finalizeStream() {
+    if (this._sse?.keepAliveTimer !== void 0) clearInterval(this._sse.keepAliveTimer);
+    if (this._sse !== void 0 && !this._sse.closed) {
+      this._sse.closed = true;
+      try {
+        this._sse.controller.close();
+      } catch {
+      }
+    }
+    this.releaseDrained();
+    queueMicrotask(() => void this.close());
+  }
+  backlog() {
+    const sse = this._sse;
+    const desiredSize = sse === void 0 || sse.closed ? null : sse.controller.desiredSize;
+    return desiredSize === null ? 0 : Math.max(0, -desiredSize);
+  }
+  drained() {
+    if (this.backlog() === 0) return Promise.resolve();
+    if (this._drained === void 0) {
+      let resolve2;
+      this._drained = {
+        promise: new Promise((settle2) => resolve2 = settle2),
+        resolve: resolve2
+      };
+    }
+    return this._drained.promise;
+  }
+  releaseDrained() {
+    const drained = this._drained;
+    this._drained = void 0;
+    drained?.resolve();
+  }
+  abortStream() {
+    const sse = this._sse;
+    if (sse !== void 0 && !sse.closed) {
+      sse.closed = true;
+      if (sse.keepAliveTimer !== void 0) clearInterval(sse.keepAliveTimer);
+      try {
+        sse.controller.error(/* @__PURE__ */ new Error("The client stopped reading the response stream"));
+      } catch {
+      }
+    }
+    this.close();
+  }
+  writeMessageFrame(message) {
+    this.writeFrame(`event: message
+data: ${JSON.stringify(message)}
+
+`);
+  }
+  writeFrame(frame) {
+    if (this._sse === void 0 || this._sse.closed) return;
+    try {
+      this._sse.controller.enqueue(this._sse.encoder.encode(frame));
+    } catch (error62) {
+      this.onerror?.(new Error(`Failed to write to the response stream: ${error62}`, { cause: error62 }));
+    }
+  }
+};
+function perRequestClassificationOf(transport) {
+  return transport instanceof PerRequestHTTPServerTransport ? readClassification(transport) : void 0;
+}
+var modernOnly = /* @__PURE__ */ new WeakMap();
+function legacyAdvertisedCapabilities(server, capabilities) {
+  const ids = modernOnly.get(server);
+  if (ids === void 0 || capabilities.extensions === void 0) return capabilities;
+  const { extensions, ...rest } = capabilities;
+  const kept = Object.fromEntries(Object.entries(extensions).filter(([id]) => !ids.has(id)));
+  return Object.keys(kept).length === 0 ? rest : {
+    ...rest,
+    extensions: kept
+  };
+}
+
+// node_modules/@modelcontextprotocol/server/dist/ajvProvider-Dx1yqVkG.mjs
 var require_code$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
   Object.defineProperty(exports, "__esModule", { value: true });
   exports.regexpCode = exports.getEsmExportName = exports.getProperty = exports.safeStringify = exports.stringify = exports.strConcat = exports.addCodeArg = exports.str = exports._ = exports.nil = exports._Code = exports.Name = exports.IDENTIFIER = exports._CodeOrName = void 0;
@@ -26580,10 +28195,10 @@ var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
   }
   exports.alwaysValidSchema = alwaysValidSchema;
   function checkUnknownRules(it, schema = it.schema) {
-    const { opts, self } = it;
+    const { opts, self: self2 } = it;
     if (!opts.strictSchema) return;
     if (typeof schema === "boolean") return;
-    const rules = self.RULES.keywords;
+    const rules = self2.RULES.keywords;
     for (const key in schema) if (!rules[key]) checkStrictMode(it, `unknown keyword: "${key}"`);
   }
   exports.checkUnknownRules = checkUnknownRules;
@@ -26915,8 +28530,8 @@ var require_rules = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_applicability = /* @__PURE__ */ __commonJSMin(((exports) => {
   Object.defineProperty(exports, "__esModule", { value: true });
   exports.shouldUseRule = exports.shouldUseGroup = exports.schemaHasRulesForType = void 0;
-  function schemaHasRulesForType({ schema, self }, type) {
-    const group = self.RULES.types[type];
+  function schemaHasRulesForType({ schema, self: self2 }, type) {
+    const group = self2.RULES.types[type];
     return group && group !== true && shouldUseGroup(schema, group);
   }
   exports.schemaHasRulesForType = schemaHasRulesForType;
@@ -27172,7 +28787,7 @@ var require_code = /* @__PURE__ */ __commonJSMin(((exports) => {
     return allSchemaProperties(schemaMap).filter((p) => !(0, util_1.alwaysValidSchema)(it, schemaMap[p]));
   }
   exports.schemaProperties = schemaProperties;
-  function callValidateCode({ schemaCode, data, it: { gen, topSchemaRef, schemaPath, errorPath }, it }, func, context, passSchema) {
+  function callValidateCode({ schemaCode, data, it: { gen, topSchemaRef, schemaPath, errorPath }, it }, func, context2, passSchema) {
     const dataAndSchema = passSchema ? (0, codegen_1._)`${schemaCode}, ${data}, ${topSchemaRef}${schemaPath}` : data;
     const valCxt = [
       [names_1.default.instancePath, (0, codegen_1.strConcat)(names_1.default.instancePath, errorPath)],
@@ -27182,7 +28797,7 @@ var require_code = /* @__PURE__ */ __commonJSMin(((exports) => {
     ];
     if (it.opts.dynamicRef) valCxt.push([names_1.default.dynamicAnchors, names_1.default.dynamicAnchors]);
     const args = (0, codegen_1._)`${dataAndSchema}, ${gen.object(...valCxt)}`;
-    return context !== codegen_1.nil ? (0, codegen_1._)`${func}.call(${context}, ${args})` : (0, codegen_1._)`${func}(${args})`;
+    return context2 !== codegen_1.nil ? (0, codegen_1._)`${func}.call(${context2}, ${args})` : (0, codegen_1._)`${func}(${args})`;
   }
   exports.callValidateCode = callValidateCode;
   const newRegExp = (0, codegen_1._)`new RegExp`;
@@ -27329,14 +28944,14 @@ var require_keyword = /* @__PURE__ */ __commonJSMin(((exports) => {
     return !schemaType.length || schemaType.some((st) => st === "array" ? Array.isArray(schema) : st === "object" ? schema && typeof schema == "object" && !Array.isArray(schema) : typeof schema == st || allowUndefined && typeof schema == "undefined");
   }
   exports.validSchemaType = validSchemaType;
-  function validateKeywordUsage({ schema, opts, self, errSchemaPath }, def, keyword) {
+  function validateKeywordUsage({ schema, opts, self: self2, errSchemaPath }, def, keyword) {
     if (Array.isArray(def.keyword) ? !def.keyword.includes(keyword) : def.keyword !== keyword) throw new Error("ajv implementation error");
     const deps = def.dependencies;
     if (deps === null || deps === void 0 ? void 0 : deps.some((kwd) => !Object.prototype.hasOwnProperty.call(schema, kwd))) throw new Error(`parent schema must have dependencies of ${keyword}: ${deps.join(",")}`);
     if (def.validateSchema) {
       if (!def.validateSchema(schema[keyword])) {
-        const msg = `keyword "${keyword}" value is invalid at path "${errSchemaPath}": ` + self.errorsText(def.validateSchema.errors);
-        if (opts.validateSchema === "log") self.logger.error(msg);
+        const msg = `keyword "${keyword}" value is invalid at path "${errSchemaPath}": ` + self2.errorsText(def.validateSchema.errors);
+        if (opts.validateSchema === "log") self2.logger.error(msg);
         else throw new Error(msg);
       }
     }
@@ -27720,9 +29335,9 @@ var require_validate = /* @__PURE__ */ __commonJSMin(((exports) => {
     }
     (0, boolSchema_1.boolOrEmptySchema)(it, valid);
   }
-  function schemaCxtHasRules({ schema, self }) {
+  function schemaCxtHasRules({ schema, self: self2 }) {
     if (typeof schema == "boolean") return !schema;
-    for (const key in schema) if (self.RULES.all[key]) return true;
+    for (const key in schema) if (self2.RULES.all[key]) return true;
     return false;
   }
   function isSchemaObj(it) {
@@ -27747,8 +29362,8 @@ var require_validate = /* @__PURE__ */ __commonJSMin(((exports) => {
     schemaKeywords(it, types, !(0, dataType_1.coerceAndCheckDataType)(it, types), errsCount);
   }
   function checkRefsAndKeywords(it) {
-    const { schema, errSchemaPath, opts, self } = it;
-    if (schema.$ref && opts.ignoreKeywordsWithRef && (0, util_1.schemaHasRulesButRef)(schema, self.RULES)) self.logger.warn(`$ref: keywords ignored in schema at path "${errSchemaPath}"`);
+    const { schema, errSchemaPath, opts, self: self2 } = it;
+    if (schema.$ref && opts.ignoreKeywordsWithRef && (0, util_1.schemaHasRulesButRef)(schema, self2.RULES)) self2.logger.warn(`$ref: keywords ignored in schema at path "${errSchemaPath}"`);
   }
   function checkNoDefault(it) {
     const { schema, opts } = it;
@@ -27784,8 +29399,8 @@ var require_validate = /* @__PURE__ */ __commonJSMin(((exports) => {
     if (items instanceof codegen_1.Name) gen.assign((0, codegen_1._)`${evaluated}.items`, items);
   }
   function schemaKeywords(it, types, typeErrors, errsCount) {
-    const { gen, schema, data, allErrors, opts, self } = it;
-    const { RULES } = self;
+    const { gen, schema, data, allErrors, opts, self: self2 } = it;
+    const { RULES } = self2;
     if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES))) {
       gen.block(() => keywordCode(it, "$ref", RULES.all.$ref.definition));
       return;
@@ -28458,8 +30073,8 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     for (let i = 0; i < str2.length; i++) if (str2[i] === token) ind++;
     return ind;
   }
-  function removeDotSegments(path26) {
-    let input2 = path26;
+  function removeDotSegments(path29) {
+    let input2 = path29;
     const output2 = [];
     let nextSlash = -1;
     let len = 0;
@@ -28526,6 +30141,24 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     return output2.join("");
   }
+  function removeDotSegmentsRelative(path29) {
+    if (path29 === "" || path29[0] === "/") return removeDotSegments(path29);
+    const segments = path29.split("/");
+    const last = segments.length - 1;
+    const output2 = [];
+    let trailingDirectory = false;
+    for (let i = 0; i <= last; i++) {
+      const segment = segments[i];
+      if (segment === "." || segment === "..") {
+        if (segment === "..") if (output2.length !== 0 && output2[output2.length - 1] !== "..") output2.pop();
+        else output2.push("..");
+        trailingDirectory = i === last;
+      } else output2.push(segment);
+    }
+    if (trailingDirectory && output2[output2.length - 1] !== "..") output2.push("");
+    if (output2.length === 0 || output2[0] === "" || output2[0].includes(":")) output2.unshift(".");
+    return output2.join("/");
+  }
   const HOST_DELIMS = {
     "@": "%40",
     "/": "%2F",
@@ -28536,9 +30169,9 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
   const HOST_DELIM_RE = /[@/?#:]/g;
   const HOST_DELIM_NO_COLON_RE = /[@/?#]/g;
   function reescapeHostDelimiters(host, isIP) {
-    const re = isIP ? HOST_DELIM_NO_COLON_RE : HOST_DELIM_RE;
-    re.lastIndex = 0;
-    return host.replace(re, (ch) => HOST_DELIMS[ch]);
+    const re2 = isIP ? HOST_DELIM_NO_COLON_RE : HOST_DELIM_RE;
+    re2.lastIndex = 0;
+    return host.replace(re2, (ch) => HOST_DELIMS[ch]);
   }
   function normalizePercentEncoding(input2, decodeUnreserved = false) {
     if (input2.indexOf("%") === -1) return input2;
@@ -28746,6 +30379,7 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     encodeFragment,
     escapePreservingEscapes,
     removeDotSegments,
+    removeDotSegmentsRelative,
     isIPv4,
     isUUID,
     normalizeIPv6,
@@ -28797,8 +30431,8 @@ var require_schemes = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     if (wsComponent.resourceName) {
       const queryIndex = wsComponent.resourceName.indexOf("?");
-      const path26 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-      wsComponent.path = path26 && path26 !== "/" ? path26 : void 0;
+      const path29 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+      wsComponent.path = path29 && path29 !== "/" ? path29 : void 0;
       wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
       wsComponent.resourceName = void 0;
     }
@@ -28901,14 +30535,16 @@ var require_schemes = /* @__PURE__ */ __commonJSMin(((exports, module) => {
   };
 }));
 var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-  const { normalizeIPv6, removeDotSegments, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, serializePathEncoding, normalizeQueryFragmentEncoding, encodeQuery, encodeFragment, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils();
+  const { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, serializePathEncoding, normalizeQueryFragmentEncoding, encodeQuery, encodeFragment, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils();
   const { SCHEMES, getSchemeHandler } = require_schemes();
   const VALID_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*$/u;
   const MALFORMED_SCHEME_ERROR = "URI scheme is malformed.";
-  function decodeValidScheme(scheme) {
-    const decodedScheme = unescape(String(scheme));
-    if (!VALID_SCHEME.test(decodedScheme)) throw new TypeError(MALFORMED_SCHEME_ERROR);
-    return decodedScheme;
+  const MALFORMED_HOST_ERROR = "URI host is malformed.";
+  const FORBIDDEN_DOMAIN_HOST_CHARACTER = /[\0-\x20"#/:<>?@[\\\]^`{|}\x7F]/u;
+  function validateScheme(scheme) {
+    const stringScheme = String(scheme);
+    if (!VALID_SCHEME.test(stringScheme)) throw new TypeError(MALFORMED_SCHEME_ERROR);
+    return stringScheme;
   }
   function normalize(uri, options) {
     if (typeof uri === "string") uri = normalizeString(uri, options);
@@ -28924,6 +30560,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     const resolvedSchemeHandler = getSchemeHandler(options && options.scheme || resolved.scheme);
     const resolvedHost = resolved.host;
     const resolvedHostIsIP = resolvedHost !== void 0 && resolvedHost !== "" && (isIPv4(resolvedHost) || normalizeIPv6(resolvedHost).isIPV6);
+    if (hasForbiddenDomainHost(resolved, options || {}, resolvedSchemeHandler, resolvedHostIsIP)) throw new Error(MALFORMED_HOST_ERROR);
     canonicalizeHost(resolved, options || {}, resolvedSchemeHandler, resolvedHostIsIP);
     const encodedASCIIHost = resolvedHost && resolvedHost.indexOf("%") !== -1 && !new RegExp("\\P{ASCII}", "u").test(resolvedHost);
     if (resolved.error && !encodedASCIIHost) throw new Error(resolved.error);
@@ -28959,10 +30596,11 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
         } else {
           if (relative.path[0] === "/") target.path = removeDotSegments(relative.path);
           else {
-            if ((base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0) && !base.path) target.path = "/" + relative.path;
+            const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
+            if (baseHasAuthority && !base.path) target.path = "/" + relative.path;
             else if (!base.path) target.path = relative.path;
             else target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative.path;
-            target.path = removeDotSegments(target.path);
+            target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
           }
           target.query = relative.query;
         }
@@ -28999,15 +30637,16 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     };
     const options = Object.assign({}, opts);
     const uriTokens = [];
-    if (component.scheme) component.scheme = decodeValidScheme(component.scheme);
+    if (component.scheme) component.scheme = validateScheme(component.scheme);
     const schemeHandler = getSchemeHandler(options.scheme || component.scheme);
     if (schemeHandler && schemeHandler.serialize) schemeHandler.serialize(component, options);
     const hasAuthority = component.userinfo !== void 0 || component.host !== void 0 || component.port !== void 0;
-    const pathNoScheme = !options.skipEscape && component.scheme === void 0 && !hasAuthority;
+    const schemelessReference = (component.scheme === void 0 || options.reference === "suffix") && !hasAuthority;
+    const pathNoScheme = !options.skipEscape && schemelessReference;
     if (component.path !== void 0) if (!options.skipEscape) component.path = serializePathEncoding(component.path, pathNoScheme);
     else component.path = normalizePercentEncoding(component.path);
     if (options.reference !== "suffix" && component.scheme) {
-      component.scheme = decodeValidScheme(component.scheme);
+      component.scheme = validateScheme(component.scheme);
       uriTokens.push(component.scheme, ":");
     }
     const authority = recomposeAuthority(component);
@@ -29018,8 +30657,8 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     if (component.path !== void 0) {
       let s = component.path;
-      if (!options.absolutePath && (!schemeHandler || !schemeHandler.absolutePath)) s = removeDotSegments(s);
-      if (pathNoScheme) s = serializePathEncoding(s, true);
+      if (!options.absolutePath && (!schemeHandler || !schemeHandler.absolutePath)) s = schemelessReference && s[0] !== "/" ? removeDotSegmentsRelative(s) : removeDotSegments(s);
+      if (schemelessReference) s = serializePathEncoding(s, true);
       if (authority === void 0 && s[0] === "/" && s[1] === "/") s = "/%2F" + s.slice(2);
       uriTokens.push(s);
     }
@@ -29051,13 +30690,31 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     return hasMalformedPercentEncoding(matches[3]) || host !== void 0 && !isIPLiteral(host) && hasMalformedPercentEncoding(host) || hasMalformedPercentEncoding(matches[6]) || hasMalformedPercentEncoding(matches[7]) || hasMalformedPercentEncoding(matches[8]);
   }
   function canonicalizeHost(parsed, options, schemeHandler, isIP) {
-    if (!options.unicodeSupport && (!schemeHandler || !schemeHandler.unicodeSupport) && parsed.host && !isIPLiteral(parsed.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && isIP === false && nonSimpleDomain(parsed.host)) try {
-      parsed.host = new URL("http://" + parsed.host).hostname;
-    } catch (e) {
-      parsed.error = parsed.error || "Host's domain name can not be converted to ASCII: " + e;
+    if (hasForbiddenDomainHost(parsed, options, schemeHandler, isIP)) {
+      parsed.error = parsed.error || MALFORMED_HOST_ERROR;
       return true;
     }
+    if (!options.unicodeSupport && (!schemeHandler || !schemeHandler.unicodeSupport) && parsed.host && !isIPLiteral(parsed.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && isIP === false && nonSimpleDomain(parsed.host)) {
+      let url2;
+      try {
+        url2 = new URL("http://" + parsed.host);
+      } catch (e) {
+        parsed.error = parsed.error || "Host's domain name can not be converted to ASCII: " + e;
+        return true;
+      }
+      if (!isHostOnlyURL(url2)) {
+        parsed.error = parsed.error || MALFORMED_HOST_ERROR;
+        return true;
+      }
+      parsed.host = url2.hostname;
+    }
     return false;
+  }
+  function hasForbiddenDomainHost(parsed, options, schemeHandler, isIP) {
+    return Boolean(parsed.host && isIP === false && !isIPLiteral(parsed.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && FORBIDDEN_DOMAIN_HOST_CHARACTER.test(parsed.host));
+  }
+  function isHostOnlyURL(url2) {
+    return url2.username === "" && url2.password === "" && url2.port === "" && url2.pathname === "/" && url2.search === "" && url2.hash === "" && url2.hostname !== "";
   }
   function parseWithStatus(uri, opts) {
     const options = Object.assign({}, opts);
@@ -29107,13 +30764,10 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
       parsed.path = matches[6] || "";
       parsed.query = matches[7];
       parsed.fragment = matches[8];
-      if (parsed.scheme !== void 0) {
-        const decodedScheme = unescape(parsed.scheme);
-        if (VALID_SCHEME.test(decodedScheme)) parsed.scheme = decodedScheme.toLowerCase();
-        else {
-          parsed.error = parsed.error || MALFORMED_SCHEME_ERROR;
-          malformedScheme = true;
-        }
+      if (parsed.scheme !== void 0) if (VALID_SCHEME.test(parsed.scheme)) parsed.scheme = parsed.scheme.toLowerCase();
+      else {
+        parsed.error = parsed.error || MALFORMED_SCHEME_ERROR;
+        malformedScheme = true;
       }
       malformedPercentEncoding = hasMalformedComponentPercentEncoding(matches);
       if (malformedPercentEncoding) parsed.error = parsed.error || "URI contains malformed percent-encoding.";
@@ -29131,7 +30785,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
         malformedIPLiteral = hasIPLiteralBracket && (!bracketedIPLiteral || ipv6result.error === true);
         parsed.host = isIP ? ipv6result.host : ipv6result.host.toLowerCase();
         if (malformedIPLiteral) {
-          parsed.error = parsed.error || "URI host is malformed.";
+          parsed.error = parsed.error || MALFORMED_HOST_ERROR;
           malformedAuthorityOrPort = true;
         }
       } else isIP = true;
@@ -29145,7 +30799,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
       if (uri.indexOf("%") !== -1 && parsed.host !== void 0 && !malformedIPLiteral) {
         let host = isIP ? parsed.host : normalizePercentEncoding(parsed.host, true);
         if (!isIP) host = normalizePercentEncoding(host.toLowerCase());
-        parsed.host = reescapeHostDelimiters(host, isIP);
+        parsed.host = isIP || options.scheme !== "null" ? reescapeHostDelimiters(host, isIP) : host;
       }
       if (!schemeHandler || schemeHandler && !schemeHandler.skipNormalize) {
         if (parsed.path) parsed.path = normalizePathEncoding(parsed.path);
@@ -29807,10 +31461,10 @@ var require_ref = /* @__PURE__ */ __commonJSMin(((exports) => {
     schemaType: "string",
     code(cxt) {
       const { gen, schema: $ref, it } = cxt;
-      const { baseId, schemaEnv: env, validateName, opts, self } = it;
+      const { baseId, schemaEnv: env, validateName, opts, self: self2 } = it;
       const { root } = env;
       if (($ref === "#" || $ref === "#/") && baseId === root.baseId) return callRootRef();
-      const schOrEnv = compile_1.resolveRef.call(self, root, baseId, $ref);
+      const schOrEnv = compile_1.resolveRef.call(self2, root, baseId, $ref);
       if (schOrEnv === void 0) throw new ref_error_1.default(it.opts.uriResolver, baseId, $ref);
       if (schOrEnv instanceof compile_1.SchemaEnv) return callValidate(schOrEnv);
       return inlineRefSchema(schOrEnv);
@@ -31070,13 +32724,13 @@ var require_format$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
     },
     code(cxt, ruleType) {
       const { gen, data, $data, schema, schemaCode, it } = cxt;
-      const { opts, errSchemaPath, schemaEnv, self } = it;
+      const { opts, errSchemaPath, schemaEnv, self: self2 } = it;
       if (!opts.validateFormats) return;
       if ($data) validate$DataFormat();
       else validateFormat();
       function validate$DataFormat() {
         const fmts = gen.scopeValue("formats", {
-          ref: self.formats,
+          ref: self2.formats,
           code: opts.code.formats
         });
         const fDef = gen.const("fDef", (0, codegen_1._)`${fmts}[${schemaCode}]`);
@@ -31095,7 +32749,7 @@ var require_format$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
         }
       }
       function validateFormat() {
-        const formatDef = self.formats[schema];
+        const formatDef = self2.formats[schema];
         if (!formatDef) {
           unknownFormat();
           return;
@@ -31105,7 +32759,7 @@ var require_format$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
         if (fmtType === ruleType) cxt.pass(validCondition());
         function unknownFormat() {
           if (opts.strictSchema === false) {
-            self.logger.warn(unknownMsg());
+            self2.logger.warn(unknownMsg());
             return;
           }
           throw new Error(unknownMsg());
@@ -31531,9 +33185,9 @@ var require_dynamicAnchor = /* @__PURE__ */ __commonJSMin(((exports) => {
   }
   exports.dynamicAnchor = dynamicAnchor;
   function _getValidate(cxt) {
-    const { schemaEnv, schema, self } = cxt.it;
+    const { schemaEnv, schema, self: self2 } = cxt.it;
     const { root, baseId, localRefs, meta: meta3 } = schemaEnv.root;
-    const { schemaId } = self.opts;
+    const { schemaId } = self2.opts;
     const sch = new compile_1.SchemaEnv({
       schema,
       schemaId,
@@ -31542,7 +33196,7 @@ var require_dynamicAnchor = /* @__PURE__ */ __commonJSMin(((exports) => {
       localRefs,
       meta: meta3
     });
-    compile_1.compileSchema.call(self, sch);
+    compile_1.compileSchema.call(self2, sch);
     return (0, ref_1.getValidate)(cxt, sch);
   }
   exports.default = def;
@@ -32842,14 +34496,14 @@ var require_limit = /* @__PURE__ */ __commonJSMin(((exports) => {
     error: error62,
     code(cxt) {
       const { gen, data, schemaCode, keyword, it } = cxt;
-      const { opts, self } = it;
+      const { opts, self: self2 } = it;
       if (!opts.validateFormats) return;
-      const fCxt = new ajv_1.KeywordCxt(it, self.RULES.all.format.definition, "format");
+      const fCxt = new ajv_1.KeywordCxt(it, self2.RULES.all.format.definition, "format");
       if (fCxt.$data) validate$DataFormat();
       else validateFormat();
       function validate$DataFormat() {
         const fmts = gen.scopeValue("formats", {
-          ref: self.formats,
+          ref: self2.formats,
           code: opts.code.formats
         });
         const fmt = gen.const("fmt", (0, codegen_1._)`${fmts}[${fCxt.schemaCode}]`);
@@ -32857,7 +34511,7 @@ var require_limit = /* @__PURE__ */ __commonJSMin(((exports) => {
       }
       function validateFormat() {
         const format = fCxt.schema;
-        const fmtDef = self.formats[format];
+        const fmtDef = self2.formats[format];
         if (!fmtDef || fmtDef === true) return;
         if (typeof fmtDef != "object" || fmtDef instanceof RegExp || typeof fmtDef.compare != "function") throw new Error(`"${keyword}": format "${format}" does not define "compare" function`);
         const fmt = gen.scopeValue("formats", {
@@ -32987,7 +34641,7 @@ var Ajv = import_ajv.Ajv;
 // node_modules/@modelcontextprotocol/server/dist/shimsNode.mjs
 import process2 from "node:process";
 
-// node_modules/@modelcontextprotocol/server/dist/mcp-oHn3ureC.mjs
+// node_modules/@modelcontextprotocol/server/dist/mcp-BsZdsxbD.mjs
 var COMPLETABLE_SYMBOL = /* @__PURE__ */ Symbol.for("mcp.completable");
 function isCompletable(schema) {
   return !!schema && typeof schema === "object" && COMPLETABLE_SYMBOL in schema;
@@ -32995,235 +34649,27 @@ function isCompletable(schema) {
 function getCompleter(schema) {
   return schema[COMPLETABLE_SYMBOL]?.complete;
 }
-var DEFAULT_SSE_KEEP_ALIVE_MS = 15e3;
-var MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
-function armSseKeepAlive(intervalMs, onTick) {
-  if (!Number.isFinite(intervalMs) || intervalMs < 1) return;
-  const timer = setInterval(onTick, Math.min(intervalMs, MAX_TIMER_DELAY_MS));
-  timer.unref?.();
-  return timer;
+function installServerExtensions(mcp, extensions) {
+  const server = mcp.server;
+  installExtensions(server, extensions, server.getCapabilities(), (capabilities) => server.registerCapabilities(capabilities), (id, installed) => contextFor(mcp, id, installed));
 }
-var readClassification;
-var PerRequestHTTPServerTransport = class {
-  static {
-    readClassification = (transport) => transport._classification;
-  }
-  onclose;
-  onerror;
-  onmessage;
-  _classification;
-  _responseMode;
-  _started = false;
-  _used = false;
-  _closed = false;
-  _terminalDelivered = false;
-  /**
-  * `true` only while the inbound message is being delivered synchronously
-  * to the connected protocol layer. The pre-handler gates (the era
-  * registry gate, the edge→instance handoff check, the missing-handler
-  * rejection) answer inside this window; request handlers always run
-  * after it (the protocol layer defers them to a microtask). An error
-  * sent inside the window is therefore ladder-originated, and an error
-  * sent after it is handler-produced.
-  */
-  _dispatchWindowOpen = false;
-  _requestId;
-  _deferredResponse;
-  _sse;
-  _abortCleanup;
-  _keepAliveMs;
-  constructor(options) {
-    this._classification = options.classification;
-    this._responseMode = options.responseMode ?? "auto";
-    this._keepAliveMs = options.keepAliveMs ?? DEFAULT_SSE_KEEP_ALIVE_MS;
-  }
-  async start() {
-    if (this._started) throw new Error("PerRequestHTTPServerTransport is already started");
-    this._started = true;
-  }
-  /**
-  * Serves the single exchange: delivers the classified message to the
-  * connected server instance and resolves with the HTTP response.
-  *
-  * Throws when called a second time (the transport is strictly
-  * single-use), or before a server has been connected to the transport.
-  * The returned promise rejects with a connection-closed error when the
-  * transport is closed before a response was produced (for example because
-  * the client disconnected).
-  */
-  async handleMessage(message, extra) {
-    if (this._used) throw new Error("PerRequestHTTPServerTransport serves exactly one exchange; construct a new transport per request");
-    if (!this._started || this.onmessage === void 0) throw new Error("PerRequestHTTPServerTransport is not connected: connect a server to this transport before handling a message");
-    if (this._closed) throw new Error("PerRequestHTTPServerTransport is closed");
-    this._used = true;
-    const signal = extra?.request?.signal;
-    if (signal?.aborted) {
-      await this.close();
-      throw new SdkError(SdkErrorCode.ConnectionClosed, "The request was aborted before it could be handled");
+function contextFor(mcp, id, installed) {
+  const server = mcp.server;
+  return {
+    mcp,
+    capability(settings) {
+      writeExtensionCapability(server, id, settings, (capabilities) => server.registerCapabilities(capabilities));
+    },
+    require(extensionId) {
+      requireExtension("server", installed, id, extensionId);
+    },
+    use(method, middleware) {
+      useAsExtension(server, method, middleware);
+    },
+    setRequestHandler(name, schemas, handler) {
+      setExtensionRequestHandler(server, id, name, schemas, handler);
     }
-    const messageExtra = {
-      classification: this._classification,
-      ...extra?.request !== void 0 && { request: extra.request },
-      ...extra?.authInfo !== void 0 && { authInfo: extra.authInfo }
-    };
-    if (isJSONRPCRequest(message)) {
-      this._requestId = message.id;
-      let resolve2;
-      let reject;
-      const promise2 = new Promise((promiseResolve, promiseReject) => {
-        resolve2 = promiseResolve;
-        reject = promiseReject;
-      });
-      this._deferredResponse = {
-        promise: promise2,
-        resolve: resolve2,
-        reject,
-        settled: false
-      };
-      if (signal !== void 0) {
-        const onAbort = () => void this.close();
-        signal.addEventListener("abort", onAbort, { once: true });
-        this._abortCleanup = () => signal.removeEventListener("abort", onAbort);
-      }
-      this._dispatchWindowOpen = true;
-      try {
-        this.onmessage(message, messageExtra);
-      } finally {
-        this._dispatchWindowOpen = false;
-      }
-      if (this._responseMode === "sse" && !this._closed && !this._deferredResponse.settled) this.upgradeToSse();
-      return promise2;
-    }
-    this.onmessage(message, messageExtra);
-    return new Response(null, { status: 202 });
-  }
-  async send(message, options) {
-    if (this._closed) return;
-    const isResponse = isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message);
-    const relatedId = isResponse ? message.id : options?.relatedRequestId;
-    if (this._requestId === void 0 || relatedId === void 0 || relatedId !== this._requestId) {
-      if (isResponse) this.onerror?.(/* @__PURE__ */ new Error(`Received a response for an unknown request id: ${String(message.id)}`));
-      return;
-    }
-    if (isResponse) {
-      if (this._terminalDelivered) return;
-      this._terminalDelivered = true;
-      const errorCode = isJSONRPCErrorResponse(message) ? message.error.code : void 0;
-      const ladderStatus = errorCode !== void 0 && (this._dispatchWindowOpen || errorCode === ProtocolErrorCode.MissingRequiredClientCapability) ? LADDER_ERROR_HTTP_STATUS[errorCode] : void 0;
-      if (ladderStatus !== void 0 && this._sse === void 0) {
-        this.settleResponse(Response.json(message, {
-          status: ladderStatus,
-          headers: { "Content-Type": "application/json" }
-        }));
-        queueMicrotask(() => void this.close());
-        return;
-      }
-      if (this._sse !== void 0 || this._responseMode === "sse") {
-        if (this._sse === void 0) this.upgradeToSse();
-        this.writeMessageFrame(message);
-        this.finalizeStream();
-        return;
-      }
-      this.settleResponse(Response.json(message, {
-        status: 200,
-        headers: { "Content-Type": "application/json" }
-      }));
-      queueMicrotask(() => void this.close());
-      return;
-    }
-    if (this._responseMode === "json") return;
-    if (this._sse === void 0) this.upgradeToSse();
-    this.writeMessageFrame(message);
-  }
-  /**
-  * Writes an SSE comment frame (a keep-alive heartbeat). Dropped when the
-  * exchange is not currently streaming.
-  */
-  writeCommentFrame(comment) {
-    if (this._closed || this._sse === void 0 || this._sse.closed) return;
-    const frame = comment.split("\n").map((line) => `: ${line}`).join("\n");
-    this.writeFrame(`${frame}
-
-`);
-  }
-  async close() {
-    if (this._closed) return;
-    this._closed = true;
-    this._abortCleanup?.();
-    this._abortCleanup = void 0;
-    if (this._sse?.keepAliveTimer !== void 0) clearInterval(this._sse.keepAliveTimer);
-    if (this._sse !== void 0 && !this._sse.closed) {
-      this._sse.closed = true;
-      try {
-        this._sse.controller.close();
-      } catch {
-      }
-    }
-    if (this._deferredResponse !== void 0 && !this._deferredResponse.settled) {
-      this._deferredResponse.settled = true;
-      this._deferredResponse.reject(new SdkError(SdkErrorCode.ConnectionClosed, "Connection closed before a response was produced"));
-    }
-    this.onclose?.();
-  }
-  settleResponse(response) {
-    if (this._deferredResponse === void 0 || this._deferredResponse.settled) return;
-    this._deferredResponse.settled = true;
-    this._deferredResponse.resolve(response);
-  }
-  upgradeToSse() {
-    let controller;
-    const readable = new ReadableStream({
-      start: (streamController) => {
-        controller = streamController;
-      },
-      cancel: () => {
-        this.close();
-      }
-    });
-    this._sse = {
-      controller,
-      encoder: new TextEncoder(),
-      closed: false
-    };
-    this._sse.keepAliveTimer = armSseKeepAlive(this._keepAliveMs, () => this.writeCommentFrame("keepalive"));
-    this.settleResponse(new Response(readable, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no"
-      }
-    }));
-  }
-  finalizeStream() {
-    if (this._sse?.keepAliveTimer !== void 0) clearInterval(this._sse.keepAliveTimer);
-    if (this._sse !== void 0 && !this._sse.closed) {
-      this._sse.closed = true;
-      try {
-        this._sse.controller.close();
-      } catch {
-      }
-    }
-    queueMicrotask(() => void this.close());
-  }
-  writeMessageFrame(message) {
-    this.writeFrame(`event: message
-data: ${JSON.stringify(message)}
-
-`);
-  }
-  writeFrame(frame) {
-    if (this._sse === void 0 || this._sse.closed) return;
-    try {
-      this._sse.controller.enqueue(this._sse.encoder.encode(frame));
-    } catch (error62) {
-      this.onerror?.(/* @__PURE__ */ new Error(`Failed to write to the response stream: ${error62}`));
-    }
-  }
-};
-function perRequestClassificationOf(transport) {
-  return transport instanceof PerRequestHTTPServerTransport ? readClassification(transport) : void 0;
+  };
 }
 function supportsScopeChallengeResolver(transport) {
   return typeof transport === "object" && transport !== null && "setScopeChallengeResolver" in transport && typeof transport.setScopeChallengeResolver === "function";
@@ -33357,6 +34803,10 @@ var LegacyInputRequiredShim = class {
     }
   }
 };
+var shared;
+function defaultInstrumentation() {
+  return shared ??= openTelemetryInstrumentation("@modelcontextprotocol/server");
+}
 var INPUT_REQUIRED_CAPABLE_METHODS = /* @__PURE__ */ new Set([
   "tools/call",
   "prompts/get",
@@ -33416,6 +34866,7 @@ var Server = class extends Protocol {
   constructor(_serverInfo, options) {
     super(options);
     this._serverInfo = _serverInfo;
+    if (options?.openTelemetry === true) setProtocolInstrumentation(this, defaultInstrumentation());
     this._capabilities = options?.capabilities ? { ...options.capabilities } : {};
     this._instructions = options?.instructions;
     this._jsonSchemaValidator = options?.jsonSchemaValidator ?? new AjvJsonSchemaValidator();
@@ -33432,6 +34883,8 @@ var Server = class extends Protocol {
   }
   /** Attaches to the given transport; rejects while this instance is connected to another one. */
   async connect(transport) {
+    const extensionsReady = extensionStateOf(this)?.ready;
+    if (extensionsReady !== void 0) await extensionsReady;
     if (this.transport !== void 0) throw new SdkError(SdkErrorCode.AlreadyConnected, "Use a separate Server instance per connection: this instance is already connected to a transport. To connect it to a new transport, call close() first.");
     if (this._boundFromTransport) {
       this._boundFromTransport = false;
@@ -33507,6 +34960,7 @@ var Server = class extends Protocol {
   */
   registerCapabilities(capabilities) {
     if (this.transport) throw new SdkError(SdkErrorCode.AlreadyConnected, "Cannot register capabilities after connecting to transport");
+    assertExtensionCapabilitiesUnowned(this, capabilities);
     const hadLogging = !!this._capabilities.logging;
     this._capabilities = mergeCapabilities(this._capabilities, capabilities);
     if (!hadLogging && this._capabilities.logging) this._registerLoggingHandler();
@@ -33587,12 +35041,12 @@ var Server = class extends Protocol {
   async _invokeInputRequiredCapableHandler(method, handler, request, ctx) {
     const servedModern = this._servedModernEra();
     const rawRequestState = ctx.mcpReq.requestState();
-    if (rawRequestState !== void 0 && typeof rawRequestState !== "string") throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid or expired requestState", { reason: "invalid_request_state" });
+    if (servedModern && rawRequestState !== void 0 && typeof rawRequestState !== "string") throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid or expired requestState", { reason: "invalid_request_state" });
     let ctxForHandler = ctx;
     if (typeof rawRequestState === "string") {
       const decoded = await this._verifyRequestState(rawRequestState, ctx, method);
       if (decoded !== void 0) ctxForHandler = withRequestStateValue(ctx, decoded);
-    }
+    } else if (rawRequestState !== void 0) ctxForHandler = withRequestStateValue(ctx, void 0);
     let result;
     try {
       result = await handler(request, ctxForHandler);
@@ -33699,6 +35153,9 @@ var Server = class extends Protocol {
         break;
     }
   }
+  assertMiddlewareMethod(method) {
+    assertWrappable("server", method);
+  }
   assertRequestHandlerCapability(method) {
     switch (method) {
       case "completion/complete":
@@ -33735,7 +35192,7 @@ var Server = class extends Protocol {
     this.transport?.setProtocolVersion?.(protocolVersion);
     return {
       protocolVersion,
-      capabilities: this.getCapabilities(),
+      capabilities: legacyAdvertisedCapabilities(this, this.getCapabilities()),
       serverInfo: this._serverInfo,
       ...this._instructions && { instructions: this._instructions }
     };
@@ -34047,7 +35504,7 @@ var McpServer = class {
     if (Object.hasOwn(this._toolInputSchemaJson, name)) return this._toolInputSchemaJson[name];
     if (tool.inputSchema === void 0) return EMPTY_OBJECT_JSON_SCHEMA;
     try {
-      const json2 = standardSchemaToJsonSchema(tool.inputSchema, "input");
+      const json2 = standardSchemaToJsonSchema(tool.inputSchema, "input", instanceLogger(this));
       this._toolInputSchemaJson[name] = json2;
       return json2;
     } catch {
@@ -34055,11 +35512,13 @@ var McpServer = class {
     }
   }
   constructor(serverInfo, options) {
+    setInstanceLogger(this, options?.logger);
     this.server = new Server(serverInfo, options);
     this._maxToolInputElements = resolveMaxToolInputElements(options?.maxToolInputElements);
     if (options?.capabilities?.tools) this.setToolRequestHandlers();
     if (options?.capabilities?.resources) this.setResourceRequestHandlers();
     if (options?.capabilities?.prompts) this.setPromptRequestHandlers();
+    installServerExtensions(this, options?.extensions ?? []);
   }
   /**
   * Attaches to the given transport, starts it, and starts listening for messages.
@@ -34074,7 +35533,7 @@ var McpServer = class {
   * ```
   */
   async connect(transport) {
-    if (supportsScopeChallengeResolver(transport)) transport.setScopeChallengeResolver((context) => this.resolveScopeChallenge(context));
+    if (supportsScopeChallengeResolver(transport)) transport.setScopeChallengeResolver((context2) => this.resolveScopeChallenge(context2));
     return await this.server.connect(transport);
   }
   /**
@@ -34084,17 +35543,17 @@ var McpServer = class {
     await this.server.close();
   }
   /** @internal */
-  resolveScopeChallenge = (context) => {
-    switch (context.request.method) {
+  resolveScopeChallenge = (context2) => {
+    switch (context2.request.method) {
       case "tools/call": {
-        const toolName = context.request.params?.name;
+        const toolName = context2.request.params?.name;
         if (typeof toolName !== "string") return;
         const tool = this._registeredTools[toolName];
         if (tool === void 0 || !tool.enabled) return;
-        return tool.scopeChallenge?.(context);
+        return tool.scopeChallenge?.(context2);
       }
       case "resources/read": {
-        const resourceUri = context.request.params?.uri;
+        const resourceUri = context2.request.params?.uri;
         if (typeof resourceUri !== "string") return;
         let uri;
         try {
@@ -34102,17 +35561,17 @@ var McpServer = class {
         } catch {
           return;
         }
-        const resource = this._registeredResources[uri.toString()];
-        if (resource !== void 0) return resource.enabled ? resource.scopeChallenge?.(context) : void 0;
-        for (const template of Object.values(this._registeredResourceTemplates)) if (template.resourceTemplate.uriTemplate.match(uri.toString())) return template.enabled ? template.scopeChallenge?.(context) : void 0;
+        const resource = this.findStaticResource(uri);
+        if (resource !== void 0) return resource.enabled ? resource.scopeChallenge?.(context2) : void 0;
+        for (const template of Object.values(this._registeredResourceTemplates)) if (template.resourceTemplate.uriTemplate.match(uri.toString())) return template.enabled ? template.scopeChallenge?.(context2) : void 0;
         return;
       }
       case "prompts/get": {
-        const promptName = context.request.params?.name;
+        const promptName = context2.request.params?.name;
         if (typeof promptName !== "string") return;
         const prompt = this._registeredPrompts[promptName];
         if (prompt === void 0 || !prompt.enabled) return;
-        return prompt.scopeChallenge?.(context);
+        return prompt.scopeChallenge?.(context2);
       }
       default:
         return;
@@ -34129,13 +35588,13 @@ var McpServer = class {
         name,
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.inputSchema ? convertListedInputSchema(name, tool.inputSchema) : EMPTY_OBJECT_JSON_SCHEMA,
+        inputSchema: tool.inputSchema ? convertListedInputSchema(name, tool.inputSchema, instanceLogger(this)) : EMPTY_OBJECT_JSON_SCHEMA,
         annotations: tool.annotations,
         icons: tool.icons,
         execution: tool.execution,
         _meta: tool._meta
       };
-      if (tool.outputSchema) toolDefinition.outputSchema = standardSchemaToJsonSchema(tool.outputSchema, "output");
+      if (tool.outputSchema) toolDefinition.outputSchema = standardSchemaToJsonSchema(tool.outputSchema, "output", instanceLogger(this));
       return toolDefinition;
     }) }));
     this.server.setRequestHandler("tools/call", async (request, ctx) => {
@@ -34147,9 +35606,12 @@ var McpServer = class {
         const result = await this.executeToolHandler(tool, args, ctx);
         await this.validateToolOutput(tool, result, request.params.name);
         if (isInputRequiredResult(result)) return result;
-        return this.server.projectCallToolResult(result, tool.outputSchemaJson);
+        const completed = withStructuredContentText(result);
+        return this.server.projectCallToolResult(completed, tool.outputSchemaJson);
       } catch (error62) {
         if (error62 instanceof ProtocolError && error62.code === ProtocolErrorCode.UrlElicitationRequired) throw error62;
+        const version2 = this.server.getNegotiatedProtocolVersion();
+        if (error62 instanceof ProtocolError && error62.code === ProtocolErrorCode.MissingRequiredClientCapability && version2 !== void 0 && isModernProtocolVersion(version2)) throw error62;
         return this.createToolError(error62 instanceof Error ? error62.message : String(error62));
       }
     });
@@ -34186,6 +35648,8 @@ var McpServer = class {
   async validateToolOutput(tool, result, toolName) {
     if (!tool.outputSchema) return;
     if (isInputRequiredResult(result)) return;
+    const resultType = result.resultType;
+    if (resultType !== void 0 && resultType !== "complete") return;
     if (result.isError) return;
     if (result.structuredContent === void 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Output validation error: Tool ${toolName} has an output schema but no structured content was provided`);
     const parseResult = await validateStandardSchema(tool.outputSchema, result.structuredContent);
@@ -34237,6 +35701,15 @@ var McpServer = class {
     if (!completer) return EMPTY_COMPLETION_RESULT;
     return createCompletionResult(await completer(request.params.argument.value, request.params.context));
   }
+  findStaticResource({ href }) {
+    return this._registeredResources[href] ?? Object.entries(this._registeredResources).find(([uri]) => {
+      try {
+        return new URL(uri).href === href;
+      } catch {
+        return false;
+      }
+    })?.[1];
+  }
   _resourceHandlersInitialized = false;
   setResourceRequestHandlers() {
     if (this._resourceHandlersInitialized) return;
@@ -34278,7 +35751,7 @@ var McpServer = class {
           reason: "invalid_uri"
         });
       }
-      const resource = this._registeredResources[uri.toString()];
+      const resource = this.findStaticResource(uri);
       if (resource) {
         if (!resource.enabled) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Resource ${uri} disabled`);
         return attachCacheHintFallback(await resource.readCallback(uri, ctx), resource.cacheHint);
@@ -34305,7 +35778,7 @@ var McpServer = class {
         name,
         title: prompt.title,
         description: prompt.description,
-        arguments: prompt.argsSchema ? promptArgumentsFromStandardSchema(prompt.argsSchema) : void 0,
+        arguments: prompt.argsSchema ? promptArgumentsFromStandardSchema(prompt.argsSchema, instanceLogger(this)) : void 0,
         icons: prompt.icons,
         _meta: prompt._meta
       };
@@ -34460,16 +35933,17 @@ var McpServer = class {
     return registeredPrompt;
   }
   _createRegisteredTool(name, title, description, inputSchema, outputSchema, annotations, icons, execution, scopeChallenge, _meta, handler) {
-    validateAndWarnToolName(name);
+    validateAndWarnToolName(name, instanceLogger(this));
     let currentHandler = handler;
     let outputSchemaJson;
+    const logger = instanceLogger(this);
     const registeredTool = {
       title,
       description,
       inputSchema,
       outputSchema,
       get outputSchemaJson() {
-        return outputSchemaJson ??= convertOutputSchemaJson(registeredTool.outputSchema);
+        return outputSchemaJson ??= convertOutputSchemaJson(registeredTool.outputSchema, logger);
       },
       set outputSchemaJson(value) {
         outputSchemaJson = value;
@@ -34487,7 +35961,7 @@ var McpServer = class {
       remove: () => registeredTool.update({ name: null }),
       update: (updates) => {
         if (updates.name !== void 0 && updates.name !== name) {
-          if (typeof updates.name === "string") validateAndWarnToolName(updates.name);
+          if (typeof updates.name === "string") validateAndWarnToolName(updates.name, instanceLogger(this));
           delete this._registeredTools[name];
           delete this._toolInputSchemaJson[name];
           if (updates.name) {
@@ -34505,14 +35979,14 @@ var McpServer = class {
           needsExecutorRegen = true;
         }
         if (updates.callback !== void 0) {
-          registeredTool.handler = updates.callback;
           currentHandler = updates.callback;
+          registeredTool.handler = currentHandler;
           needsExecutorRegen = true;
         }
         if (needsExecutorRegen) registeredTool.executor = createToolExecutor(registeredTool.inputSchema, currentHandler);
         if (updates.outputSchema !== void 0) {
           registeredTool.outputSchema = updates.outputSchema;
-          registeredTool.outputSchemaJson = convertOutputSchemaJson(updates.outputSchema);
+          registeredTool.outputSchemaJson = convertOutputSchemaJson(updates.outputSchema, instanceLogger(this));
         }
         if (updates.annotations !== void 0) registeredTool.annotations = updates.annotations;
         if (updates.icons !== void 0) registeredTool.icons = updates.icons;
@@ -34613,6 +36087,16 @@ var ResourceTemplate = class {
     return this._callbacks.complete?.[variable];
   }
 };
+function withStructuredContentText(result) {
+  if (result.content !== void 0 || result.structuredContent === void 0 || TOOL_RESULT_FOREIGN_FAMILY_KEYS.some((key) => key in result)) return result;
+  return {
+    ...result,
+    content: [{
+      type: "text",
+      text: JSON.stringify(result.structuredContent)
+    }]
+  };
+}
 function createToolExecutor(inputSchema, handler) {
   if (inputSchema) {
     const callback$1 = handler;
@@ -34625,16 +36109,16 @@ var EMPTY_OBJECT_JSON_SCHEMA = {
   type: "object",
   properties: {}
 };
-function convertListedInputSchema(name, inputSchema) {
-  const json2 = standardSchemaToJsonSchema(inputSchema, "input");
+function convertListedInputSchema(name, inputSchema, logger) {
+  const json2 = standardSchemaToJsonSchema(inputSchema, "input", logger);
   const scan = scanXMcpHeaderDeclarations(json2);
-  if (!scan.valid) console.warn(`[mcp-sdk] tool '${name}' carries an invalid x-mcp-header declaration and will be excluded by conforming Streamable HTTP clients: ${scan.reason}`);
+  if (!scan.valid) logger.warn?.(`[mcp-sdk] tool '${name}' carries an invalid x-mcp-header declaration and will be excluded by conforming Streamable HTTP clients: ${scan.reason}`);
   return json2;
 }
-function convertOutputSchemaJson(outputSchema) {
+function convertOutputSchemaJson(outputSchema, logger) {
   if (outputSchema === void 0) return void 0;
   try {
-    return standardSchemaToJsonSchema(outputSchema, "output");
+    return standardSchemaToJsonSchema(outputSchema, "output", logger);
   } catch {
     return;
   }
@@ -34677,7 +36161,7 @@ function unwrapOptionalSchema(schema) {
   return schema.def?.innerType ?? schema;
 }
 
-// node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
+// node_modules/@modelcontextprotocol/server/dist/listenRouter-CksYYEMh.mjs
 function listenFilterAccepts(filter, event) {
   switch (event.kind) {
     case "tools_list_changed":
@@ -35175,6 +36659,7 @@ function serveStdio(factory, options = {}) {
   const connectInstance = async (era, revision) => {
     const product = await factory({ era });
     const server = product instanceof McpServer ? product.server : product;
+    await extensionsSettled(server);
     if (era === "modern") {
       setNegotiatedProtocolVersion(server, revision);
       installModernOnlyHandlers(server, SUPPORTED_MODERN_PROTOCOL_VERSIONS);
@@ -35604,9 +37089,9 @@ function safeCommonSubpath(commonDir, relParts, expectDir) {
   }
   return cur;
 }
-function safeCarveDir(raw, home) {
+function safeCarveDir(raw, home, baseDir = process.cwd()) {
   if (!raw?.trim()) return void 0;
-  const resolved = path.resolve(raw.trim());
+  const resolved = path.resolve(baseDir, raw.trim());
   if (path.dirname(resolved) === resolved) return void 0;
   if (resolved === home || resolved === safeRealpath(home)) return void 0;
   return resolved;
@@ -35683,7 +37168,7 @@ function resolveLinkedWorktreeCarveOuts(roots, home = homedir()) {
   }
   return { dirs: [...dirs], files: [...files] };
 }
-function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedir()) {
+function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedir(), runDir) {
   const expanded = /* @__PURE__ */ new Set();
   for (const p of profiles) {
     if (p === "caches") {
@@ -35701,13 +37186,13 @@ function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedi
   const dirs = /* @__PURE__ */ new Set();
   const files = /* @__PURE__ */ new Set();
   const addDir = (p) => {
-    const safe = safeCarveDir(p, home);
+    const safe = safeCarveDir(p, home, runDir);
     if (safe) dirs.add(safe);
   };
   if (expanded.has("go")) {
     addDir(env.GOCACHE);
     addDir(env.GOMODCACHE);
-    const gopath = safeCarveDir(env.GOPATH, home);
+    const gopath = safeCarveDir(env.GOPATH, home, runDir);
     if (gopath) addDir(path.join(gopath, "pkg"));
     addDir(path.join(home, "Library", "Caches", "go-build"));
     addDir(path.join(home, ".cache", "go-build"));
@@ -35726,7 +37211,7 @@ function resolveWriteProfileCarveOuts(profiles, env = process.env, home = homedi
     addDir(path.join(home, ".bun", "install", "cache"));
   }
   if (expanded.has("rust")) {
-    const cargoHome = safeCarveDir(env.CARGO_HOME, home) ?? path.join(home, ".cargo");
+    const cargoHome = safeCarveDir(env.CARGO_HOME, home, runDir) ?? path.join(home, ".cargo");
     addDir(path.join(cargoHome, "registry"));
     addDir(path.join(cargoHome, "git"));
     files.add(path.join(cargoHome, ".package-cache"));
@@ -36029,6 +37514,10 @@ function sandboxWriteProfile(shape2) {
       (_, i) => `(deny file-write*${tagClause} (subpath (param "READONLY_${i}")))`
     ),
     ...Array.from(
+      { length: shape2.readonlyExceptions ?? 0 },
+      (_, i) => `(allow file-write* (subpath (param "RO_EXCEPT_${i}")))`
+    ),
+    ...Array.from(
       { length: shape2.readonlyAncestors ?? 0 },
       (_, i) => `(deny file-write-unlink${tagClause} (literal (param "RO_ANCESTOR_${i}")))`
     ),
@@ -36160,6 +37649,7 @@ function sandboxConfinement(stateDirs = [AGY_STATE_DIR], writableDirsOrOpts = {}
       const allowedDirs = confinedRoots(spec.allowedDirs);
       const allowedFiles = confinedRoots(spec.allowedFiles);
       const readonlyDirs = spec.readonlyDirs?.length ? confinedRoots(spec.readonlyDirs) : [];
+      const readonlyExceptions = readonlyDirs.length ? confinedRoots(spec.readonlyExceptions ?? []) : [];
       const readonlyAncestors = readonlyDirs.length ? rootAncestors(readonlyDirs) : [];
       const readonlyCarves = readonlyDirs.length ? carveOuts(readonlyDirs, stateDirs) : [];
       if (!allowedDirs.length && !allowedFiles.length) {
@@ -36175,6 +37665,7 @@ function sandboxConfinement(stateDirs = [AGY_STATE_DIR], writableDirsOrOpts = {}
         ...allowedDirs.flatMap((p, i) => ["-D", `ALLOW_DIR_${i}=${p}`]),
         ...allowedFiles.flatMap((p, i) => ["-D", `ALLOW_FILE_${i}=${p}`]),
         ...readonlyDirs.flatMap((p, i) => ["-D", `READONLY_${i}=${p}`]),
+        ...readonlyExceptions.flatMap((p, i) => ["-D", `RO_EXCEPT_${i}=${p}`]),
         ...readonlyAncestors.flatMap((p, i) => ["-D", `RO_ANCESTOR_${i}=${p}`]),
         ...readonlyCarves.flatMap((p, i) => ["-D", `RO_CARVE_${i}=${p}`])
       ];
@@ -36187,6 +37678,7 @@ function sandboxConfinement(stateDirs = [AGY_STATE_DIR], writableDirsOrOpts = {}
         allowedFiles: allowedFiles.length,
         ...readonlyDirs.length ? {
           readonlyDirs: readonlyDirs.length,
+          readonlyExceptions: readonlyExceptions.length,
           readonlyAncestors: readonlyAncestors.length,
           readonlyCarveOuts: readonlyCarves.length
         } : {},
@@ -36387,7 +37879,7 @@ var PATTERNS = [
   ["quota", QUOTA_RE],
   [
     "unauthenticated",
-    /unauthenticated|not logged in|authentication (?:failed|required)|please (?:re-?)?(?:log\s*in|sign\s*in)|visit the URL to (?:log|sign) in|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i
+    /unauthenticated|not logged in|silent auth failed|authentication (?:failed|required)|please (?:re-?)?(?:log\s*in|sign\s*in)|visit the URL to (?:log|sign) in|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i
   ],
   [
     "network",
@@ -36406,8 +37898,20 @@ ${hint}` : message;
 }
 var INTERACTIVE_AUTH_PROMPT_RE = /Authentication required\.\s*Please visit the URL to (?:log|sign) in|Waiting for authentication\b|paste the authorization code here/i;
 function classifyMessage(text2) {
-  for (const [kind, re] of PATTERNS) if (re.test(text2)) return kind;
+  for (const [kind, re2] of PATTERNS) if (re2.test(text2)) return kind;
   return void 0;
+}
+var STARTUP_LOGIN_RE = /(?:You are )?not logged into Antigravity\.?/gi;
+var SILENT_LOGIN_OK_RE = /\bPrint mode: silent auth succeeded\b/i;
+function loginSignalOf(logLine) {
+  if (SILENT_LOGIN_OK_RE.test(logLine)) return "ok";
+  return classifyMessage(logLine.replace(STARTUP_LOGIN_RE, "")) === "unauthenticated" ? "failed" : void 0;
+}
+function withoutSettledLoginLines(log) {
+  const lines = log.split(/\r?\n/);
+  const signals = lines.map(loginSignalOf);
+  const signedInAt = signals.lastIndexOf("ok");
+  return lines.filter((_line, i) => i > signedInAt || signals[i] !== "failed").map((line) => line.replace(STARTUP_LOGIN_RE, "")).join("\n");
 }
 function parseAgyError(stderr) {
   if (!stderr.includes("AGY_ERROR:")) return void 0;
@@ -36522,7 +38026,8 @@ function classifyTimedOutCause(input2) {
   const structuredKind = kindOfDetails(parseAgyError(stderr));
   const envError = envelope?.error?.trim() ?? "";
   const stderrText = stderr.trim();
-  const candidates = [envError, stderrText, trailingLog?.trim() ?? ""].filter(Boolean);
+  const logText = trailingLog ? withoutSettledLoginLines(trailingLog).trim() : "";
+  const candidates = [envError, stderrText, logText].filter(Boolean);
   for (const text2 of candidates) {
     const fromText = classifyMessage(text2);
     const kind = fromText && SPECIFIC_KINDS.has(fromText) ? fromText : structuredKind ?? fromText;
@@ -36743,8 +38248,8 @@ function redact(text2) {
   if (!text2 || !MAYBE_SECRET.test(text2)) return { text: text2, count: 0 };
   let count = 0;
   let out = text2;
-  for (const [label, re] of KNOWN_SECRETS) {
-    out = out.replace(re, () => {
+  for (const [label, re2] of KNOWN_SECRETS) {
+    out = out.replace(re2, () => {
       count++;
       return `[redacted ${label}]`;
     });
@@ -37546,6 +39051,11 @@ function commandFor(confineTo, agyPath, args, confinement, opts) {
 }
 
 // src/delegation-types.ts
+function sessionDrainNote(drain) {
+  return drain?.sessionOnly ? [
+    "this drain stops new runs of this session only. The counts include every session on the shared daemon, and safe_to_update stays false while another attached session can still start runs. A session that attaches later can start runs too: restart the daemon with `antigravity-mcp daemon stop --drain`, which drains every session."
+  ] : [];
+}
 function drainingError(state) {
   const remaining = `${state.inFlight} running, ${state.queued} queued`;
   return markNotStarted(
@@ -38446,10 +39956,10 @@ var FileCooldownStore = class {
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { readFileSync as readFileSync3 } from "node:fs";
 import { win32 as win322 } from "node:path";
-function parseLinuxProcStatStart(stat4) {
-  const closeParen = stat4.lastIndexOf(")");
+function parseLinuxProcStatStart(stat6) {
+  const closeParen = stat6.lastIndexOf(")");
   if (closeParen < 0) return void 0;
-  const rest = stat4.slice(closeParen + 1).trim();
+  const rest = stat6.slice(closeParen + 1).trim();
   if (!rest) return void 0;
   const fields = rest.split(/\s+/);
   const startTicks = fields[19];
@@ -38504,8 +40014,8 @@ function readProcessStartToken(pid, deps = {}) {
   const env = deps.env ?? process.env;
   if (platform === "linux") {
     try {
-      const stat4 = (deps.readProcStat ?? ((p) => readFileSync3(`/proc/${p}/stat`, "utf8")))(pid);
-      return parseLinuxProcStatStart(stat4);
+      const stat6 = (deps.readProcStat ?? ((p) => readFileSync3(`/proc/${p}/stat`, "utf8")))(pid);
+      return parseLinuxProcStatStart(stat6);
     } catch (err) {
       const code = err.code;
       if (code === "ENOENT" || code === "ESRCH") return "gone";
@@ -40561,13 +42071,15 @@ var LIST_RUNS_SCHEMA = external_exports.object({
 });
 var CANCEL_RUN_SCHEMA = external_exports.object({
   run_id: flagValue().optional().describe("Specific run_id to cancel, pause, or dequeue."),
-  all_queued: external_exports.boolean().optional().describe("Dequeue every waiting run without interrupting currently running runs."),
-  all: external_exports.boolean().optional().describe("Cancel or pause every queued and currently running run."),
+  all_queued: external_exports.boolean().optional().describe(
+    "Dequeue every waiting run of this session without interrupting currently running runs."
+  ),
+  all: external_exports.boolean().optional().describe("Cancel or pause every queued and currently running run of this session."),
   pause: external_exports.boolean().optional().describe(
     "When true with `run_id` or `all`, stop active turns cleanly, capture a checkpoint, and mark runs `paused` instead of `cancelled` so they can be resumed with `follow_up(resume_run_id=...)`."
   ),
   drain: external_exports.boolean().optional().describe(
-    "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0."
+    "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches of this session cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0 and no other session attached to the shared daemon can start runs; a session that attaches later still can, so restart that daemon with `antigravity-mcp daemon stop --drain`."
   )
 }).refine(
   (a) => Boolean(a.run_id) || a.all_queued === true || a.all === true || typeof a.drain === "boolean",
@@ -40581,7 +42093,7 @@ var STEER_RUN_SCHEMA = external_exports.object({
     "Multiple run_ids to steer in one broadcast, returning per-run delivery/queue receipts."
   ),
   all_active: external_exports.boolean().optional().describe(
-    "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge."
+    "When true, broadcast the steering message to every queued or running non-fanout run of this session. Name a run of another session by its `run_id`."
   ),
   mode: external_exports.enum(["append", "replace", "interrupt"]).optional().describe(
     `How to apply the message: "append" (default) folds into turn 1 while queued or runs as the next turn after the current turn; "replace" replaces a queued run's prompt in place before turn 1 starts (refused once running); "interrupt" cleanly interrupts an active turn and immediately runs the steering message on the next turn inside the same run, slot, and write lock (opt-in; preserves partial output).`
@@ -41433,10 +42945,10 @@ function parseSemver(raw) {
   const trimmed = raw.trim();
   const m = SEMVER_RE.exec(trimmed);
   if (!m) return null;
-  const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch))
+  const [major2, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (!Number.isSafeInteger(major2) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch))
     return null;
-  return { major, minor, patch, prerelease: m[4] ? m[4].split(".") : [], raw: trimmed };
+  return { major: major2, minor, patch, prerelease: m[4] ? m[4].split(".") : [], raw: trimmed };
 }
 var isValidSemver = (raw) => parseSemver(raw) !== null;
 function compareSemver(a, b) {
@@ -41479,9 +42991,9 @@ function detectInstallKind(packageRoot = path10.resolve(path10.dirname(fileURLTo
   });
   return isWritable(path10.join(parent, "node_modules")) ? "global" : "readonly";
 }
-function upgradeCommandFor(kind, target, major) {
+function upgradeCommandFor(kind, target, major2) {
   const commands = {
-    global: major ? `${SERVER_NAME} update --major` : `${SERVER_NAME} update`,
+    global: major2 ? `${SERVER_NAME} update --major` : `${SERVER_NAME} update`,
     npx: `npx -y --package ${PACKAGE_NAME}@${target} ${SERVER_NAME} (or switch to: npm i -g ${PACKAGE_NAME}@${target})`,
     local: `npm install ${PACKAGE_NAME}@${target}`,
     checkout: "git pull && npm ci && npm run build",
@@ -41678,7 +43190,7 @@ function classifyParsed(c) {
     return { state: "error", current: c.current, reason: `invalid semver "${c.latest}"` };
   if (!c.cur.prerelease.length && next.prerelease.length > 0 || compareSemver(next, c.cur) <= 0)
     return { state: "current", current: c.current, latest: c.latest, checkedAt: c.checkedAt };
-  const major = next.major > c.cur.major;
+  const major2 = next.major > c.cur.major;
   const cooldownMs = c.cooldownHours * 36e5;
   if (cooldownMs > 0) {
     const cooldownEndsAt = c.publishedAt !== void 0 ? c.publishedAt + cooldownMs : void 0;
@@ -41689,7 +43201,7 @@ function classifyParsed(c) {
         latest: c.latest,
         ...c.publishedAt !== void 0 ? { publishedAt: c.publishedAt } : {},
         ...cooldownEndsAt !== void 0 ? { cooldownEndsAt } : {},
-        major,
+        major: major2,
         checkedAt: c.checkedAt
       };
     }
@@ -41699,9 +43211,9 @@ function classifyParsed(c) {
     current: c.current,
     latest: c.latest,
     ...c.publishedAt !== void 0 ? { publishedAt: c.publishedAt } : {},
-    major,
+    major: major2,
     installKind: c.installKind,
-    upgradeCommand: upgradeCommandFor(c.installKind, c.latest, major),
+    upgradeCommand: upgradeCommandFor(c.installKind, c.latest, major2),
     checkedAt: c.checkedAt
   };
 }
@@ -42668,8 +44180,8 @@ import {
   writeFileSync as writeFileSync9
 } from "node:fs";
 import net2 from "node:net";
-import os2 from "node:os";
-import path25 from "node:path";
+import os3 from "node:os";
+import path28 from "node:path";
 
 // src/daemon-protocol.ts
 import { createHash as createHash2, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
@@ -42809,8 +44321,9 @@ var MemoryPreferenceStore = class {
 };
 
 // src/daemon-protocol.ts
-var DAEMON_PROTO_VERSION = 1;
+var DAEMON_PROTO_VERSION = 2;
 var MAX_HANDSHAKE_BYTES = 16 * 1024;
+var MAX_CLIENT_ENV_BYTES = 16 * 1024 * 1024;
 var HANDSHAKE_TIMEOUT_MS = 5e3;
 var MAX_DAEMON_CLIENTS = 64;
 var MAX_DAEMON_LOG_BYTES = 256 * 1024;
@@ -42826,9 +44339,11 @@ function sortKeysDeep(value) {
   }
   return value;
 }
-function daemonConfigDigest(cfg, env = process.env) {
+function daemonConfigDigest(cfg, env = process.env, proto = DAEMON_PROTO_VERSION) {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
   const canonical2 = sortKeysDeep({
+    // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
+    ...proto > 1 ? { proto } : {},
     cfg: cfgWithoutMode,
     cacheDir: path13.resolve(cacheDir(env)),
     configDir: path13.resolve(configDir(env)),
@@ -42838,6 +44353,19 @@ function daemonConfigDigest(cfg, env = process.env) {
     agyBin: env.AGY_BIN ?? ""
   });
   return createHash2("sha256").update(JSON.stringify(canonical2)).digest("hex");
+}
+var TEMP_ENV_KEYS = /* @__PURE__ */ new Set(["TMPDIR", "TMP", "TEMP"]);
+function clientRunEnv(raw, daemonEnv = process.env) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const entries = Object.entries(raw);
+  if (!entries.every((e) => typeof e[1] === "string")) return void 0;
+  const temp = Object.entries(daemonEnv).filter(
+    (e) => TEMP_ENV_KEYS.has(e[0].toUpperCase()) && e[1] !== void 0
+  );
+  return Object.fromEntries([
+    ...entries.filter(([key]) => !TEMP_ENV_KEYS.has(key.toUpperCase())),
+    ...temp
+  ]);
 }
 function entryFileHash(entryPath, version2) {
   const hash2 = createHash2("sha256").update(version2).update("\0");
@@ -42931,10 +44459,10 @@ function writeDaemonMeta(metaFile, meta3) {
     throw err;
   }
 }
-function readDaemonMeta(metaFile) {
+function readDaemonMeta(metaFile, proto = DAEMON_PROTO_VERSION) {
   try {
     const raw = JSON.parse(readFileSync7(metaFile, "utf8"));
-    if (!raw || typeof raw !== "object" || raw.proto !== DAEMON_PROTO_VERSION || typeof raw.pid !== "number" || !Number.isInteger(raw.pid) || raw.pid <= 0 || typeof raw.bootId !== "string" || typeof raw.version !== "string" || typeof raw.entryHash !== "string" || typeof raw.configDigest !== "string" || typeof raw.socketPath !== "string" || typeof raw.token !== "string" || raw.token.length < 32 || typeof raw.startedAt !== "number") {
+    if (!raw || typeof raw !== "object" || raw.proto !== proto || typeof raw.pid !== "number" || !Number.isInteger(raw.pid) || raw.pid <= 0 || typeof raw.bootId !== "string" || typeof raw.version !== "string" || typeof raw.entryHash !== "string" || typeof raw.configDigest !== "string" || typeof raw.socketPath !== "string" || typeof raw.token !== "string" || raw.token.length < 32 || typeof raw.startedAt !== "number") {
       return null;
     }
     return raw;
@@ -43008,6 +44536,7 @@ function readOneNdjsonLine(socket, opts = {}) {
     socket.once("error", onError);
     socket.once("end", onEnd);
     socket.once("close", onEnd);
+    socket.resume();
   });
 }
 function writeNdjsonLine(socket, payload) {
@@ -43174,7 +44703,259 @@ import {
   statSync as statSync7,
   writeFileSync as writeFileSync6
 } from "node:fs";
+import path15 from "node:path";
+
+// src/git-truth.ts
+import { lstat } from "node:fs/promises";
 import path14 from "node:path";
+
+// src/git-safe.ts
+import {
+  execFile as execFile4
+} from "node:child_process";
+var CONFIG_TIMEOUT_MS = 1e4;
+var CONFIG_MAX_BUFFER = 16 * 1024 * 1024;
+var SAFE_GIT = [
+  "--no-pager",
+  "--no-optional-locks",
+  "-c",
+  "core.fsmonitor=false"
+];
+var NO_SUBMODULE_GIT = "--ignore-submodules=dirty";
+var SAFE_DIFF = [
+  "--no-ext-diff",
+  "--no-textconv",
+  "--submodule=short",
+  NO_SUBMODULE_GIT
+];
+function safeGitEnv() {
+  return {
+    ...process.env,
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "none"
+  };
+}
+function startGit(args, options, done) {
+  try {
+    return execFile4("git", args, options, done);
+  } catch (err) {
+    done(err, "");
+    return void 0;
+  }
+}
+function askGit(cwd, args, input2) {
+  return new Promise((resolve2) => {
+    const child = startGit(
+      args,
+      {
+        cwd,
+        timeout: CONFIG_TIMEOUT_MS,
+        maxBuffer: CONFIG_MAX_BUFFER,
+        windowsHide: true,
+        env: safeGitEnv()
+      },
+      (err, stdout) => resolve2(!err ? stdout : err.killed ? "timeout" : "error")
+    );
+    child?.stdin?.on("error", () => {
+    });
+    child?.stdin?.end(input2);
+  });
+}
+function parseConfigEntry(field) {
+  const split = field.indexOf("\n");
+  return split < 0 ? { key: field } : { key: field.slice(0, split), value: field.slice(split + 1) };
+}
+async function listGitConfig(cwd, options = []) {
+  const list = ["--show-origin", "--list", "-z"];
+  let scoped = true;
+  let raw = await askGit(cwd, [...options, "config", "--show-scope", ...list]);
+  if (raw === "error") {
+    scoped = false;
+    raw = await askGit(cwd, [...options, "config", ...list]);
+  }
+  if (raw === "timeout" || raw === "error") return raw;
+  const fields = raw.split("\0");
+  const width = scoped ? 3 : 2;
+  const entries = [];
+  for (let i = 0; i + width <= fields.length; i += width) {
+    entries.push({
+      ...scoped ? { scope: fields[i] } : {},
+      origin: fields[i + width - 2],
+      ...parseConfigEntry(fields[i + width - 1])
+    });
+  }
+  return entries;
+}
+var OWNER_SCOPES = /* @__PURE__ */ new Set(["system", "global", "command"]);
+var isRepositoryScope = (entry) => !OWNER_SCOPES.has(entry.scope);
+function withoutRepositoryFilters(entries) {
+  const drivers = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    const name = /^filter\.(.+)\.[^.]+$/s.exec(entry.key)?.[1];
+    if (name !== void 0 && isRepositoryScope(entry)) drivers.add(name);
+  }
+  const names = [...drivers];
+  if (names.some((name) => name.includes("="))) return void 0;
+  return names.flatMap((name) => [
+    ...["-c", `filter.${name}.clean=`],
+    ...["-c", `filter.${name}.process=`],
+    ...["-c", `filter.${name}.required=false`]
+  ]);
+}
+async function safeContentGit(cwd, listing = listGitConfig(cwd)) {
+  const entries = await listing;
+  if (entries === "timeout" || entries === "error") return void 0;
+  const filters = withoutRepositoryFilters(entries);
+  return filters && [...SAFE_GIT, ...filters];
+}
+
+// src/git-truth.ts
+var GIT_TIMEOUT_MS = 4e3;
+var GIT_MAX_BUFFER = 512 * 1024;
+var HEX_SHA_RE = /^[0-9a-f]{40}$/i;
+var EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+var MAX_COMMITS = 30;
+var MAX_PORCELAIN_LINES = 40;
+var MAX_DIFF_STAT_LINES = 24;
+var MAX_DIFF_STAT_CHARS = 2400;
+function runGit(cwd, args, options = SAFE_GIT) {
+  return new Promise((resolve2) => {
+    startGit(
+      [...options, ...args],
+      {
+        cwd,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER,
+        env: safeGitEnv()
+      },
+      (err, stdout) => {
+        if (err) {
+          resolve2(void 0);
+          return;
+        }
+        resolve2(stdout);
+      }
+    );
+  });
+}
+async function revParseHead(root) {
+  const out = await runGit(root, ["rev-parse", "--verify", "HEAD"]);
+  const sha = out?.trim();
+  return sha && HEX_SHA_RE.test(sha) ? sha : void 0;
+}
+async function currentBranch(root) {
+  const out = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const name = out?.trim();
+  return name && name !== "HEAD" ? name : void 0;
+}
+function boundDiffStat(raw) {
+  if (!raw) return void 0;
+  const trimmed = raw.trimEnd();
+  if (!trimmed) return void 0;
+  const lines = trimmed.split(/\r?\n/);
+  let out = lines.length > MAX_DIFF_STAT_LINES ? [
+    ...lines.slice(0, MAX_DIFF_STAT_LINES - 1),
+    `... (${lines.length - MAX_DIFF_STAT_LINES + 1} more diff-stat line(s))`,
+    lines[lines.length - 1]
+  ].join("\n") : trimmed;
+  if (out.length > MAX_DIFF_STAT_CHARS) {
+    out = `${out.slice(0, MAX_DIFF_STAT_CHARS - 3)}...`;
+  }
+  return out;
+}
+async function captureGitBefore(cwd) {
+  const topOut = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  const root = topOut?.trim();
+  if (!root) return void 0;
+  const [beforeHead, branch] = await Promise.all([revParseHead(root), currentBranch(root)]);
+  return {
+    root,
+    ...branch ? { branch } : {},
+    ...beforeHead ? { beforeHead } : {}
+  };
+}
+async function captureGitAfter(before) {
+  if (!before) return void 0;
+  const { root, beforeHead } = before;
+  const content = await safeContentGit(root);
+  const read = (args) => content ? runGit(root, args, content) : Promise.resolve(void 0);
+  const [afterHead, branch, porcelainRaw, submodules] = await Promise.all([
+    revParseHead(root),
+    currentBranch(root),
+    read(["status", "--porcelain=v1", NO_SUBMODULE_GIT]),
+    lstat(path14.join(root, ".gitmodules")).catch(() => void 0)
+  ]);
+  let commits;
+  let totalCommits;
+  if (afterHead && afterHead !== beforeHead) {
+    const range = beforeHead ? `${beforeHead}..${afterHead}` : afterHead;
+    const [logRaw, countRaw] = await Promise.all([
+      runGit(root, [
+        "log",
+        "--no-show-signature",
+        "--format=%H%x09%s",
+        "-n",
+        String(MAX_COMMITS),
+        range,
+        "--"
+      ]),
+      runGit(root, ["rev-list", "--count", range, "--"])
+    ]);
+    if (logRaw) {
+      const parsed = [];
+      for (const line of logRaw.split(/\r?\n/)) {
+        if (!line) continue;
+        const tab = line.indexOf("	");
+        if (tab <= 0) continue;
+        const sha = line.slice(0, tab).trim();
+        const subject = line.slice(tab + 1).trim();
+        if (HEX_SHA_RE.test(sha)) parsed.push({ sha, subject });
+      }
+      if (parsed.length > 0) {
+        commits = parsed;
+        const n = countRaw ? Number.parseInt(countRaw.trim(), 10) : Number.NaN;
+        totalCommits = Number.isFinite(n) && n >= parsed.length ? n : parsed.length;
+      }
+    }
+  }
+  let diffRaw;
+  if (beforeHead) {
+    diffRaw = await read(["diff", "--stat", ...SAFE_DIFF, beforeHead, "--"]);
+  } else if (afterHead) {
+    diffRaw = await read(["diff", "--stat", ...SAFE_DIFF, EMPTY_TREE_SHA, "--"]);
+  } else {
+    diffRaw = await read(["diff", "--stat", ...SAFE_DIFF, "--cached", "--"]) || await read(["diff", "--stat", ...SAFE_DIFF, "--"]);
+  }
+  const diffStat = boundDiffStat(diffRaw);
+  let porcelain;
+  let porcelainTruncated = false;
+  if (porcelainRaw) {
+    const lines = porcelainRaw.split(/\r?\n/).filter((l) => l.length > 0);
+    if (lines.length > 0) {
+      porcelainTruncated = lines.length > MAX_PORCELAIN_LINES;
+      porcelain = lines.slice(0, MAX_PORCELAIN_LINES);
+    }
+  }
+  return {
+    root,
+    ...branch ?? before.branch ? { branch: branch ?? before.branch } : {},
+    ...beforeHead ? { beforeHead } : {},
+    ...afterHead ? { afterHead } : {},
+    ...commits?.length ? { commits, totalCommits } : {},
+    ...diffStat ? { diffStat } : {},
+    ...porcelain?.length ? { porcelain } : {},
+    ...porcelainTruncated ? { porcelainTruncated: true } : {},
+    statusAvailable: porcelainRaw !== void 0,
+    ...submodules ? { submodulesUnchecked: true } : {}
+  };
+}
+function emptyStatusText(git) {
+  if (git.statusAvailable === false) return "status unavailable";
+  return git.submodulesUnchecked ? "clean (changes inside submodules not checked)" : "clean";
+}
+
+// src/checkpoint.ts
 var CP_TMP_PID_RE = /\.(\d+)\.[0-9a-f]+\.tmp$/;
 var CP_TMP_STALE_MS = 10 * 6e4;
 var CP_TMP_LIVE_OWNER_STALE_MS = 60 * 6e4;
@@ -43299,17 +45080,20 @@ function formatGitTruthBlock(git, redactOutput) {
     for (const l of git.porcelain.slice(0, 25)) {
       lines.push(`  ${scrub(l)}`);
     }
-  } else if (git.statusAvailable === false) {
-    lines.push("- Working tree: status unavailable");
   } else {
-    lines.push("- Working tree: clean");
+    lines.push(`- Working tree: ${emptyStatusText(git)}`);
   }
   return lines;
 }
 function formatWriteChangesBlock(summary, redactOutput) {
-  if (!summary || summary.totalChanged === 0) return [];
+  if (!summary || summary.totalChanged === 0 && !summary.reason) return [];
   const scrub = (s) => redactOutput ? redact(s).text : s;
   const lines = [`Files modified before interruption (${summary.totalChanged} total):`];
+  if (summary.reason) {
+    lines.push(
+      `- This list can be incomplete: ${scrub(summary.reason)}. Check the files yourself.`
+    );
+  }
   for (const f of summary.changedFiles.slice(0, 30)) {
     lines.push(`- [${f.status}] ${scrub(f.path)}`);
   }
@@ -43545,7 +45329,7 @@ var FileCheckpointStore = class {
   dir;
   fileFor(runId) {
     if (!isValidRunId(runId)) return null;
-    return path14.join(this.dir, `${runId}.json`);
+    return path15.join(this.dir, `${runId}.json`);
   }
   save(spec) {
     const file2 = this.fileFor(spec.runId);
@@ -43598,7 +45382,7 @@ var FileCheckpointStore = class {
       return;
     }
     for (const name of names) {
-      const full = path14.join(this.dir, name);
+      const full = path15.join(this.dir, name);
       if (name.endsWith(".json")) {
         const runId = name.slice(0, -5);
         if (!validRunIds.has(runId)) {
@@ -43649,9 +45433,8 @@ var MemoryCheckpointStore = class {
 };
 
 // src/write-lock.ts
-import { execFile as execFile4 } from "node:child_process";
 import { existsSync as existsSync7, statSync as statSync8 } from "node:fs";
-import path15 from "node:path";
+import path16 from "node:path";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2e3;
 var MAX_GIT_PROBES = 8;
 var activeProbes = 0;
@@ -43689,8 +45472,7 @@ function gitToplevel(dir, signal) {
 }
 function probeToplevel(dir, signal) {
   return new Promise((resolve2, reject) => {
-    const child = execFile4(
-      "git",
+    const child = startGit(
       ["rev-parse", "--show-toplevel"],
       {
         cwd: dir,
@@ -43703,7 +45485,7 @@ function probeToplevel(dir, signal) {
           reject(cancelled());
           return;
         }
-        const trimmed = String(stdout ?? "").trim();
+        const trimmed = stdout.trim();
         if (err || !trimmed) {
           resolve2(void 0);
           return;
@@ -43711,28 +45493,28 @@ function probeToplevel(dir, signal) {
         resolve2(canonical(trimmed));
       }
     );
-    child.stdin?.on("error", () => {
+    child?.stdin?.on("error", () => {
     });
-    child.stdin?.end();
+    child?.stdin?.end();
   });
 }
 function nearestExistingDir(target) {
   let cur = target;
-  while (cur !== path15.dirname(cur)) {
+  while (cur !== path16.dirname(cur)) {
     if (existsSync7(cur)) {
       try {
-        return statSync8(cur).isDirectory() ? cur : path15.dirname(cur);
+        return statSync8(cur).isDirectory() ? cur : path16.dirname(cur);
       } catch {
         return void 0;
       }
     }
-    cur = path15.dirname(cur);
+    cur = path16.dirname(cur);
   }
   return void 0;
 }
 function isStrictlyInside2(child, parent) {
-  const rel = path15.relative(parent, child);
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path15.sep}`) && !path15.isAbsolute(rel);
+  const rel = path16.relative(parent, child);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path16.sep}`) && !path16.isAbsolute(rel);
 }
 function minimalCanonicalKeys(paths2) {
   const deduped = [...new Set(paths2)].sort();
@@ -43963,11 +45745,439 @@ function sleepAbortable(ms, signal) {
 
 // src/worktree.ts
 import { execFile as execFile5, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { realpathSync as realpathSync4 } from "node:fs";
-import { lstat, readdir as readdir2, readlink } from "node:fs/promises";
-import path16 from "node:path";
+import { lstat as lstat3, readdir as readdir3, readlink as readlink2 } from "node:fs/promises";
+import path18 from "node:path";
 import { promisify as promisify2 } from "node:util";
+
+// src/git-control.ts
+import { createHash as createHash3 } from "node:crypto";
+import { constants as fsConstants2 } from "node:fs";
+import { lstat as lstat2, open as open2, readdir as readdir2, readlink, realpath, stat as stat2 } from "node:fs/promises";
+import os2 from "node:os";
+import path17 from "node:path";
+var MAX_FILES_PER_DIR = 1e3;
+var MAX_CONTENT_BYTES = 16 * 1024 * 1024;
+var MAX_MODULES = 2e3;
+var MAX_MODULE_DEPTH = 12;
+var MAX_MODULE_LOCKS = 100;
+var CONCURRENCY = 16;
+var UNREADABLE = "a git hook or configuration could not be read";
+var Doubt = class {
+  reason;
+  note = (why) => {
+    this.reason ??= why;
+  };
+  /** An answer of git, or undefined after noting that git was late. */
+  answered(answer) {
+    if (answer === "timeout") {
+      this.note("git did not answer in time about its hooks and configuration");
+    }
+    return answer === "timeout" || answer === "error" ? void 0 : answer;
+  }
+};
+var NOTHING_THERE = /* @__PURE__ */ new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP", "EISDIR"]);
+var nothingThere = (err) => NOTHING_THERE.has(err?.code ?? "");
+async function readRegular(file2) {
+  const flags = fsConstants2.O_RDONLY | (fsConstants2.O_NONBLOCK ?? 0);
+  let handle;
+  try {
+    handle = await open2(file2, flags);
+    const st = await handle.stat();
+    if (!st.isFile()) return void 0;
+    return { st, content: st.size > MAX_CONTENT_BYTES ? void 0 : await handle.readFile() };
+  } catch (err) {
+    return nothingThere(err) ? void 0 : "unreadable";
+  } finally {
+    await handle?.close().catch(() => {
+    });
+  }
+}
+async function readText(file2, doubt) {
+  const read = await readRegular(file2);
+  if (read !== "unreadable") return read?.content?.toString("utf8");
+  doubt?.note(UNREADABLE);
+  return void 0;
+}
+async function inBatches(items, work) {
+  const results = [];
+  for (let i = 0; i < items.length; i += CONCURRENCY) {
+    results.push(...await Promise.all(items.slice(i, i + CONCURRENCY).map(work)));
+  }
+  return results;
+}
+async function entriesIn(dir, doubt) {
+  try {
+    return await readdir2(dir, { withFileTypes: true });
+  } catch (err) {
+    if (!nothingThere(err)) doubt.note("a folder of git hooks or submodules could not be read");
+    return [];
+  }
+}
+async function moduleGitDirs(dir, doubt, out = [], depth = 0) {
+  if (depth > MAX_MODULE_DEPTH) {
+    doubt.note("git submodules are nested too deep");
+    return out;
+  }
+  const entries = await entriesIn(dir, doubt);
+  const isGitDir = depth > 0 && entries.some((e) => e.name === "HEAD");
+  if (isGitDir) out.push(dir);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || isGitDir && entry.name !== "modules") continue;
+    if (out.length >= MAX_MODULES) {
+      doubt.note("too many git submodules");
+      break;
+    }
+    await moduleGitDirs(path17.join(dir, entry.name), doubt, out, depth + 1);
+  }
+  return out;
+}
+var ownTargets = (gitDir, commonDir) => [
+  { path: path17.join(gitDir, "commondir"), kind: "file" },
+  { path: path17.join(gitDir, "config.worktree"), kind: "config" },
+  { path: path17.join(commonDir, "config"), kind: "config" },
+  { path: path17.join(commonDir, "config.worktree"), kind: "config" },
+  { path: path17.join(commonDir, "hooks"), kind: "dir" },
+  // The old way to configure a remote: each file names a URL to talk to.
+  { path: path17.join(commonDir, "remotes"), kind: "dir" },
+  { path: path17.join(commonDir, "branches"), kind: "dir" }
+];
+async function leadsElsewhere(targets) {
+  for (const target of targets) {
+    if (target.kind !== "config") continue;
+    if (/hookspath|\[\s*include/i.test(await readText(target.path) ?? "")) return true;
+  }
+  return false;
+}
+async function moduleTargets(module, view) {
+  const own2 = ownTargets(module, module);
+  if (!view.relativeHooks && !await leadsElsewhere(own2)) return own2;
+  const entries = view.doubt.answered(await listGitConfig(module, ["--git-dir=."]));
+  if (!entries) return own2;
+  const worktree = entries.filter((entry) => entry.key === "core.worktree").at(-1)?.value;
+  const top = worktree ? path17.resolve(module, worktree) : module;
+  return [...own2, ...await configuredTargets(entries, module, top, view)];
+}
+async function dotGitTargets(dotGit, view) {
+  const link = await lstat2(dotGit).catch(() => void 0);
+  if (!link) return [];
+  const targets = link.isDirectory() ? [] : [{ path: dotGit, kind: "file" }];
+  const st = await stat2(dotGit).catch(() => void 0);
+  let gitDir = dotGit;
+  if (!st?.isDirectory()) {
+    const pointer = /^gitdir:\s*(.+)$/m.exec(await readText(dotGit, view.doubt) ?? "")?.[1];
+    if (!pointer) return targets;
+    gitDir = path17.resolve(path17.dirname(dotGit), pointer.trim());
+  }
+  const common = (await readText(path17.join(gitDir, "commondir"), view.doubt))?.trim();
+  const commonDir = common ? path17.resolve(gitDir, common) : gitDir;
+  targets.push(...ownTargets(gitDir, commonDir));
+  const addModules = async (folder, unlocked) => {
+    const modules = await moduleGitDirs(folder, view.doubt);
+    const many = modules.length > MAX_MODULE_LOCKS;
+    const found = await inBatches(modules, (module) => moduleTargets(module, view));
+    for (const target of found.flat()) {
+      if (unlocked) targets.push({ ...target, unlocked: true });
+      else if (many && isEqualOrInside(target.path, folder)) {
+        targets.push({ ...target, lockedBy: folder });
+      } else targets.push(target);
+    }
+  };
+  for (const dir of /* @__PURE__ */ new Set([commonDir, gitDir]))
+    await addModules(path17.join(dir, "modules"), false);
+  const worktrees = path17.join(commonDir, "worktrees");
+  for (const { name } of await entriesIn(worktrees, view.doubt)) {
+    const admin = path17.join(worktrees, name);
+    const pointer = path17.join(admin, "commondir");
+    targets.push(
+      { path: pointer, kind: "pointer", expected: commonDir, unlocked: true },
+      { path: path17.join(admin, "config.worktree"), kind: "config", unlocked: true }
+    );
+    if (admin !== gitDir) await addModules(path17.join(admin, "modules"), true);
+  }
+  return targets;
+}
+async function nearestDotGit(root) {
+  for (let dir = path17.resolve(root); ; dir = path17.dirname(dir)) {
+    const candidate = path17.join(dir, ".git");
+    if (await lstat2(candidate).catch(() => void 0)) return candidate;
+    if (dir === path17.dirname(dir)) return void 0;
+  }
+}
+var expandHome = (value) => value === "~" || value.startsWith("~/") ? path17.join(os2.homedir(), value.slice(1)) : value;
+function userConfigFiles(env = process.env) {
+  if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
+  const xdg = env.XDG_CONFIG_HOME || path17.join(os2.homedir(), ".config");
+  return [path17.join(os2.homedir(), ".gitconfig"), path17.join(xdg, "git", "config")];
+}
+var originFile = (entry, base) => entry.origin.startsWith("file:") ? path17.resolve(base, entry.origin.slice("file:".length)) : void 0;
+var includedFile = (value, origin) => path17.resolve(path17.dirname(origin), expandHome(value));
+function configTargets(entries, base) {
+  const targets = userConfigFiles().map((file2) => ({
+    path: path17.resolve(base, file2),
+    kind: "file",
+    unlocked: true
+  }));
+  for (const entry of entries) {
+    const origin = originFile(entry, base);
+    if (!origin) continue;
+    const scope = isRepositoryScope(entry) ? {} : { unlocked: true };
+    targets.push({ path: origin, kind: "file", ...scope });
+    if (entry.value && /^include(?:if\..+)?\.path$/s.test(entry.key)) {
+      targets.push({ path: includedFile(entry.value, origin), kind: "file", ...scope });
+    }
+  }
+  return targets;
+}
+var HOOK_NAMES = "applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive post-receive post-update reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change".split(" ");
+async function hooksTargets(hooks, workspaces) {
+  const st = await stat2(hooks).catch(() => void 0);
+  if (st && !st.isDirectory()) return [];
+  return workspaces.some((dir) => isEqualOrInside(path17.resolve(dir), hooks)) ? HOOK_NAMES.map((name) => ({ path: path17.join(hooks, name), kind: "file" })) : [{ path: hooks, kind: "dir" }];
+}
+function distinct(targets) {
+  const byPath = /* @__PURE__ */ new Map();
+  for (const target of targets) {
+    if (!byPath.has(target.path)) byPath.set(target.path, target);
+  }
+  return [...byPath.values()];
+}
+var lastHooksPath = (entries) => entries.filter((entry) => entry.key === "core.hookspath").at(-1)?.value;
+async function hooksFolder(value, top, doubt) {
+  if (!/^(?:~[^/]|%\()/.test(value)) return path17.resolve(top, expandHome(value));
+  const args = ["-c", `core.hooksPath=${value}`, "rev-parse", "--git-path", "hooks"];
+  const answer = doubt.answered(await askGit(top, args));
+  return answer === void 0 ? void 0 : path17.resolve(top, answer.replace(/\r?\n$/, ""));
+}
+async function hooksFolders(entries, base, top, doubt) {
+  const values = [lastHooksPath(entries)];
+  for (const entry of entries) {
+    const origin = originFile(entry, base);
+    if (!origin || !entry.value || !/^includeif\.onbranch:.+\.path$/s.test(entry.key)) continue;
+    const args = ["config", "-f", includedFile(entry.value, origin), "--includes", "--list", "-z"];
+    const listed = doubt.answered(await askGit(base, args));
+    values.push(lastHooksPath((listed ?? "").split("\0").map(parseConfigEntry)));
+  }
+  const folders = [];
+  for (const value of new Set(values)) {
+    const folder = value === void 0 ? void 0 : await hooksFolder(value, top, doubt);
+    if (folder !== void 0) folders.push(folder);
+  }
+  return folders;
+}
+async function configuredTargets(entries, base, top, view) {
+  const targets = configTargets(entries, base);
+  for (const hooks of await hooksFolders(entries, base, top, view.doubt)) {
+    targets.push(...await hooksTargets(hooks, [view.root, top]));
+  }
+  return targets;
+}
+function hasRelativeHooks(listing) {
+  if (!Array.isArray(listing)) return false;
+  const value = lastHooksPath(listing.filter((entry) => !isRepositoryScope(entry)));
+  return value !== void 0 && !path17.isAbsolute(value) && !/^(?:~|%\()/.test(value);
+}
+async function repoControl(root, listing) {
+  const dotGit = await nearestDotGit(root);
+  const top = dotGit ? path17.dirname(dotGit) : path17.resolve(root);
+  const config2 = await (listing ?? listGitConfig(top));
+  const relativeHooks = hasRelativeHooks(config2);
+  const shared2 = relativeHooks ? { relativeHooks } : {};
+  if (!dotGit) return { targets: [], ...shared2 };
+  const doubt = new Doubt();
+  const view = { root, relativeHooks, doubt };
+  const targets = await dotGitTargets(dotGit, view);
+  targets.push(...await configuredTargets(doubt.answered(config2) ?? [], top, top, view));
+  return {
+    targets: distinct(targets),
+    ...doubt.reason ? { unknown: doubt.reason } : {},
+    ...shared2
+  };
+}
+async function nestedControl(dotGit, relativeHooks = false) {
+  const root = path17.dirname(dotGit);
+  if (relativeHooks) return repoControl(root);
+  const doubt = new Doubt();
+  const targets = await dotGitTargets(dotGit, { root, relativeHooks, doubt });
+  if (await leadsElsewhere(targets)) return repoControl(root);
+  return { targets, ...doubt.reason ? { unknown: doubt.reason } : {} };
+}
+function mergeControl(scans) {
+  const unknown2 = scans.find((s) => s.unknown)?.unknown;
+  return {
+    targets: distinct(scans.flatMap((s) => s.targets)),
+    ...unknown2 ? { unknown: unknown2 } : {}
+  };
+}
+var isControlled = (targets, file2) => targets.some(
+  (target) => target.path === file2 || target.kind === "dir" && isEqualOrInside(file2, target.path)
+);
+var sha256 = (data) => createHash3("sha256").update(data).digest("hex");
+function lastingEntries(raw) {
+  const fields = raw.split("\0").filter(Boolean);
+  const remotes = /* @__PURE__ */ new Set(["."]);
+  for (const field of fields) {
+    const name = /^remote\.(.+)\.url$/s.exec(parseConfigEntry(field).key)?.[1];
+    if (name !== void 0) remotes.add(name);
+  }
+  return fields.filter((field) => {
+    const { key, value } = parseConfigEntry(field);
+    const [, section, variable] = /^(branch|remote)\..+\.([^.]+)$/s.exec(key) ?? [];
+    if (section === "remote") return !variable.includes("-");
+    if (section !== "branch") return true;
+    if (variable === "remote") return !remotes.has(value ?? "");
+    return variable === "pushremote" || variable === "mergeoptions";
+  });
+}
+var configStates = /* @__PURE__ */ new Map();
+var MAX_CONFIG_STATES = 200;
+async function gitConfigState(content) {
+  const raw = sha256(content);
+  const known = configStates.get(raw);
+  if (known) return known;
+  const args = ["config", "-f", "-", "--no-includes", "--list", "-z"];
+  const listed = await askGit(os2.tmpdir(), args, content);
+  if (listed === "timeout") return void 0;
+  const state = listed === "error" ? `raw:${raw}` : sha256(lastingEntries(listed).join("\0"));
+  if (configStates.size >= MAX_CONFIG_STATES) configStates.clear();
+  configStates.set(raw, state);
+  return state;
+}
+var ROUTINE = "routine";
+async function readControlFile(target) {
+  const link = await lstat2(target.path).catch(() => void 0);
+  if (!link) return void 0;
+  const read = await readRegular(target.path);
+  const file2 = read === "unreadable" ? void 0 : read;
+  const st = file2?.st ?? link;
+  let digest = `unreadable:${st.mode}`;
+  let state;
+  let doubt = read === "unreadable" ? UNREADABLE : void 0;
+  if (file2?.content) {
+    digest = sha256(file2.content);
+    if (target.kind === "config") {
+      state = await gitConfigState(file2.content);
+      if (state === void 0) doubt = "git did not answer in time about a configuration file";
+    } else if (target.kind === "pointer") {
+      const leadsTo = path17.resolve(path17.dirname(target.path), file2.content.toString().trim());
+      if (leadsTo === target.expected) state = ROUTINE;
+    }
+  } else if (file2) {
+    digest = `meta:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  }
+  state ??= digest;
+  if (link.isSymbolicLink()) {
+    const leadsTo = await readlink(target.path).catch(() => "");
+    digest = `symlink:${sha256(`${leadsTo}\0${digest}`)}`;
+    state = `${leadsTo}\0${state}`;
+  }
+  const { mode, size, mtimeMs, ctimeMs, ino } = st;
+  return {
+    path: target.path,
+    mode,
+    size,
+    mtimeMs,
+    ctimeMs,
+    ino,
+    sha256: digest,
+    state,
+    ...doubt ? { doubt } : {}
+  };
+}
+async function filesIn(dir, doubt) {
+  const files = [];
+  const queue = [dir];
+  const full = () => {
+    doubt.note("too many files in a git hooks directory");
+    return files;
+  };
+  for (let visited = 0; queue.length > 0; visited++) {
+    if (visited >= MAX_FILES_PER_DIR) return full();
+    const current = queue.shift();
+    const entries = await entriesIn(current, doubt);
+    for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : 1)) {
+      if (entry.name.endsWith(".sample")) continue;
+      const entryPath = path17.join(current, entry.name);
+      if (entry.isDirectory()) queue.push(entryPath);
+      else if (files.length >= MAX_FILES_PER_DIR) return full();
+      else files.push(entryPath);
+    }
+  }
+  return files;
+}
+var isLink = async (file2) => (await lstat2(file2).catch(() => void 0))?.isSymbolicLink() ?? false;
+async function readControl(scan) {
+  const doubt = new Doubt();
+  if (scan.unknown) doubt.note(scan.unknown);
+  const single = [];
+  for (const target of scan.targets) {
+    if (target.kind !== "dir") {
+      single.push(target);
+      continue;
+    }
+    if (await isLink(target.path)) single.push({ path: target.path, kind: "file" });
+    const found = await filesIn(target.path, doubt);
+    single.push(...found.map((file2) => ({ path: file2, kind: "file" })));
+  }
+  const read = await inBatches(distinct(single), readControlFile);
+  const files = read.filter((file2) => file2 !== void 0);
+  for (const file2 of files) if (file2.doubt) doubt.note(file2.doubt);
+  return { files, ...doubt.reason ? { unknown: doubt.reason } : {} };
+}
+async function controlDigest(scan) {
+  const { files, unknown: unknown2 } = await readControl(scan);
+  const hash2 = createHash3("sha256");
+  for (const file2 of files.sort((a, b) => a.path < b.path ? -1 : 1)) {
+    if (file2.state !== ROUTINE) hash2.update(`${file2.path}\0${file2.mode}\0${file2.state}\0`);
+  }
+  return { digest: hash2.digest("hex"), ...unknown2 ? { unknown: unknown2 } : {} };
+}
+async function controlLock(roots, writePaths = []) {
+  const scan = mergeControl(await Promise.all(roots.map((root) => repoControl(root))));
+  const doubt = new Doubt();
+  if (scan.unknown) doubt.note(scan.unknown);
+  const locked = /* @__PURE__ */ new Set();
+  const links = [];
+  for (const target of scan.targets) {
+    if (target.unlocked) continue;
+    locked.add(target.lockedBy ?? target.path);
+    links.push(target.path);
+    if (target.kind === "dir") links.push(...await filesIn(target.path, doubt));
+  }
+  for (const link of links) {
+    if (!await isLink(link)) continue;
+    const real = await realpath(link).catch(() => void 0);
+    if (real) locked.add(real);
+  }
+  const named = writePaths.map((target) => canonical(target));
+  const paths2 = [...locked].filter((file2) => !named.includes(canonical(file2)));
+  const around = paths2.map((file2) => canonical(file2));
+  const control = scan.targets.map((target) => canonical(target.path));
+  return {
+    paths: paths2,
+    // A named folder around hooks or a configuration opens neither of them.
+    exceptions: named.filter(
+      (target) => around.some((dir) => isStrictlyInside(target, dir)) && !control.some((file2) => isStrictlyInside(file2, target))
+    ),
+    ...doubt.reason ? { unknown: doubt.reason } : {}
+  };
+}
+async function lockGitControl(spec, roots, writePaths) {
+  const { paths: paths2, exceptions, unknown: unknown2 } = await controlLock(roots, writePaths);
+  const readOnly = (spec.readonlyDirs ?? []).map((dir) => canonical(dir));
+  const open5 = exceptions.filter((file2) => !readOnly.some((dir) => isEqualOrInside(file2, dir)));
+  return {
+    spec: {
+      ...spec,
+      ...paths2.length ? { readonlyDirs: [...spec.readonlyDirs ?? [], ...paths2] } : {},
+      ...open5.length ? { readonlyExceptions: open5 } : {}
+    },
+    ...unknown2 ? { unknown: unknown2 } : {}
+  };
+}
+
+// src/worktree.ts
 var exec = promisify2(execFile5);
 var ALWAYS_SKIP = /* @__PURE__ */ new Set([".git"]);
 var TOP_SKIP = /* @__PURE__ */ new Set([
@@ -43981,7 +46191,8 @@ var TOP_SKIP = /* @__PURE__ */ new Set([
 var MAX_ENTRIES = 2e4;
 var IGNORED_DIR_ENTRIES = 1e3;
 var DEADLINE_MS = 1e4;
-var GIT_TIMEOUT_MS = DEADLINE_MS;
+var GIT_TIMEOUT_MS2 = DEADLINE_MS;
+var MAX_SUBMODULE_DEPTH = 10;
 function normalizeDirPath(p, isWin) {
   const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
   if (!isWin) return s.replace(/\/+/g, "/");
@@ -44007,13 +46218,14 @@ function matchesAnyDir(full, dirs, platform = process.platform) {
 }
 function hashGitDigest(cwd, args) {
   return new Promise((resolve2) => {
-    const hash2 = createHash3("sha256");
-    const child = spawn4("git", ["--no-optional-locks", ...args], {
+    const hash2 = createHash4("sha256");
+    const child = spawn4("git", args, {
       cwd,
+      env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true
     });
-    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS2);
     timer.unref();
     child.stdout.on("data", (d) => hash2.update(d));
     child.on("error", () => {
@@ -44031,12 +46243,13 @@ function gitStdout(cwd, args) {
   return new Promise((resolve2) => {
     const chunks = [];
     let bytes = 0;
-    const child = spawn4("git", ["--no-optional-locks", ...args], {
+    const child = spawn4("git", args, {
       cwd,
+      env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true
     });
-    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS2);
     timer.unref();
     child.stdout.on("data", (d) => {
       bytes += d.length;
@@ -44053,6 +46266,41 @@ function gitStdout(cwd, args) {
     });
   });
 }
+function submodulesIn(root) {
+  return new Promise((resolve2) => {
+    const found = [];
+    let rest = "";
+    const child = spawn4("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
+      cwd: root,
+      env: safeGitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true
+    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS2);
+    timer.unref();
+    child.stdout.setEncoding("utf8").on("data", (text2) => {
+      const fields = (rest + text2).split("\0");
+      rest = fields.pop();
+      for (const field of fields) {
+        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("	") + 1));
+      }
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve2(void 0);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve2(code === 0 && signal === null ? found : void 0);
+    });
+  });
+}
+var newBudget = async (listing) => ({
+  seen: 0,
+  max: MAX_ENTRIES,
+  deadline: Date.now() + DEADLINE_MS,
+  relativeHooks: hasRelativeHooks(await listing)
+});
 function overBudget(budget) {
   if (++budget.seen > budget.max) return "entries";
   if (Date.now() > budget.deadline) return "deadline";
@@ -44062,16 +46310,22 @@ var describe3 = (stop) => stop === "entries" ? `more than ${MAX_ENTRIES} entries
 async function walk(hash2, dir, budget, top, excludedDirs) {
   let entries;
   try {
-    entries = await readdir2(dir, { withFileTypes: true });
+    entries = await readdir3(dir, { withFileTypes: true });
   } catch {
     return "unreadable";
   }
   entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const kept = [];
   for (const e of entries) {
-    if (ALWAYS_SKIP.has(e.name) || top && TOP_SKIP.has(e.name)) continue;
-    const full = path16.join(dir, e.name);
+    if (top && TOP_SKIP.has(e.name)) continue;
+    const full = path18.join(dir, e.name);
     if (matchesAnyDir(full, excludedDirs)) continue;
+    if (ALWAYS_SKIP.has(e.name)) {
+      const control = await controlDigest(await nestedControl(full, budget.relativeHooks));
+      if (control.unknown) return "unreadable";
+      hash2.update(control.digest).update("\0");
+      continue;
+    }
     kept.push({ full, isDir: e.isDirectory() });
   }
   const stats = new Array(kept.length);
@@ -44081,7 +46335,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
     const batch = kept.slice(start, end);
     const results = await Promise.all(
       batch.map(
-        (item) => lstat(item.full).then(
+        (item) => lstat3(item.full).then(
           (st) => ({ mode: st.mode, size: st.size, mtimeMs: st.mtimeMs }),
           () => null
         )
@@ -44103,7 +46357,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
   }
   return void 0;
 }
-function isTopLevelSkip(root, rel, pathApi = path16) {
+function isTopLevelSkip(root, rel, pathApi = path18) {
   const normalizedRoot = pathApi.resolve(root);
   const full = pathApi.join(normalizedRoot, rel);
   return TOP_SKIP.has(pathApi.basename(full)) && pathApi.dirname(full) === normalizedRoot;
@@ -44111,18 +46365,18 @@ function isTopLevelSkip(root, rel, pathApi = path16) {
 async function hashListed(hash2, root, rels, budget, excludedDirs) {
   const candidates = [];
   for (const rel of rels) {
-    const full = path16.join(root, rel);
+    const full = path18.join(root, rel);
     if (matchesAnyDir(full, excludedDirs)) continue;
     candidates.push({ rel, full });
   }
   const stats = await Promise.all(
     candidates.map(
-      ({ full }) => lstat(full).then(
+      ({ full }) => lstat3(full).then(
         async (st) => ({
           mode: st.mode,
           size: st.size,
           mtimeMs: st.mtimeMs,
-          target: st.isSymbolicLink() ? await readlink(full).catch(() => "") : ""
+          target: st.isSymbolicLink() ? await readlink2(full).catch(() => "") : ""
         }),
         () => null
       )
@@ -44137,7 +46391,7 @@ async function hashListed(hash2, root, rels, budget, excludedDirs) {
     hash2.update(full).update("\0").update(`${st.mode}:${st.size}:${st.mtimeMs}:${st.target}`).update("\0");
     if (!rel.endsWith("/")) continue;
     if (isTopLevelSkip(root, rel)) continue;
-    const inner = { seen: 0, max: IGNORED_DIR_ENTRIES, deadline: budget.deadline };
+    const inner = { ...budget, seen: 0, max: IGNORED_DIR_ENTRIES };
     const stop = await walk(hash2, full, inner, false, excludedDirs);
     budget.seen += inner.seen;
     if (stop === "deadline" || stop === "unreadable") return stop;
@@ -44145,7 +46399,7 @@ async function hashListed(hash2, root, rels, budget, excludedDirs) {
   }
   return void 0;
 }
-function gitExclusions(root, excludedDirs, pathApi = path16) {
+function gitExclusions(root, excludedDirs, pathApi = path18) {
   const normalizedRoot = pathApi.resolve(root);
   const specs = [];
   const seen = /* @__PURE__ */ new Set();
@@ -44163,17 +46417,18 @@ function gitExclusions(root, excludedDirs, pathApi = path16) {
 }
 function hashContentsDigest(root, files) {
   return new Promise((resolve2) => {
-    const hash2 = createHash3("sha256");
+    const hash2 = createHash4("sha256");
     const child = spawn4(
       "git",
-      ["--no-optional-locks", "-c", "core.quotePath=false", "hash-object", "--stdin-paths"],
+      [...SAFE_GIT, "-c", "core.quotePath=false", "hash-object", "--no-filters", "--stdin-paths"],
       {
         cwd: root,
+        env: safeGitEnv(),
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true
       }
     );
-    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS2);
     timer.unref();
     child.stdin.on("error", () => {
     });
@@ -44190,35 +46445,65 @@ function hashContentsDigest(root, files) {
 `);
   });
 }
-async function gitSnapshot(cwd, excludedDirs) {
+async function hashSubmodules(hash2, root, submodules, excludedDirs, plain, budget, depth) {
+  if (depth > MAX_SUBMODULE_DEPTH) return false;
+  for (const rel of submodules) {
+    const dir = path18.join(root, rel);
+    if (matchesAnyDir(dir, excludedDirs)) continue;
+    const dotGit = path18.join(dir, ".git");
+    const st = await lstat3(dir).catch(() => void 0);
+    hash2.update(rel).update("\0");
+    if (!st?.isDirectory()) continue;
+    if (!await lstat3(dotGit).catch(() => void 0)) {
+      plain.push(`${rel}/`);
+      continue;
+    }
+    const [tree, control] = await Promise.all([
+      gitSnapshot(dir, excludedDirs, void 0, depth),
+      nestedControl(dotGit, budget.relativeHooks).then(controlDigest)
+    ]);
+    if (!tree?.digest || control.unknown) return false;
+    hash2.update(tree.digest).update(control.digest).update("\0");
+  }
+  return true;
+}
+async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), depth = 0) {
   try {
-    const budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
-    const { stdout: top } = await exec("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      timeout: GIT_TIMEOUT_MS,
-      windowsHide: true
-    });
-    const root = path16.resolve(top.trim());
+    const [{ stdout: top }, git, budget] = await Promise.all([
+      exec("git", ["rev-parse", "--show-toplevel"], {
+        cwd,
+        timeout: GIT_TIMEOUT_MS2,
+        windowsHide: true
+      }),
+      safeContentGit(cwd, listing),
+      newBudget(listing)
+    ]);
+    if (!git) return void 0;
+    const root = path18.resolve(top.trim());
+    if (depth > 0 && root !== realpathSync4.native(cwd)) return void 0;
     const skip = gitExclusions(root, excludedDirs);
-    const diffTail = ["--binary", "--no-ext-diff", "--no-color", ...skip];
-    const [head, statusOut, headDiff] = await Promise.all([
+    const diffTail = ["--binary", ...SAFE_DIFF, "--no-color", ...skip];
+    const [head, statusOut, headDiff, submodules] = await Promise.all([
       exec("git", ["rev-parse", "HEAD"], {
         cwd: root,
-        timeout: GIT_TIMEOUT_MS,
+        timeout: GIT_TIMEOUT_MS2,
         windowsHide: true
       }).then((r) => r.stdout).catch(() => ""),
       gitStdout(root, [
+        ...git,
         "status",
         "--porcelain=v1",
         "-z",
         "--untracked-files=all",
         "--ignored=matching",
+        NO_SUBMODULE_GIT,
         ...skip
       ]),
-      hashGitDigest(root, ["diff", "HEAD", ...diffTail])
+      hashGitDigest(root, [...git, "diff", "HEAD", ...diffTail]),
+      submodulesIn(root)
     ]);
-    if (statusOut === void 0) return void 0;
-    const status = createHash3("sha256");
+    if (statusOut === void 0 || !submodules) return void 0;
+    const status = createHash4("sha256");
     const untracked = [];
     const ignored = [];
     const fields = statusOut.split("\0");
@@ -44253,7 +46538,7 @@ async function gitSnapshot(cwd, excludedDirs) {
       const batch = candidates.slice(start, start + 32);
       const isRegular = await Promise.all(
         batch.map(
-          (f) => lstat(path16.join(root, f)).then(
+          (f) => lstat3(path18.join(root, f)).then(
             (st) => st.isFile(),
             () => false
           )
@@ -44264,10 +46549,14 @@ async function gitSnapshot(cwd, excludedDirs) {
         else byMeta.push(batch[i]);
       }
     }
+    const inner = createHash4("sha256");
+    if (!await hashSubmodules(inner, root, submodules, excludedDirs, byMeta, budget, depth + 1)) {
+      return void 0;
+    }
     byMeta.sort();
-    const metaHash = createHash3("sha256");
+    const metaHash = createHash4("sha256");
     const [diffDigest, contentDigest, metaStop] = await Promise.all([
-      head ? Promise.resolve(headDiff) : hashGitDigest(root, ["diff", "--cached", ...diffTail]),
+      head ? Promise.resolve(headDiff) : hashGitDigest(root, [...git, "diff", "--cached", ...diffTail]),
       byContent.length ? hashContentsDigest(root, byContent) : Promise.resolve(""),
       (async () => {
         const s1 = await hashListed(metaHash, root, byMeta, budget, excludedDirs);
@@ -44277,22 +46566,28 @@ async function gitSnapshot(cwd, excludedDirs) {
       })()
     ]);
     if (diffDigest === void 0 || contentDigest === void 0 || metaStop) return void 0;
-    const hash2 = createHash3("sha256");
-    hash2.update(head).update("\0").update(diffDigest).update("\0").update(statusDigest).update("\0").update(contentDigest).update("\0").update(metaHash.digest("hex"));
+    const hash2 = createHash4("sha256");
+    hash2.update(head).update("\0").update(diffDigest).update("\0").update(statusDigest).update("\0").update(contentDigest).update("\0").update(metaHash.digest("hex")).update("\0").update(inner.digest("hex"));
     return { method: "git", digest: hash2.digest("hex") };
   } catch {
     return void 0;
   }
 }
-async function scanSnapshot(cwd, excludedDirs) {
-  const hash2 = createHash3("sha256");
-  const budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
+async function scanSnapshot(cwd, excludedDirs, listing) {
+  const hash2 = createHash4("sha256");
+  const file2 = await lstat3(cwd).catch(() => void 0);
+  if (file2?.isFile()) {
+    const { mode, size, mtimeMs } = file2;
+    if (!matchesAnyDir(cwd, excludedDirs)) hash2.update(`${mode}:${size}:${mtimeMs}`);
+    return { method: "scan", digest: hash2.digest("hex") };
+  }
+  const budget = await newBudget(listing);
   const stop = await walk(hash2, cwd, budget, true, excludedDirs);
   if (stop) return { method: "none", reason: `${describe3(stop)}; not fingerprinted` };
   return { method: "scan", digest: hash2.digest("hex") };
 }
 async function snapshotTree(given, opts = {}) {
-  const resolved = path16.resolve(given);
+  const resolved = path18.resolve(given);
   let cwd = resolved;
   try {
     cwd = realpathSync4.native(resolved);
@@ -44303,26 +46598,43 @@ async function snapshotTree(given, opts = {}) {
     return { method: "none", reason: "inside agy's own state directory; not fingerprinted" };
   }
   const excludedDirs = opts.excludeDirs?.length ? [.../* @__PURE__ */ new Set([...stateDirs, ...confinedRoots(opts.excludeDirs)])] : stateDirs;
-  return await gitSnapshot(cwd, excludedDirs) ?? await scanSnapshot(cwd, excludedDirs);
+  const listing = listGitConfig(cwd);
+  const [tree, control] = await Promise.all([
+    gitSnapshot(cwd, excludedDirs, listing).then(
+      (snap) => snap ?? scanSnapshot(cwd, excludedDirs, listing)
+    ),
+    repoControl(cwd, listing).then(controlDigest)
+  ]);
+  return { ...tree, control: [control] };
 }
 function combineSnapshots(snaps) {
+  if (snaps.length === 1) return snaps[0];
+  const control = snaps.flatMap((s) => s.control ?? []);
   const uncovered = snaps.find((s) => !s.digest);
   if (uncovered) {
-    return { method: "none", ...uncovered.reason ? { reason: uncovered.reason } : {} };
+    return {
+      method: "none",
+      ...uncovered.reason ? { reason: uncovered.reason } : {},
+      control
+    };
   }
-  if (snaps.length === 1) return snaps[0];
-  const hash2 = createHash3("sha256");
+  const hash2 = createHash4("sha256");
   for (const s of snaps) hash2.update(s.method).update(":").update(s.digest).update("\0");
   return {
     method: snaps[0].method,
     methods: snaps.map((s) => s.method).join(","),
-    digest: hash2.digest("hex")
+    digest: hash2.digest("hex"),
+    control
   };
 }
 function treeChanged(before, after) {
+  const pairs = (before.control ?? []).map((b, i) => [b, after.control?.[i]]);
+  const known = pairs.filter(([b, a]) => a && !b.unknown && !a.unknown);
+  if (known.some(([b, a]) => b.digest !== a.digest)) return true;
   if (!before.digest || !after.digest) return void 0;
   if ((before.methods ?? before.method) !== (after.methods ?? after.method)) return void 0;
-  return before.digest !== after.digest;
+  if (before.digest !== after.digest) return true;
+  return known.length < pairs.length ? void 0 : false;
 }
 
 // src/attempt-budget.ts
@@ -44448,10 +46760,10 @@ var AttemptBudget = class {
 };
 
 // src/delegation-policy.ts
-import path20 from "node:path";
+import path23 from "node:path";
 
 // src/file-io.ts
-import { createHash as createHash4, randomBytes as randomBytes6 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes6 } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -44463,7 +46775,7 @@ import {
   rmSync as rmSync9,
   writeFileSync as writeFileSync7
 } from "node:fs";
-import path17 from "node:path";
+import path19 from "node:path";
 function assertSafePathArg(label, value) {
   if (value.includes("\0")) throw new InvalidRequestError(`${label} must not contain NUL bytes.`);
   if (/^\s*-/.test(value)) {
@@ -44480,8 +46792,8 @@ function assertNonEmptyFilePath(label, value) {
   }
 }
 function withinFrozen(candidate, root) {
-  const rel = path17.relative(root, candidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path17.sep}`) && !path17.isAbsolute(rel);
+  const rel = path19.relative(root, candidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path19.sep}`) && !path19.isAbsolute(rel);
 }
 function freezeFileScope(opts) {
   const cwd = canonical(opts.cwd);
@@ -44532,12 +46844,12 @@ function assertNoSymlinkPath(target, frozenRoots, displayLabel) {
       throw new InvalidRequestError(`Cannot inspect ${displayLabel}: ${err.message}`);
     }
   }
-  const rel = path17.relative(matched, target);
+  const rel = path19.relative(matched, target);
   if (!rel) return;
-  const parts = rel.split(path17.sep).filter(Boolean);
+  const parts = rel.split(path19.sep).filter(Boolean);
   let cur = matched;
   for (let i = 0; i < parts.length; i++) {
-    cur = path17.join(cur, parts[i]);
+    cur = path19.join(cur, parts[i]);
     const isLeaf = i === parts.length - 1;
     let st;
     try {
@@ -44614,8 +46926,8 @@ function loadPromptFile(rawPath, scope) {
     if (!/\S/.test(text2)) {
       throw new InvalidRequestError(`prompt_file "${rawPath}" is empty.`);
     }
-    const sha256 = createHash4("sha256").update(buf).digest("hex");
-    return { path: target, sha256, text: text2 };
+    const sha2562 = createHash5("sha256").update(buf).digest("hex");
+    return { path: target, sha256: sha2562, text: text2 };
   } finally {
     closeSync(fd);
   }
@@ -44634,7 +46946,7 @@ function writeScrubbedOutputFile(targetPath, opts) {
   const { scope } = opts;
   const label = `output_path "${targetPath}"`;
   const safePath2 = validateOutputPath(targetPath, scope);
-  const dir = path17.dirname(safePath2);
+  const dir = path19.dirname(safePath2);
   mkdirSync7(dir, { recursive: true });
   const verifiedTarget = canonical(safePath2, scope.cwd);
   assertWithinFrozen(verifiedTarget, scope.allowedRoots, targetPath, true);
@@ -44680,11 +46992,13 @@ async function cancelRuns(liveRuns, get, opts) {
         result.otherProcess.push({ runId: saved.runId, state: saved.state, pid: saved.pid });
       } else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
     }
-  } else if (opts.all) {
-    targets.push(...liveRuns.values());
-  } else if (opts.allQueued) {
+  } else if (opts.all || opts.allQueued) {
     for (const h of liveRuns.values()) {
-      if (h.record.state === "queued") targets.push(h);
+      if (!opts.all && h.record.state !== "queued") continue;
+      if (!opts.client || h.client === opts.client) targets.push(h);
+      else if (!isTerminalState(h.record.state)) {
+        result.otherSessions = (result.otherSessions ?? 0) + 1;
+      }
     }
   }
   const activeTargets = [];
@@ -44763,10 +47077,10 @@ async function cancelRuns(liveRuns, get, opts) {
 }
 
 // src/run-idempotency.ts
-import { createHash as createHash5 } from "node:crypto";
-import path18 from "node:path";
+import { createHash as createHash6 } from "node:crypto";
+import path20 from "node:path";
 function normalizeCwdKey(cwd, platform = process.platform) {
-  return platform === "win32" ? path18.win32.resolve(cwd).toLowerCase() : path18.resolve(cwd);
+  return platform === "win32" ? path20.win32.resolve(cwd).toLowerCase() : path20.resolve(cwd);
 }
 var DuplicateRunError = class extends InvalidRequestError {
   constructor(existing) {
@@ -44780,7 +47094,7 @@ var DuplicateRunError = class extends InvalidRequestError {
   existing;
 };
 function computeRunFingerprint(parts) {
-  const hash2 = createHash5("sha256");
+  const hash2 = createHash6("sha256");
   hash2.update(parts.tool).update("\0");
   hash2.update(parts.cwd).update("\0");
   hash2.update(parts.lane).update("\0");
@@ -44818,13 +47132,34 @@ function computeRunFingerprint(parts) {
     maxTokens: req.maxTokens,
     maxCacheReadTokens: req.maxCacheReadTokens
   });
-  return work + ":v2:" + createHash5("sha256").update(execution).digest("hex").slice(0, 24);
+  return work + ":v2:" + createHash6("sha256").update(execution).digest("hex").slice(0, 24);
 }
 function isNewerRecord(a, b) {
   if (a.enqueuedAt !== b.enqueuedAt) return a.enqueuedAt > b.enqueuedAt;
   return (a.attempt ?? 1) > (b.attempt ?? 1);
 }
+function latestResumeOf(rec, findRun) {
+  let latest = rec;
+  const seen = /* @__PURE__ */ new Set([rec.runId]);
+  for (let id = rec.resumedByRunId; id && !seen.has(id); ) {
+    seen.add(id);
+    const next = findRun(id);
+    if (!next) break;
+    if (next.lane === rec.lane && isReusableForIdempotency(next)) latest = next;
+    id = next.resumedByRunId;
+  }
+  return latest;
+}
 function resolveDuplicate(opts) {
+  const refuseSecondWriter = () => {
+    if (opts.lane !== "write" || !opts.fingerprint || opts.allowDuplicate) return;
+    const work = opts.fingerprint.split(":")[0];
+    for (const h of opts.live) {
+      if (!isTerminalState(h.record.state) && h.record.fingerprint?.split(":")[0] === work) {
+        throw new DuplicateRunError(h.record);
+      }
+    }
+  };
   if (opts.idempotencyKey) {
     const role = opts.fanoutParent === true;
     const assertCompatible = (matched) => {
@@ -44851,25 +47186,21 @@ function resolveDuplicate(opts) {
       newestSaved = stored;
     }
     if (newestSaved) {
-      const canStartNextAttempt = opts.retryFailed === true && isTerminalState(newestSaved.state) && newestSaved.state !== "completed";
+      const latest = latestResumeOf(newestSaved, opts.findRun);
+      const canStartNextAttempt = opts.retryFailed === true && isTerminalState(latest.state) && latest.state !== "completed";
       if (canStartNextAttempt) {
+        refuseSecondWriter();
         return {
           kind: "next-attempt",
           attempt: (newestSaved.attempt ?? 1) + 1,
-          priorRunId: newestSaved.runId
+          priorRunId: latest.runId
         };
       }
       assertCompatible(newestSaved);
-      return { kind: "reuse-saved", record: newestSaved };
+      return { kind: "reuse-saved", record: latest };
     }
   }
-  if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
-    for (const h of opts.live) {
-      if (!isTerminalState(h.record.state) && h.record.fingerprint?.split(":")[0] === opts.fingerprint.split(":")[0]) {
-        throw new DuplicateRunError(h.record);
-      }
-    }
-  }
+  refuseSecondWriter();
   return null;
 }
 
@@ -45143,9 +47474,10 @@ var RunManager = class {
   checkDuplicate(opts) {
     return resolveDuplicate({
       ...opts,
-      live: this.live.values(),
+      live: [...this.live.values()],
       unsaved: this.unsavedFallback.values(),
-      findSaved: (key, role) => this.store.findByIdempotencyKey(key, role)
+      findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
+      findRun: (runId) => this.get(runId)
     });
   }
   /** Registers a new run, launches `execute` asynchronously, and tracks its lifecycle. */
@@ -45430,7 +47762,13 @@ var RunManager = class {
     );
     promise2.catch(() => {
     });
-    handle = { runId, controller, promise: promise2, record: record2 };
+    handle = {
+      runId,
+      controller,
+      promise: promise2,
+      record: record2,
+      ...meta3.client ? { client: meta3.client } : {}
+    };
     this.live.set(runId, handle);
     return handle;
   }
@@ -45657,7 +47995,10 @@ var RunManager = class {
     if (rec.resumedByRunId === newRunId) return;
     this.persist({ ...rec, resumedByRunId: newRunId });
   }
-  /** Deterministically cancels, pauses, or dequeues one run, all queued runs, or all active runs. */
+  /**
+   * Deterministically cancels, pauses, or dequeues one run, or all queued or all
+   * active runs of `client` (of every session when none is given).
+   */
   cancel(opts) {
     return cancelRuns(this.live, (id) => this.get(id), opts);
   }
@@ -45695,7 +48036,7 @@ var BRIDGE_SPEND_WINDOW_MS = 24 * 36e5;
 function isFanoutParentRecord(rec) {
   return rec.fanoutParent === true || rec.fanout !== void 0;
 }
-function bridgeSpend(records, self, now, windowMs = BRIDGE_SPEND_WINDOW_MS) {
+function bridgeSpend(records, self2, now, windowMs = BRIDGE_SPEND_WINDOW_MS) {
   const rows = /* @__PURE__ */ new Map();
   for (const rec of records) {
     if (isFanoutParentRecord(rec)) continue;
@@ -45703,7 +48044,7 @@ function bridgeSpend(records, self, now, windowMs = BRIDGE_SPEND_WINDOW_MS) {
     const key = `${rec.pid}:${rec.bootId ?? ""}`;
     const row = rows.get(key) ?? {
       pid: rec.pid,
-      self: rec.pid === self.pid && rec.bootId === self.bootId,
+      self: rec.pid === self2.pid && rec.bootId === self2.bootId,
       runs: 0,
       unknownRuns: 0,
       tokens: 0
@@ -45782,505 +48123,30 @@ function renderBurnRate(burn) {
 }
 
 // src/write-tracker.ts
-import { execFile as execFile7 } from "node:child_process";
-import { createHash as createHash6 } from "node:crypto";
-import { constants as fsConstants2, createReadStream } from "node:fs";
-import { lstat as lstat2, mkdir as mkdir2, open as open2, readdir as readdir3, readFile as readFile2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import path19 from "node:path";
+import { execFile as execFile6 } from "node:child_process";
+import { createHash as createHash7 } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat as lstat5, readdir as readdir5, readFile as readFile2, stat as stat3 } from "node:fs/promises";
+import path22 from "node:path";
 import { promisify as promisify3 } from "node:util";
 
-// src/git-truth.ts
-import { execFile as execFile6 } from "node:child_process";
-var GIT_TIMEOUT_MS2 = 4e3;
-var GIT_MAX_BUFFER = 512 * 1024;
-var HEX_SHA_RE = /^[0-9a-f]{40}$/i;
-var EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-var MAX_COMMITS = 30;
-var MAX_PORCELAIN_LINES = 40;
-var MAX_DIFF_STAT_LINES = 24;
-var MAX_DIFF_STAT_CHARS = 2400;
-function runGit(cwd, args) {
-  return new Promise((resolve2) => {
-    execFile6(
-      "git",
-      args,
-      {
-        cwd,
-        timeout: GIT_TIMEOUT_MS2,
-        maxBuffer: GIT_MAX_BUFFER,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }
-      },
-      (err, stdout) => {
-        if (err) {
-          resolve2(void 0);
-          return;
-        }
-        resolve2(stdout);
-      }
-    );
-  });
-}
-async function revParseHead(root) {
-  const out = await runGit(root, ["rev-parse", "--verify", "HEAD"]);
-  const sha = out?.trim();
-  return sha && HEX_SHA_RE.test(sha) ? sha : void 0;
-}
-async function currentBranch(root) {
-  const out = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  const name = out?.trim();
-  return name && name !== "HEAD" ? name : void 0;
-}
-function boundDiffStat(raw) {
-  if (!raw) return void 0;
-  const trimmed = raw.trimEnd();
-  if (!trimmed) return void 0;
-  const lines = trimmed.split(/\r?\n/);
-  let out = lines.length > MAX_DIFF_STAT_LINES ? [
-    ...lines.slice(0, MAX_DIFF_STAT_LINES - 1),
-    `... (${lines.length - MAX_DIFF_STAT_LINES + 1} more diff-stat line(s))`,
-    lines[lines.length - 1]
-  ].join("\n") : trimmed;
-  if (out.length > MAX_DIFF_STAT_CHARS) {
-    out = `${out.slice(0, MAX_DIFF_STAT_CHARS - 3)}...`;
-  }
-  return out;
-}
-async function captureGitBefore(cwd) {
-  const topOut = await runGit(cwd, ["rev-parse", "--show-toplevel"]);
-  const root = topOut?.trim();
-  if (!root) return void 0;
-  const [beforeHead, branch] = await Promise.all([revParseHead(root), currentBranch(root)]);
-  return {
-    root,
-    ...branch ? { branch } : {},
-    ...beforeHead ? { beforeHead } : {}
-  };
-}
-async function captureGitAfter(before) {
-  if (!before) return void 0;
-  const { root, beforeHead } = before;
-  const [afterHead, branch, porcelainRaw] = await Promise.all([
-    revParseHead(root),
-    currentBranch(root),
-    runGit(root, ["status", "--porcelain=v1"])
-  ]);
-  let commits;
-  let totalCommits;
-  if (afterHead && afterHead !== beforeHead) {
-    const range = beforeHead ? `${beforeHead}..${afterHead}` : afterHead;
-    const [logRaw, countRaw] = await Promise.all([
-      runGit(root, ["log", "--format=%H%x09%s", `-n`, String(MAX_COMMITS), range, "--"]),
-      runGit(root, ["rev-list", "--count", range, "--"])
-    ]);
-    if (logRaw) {
-      const parsed = [];
-      for (const line of logRaw.split(/\r?\n/)) {
-        if (!line) continue;
-        const tab = line.indexOf("	");
-        if (tab <= 0) continue;
-        const sha = line.slice(0, tab).trim();
-        const subject = line.slice(tab + 1).trim();
-        if (HEX_SHA_RE.test(sha)) parsed.push({ sha, subject });
-      }
-      if (parsed.length > 0) {
-        commits = parsed;
-        const n = countRaw ? Number.parseInt(countRaw.trim(), 10) : Number.NaN;
-        totalCommits = Number.isFinite(n) && n >= parsed.length ? n : parsed.length;
-      }
-    }
-  }
-  let diffRaw;
-  if (beforeHead) {
-    diffRaw = await runGit(root, ["diff", "--stat", beforeHead, "--"]);
-  } else if (afterHead) {
-    diffRaw = await runGit(root, ["diff", "--stat", EMPTY_TREE_SHA, "--"]);
-  } else {
-    diffRaw = await runGit(root, ["diff", "--stat", "--cached", "--"]) || await runGit(root, ["diff", "--stat", "--"]);
-  }
-  const diffStat = boundDiffStat(diffRaw);
-  let porcelain;
-  let porcelainTruncated = false;
-  if (porcelainRaw) {
-    const lines = porcelainRaw.split(/\r?\n/).filter((l) => l.length > 0);
-    if (lines.length > 0) {
-      porcelainTruncated = lines.length > MAX_PORCELAIN_LINES;
-      porcelain = lines.slice(0, MAX_PORCELAIN_LINES);
-    }
-  }
-  return {
-    root,
-    ...branch ?? before.branch ? { branch: branch ?? before.branch } : {},
-    ...beforeHead ? { beforeHead } : {},
-    ...afterHead ? { afterHead } : {},
-    ...commits?.length ? { commits, totalCommits } : {},
-    ...diffStat ? { diffStat } : {},
-    ...porcelain?.length ? { porcelain } : {},
-    ...porcelainTruncated ? { porcelainTruncated: true } : {},
-    statusAvailable: porcelainRaw !== void 0
-  };
-}
-
-// src/write-tracker.ts
-var exec2 = promisify3(execFile7);
-var MAX_FILES = 15e3;
-var MAX_HASH_BYTES = 16 * 1024 * 1024;
+// src/write-backup.ts
+import { constants as fsConstants3 } from "node:fs";
+import { lstat as lstat4, mkdir as mkdir2, open as open3, readdir as readdir4, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import path21 from "node:path";
+var MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
 var MAX_BACKUP_TOTAL_BYTES = 50 * 1024 * 1024;
-var MAX_REPORTED_CHANGES = 200;
 var DEFAULT_BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1e3;
 var DEFAULT_MAX_BACKUPS = 50;
-var DEADLINE_MS2 = 1e4;
-var IO_CONCURRENCY = 24;
-var REHASH_ALWAYS_LIMIT = 1500;
-function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path19) {
-  const rel = pathApi.relative(primaryRoot, absPath);
-  return rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel) ? rel : absPath;
-}
-async function hashFile(absPath, size, mode, mtimeMs) {
-  if (size > MAX_HASH_BYTES) {
-    return `meta:${size}:${mode}:${Math.trunc(mtimeMs)}`;
-  }
-  try {
-    if (size <= 256 * 1024) {
-      const buf = await readFile2(absPath);
-      return createHash6("sha256").update(buf).digest("hex");
-    }
-    return await new Promise((resolve2, reject) => {
-      const h = createHash6("sha256");
-      const stream = createReadStream(absPath);
-      stream.on("data", (c) => h.update(c));
-      stream.on("end", () => resolve2(h.digest("hex")));
-      stream.on("error", reject);
-    });
-  } catch {
-    return `unreadable:${size}:${mode}`;
-  }
-}
-async function runPool(items, limit, fn) {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
-}
-async function listGitNonIgnored(root) {
-  try {
-    const { stdout } = await exec2(
-      "git",
-      ["--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, timeout: 5e3, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
-    );
-    return stdout.split("\0").filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-async function captureFileManifest(rawRoots, opts = {}) {
-  const roots = [...new Set(rawRoots.map((r) => path19.resolve(r)))];
-  const stateDirs = agyStateRoots();
-  const excluded = [
-    .../* @__PURE__ */ new Set([
-      ...stateDirs,
-      ...opts.excludeDirs?.length ? confinedRoots(opts.excludeDirs) : []
-    ])
-  ];
-  const maxFiles = opts.maxFiles ?? MAX_FILES;
-  const deadline = Date.now() + DEADLINE_MS2;
-  const files = /* @__PURE__ */ new Map();
-  const primaryRoot = roots[0] ?? process.cwd();
-  let incompleteReason;
-  let gitignoredSkipped = false;
-  const gitSeededRoots = /* @__PURE__ */ new Set();
-  const toProcess = [];
-  const seen = /* @__PURE__ */ new Set();
-  const addFile = (absPath) => {
-    if (seen.has(absPath)) return;
-    seen.add(absPath);
-    const relPath = toRelativeTrackedPath(primaryRoot, absPath);
-    toProcess.push({ absPath, relPath });
-  };
-  const walkDir = async (dir, top, walkOpts = {}) => {
-    const cap = walkOpts.cap ?? maxFiles;
-    if (!walkOpts.ignoreIncomplete && incompleteReason) return;
-    if (Date.now() > deadline) {
-      incompleteReason ??= `write-tracking scan exceeded ${DEADLINE_MS2 / 1e3}s`;
-      return;
-    }
-    let entries;
-    try {
-      entries = await readdir3(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (ALWAYS_SKIP.has(entry.name) || top && TOP_SKIP.has(entry.name)) continue;
-      const full = path19.join(dir, entry.name);
-      if (matchesAnyDir(full, excluded)) continue;
-      if (entry.isDirectory()) {
-        await walkDir(full, false, walkOpts);
-        if (!walkOpts.ignoreIncomplete && incompleteReason) return;
-      } else if (entry.isFile() || entry.isSymbolicLink()) {
-        if (toProcess.length >= cap) {
-          incompleteReason ??= walkOpts.phase2 ? `more than ${maxFiles} files in tracked roots (git tracked/untracked files captured; gitignored scan skipped)` : `more than ${maxFiles} files in tracked roots`;
-          return;
-        }
-        addFile(full);
-      }
-    }
-  };
-  const onlyIncluded = opts.includeOnly === true && (opts.includePaths?.length ?? 0) > 0;
-  const activeRoots = (onlyIncluded ? [] : roots).filter(
-    (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))
-  );
-  for (const root of activeRoots) {
-    if (incompleteReason) break;
-    const gitFiles = await listGitNonIgnored(root);
-    if (gitFiles && gitFiles.length > 0) {
-      gitSeededRoots.add(root);
-      for (const rel of gitFiles) {
-        if (Date.now() > deadline) {
-          incompleteReason = `write-tracking scan exceeded ${DEADLINE_MS2 / 1e3}s`;
-          break;
-        }
-        const segs = rel.split("/");
-        if (segs.some((s) => ALWAYS_SKIP.has(s))) continue;
-        const full = path19.join(root, ...segs);
-        if (matchesAnyDir(full, excluded)) continue;
-        if (toProcess.length >= maxFiles) {
-          incompleteReason = `more than ${maxFiles} files in tracked roots`;
-          break;
-        }
-        addFile(full);
-      }
-    } else {
-      await walkDir(root, true);
-    }
-  }
-  const phase1Count = toProcess.length;
-  const phase1Incomplete = Boolean(incompleteReason);
-  if (gitSeededRoots.size > 0 && !phase1Incomplete) {
-    if (opts.previous?.gitignoredSkipped) {
-      gitignoredSkipped = true;
-      incompleteReason ??= opts.previous.incompleteReason;
-    } else {
-      for (const root of gitSeededRoots) {
-        if (incompleteReason) break;
-        await walkDir(root, true, { phase2: true });
-      }
-      if (incompleteReason) {
-        for (let i = phase1Count; i < toProcess.length; i++) {
-          seen.delete(toProcess[i].absPath);
-        }
-        toProcess.length = phase1Count;
-        gitignoredSkipped = true;
-      }
-    }
-  }
-  for (const rawTarget of opts.includePaths ?? []) {
-    const abs = path19.resolve(roots[0] ?? process.cwd(), rawTarget);
-    try {
-      const st = await lstat2(abs);
-      if (st.isDirectory()) {
-        await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1e3 });
-      } else if (st.isFile() || st.isSymbolicLink()) {
-        addFile(abs);
-      }
-    } catch {
-    }
-  }
-  const prevFiles = opts.previous?.files;
-  const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
-  await runPool(toProcess, IO_CONCURRENCY, async ({ absPath, relPath }) => {
-    if (Date.now() > deadline) {
-      incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS2 / 1e3}s`;
-      return;
-    }
-    try {
-      const st = await lstat2(absPath);
-      if (!st.isFile() && !st.isSymbolicLink()) return;
-      const prev = prevFiles?.get(absPath);
-      let sha256;
-      if (skipUnchangedHash && prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs && prev.mode === st.mode && prev.ino === st.ino) {
-        sha256 = prev.sha256;
-      } else if (st.isSymbolicLink()) {
-        sha256 = `symlink:${st.size}:${st.mode}:${Math.trunc(st.mtimeMs)}`;
-      } else {
-        sha256 = await hashFile(absPath, st.size, st.mode, st.mtimeMs);
-      }
-      files.set(absPath, {
-        absPath,
-        relPath,
-        mode: st.mode,
-        size: st.size,
-        mtimeMs: st.mtimeMs,
-        ino: st.ino,
-        sha256
-      });
-    } catch {
-    }
-  });
-  return {
-    roots,
-    files,
-    ...incompleteReason ? { incompleteReason } : {},
-    ...gitignoredSkipped ? { gitignoredSkipped: true } : {}
-  };
-}
-async function findGitignored(cwd, relPaths) {
-  if (relPaths.length === 0) return /* @__PURE__ */ new Set();
-  const relativeOnly = relPaths.filter((p) => !path19.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
-  if (relativeOnly.length === 0) return /* @__PURE__ */ new Set();
-  const toSet = (raw) => new Set(
-    (raw ?? "").split("\0").filter(Boolean).map((p) => p.replaceAll("\\", "/"))
-  );
-  return new Promise((resolve2) => {
-    const child = exec2("git", ["--no-optional-locks", "check-ignore", "--stdin", "-z"], {
-      cwd,
-      timeout: 5e3,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true
-    });
-    child.child.stdin?.on("error", () => {
-    });
-    child.child.stdin?.end(`${relativeOnly.join("\0")}\0`);
-    child.then(
-      ({ stdout }) => resolve2(toSet(stdout)),
-      (err) => (
-        // git check-ignore exits 1 when none of the paths are ignored.
-        resolve2(toSet(err.stdout))
-      )
-    );
-  });
-}
-function findWriteScopeViolations(changedAbsPaths, allowedPaths, baseDir) {
-  if (allowedPaths.length === 0) return [];
-  const allowed = allowedPaths.map((p) => canonical(p, baseDir));
-  const violations = [];
-  for (const abs of changedAbsPaths) {
-    const resolved = canonical(abs, baseDir);
-    const ok = allowed.some((target) => {
-      const rel = path19.relative(target, resolved);
-      return rel === "" || rel !== ".." && !rel.startsWith(`..${path19.sep}`) && !path19.isAbsolute(rel);
-    });
-    if (!ok) violations.push(abs);
-  }
-  return violations;
-}
-var fullChangesBySummary = /* @__PURE__ */ new WeakMap();
-async function diffFileManifests(before, after, opts) {
-  const allPaths = /* @__PURE__ */ new Set([...before.files.keys(), ...after.files.keys()]);
-  const rawChanges = [];
-  for (const absPath of [...allPaths].sort()) {
-    const b = before.files.get(absPath);
-    const a = after.files.get(absPath);
-    if (!b && a) {
-      rawChanges.push({
-        absPath,
-        entry: {
-          path: a.relPath,
-          status: "added",
-          afterHash: a.sha256,
-          afterSize: a.size
-        }
-      });
-    } else if (b && !a) {
-      if (after.gitignoredSkipped) {
-        try {
-          await lstat2(absPath);
-          continue;
-        } catch {
-        }
-      }
-      rawChanges.push({
-        absPath,
-        entry: {
-          path: b.relPath,
-          status: "deleted",
-          beforeHash: b.sha256,
-          beforeSize: b.size
-        }
-      });
-    } else if (b && a) {
-      if (b.sha256 !== a.sha256) {
-        rawChanges.push({
-          absPath,
-          entry: {
-            path: a.relPath,
-            status: "modified",
-            beforeHash: b.sha256,
-            afterHash: a.sha256,
-            beforeSize: b.size,
-            afterSize: a.size
-          }
-        });
-      } else if (b.mode !== a.mode) {
-        rawChanges.push({
-          absPath,
-          entry: {
-            path: a.relPath,
-            status: "mode_changed",
-            beforeHash: b.sha256,
-            afterHash: a.sha256,
-            beforeSize: b.size,
-            afterSize: a.size
-          }
-        });
-      }
-    }
-  }
-  const byRoot = /* @__PURE__ */ new Map();
-  const rootsDeepestFirst = [.../* @__PURE__ */ new Set([opts.cwd, ...before.roots])].sort(
-    (a, b) => b.length - a.length
-  );
-  for (const c of rawChanges) {
-    const root = rootsDeepestFirst.find((r) => {
-      const rel = path19.relative(r, c.absPath);
-      return rel !== "" && !rel.startsWith("..") && !path19.isAbsolute(rel);
-    });
-    if (!root) continue;
-    const list = byRoot.get(root) ?? [];
-    list.push({ rel: path19.relative(root, c.absPath), entry: c.entry });
-    byRoot.set(root, list);
-  }
-  await Promise.all(
-    [...byRoot].map(async ([root, list]) => {
-      const ignored = await findGitignored(
-        root,
-        list.map((c) => c.rel)
-      );
-      for (const c of list) if (ignored.has(c.rel.replaceAll("\\", "/"))) c.entry.gitignored = true;
-    })
-  );
-  rawChanges.sort(
-    (a, b) => Number(a.entry.gitignored ?? false) - Number(b.entry.gitignored ?? false)
-  );
-  const violations = opts.allowedWritePaths?.length ? findWriteScopeViolations(
-    rawChanges.map((c) => c.absPath),
-    opts.allowedWritePaths,
-    opts.cwd
-  ) : [];
-  const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
-  const reason = before.incompleteReason ?? after.incompleteReason;
-  const allEntries = rawChanges.map((c) => c.entry);
-  const summary = {
-    changedFiles: allEntries.slice(0, MAX_REPORTED_CHANGES),
-    totalChanged: rawChanges.length,
-    ...truncated ? { truncated: true } : {},
-    ...opts.backupDir ? { backupDir: opts.backupDir } : {},
-    ...opts.scopeLabel ? { scope: opts.scopeLabel } : {},
-    ...violations.length ? { scopeViolations: violations } : {},
-    ...reason ? { reason } : {}
-  };
-  fullChangesBySummary.set(summary, allEntries);
-  return summary;
+var fullChanges = /* @__PURE__ */ new WeakMap();
+function recordFullChanges(summary, full) {
+  fullChanges.set(summary, full);
 }
 var RESERVED_BACKUP_PREFIX_RE = /^_(?:drive_(?:rel_)?[a-z]_|unc_|abs_|outside_|rel_)$/i;
 function sanitizeBackupSegments(raw) {
   return raw.split("/").filter((seg) => seg !== "" && seg !== ".").map((seg) => seg === ".." ? "_up_" : seg);
 }
-function safeBackupRelPath(relPath, pathApi = path19) {
+function safeBackupRelPath(relPath, pathApi = path21) {
   const isWin = pathApi.sep === "\\";
   const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
   let namespace;
@@ -46325,7 +48191,7 @@ function safeBackupRelPath(relPath, pathApi = path19) {
   }
   return segs.join("/");
 }
-function isBackupDestContained(filesDir, dest, pathApi = path19) {
+function isBackupDestContained(filesDir, dest, pathApi = path21) {
   if (!dest || dest.includes("\0")) return false;
   const resolvedRoot = pathApi.resolve(filesDir);
   const resolvedDest = pathApi.resolve(dest);
@@ -46334,7 +48200,7 @@ function isBackupDestContained(filesDir, dest, pathApi = path19) {
     rel && rel !== "." && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)
   );
 }
-function resolveBackupDest(filesDir, relPath, pathApi = path19) {
+function resolveBackupDest(filesDir, relPath, pathApi = path21) {
   if (!relPath || relPath.includes("\0")) return void 0;
   const safeRel = safeBackupRelPath(relPath, pathApi);
   if (!safeRel || safeRel.endsWith("/")) return void 0;
@@ -46346,15 +48212,15 @@ async function copyRegularFileBounded(absPath, dest, maxBytes, filesDir) {
   if (filesDir !== void 0 && !isBackupDestContained(filesDir, dest)) {
     return void 0;
   }
-  const pre = await lstat2(absPath);
+  const pre = await lstat4(absPath);
   if (!pre.isFile() || pre.size > maxBytes) return void 0;
-  const flags = fsConstants2.O_RDONLY | (fsConstants2.O_NOFOLLOW ?? 0) | (fsConstants2.O_NONBLOCK ?? 0);
-  const fh = await open2(absPath, flags);
+  const flags = fsConstants3.O_RDONLY | (fsConstants3.O_NOFOLLOW ?? 0) | (fsConstants3.O_NONBLOCK ?? 0);
+  const fh = await open3(absPath, flags);
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.size > maxBytes) return void 0;
-    await mkdir2(path19.dirname(dest), { recursive: true, mode: 448 });
-    const out = await open2(dest, "w", 384);
+    await mkdir2(path21.dirname(dest), { recursive: true, mode: 448 });
+    const out = await open3(dest, "w", 384);
     let written = 0;
     try {
       const buf = Buffer.allocUnsafe(Math.min(Math.max(st.size, 1), 64 * 1024));
@@ -46389,7 +48255,7 @@ async function pruneBackups(backupsRoot, opts = {}) {
   const keepNames = opts.keepNames;
   let entries;
   try {
-    entries = await readdir3(backupsRoot, { withFileTypes: true });
+    entries = await readdir4(backupsRoot, { withFileTypes: true });
   } catch {
     return 0;
   }
@@ -46401,10 +48267,10 @@ async function pruneBackups(backupsRoot, opts = {}) {
       protectedCount++;
       continue;
     }
-    const full = path19.join(backupsRoot, entry.name);
-    const st = await lstat2(full).catch(() => null);
+    const full = path21.join(backupsRoot, entry.name);
+    const st = await lstat4(full).catch(() => null);
     if (!st || !st.isDirectory()) continue;
-    const finalized = await lstat2(path19.join(full, "manifest.json")).then(
+    const finalized = await lstat4(path21.join(full, "manifest.json")).then(
       () => true,
       () => false
     );
@@ -46434,8 +48300,8 @@ async function pruneBackups(backupsRoot, opts = {}) {
 }
 async function createPreRunBackup(runId, manifest, env = process.env, opts = {}) {
   if (!runId || runId === "." || runId === ".." || /[/\\]/.test(runId)) return void 0;
-  const backupsRoot = path19.join(cacheDir(env), "backups");
-  const dir = path19.join(backupsRoot, runId);
+  const backupsRoot = path21.join(cacheDir(env), "backups");
+  const dir = path21.join(backupsRoot, runId);
   try {
     await mkdir2(dir, { recursive: true, mode: 448 });
   } catch {
@@ -46443,12 +48309,12 @@ async function createPreRunBackup(runId, manifest, env = process.env, opts = {})
   }
   await pruneBackups(backupsRoot, { ...opts, keepNames: /* @__PURE__ */ new Set([runId]) }).catch(() => {
   });
-  const filesDir = path19.join(dir, "files");
+  const filesDir = path21.join(dir, "files");
   const copied = /* @__PURE__ */ new Map();
   let bytes = 0;
   for (const [absPath, entry] of manifest.files) {
-    if (entry.sha256.startsWith("symlink:")) continue;
-    if (entry.size > MAX_HASH_BYTES) continue;
+    if (entry.watchOnly || entry.sha256.startsWith("symlink:")) continue;
+    if (entry.size > MAX_BACKUP_FILE_BYTES) continue;
     const remaining = MAX_BACKUP_TOTAL_BYTES - bytes;
     if (remaining <= 0) break;
     if (entry.size > remaining) continue;
@@ -46458,7 +48324,7 @@ async function createPreRunBackup(runId, manifest, env = process.env, opts = {})
       const written = await copyRegularFileBounded(
         absPath,
         dest,
-        Math.min(MAX_HASH_BYTES, remaining),
+        Math.min(MAX_BACKUP_FILE_BYTES, remaining),
         filesDir
       );
       if (written !== void 0) {
@@ -46472,16 +48338,17 @@ async function createPreRunBackup(runId, manifest, env = process.env, opts = {})
 }
 async function finalizeBackup(backup, summary, allChangedPaths) {
   if (!backup) return void 0;
-  const recorded = fullChangesBySummary.get(summary);
-  const changedSet = allChangedPaths ? new Set(allChangedPaths) : recorded ? new Set(recorded.map((c) => c.path)) : summary.truncated || summary.totalChanged > summary.changedFiles.length ? void 0 : new Set(summary.changedFiles.map((c) => c.path));
-  if (summary.totalChanged === 0 && (changedSet?.size ?? 0) === 0) {
+  const recorded = fullChanges.get(summary);
+  const changedSet = allChangedPaths ? new Set(allChangedPaths) : recorded ? new Set(recorded.changes.map((c) => c.path)) : summary.truncated || summary.totalChanged > summary.changedFiles.length ? void 0 : new Set(summary.changedFiles.map((c) => c.path));
+  const inDoubt = [...backup.copied.keys()].filter((p) => recorded?.unverified.has(p));
+  if (summary.totalChanged === 0 && (changedSet?.size ?? 0) === 0 && inDoubt.length === 0) {
     await rm2(backup.dir, { recursive: true, force: true }).catch(() => {
     });
     return void 0;
   }
   const kept = {};
   for (const [relPath, dest] of backup.copied) {
-    if (!changedSet || changedSet.has(relPath)) {
+    if (!changedSet || changedSet.has(relPath) || recorded?.unverified.has(relPath)) {
       kept[relPath] = dest;
     } else {
       await rm2(dest, { force: true }).catch(() => {
@@ -46489,8 +48356,12 @@ async function finalizeBackup(backup, summary, allChangedPaths) {
     }
   }
   const saved = await writeFile2(
-    path19.join(backup.dir, "manifest.json"),
-    JSON.stringify({ changedFiles: recorded ?? summary.changedFiles, backups: kept }, null, 2),
+    path21.join(backup.dir, "manifest.json"),
+    JSON.stringify(
+      { changedFiles: recorded?.changes ?? summary.changedFiles, backups: kept },
+      null,
+      2
+    ),
     { encoding: "utf8", mode: 384 }
   ).then(
     () => true,
@@ -46498,9 +48369,524 @@ async function finalizeBackup(backup, summary, allChangedPaths) {
   );
   return saved ? backup.dir : void 0;
 }
+
+// src/write-tracker.ts
+var exec2 = promisify3(execFile6);
+var MAX_FILES = 15e3;
+var MAX_HASH_BYTES = 16 * 1024 * 1024;
+var MAX_REPORTED_CHANGES = 200;
+var DEADLINE_MS2 = 1e4;
+var IO_CONCURRENCY = 24;
+var REHASH_ALWAYS_LIMIT = 1500;
+var STAT_GRACE_MS = 5e3;
+function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path22) {
+  const rel = pathApi.relative(primaryRoot, absPath);
+  return rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel) ? rel : absPath;
+}
+async function hashFile(absPath, size, mode, mtimeMs) {
+  if (size > MAX_HASH_BYTES) {
+    return `meta:${size}:${mode}:${Math.trunc(mtimeMs)}`;
+  }
+  try {
+    if (size <= 256 * 1024) {
+      const buf = await readFile2(absPath);
+      return createHash7("sha256").update(buf).digest("hex");
+    }
+    return await new Promise((resolve2, reject) => {
+      const h = createHash7("sha256");
+      const stream = createReadStream(absPath);
+      stream.on("data", (c) => h.update(c));
+      stream.on("end", () => resolve2(h.digest("hex")));
+      stream.on("error", reject);
+    });
+  } catch {
+    return `unreadable:${size}:${mode}`;
+  }
+}
+var untouched = (a, b) => a.ino === b.ino && a.ctimeMs === b.ctimeMs && a.mtimeMs === b.mtimeMs && a.size === b.size && a.mode === b.mode;
+async function readEntry(file2, st, late) {
+  const { mode, size, mtimeMs, ctimeMs, ino } = st;
+  const sha2562 = late ? `unread:${size}:${ctimeMs}` : st.isSymbolicLink() ? `symlink:${size}:${mode}:${Math.trunc(mtimeMs)}` : await hashFile(file2.absPath, size, mode, mtimeMs);
+  const { absPath, relPath } = file2;
+  return {
+    absPath,
+    relPath,
+    mode,
+    size,
+    mtimeMs,
+    ctimeMs,
+    ino,
+    sha256: sha2562,
+    ...late ? { unread: true } : {}
+  };
+}
+var isGone = (err) => ["ENOENT", "ENOTDIR"].includes(err.code ?? "");
+async function runPool(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
+async function listGitNonIgnored(root) {
+  try {
+    const { stdout } = await exec2(
+      "git",
+      [...SAFE_GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      {
+        cwd: root,
+        timeout: 5e3,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+        env: safeGitEnv()
+      }
+    );
+    return stdout.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+async function filesOfRoot(root) {
+  try {
+    if (!(await stat3(root)).isFile()) return [];
+    return (await lstat5(root)).isSymbolicLink() ? [root, canonical(root)] : [root];
+  } catch {
+    return [];
+  }
+}
+async function captureFileManifest(rawRoots, opts = {}) {
+  const roots = [...new Set(rawRoots.map((r) => path22.resolve(r)))];
+  const stateDirs = agyStateRoots();
+  const excluded = [
+    .../* @__PURE__ */ new Set([
+      ...stateDirs,
+      ...opts.excludeDirs?.length ? confinedRoots(opts.excludeDirs) : []
+    ])
+  ];
+  const maxFiles = opts.maxFiles ?? MAX_FILES;
+  const deadline = Date.now() + DEADLINE_MS2;
+  const files = /* @__PURE__ */ new Map();
+  const primaryRoot = roots[0] ?? process.cwd();
+  let incompleteReason;
+  let gitignoredSkipped = false;
+  const gitSeededRoots = /* @__PURE__ */ new Set();
+  const toProcess = [];
+  const seen = /* @__PURE__ */ new Set();
+  const nestedDotGits = [];
+  const unlistedDirs = /* @__PURE__ */ new Set();
+  const onTree = /* @__PURE__ */ new Set();
+  const addFile = (absPath) => {
+    if (seen.has(absPath)) return;
+    seen.add(absPath);
+    const relPath = toRelativeTrackedPath(primaryRoot, absPath);
+    toProcess.push({ absPath, relPath });
+  };
+  const walkDir = async (dir, top, walkOpts = {}) => {
+    const cap = walkOpts.cap ?? maxFiles;
+    if (!walkOpts.ignoreIncomplete && incompleteReason) return;
+    if (Date.now() > deadline) {
+      incompleteReason ??= `write-tracking scan exceeded ${DEADLINE_MS2 / 1e3}s`;
+      return;
+    }
+    let entries;
+    try {
+      entries = await readdir5(dir, { withFileTypes: true });
+    } catch (err) {
+      if (!isGone(err)) unlistedDirs.add(dir);
+      return;
+    }
+    for (const entry of entries) {
+      if (top && TOP_SKIP.has(entry.name)) continue;
+      const full = path22.join(dir, entry.name);
+      if (matchesAnyDir(full, excluded)) continue;
+      if (ALWAYS_SKIP.has(entry.name)) {
+        nestedDotGits.push(full);
+      } else if (entry.isDirectory()) {
+        await walkDir(full, false, walkOpts);
+        if (!walkOpts.ignoreIncomplete && incompleteReason) return;
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
+        if (toProcess.length >= cap) {
+          incompleteReason ??= walkOpts.phase2 ? `more than ${maxFiles} files in tracked roots (git tracked/untracked files captured; gitignored scan skipped)` : `more than ${maxFiles} files in tracked roots`;
+          return;
+        }
+        addFile(full);
+        onTree.add(full);
+      }
+    }
+  };
+  const onlyIncluded = opts.includeOnly === true && (opts.includePaths?.length ?? 0) > 0;
+  const activeRoots = (onlyIncluded ? [] : roots).filter(
+    (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs))
+  );
+  const rootControl = Promise.all(activeRoots.map((root) => repoControl(root)));
+  rootControl.catch(() => {
+  });
+  for (const root of activeRoots) {
+    if (incompleteReason) break;
+    const gitFiles = await listGitNonIgnored(root);
+    if (gitFiles && gitFiles.length > 0) {
+      gitSeededRoots.add(root);
+      for (const rel of gitFiles) {
+        if (Date.now() > deadline) {
+          incompleteReason = `write-tracking scan exceeded ${DEADLINE_MS2 / 1e3}s`;
+          break;
+        }
+        const segs = rel.split("/");
+        if (segs.some((s) => ALWAYS_SKIP.has(s))) continue;
+        const full = path22.join(root, ...segs);
+        if (matchesAnyDir(full, excluded)) continue;
+        if (toProcess.length >= maxFiles) {
+          incompleteReason = `more than ${maxFiles} files in tracked roots`;
+          break;
+        }
+        addFile(full);
+      }
+    } else {
+      const own2 = await filesOfRoot(root);
+      for (const file2 of own2.filter((f) => !matchesAnyDir(f, excluded))) {
+        if (toProcess.length < maxFiles) addFile(file2);
+        else incompleteReason = `more than ${maxFiles} files in tracked roots`;
+      }
+      if (own2.length === 0) await walkDir(root, true);
+    }
+  }
+  const phase1Count = toProcess.length;
+  const phase1Incomplete = Boolean(incompleteReason);
+  if (gitSeededRoots.size > 0 && !phase1Incomplete) {
+    if (opts.previous?.gitignoredSkipped) {
+      gitignoredSkipped = true;
+      incompleteReason ??= opts.previous.incompleteReason;
+    } else {
+      for (const root of gitSeededRoots) {
+        if (incompleteReason) break;
+        await walkDir(root, true, { phase2: true });
+      }
+      if (incompleteReason) {
+        for (let i = phase1Count; i < toProcess.length; i++) {
+          seen.delete(toProcess[i].absPath);
+        }
+        toProcess.length = phase1Count;
+        gitignoredSkipped = true;
+      }
+    }
+  }
+  const named = /* @__PURE__ */ new Set();
+  const walkedTargets = [];
+  for (const rawTarget of opts.includePaths ?? []) {
+    const abs = path22.resolve(roots[0] ?? process.cwd(), rawTarget);
+    try {
+      const st = await lstat5(abs);
+      named.add(abs);
+      if (st.isDirectory()) {
+        await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1e3 });
+        if (!incompleteReason) walkedTargets.push(abs);
+      } else if (st.isFile() || st.isSymbolicLink()) {
+        addFile(abs);
+      }
+    } catch {
+    }
+  }
+  const unscannedDirs = [];
+  for (const full of activeRoots.flatMap((root) => [...TOP_SKIP].map((n) => path22.join(root, n)))) {
+    const st = await lstat5(full).catch(() => void 0);
+    const walked = st?.isDirectory() && walkedTargets.some((dir) => isEqualOrInside(full, dir));
+    if (st && !walked) unscannedDirs.push(toRelativeTrackedPath(primaryRoot, full));
+  }
+  const scanControl = async () => {
+    const own2 = await rootControl;
+    const relativeHooks = own2.some((scan2) => scan2.relativeHooks);
+    const nested = [];
+    await runPool([...new Set(nestedDotGits)], IO_CONCURRENCY, async (dotGit) => {
+      nested.push(await nestedControl(dotGit, relativeHooks));
+    });
+    const earlier = { targets: opts.previous?.control ?? [] };
+    const scan = mergeControl([earlier, ...own2, ...nested]);
+    return { targets: scan.targets, ...await readControl(scan) };
+  };
+  const controlScan = scanControl();
+  controlScan.catch(() => {
+  });
+  const prevFiles = opts.previous?.files;
+  const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
+  const entryAt = treeLookup(activeRoots, named);
+  await runPool(toProcess, IO_CONCURRENCY, async (file2) => {
+    const late = Date.now() > deadline;
+    if (late) incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS2 / 1e3}s`;
+    try {
+      const st = await lstat5(file2.absPath);
+      if (!st.isFile() && !st.isSymbolicLink()) return;
+      if (!late && !onTree.has(file2.absPath)) {
+        const entry = await entryAt(file2.absPath).catch(() => void 0);
+        if (entry) onTree.add(file2.absPath);
+      }
+      const prev = skipUnchangedHash ? prevFiles?.get(file2.absPath) : void 0;
+      const known = prev && !prev.unread && untouched(prev, st);
+      files.set(file2.absPath, known ? prev : await readEntry(file2, st, late));
+    } catch {
+    }
+  });
+  const control = await controlScan;
+  incompleteReason ??= control.unknown;
+  for (const { path: absPath, state, doubt: _doubt, ...file2 } of control.files) {
+    const relPath = toRelativeTrackedPath(primaryRoot, absPath);
+    const asked = seen.has(absPath) || roots.some((root) => isEqualOrInside(absPath, root));
+    const watchOnly = asked ? {} : { watchOnly: true };
+    files.set(absPath, { absPath, relPath, ...file2, gitState: state, ...watchOnly });
+  }
+  return {
+    roots,
+    files,
+    control: control.targets,
+    ...incompleteReason ? { incompleteReason } : {},
+    ...unlistedDirs.size ? { unlistedDirs } : {},
+    scannedRoots: activeRoots,
+    ...named.size ? { named } : {},
+    onTree,
+    ...gitignoredSkipped ? { gitignoredSkipped: true } : {},
+    ...unscannedDirs.length ? { unscannedDirs } : {}
+  };
+}
+async function findGitignored(cwd, relPaths) {
+  if (relPaths.length === 0) return /* @__PURE__ */ new Set();
+  const relativeOnly = relPaths.filter((p) => !path22.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
+  if (relativeOnly.length === 0) return /* @__PURE__ */ new Set();
+  const toSet = (raw) => new Set(
+    raw.split("\0").filter(Boolean).map((p) => p.replaceAll("\\", "/"))
+  );
+  return new Promise((resolve2) => {
+    const child = startGit(
+      [...SAFE_GIT, "check-ignore", "--stdin", "-z"],
+      {
+        cwd,
+        env: safeGitEnv(),
+        timeout: 5e3,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true
+      },
+      // git check-ignore exits 1 when none of the paths are ignored.
+      (_err, stdout) => resolve2(toSet(stdout))
+    );
+    child?.stdin?.on("error", () => {
+    });
+    child?.stdin?.end(`${relativeOnly.join("\0")}\0`);
+  });
+}
+function findWriteScopeViolations(changedAbsPaths, allowedPaths, baseDir) {
+  if (allowedPaths.length === 0) return [];
+  const allowed = allowedPaths.map((p) => canonical(p, baseDir));
+  const violations = [];
+  for (const abs of changedAbsPaths) {
+    const resolved = canonical(abs, baseDir);
+    const ok = allowed.some((target) => {
+      const rel = path22.relative(target, resolved);
+      return rel === "" || rel !== ".." && !rel.startsWith(`..${path22.sep}`) && !path22.isAbsolute(rel);
+    });
+    if (!ok) violations.push(abs);
+  }
+  return violations;
+}
+function treeLookup(roots, named = /* @__PURE__ */ new Set()) {
+  const anchors = [...roots, ...named];
+  const listings = /* @__PURE__ */ new Map();
+  const read = async (dir) => {
+    const isStart = roots.includes(dir) || dir === path22.dirname(dir) || !anchors.some((anchor2) => isEqualOrInside(dir, anchor2));
+    try {
+      if (!isStart) {
+        const own2 = named.has(dir) ? await lstat5(dir) : await entryAt(dir);
+        if (!own2?.isDirectory()) return void 0;
+      }
+      const entries = await readdir5(dir, { withFileTypes: true });
+      return new Map(entries.map((entry) => [entry.name, entry]));
+    } catch (err) {
+      if (isGone(err)) return void 0;
+      throw err;
+    }
+  };
+  const entryAt = async (file2) => {
+    const dir = path22.dirname(file2);
+    let listing = listings.get(dir);
+    if (!listing) listings.set(dir, listing = read(dir));
+    return (await listing)?.get(path22.basename(file2));
+  };
+  return entryAt;
+}
+async function completeScan(before, after) {
+  const files = new Map(after.files);
+  const unknown2 = /* @__PURE__ */ new Set();
+  const needsName = ({ absPath, gitState }) => gitState !== void 0 || Boolean(before.onTree?.has(absPath) && !before.named?.has(absPath));
+  const second = [];
+  for (const b of before.files.values()) {
+    const a = after.files.get(b.absPath);
+    const lostName = b.gitState === void 0 && needsName(b) && !after.onTree?.has(b.absPath);
+    if (!a || lostName || a.unread && !untouched(b, a)) second.push(b);
+  }
+  const controlDirs = second.filter((b) => b.gitState).map((b) => path22.dirname(b.absPath));
+  const entryAt = treeLookup(
+    [...before.scannedRoots ?? before.roots, ...controlDirs],
+    before.named
+  );
+  const deadline = Date.now() + DEADLINE_MS2;
+  await runPool(second, IO_CONCURRENCY, async (b) => {
+    const { absPath, relPath } = b;
+    const a = after.files.get(absPath);
+    const now = Date.now();
+    if (now > deadline + STAT_GRACE_MS) {
+      if (!a || !after.onTree?.has(absPath)) unknown2.add(relPath);
+      return;
+    }
+    files.delete(absPath);
+    try {
+      if (needsName(b) && !await entryAt(absPath)) return;
+      if (a && !a.unread) {
+        files.set(absPath, a);
+        return;
+      }
+      const st = await lstat5(absPath);
+      if (!st.isFile() && !st.isSymbolicLink()) return;
+      if (b.gitState !== void 0) {
+        const read = await readControlFile({ path: absPath, kind: "file" });
+        if (read) files.set(absPath, { ...b, ...read, gitState: read.state });
+        return;
+      }
+      files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, now > deadline));
+    } catch (err) {
+      if (isGone(err)) return;
+      if (a) files.set(absPath, a);
+      unknown2.add(relPath);
+    }
+  });
+  return { files, unknown: unknown2 };
+}
+function doubtAbout(before, after, unknown2) {
+  const was = before.unlistedDirs ?? /* @__PURE__ */ new Set();
+  const is = after.unlistedDirs ?? /* @__PURE__ */ new Set();
+  const locked = [.../* @__PURE__ */ new Set([...was, ...is])].filter((dir) => was.has(dir) !== is.has(dir));
+  const reasons = [
+    before.incompleteReason ?? after.incompleteReason,
+    unknown2 && `${unknown2} file(s) could not be checked after the run`,
+    locked.length && `${locked.length} folder(s) could not be listed before or after the run`
+  ];
+  return reasons.filter(Boolean).join("; ") || void 0;
+}
+async function diffFileManifests(before, after, opts) {
+  const { files: afterFiles, unknown: unknown2 } = await completeScan(before, after);
+  const allPaths = /* @__PURE__ */ new Set([...before.files.keys(), ...afterFiles.keys()]);
+  const rawChanges = [];
+  const isOutside = (file2) => !before.roots.some((root) => isEqualOrInside(file2, root));
+  for (const absPath of [...allPaths].sort()) {
+    const b = before.files.get(absPath);
+    const a = afterFiles.get(absPath);
+    if ((b ?? a)?.gitState === ROUTINE && !(b && a)) continue;
+    if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
+      continue;
+    }
+    if (b && !a && unknown2.has(b.relPath)) continue;
+    if (b && a && (b.unread || a.unread) && untouched(b, a)) continue;
+    if (!b && a) {
+      rawChanges.push({
+        absPath,
+        entry: {
+          path: a.relPath,
+          status: "added",
+          afterHash: a.sha256,
+          afterSize: a.size
+        }
+      });
+    } else if (b && !a) {
+      rawChanges.push({
+        absPath,
+        entry: {
+          path: b.relPath,
+          status: "deleted",
+          beforeHash: b.sha256,
+          beforeSize: b.size
+        }
+      });
+    } else if (b && a) {
+      const sameToGit = b.gitState !== void 0 && b.gitState === a.gitState;
+      if (b.sha256 !== a.sha256 && !sameToGit) {
+        rawChanges.push({
+          absPath,
+          entry: {
+            path: a.relPath,
+            status: "modified",
+            beforeHash: b.sha256,
+            afterHash: a.sha256,
+            beforeSize: b.size,
+            afterSize: a.size
+          }
+        });
+      } else if (b.mode !== a.mode) {
+        rawChanges.push({
+          absPath,
+          entry: {
+            path: a.relPath,
+            status: "mode_changed",
+            beforeHash: b.sha256,
+            afterHash: a.sha256,
+            beforeSize: b.size,
+            afterSize: a.size
+          }
+        });
+      }
+    }
+  }
+  const byRoot = /* @__PURE__ */ new Map();
+  const rootsDeepestFirst = [.../* @__PURE__ */ new Set([opts.cwd, ...before.roots])].sort(
+    (a, b) => b.length - a.length
+  );
+  for (const c of rawChanges) {
+    const root = rootsDeepestFirst.find((r) => {
+      const rel = path22.relative(r, c.absPath);
+      return rel !== "" && !rel.startsWith("..") && !path22.isAbsolute(rel);
+    });
+    if (!root) continue;
+    const list = byRoot.get(root) ?? [];
+    list.push({ rel: path22.relative(root, c.absPath), entry: c.entry });
+    byRoot.set(root, list);
+  }
+  await Promise.all(
+    [...byRoot].map(async ([root, list]) => {
+      const ignored = await findGitignored(
+        root,
+        list.map((c) => c.rel)
+      );
+      for (const c of list) if (ignored.has(c.rel.replaceAll("\\", "/"))) c.entry.gitignored = true;
+    })
+  );
+  rawChanges.sort(
+    (a, b) => Number(a.entry.gitignored ?? false) - Number(b.entry.gitignored ?? false)
+  );
+  const violations = opts.allowedWritePaths?.length ? findWriteScopeViolations(
+    rawChanges.map((c) => c.absPath),
+    opts.allowedWritePaths,
+    opts.cwd
+  ) : [];
+  const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
+  const reason = doubtAbout(before, after, unknown2.size);
+  const unscannedDirs = [
+    .../* @__PURE__ */ new Set([...before.unscannedDirs ?? [], ...after.unscannedDirs ?? []])
+  ];
+  const allEntries = rawChanges.map((c) => c.entry);
+  const summary = {
+    changedFiles: allEntries.slice(0, MAX_REPORTED_CHANGES),
+    totalChanged: rawChanges.length,
+    ...truncated ? { truncated: true } : {},
+    ...opts.backupDir ? { backupDir: opts.backupDir } : {},
+    ...opts.scopeLabel ? { scope: opts.scopeLabel } : {},
+    ...violations.length ? { scopeViolations: violations } : {},
+    ...reason ? { reason } : {},
+    ...unscannedDirs.length ? { unscannedDirs } : {}
+  };
+  recordFullChanges(summary, { changes: allEntries, unverified: unknown2 });
+  return summary;
+}
 async function startWriteTracking(opts) {
   const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
-  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path19.resolve(opts.cwd, dir)).filter((resolvedDir) => {
+  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path22.resolve(opts.cwd, dir)).filter((resolvedDir) => {
     const cDir = canonical(resolvedDir, opts.cwd);
     return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
   });
@@ -46544,10 +48930,10 @@ async function startWriteTracking(opts) {
 
 // src/delegation-policy.ts
 function dirsForRequest(req) {
-  const cwd = path20.resolve(req.cwd);
+  const cwd = path23.resolve(req.cwd);
   const reference = modeFor(req.tool, req.write) === "plan" ? req.referenceDirs ?? [] : [];
   const raw = [...req.dirs ?? [], ...reference, ...req.tool.extraDirs(req.args, cwd)];
-  return [...new Set(raw.map((d) => path20.isAbsolute(d) ? d : path20.resolve(cwd, d)))];
+  return [...new Set(raw.map((d) => path23.isAbsolute(d) ? d : path23.resolve(cwd, d)))];
 }
 function normalizeDelegationRequest(req) {
   assertSafePathArg("cwd", req.cwd);
@@ -46564,12 +48950,12 @@ function normalizeDelegationRequest(req) {
       "Cannot combine `project` with `session_id`; a continued conversation already belongs to its project."
     );
   }
-  const cwd = path20.resolve(req.cwd);
-  const resolveRel = (list) => list?.map((d) => path20.isAbsolute(d) ? d : path20.resolve(cwd, d));
+  const cwd = path23.resolve(req.cwd);
+  const resolveRel = (list) => list?.map((d) => path23.isAbsolute(d) ? d : path23.resolve(cwd, d));
   const resolveWritePaths = (list) => list?.map((raw) => {
     const trailing = raw.endsWith("/") || raw.endsWith("\\");
-    const resolved = path20.isAbsolute(raw) ? path20.resolve(raw) : path20.resolve(cwd, raw);
-    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path20.sep}` : resolved;
+    const resolved = path23.isAbsolute(raw) ? path23.resolve(raw) : path23.resolve(cwd, raw);
+    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path23.sep}` : resolved;
   });
   const dirs = resolveRel(req.dirs);
   const referenceDirs = resolveRel(req.referenceDirs);
@@ -46648,7 +49034,7 @@ function writeConfinementPlanFor(req, roots, cfg, confinement) {
   ];
   const profileTag = profiles.length ? `; profiles: ${profiles.join(",")}` : "";
   const worktreeCarves = resolveLinkedWorktreeCarveOuts(roots);
-  const profileCarves = resolveWriteProfileCarveOuts(profiles);
+  const profileCarves = resolveWriteProfileCarveOuts(profiles, req.client?.env, void 0, req.cwd);
   const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
   const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
   const readonlyDirs = req.referenceDirs?.length ? [...req.referenceDirs] : void 0;
@@ -47077,6 +49463,7 @@ function buildRunAgyRequest(params) {
     ...req.idleTimeoutSec !== void 0 ? { idleStallSec: req.idleTimeoutSec } : {},
     ...req.signal ? { signal: req.signal } : {},
     env,
+    ...req.client?.env ? { baseEnv: req.client.env } : {},
     onSessionId,
     ...params.onChildSpawn ? { onSpawn: params.onChildSpawn } : {},
     ...params.onUpstreamAlive ? { onUpstreamAlive: params.onUpstreamAlive } : {},
@@ -47117,17 +49504,18 @@ async function computeEffectiveRoutes(cfg, models, preference, preloaded) {
 
 // src/warm.ts
 import { spawn as spawn5 } from "node:child_process";
+import { createHash as createHash8 } from "node:crypto";
 import { rm as rm3 } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder as StringDecoder2 } from "node:string_decoder";
 
 // src/logtail.ts
-import { open as open3, stat as stat2 } from "node:fs/promises";
+import { open as open4, stat as stat4 } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 var READ_BYTES = 1024 * 1024;
 var LogTail = class {
-  constructor(path26, maxBytes = MAX_RAW_OUTPUT_BYTES) {
-    this.path = path26;
+  constructor(path29, maxBytes = MAX_RAW_OUTPUT_BYTES) {
+    this.path = path29;
     this.maxBytes = maxBytes;
   }
   path;
@@ -47142,7 +49530,7 @@ var LogTail = class {
   async append() {
     let pre;
     try {
-      pre = await stat2(this.path);
+      pre = await stat4(this.path);
     } catch {
       return false;
     }
@@ -47157,7 +49545,7 @@ var LogTail = class {
     }
     let handle;
     try {
-      handle = await open3(this.path, "r");
+      handle = await open4(this.path, "r");
     } catch {
       return false;
     }
@@ -47229,7 +49617,7 @@ var spawnSessionProcess = (file2, args, opts) => {
   const child = spawn5(file2, args, {
     cwd: opts.cwd,
     ...agyProcessOptions,
-    ...opts.env ? { env: { ...process.env, ...opts.env } } : {}
+    env: { ...opts.baseEnv ?? process.env, ...opts.env }
   });
   const decoder = new StringDecoder2("utf8");
   const errDecoder = new StringDecoder2("utf8");
@@ -47360,6 +49748,10 @@ var WarmTimeout = class extends Error {
   numTurns;
   deniedActions;
 };
+function envDigest(env) {
+  const entries = Object.entries(env).sort(([a], [b]) => a < b ? -1 : 1);
+  return createHash8("sha256").update(JSON.stringify(entries)).digest("hex");
+}
 function usageDelta(now, before) {
   const d = (a, b) => Math.max(0, a - b);
   return {
@@ -47434,7 +49826,8 @@ var WarmSessions = class {
       remoteAgent: opts.remoteAgent ?? this.cfg.remoteAgent,
       settings: this.cfg.settings ?? null,
       mode,
-      depth: opts.env?.AGY_DELEGATION_DEPTH ?? this.deps.env?.AGY_DELEGATION_DEPTH ?? null
+      depth: opts.env?.AGY_DELEGATION_DEPTH ?? this.deps.env?.AGY_DELEGATION_DEPTH ?? null,
+      baseEnv: opts.baseEnv ? envDigest(opts.baseEnv) : null
     });
   }
   /**
@@ -47734,7 +50127,8 @@ var WarmSessions = class {
       const effectiveEnv = opts.env ?? this.deps.env;
       proc = spawnFn(command.file, command.args, {
         cwd,
-        ...effectiveEnv ? { env: effectiveEnv } : {}
+        ...effectiveEnv ? { env: effectiveEnv } : {},
+        ...opts.baseEnv ? { baseEnv: opts.baseEnv } : {}
       });
     } catch (err) {
       if (logPath) void rm3(logPath, { force: true }).catch(() => {
@@ -47949,6 +50343,7 @@ async function runWarmAttempt(req, prompt, ctx) {
       timeoutMs: req.timeoutSec * 1e3,
       remainingMs: ctx.remainingMs,
       ...ctx.env ? { env: ctx.env } : {},
+      ...req.client?.env ? { baseEnv: req.client.env } : {},
       dirs,
       slashCommands: req.slashCommands,
       ...req.agent ? { agent: req.agent } : {},
@@ -48092,7 +50487,7 @@ ${err.stderr ?? ""}`) : null;
 
 // src/runner.ts
 import { spawn as spawn6 } from "node:child_process";
-import { rm as rm4, stat as stat3 } from "node:fs/promises";
+import { rm as rm4, stat as stat5 } from "node:fs/promises";
 import { StringDecoder as StringDecoder3 } from "node:string_decoder";
 
 // src/runner-settle.ts
@@ -48301,11 +50696,22 @@ ${envelope?.error ?? ""}`) : null;
 var MAX_STDERR_BYTES = 1024 * 1024;
 var MAX_TRAILING_LOG_CHARS = 1024 * 1024;
 var spawnDetached = (file2, args, opts) => {
-  const child = spawn6(file2, args, {
-    cwd: opts.cwd,
-    ...agyProcessOptions,
-    ...opts.env ? { env: { ...process.env, ...opts.env } } : {}
-  });
+  let child;
+  try {
+    child = spawn6(file2, args, {
+      cwd: opts.cwd,
+      ...agyProcessOptions,
+      env: { ...opts.baseEnv ?? process.env, ...opts.env }
+    });
+  } catch (err2) {
+    const error62 = err2;
+    return {
+      stdout: () => "",
+      stderr: () => "",
+      wait: async () => ({ code: null, error: error62 }),
+      kill: () => true
+    };
+  }
   child.stdin?.on("error", () => {
   });
   child.stdin?.end();
@@ -48374,7 +50780,7 @@ async function spawnFailure(error62, cwd, agyPath) {
   if (error62.code !== "ENOENT" && error62.code !== "ENOTDIR") {
     return new AgyFailure("agy_error", `agy failed: ${error62.message}`);
   }
-  const dir = await stat3(cwd).catch(() => void 0);
+  const dir = await stat5(cwd).catch(() => void 0);
   if (!dir) return new InvalidRequestError(`Working directory "${cwd}" does not exist.`);
   if (!dir.isDirectory())
     return new InvalidRequestError(`Working directory "${cwd}" is not a directory.`);
@@ -48506,7 +50912,8 @@ async function runAgy(req, cfg, caps, deps = {}) {
     (resolve2, reject) => {
       child = spawnAgy(command.file, command.args, {
         cwd: req.cwd,
-        ...req.env ? { env: req.env } : {}
+        ...req.env ? { env: req.env } : {},
+        ...req.baseEnv ? { baseEnv: req.baseEnv } : {}
       });
       const proc = child;
       if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {
@@ -48673,11 +51080,16 @@ async function runAgy(req, cfg, caps, deps = {}) {
             return;
           }
           const watchStream = outputFormat === "stream-json";
-          if (watchStream && !authWatchDisarmed && !authLineSeen && appended) {
-            const matched = appended.split(/\r?\n/).find((l) => classifyMessage(l) === "unauthenticated");
-            if (matched) {
-              authLineSeen = matched;
-              authLineAt = Date.now();
+          if (watchStream && !authWatchDisarmed && appended) {
+            for (const line of appended.split(/\r?\n/)) {
+              const signal = loginSignalOf(line);
+              if (signal === "ok") {
+                authLineSeen = void 0;
+                authLineAt = void 0;
+              } else if (signal === "failed" && !authLineSeen) {
+                authLineSeen = line;
+                authLineAt = Date.now();
+              }
             }
           }
           if (watchStream && !authWatchDisarmed && authLineSeen && authLineAt !== void 0 && !earlyAuthFailure && Date.now() - authLineAt >= authStallMs) {
@@ -49088,7 +51500,7 @@ async function executeAttemptWithRefresh(host, input2) {
 }
 
 // src/delegation-fanout.ts
-import path21 from "node:path";
+import path24 from "node:path";
 var liveFanoutResults = /* @__PURE__ */ new WeakMap();
 function buildFanoutSummary(legs) {
   let completed = 0;
@@ -49357,7 +51769,7 @@ async function executeFanout(params) {
   if (!background && waitSec === void 0 && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
-  const resolvedCwd = path21.resolve(req.cwd);
+  const resolvedCwd = path24.resolve(req.cwd);
   const normCwd = process.platform === "win32" ? resolvedCwd.toLowerCase() : resolvedCwd;
   const rawPrompt = req.args?.prompt;
   const semanticPrompt = typeof rawPrompt === "string" ? rawPrompt : "";
@@ -49595,7 +52007,7 @@ async function executeFanout(params) {
       tool: req.tool.name,
       lane: "read",
       priority: req.priority ?? "high",
-      cwd: path21.resolve(req.cwd),
+      cwd: path24.resolve(req.cwd),
       ...req.dirs?.length ? { dirs: req.dirs } : {},
       ...req.model ? { model: req.model, requestedModel: req.model } : {},
       ...req.effort ? { effort: req.effort } : {},
@@ -49609,7 +52021,8 @@ async function executeFanout(params) {
       ...req.writableDirs?.length ? { writableDirs: req.writableDirs } : {},
       fanoutParent: true,
       ...req.briefPrecedence ? { briefPrecedence: true } : {},
-      ...req.title ? { title: req.title } : {}
+      ...req.title ? { title: req.title } : {},
+      ...req.client ? { client: req.client } : {}
     },
     async (ctx) => {
       const startedAt = now();
@@ -50129,6 +52542,15 @@ async function executeManagedRun(host, params, ctx) {
           host.liveRuns.update(ctx.runId, { state: "running", stepType: "starting" });
         }
         const beforeSnap = plan ? await fingerprintTree() : { method: "none" };
+        const lock = writePlan.spec && await lockGitControl(writePlan.spec, roots, req.writePaths);
+        if (lock?.unknown && host.cfg.writeConfinement === "require") {
+          throw markNotStarted(
+            new AgyFailure(
+              "agy_error",
+              `Refusing write run: AGY_WRITE_CONFINEMENT=require but git hooks and configuration can be locked only in part (${lock.unknown}).`
+            )
+          );
+        }
         const collectWriteSummary = plan ? void 0 : await startWriteTracking({
           runId: ctx.runId,
           roots,
@@ -50136,7 +52558,7 @@ async function executeManagedRun(host, params, ctx) {
           writePaths: req.writePaths,
           writableDirs: req.writableDirs,
           backup: req.backup ?? host.cfg.writeBackup,
-          scopeLabel: writePlan.label,
+          scopeLabel: lock?.unknown ? `${writePlan.label}; git hooks and configuration locked only in part (${lock.unknown})` : writePlan.label,
           allowedPaths: writePlan.allowedPaths,
           scopeOnly: writePlan.spec?.scope === "paths",
           onGitBefore: (before) => ctx.onGitBefore(before),
@@ -50152,7 +52574,10 @@ async function executeManagedRun(host, params, ctx) {
           pendingScrubbed = text2;
         } : void 0;
         const denialTag = writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : void 0;
-        const writeConfinementSpec = writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
+        const writeConfinementSpec = lock && {
+          ...lock.spec,
+          ...denialTag ? { denialTag } : {}
+        };
         const seatbelt = seatbeltDenialCollector(
           host.deps,
           denialTag,
@@ -50229,7 +52654,7 @@ async function executeManagedRun(host, params, ctx) {
           if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
           else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
           host.steers.setInterruptHook(ctx.runId, () => {
-            if (turnController.signal.aborted) return false;
+            if (turnController.signal.aborted || !capturedSessionId) return false;
             turnController.abort(STEER_INTERRUPT_REASON);
             return true;
           });
@@ -51362,6 +53787,7 @@ async function resumeSingleRun(host, req) {
         ...req.title ?? spec?.title ?? prior.title ? { title: req.title ?? spec?.title ?? prior.title } : {},
         resumedFromRunId: prior.runId,
         ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        ...req.client ? { client: req.client } : {},
         ...req.signal ? { signal: req.signal } : {},
         ...req.onProgress ? { onProgress: req.onProgress } : {}
       };
@@ -51425,6 +53851,7 @@ async function resumeSingleRun(host, req) {
         // Preserve original brief across chained checkpoint resumes without wrapping handoff headers.
         originalBrief: spec?.briefExcerpt ?? "",
         ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        ...req.client ? { client: req.client } : {},
         ...req.signal ? { signal: req.signal } : {},
         ...req.onProgress ? { onProgress: req.onProgress } : {}
       };
@@ -51561,6 +53988,7 @@ async function resumeBulkRuns(host, req) {
         background: true,
         clientRef: req.clientRef,
         ...req.depthOverride !== void 0 ? { depthOverride: req.depthOverride } : {},
+        ...req.client ? { client: req.client } : {},
         _alreadyClaimed: true
       });
       const newRunId = extractDispatchedRunId(outcome);
@@ -51742,12 +54170,12 @@ var UpstreamBreaker = class {
   now;
   /** Epoch ms until which no run should start, across every bridge sharing the store. */
   holdUntil() {
-    let shared = 0;
+    let shared2 = 0;
     try {
-      shared = this.store ? sharedHoldUntil(this.store.load()) : 0;
+      shared2 = this.store ? sharedHoldUntil(this.store.load()) : 0;
     } catch {
     }
-    return Math.max(this.ownHoldUntil, shared);
+    return Math.max(this.ownHoldUntil, shared2);
   }
   /** For agy_status: what the breaker is doing now, or undefined when closed. */
   state() {
@@ -52004,7 +54432,8 @@ var Delegator = class {
   preGates;
   reprober;
   claimingResumes = /* @__PURE__ */ new Set();
-  drainingSince;
+  /** Drain of the bridge itself: a direct server's only session, or a daemon that is stopping. */
+  bridgeDrain = {};
   drainLocked = false;
   liveRuns;
   runEvents;
@@ -52023,7 +54452,7 @@ var Delegator = class {
       warm: this.warm,
       depth: this.depth,
       upstream: this.upstream.state(),
-      drain: this.drainState(),
+      drain: this.drainState(opts.client),
       preGateBlocker: (id) => this.preGates.blockerFor(id),
       preGateWaiting: this.preGates.waitingCount
     });
@@ -52099,36 +54528,50 @@ var Delegator = class {
       dispatch: (req, opts) => this.dispatch(req, opts)
     };
   }
-  /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
+  /**
+   * Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`).
+   * With a `client`, only that session's new runs are refused.
+   */
   setDraining(enabled, opts) {
+    const scope = opts?.client ?? this.bridgeDrain;
     if (enabled) {
-      this.drainingSince ??= this.deps.now?.() ?? Date.now();
+      scope.drainingSince ??= this.deps.now?.() ?? Date.now();
       if (opts?.lock) this.drainLocked = true;
     } else if (this.drainLocked) {
       throw new InvalidRequestError(
         "Drain mode was initiated by daemon shutdown and cannot be cleared via cancel_run."
       );
     } else {
-      this.drainingSince = void 0;
+      delete scope.drainingSince;
     }
-    return this.drainState();
+    return this.drainState(opts?.client);
   }
-  /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
-  drainState() {
+  /**
+   * Current drain-mode status. The counts are those of the whole bridge, also for
+   * one session's drain: an update restarts the bridge for every session.
+   */
+  drainState(client) {
     const active = this.runs.active();
     const inFlight = Math.max(this.admission.inFlight, active.running.length);
     const queued = Math.max(
       this.admission.queued + this.preGates.waitingCount,
       active.queued.length
     );
-    const draining = this.drainingSince !== void 0;
+    const since = this.bridgeDrain.drainingSince ?? client?.drainingSince;
+    const draining = since !== void 0;
+    const sessionOnly = draining && this.bridgeDrain.drainingSince === void 0;
     return {
       draining,
-      ...this.drainingSince !== void 0 ? { since: this.drainingSince } : {},
+      ...sessionOnly ? { sessionOnly } : {},
+      ...since !== void 0 ? { since } : {},
       inFlight,
       queued,
-      safeToUpdate: draining && inFlight === 0 && queued === 0
+      safeToUpdate: draining && inFlight === 0 && queued === 0 && !(sessionOnly && client?.othersAccept?.())
     };
+  }
+  assertNotDraining(client) {
+    const state = this.drainState(client);
+    if (state.draining) throw drainingError(state);
   }
   /**
    * Queues a message for a queued or running run (or replaces a queued run's prompt
@@ -52141,14 +54584,20 @@ var Delegator = class {
       allowLeadingDash: this.caps.has("--print")
     });
   }
-  /** Broadcasts a steering message to named `runIds` or every active run owned by this bridge. */
+  /** Broadcasts a steering message to named `runIds` or every active run of `client`. */
   steerRuns(targets, message, mode = "append", depthOverride) {
     assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
-    const ids = targets.allActive ? this.runs.list({ state: "active", limit: 200 }).filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout).map((r) => r.runId) : targets.runIds ?? [];
-    return steerRecords(this.steers, this.runs, ids, message, {
-      mode,
-      allowLeadingDash: this.caps.has("--print")
-    });
+    const steerable = targets.allActive ? this.runs.list({ state: "active", limit: Number.MAX_SAFE_INTEGER }).filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout).map((r) => r.runId) : targets.runIds ?? [];
+    const { client } = targets;
+    const ids = targets.allActive && client ? steerable.filter((id) => this.runs.liveHandle(id)?.client === client) : steerable;
+    const otherSessions = steerable.length - ids.length;
+    return {
+      ...steerRecords(this.steers, this.runs, ids, message, {
+        mode,
+        allowLeadingDash: this.caps.has("--print")
+      }),
+      ...otherSessions ? { otherSessions } : {}
+    };
   }
   /** See {@link QuotaInventory.accountQuota}. */
   accountQuota(forceRefresh = false) {
@@ -52304,9 +54753,7 @@ var Delegator = class {
     }
     const attempt = dup?.kind === "next-attempt" ? dup.attempt : req.idempotencyKey ? 1 : void 0;
     const priorAttemptRunId = dup?.kind === "next-attempt" ? dup.priorRunId : void 0;
-    if (!parent && this.drainingSince !== void 0) {
-      throw drainingError(this.drainState());
-    }
+    if (!parent) this.assertNotDraining(req.client);
     const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
     const waitingOnDeps = depsList.length > 0 && this.preGates.needsDependencyWait(depsList, this.runs);
     if (refuseOnWriteConflict && !waitingOnDeps && writeLockKeys.keys?.length) {
@@ -52343,7 +54790,8 @@ var Delegator = class {
         briefPrecedence,
         ...loadedPrompt ? { promptFile: loadedPrompt.path, promptSha256: loadedPrompt.sha256 } : {},
         ...req.title ? { title: req.title } : {},
-        ...req.resumedFromRunId ? { resumedFromRunId: req.resumedFromRunId } : {}
+        ...req.resumedFromRunId ? { resumedFromRunId: req.resumedFromRunId } : {},
+        ...req.client ? { client: req.client } : {}
       },
       (ctx) => executeManagedRun(
         this.managedRunHost(),
@@ -52447,9 +54895,7 @@ var Delegator = class {
       liveRuns: this.liveRuns,
       runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
-      assertNotDraining: () => {
-        if (this.drainingSince !== void 0) throw drainingError(this.drainState());
-      },
+      assertNotDraining: () => this.assertNotDraining(req.client),
       dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
       maxOutputChars: this.cfg.maxOutputChars,
       redact: this.cfg.redact,
@@ -52463,7 +54909,7 @@ var Delegator = class {
 // src/fault-log.ts
 import { randomBytes as randomBytes7 } from "node:crypto";
 import { chmodSync as chmodSync4, mkdirSync as mkdirSync8, readFileSync as readFileSync10, rmSync as rmSync10, writeFileSync as writeFileSync8 } from "node:fs";
-import path22 from "node:path";
+import path25 from "node:path";
 var MAX_FAULT_ENTRIES = 50;
 var MAX_FAULT_FILE_BYTES = 32 * 1024;
 var MAX_SUMMARY_CHARS2 = 200;
@@ -52494,7 +54940,7 @@ var VALID_COMPONENTS = /* @__PURE__ */ new Set([
   "daemon"
 ]);
 function faultsFile(env = process.env) {
-  return path22.join(cacheDir(env), "faults.jsonl");
+  return path25.join(cacheDir(env), "faults.jsonl");
 }
 function sanitizeField(raw, maxChars) {
   const scrubbed = redact(raw).text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -52600,7 +55046,7 @@ var FileFaultLog = class {
     const entry = normalizeEntry(input2, this.now());
     const merged = mergeFault(this.loadAll(), entry);
     const body = serializeBounded(merged);
-    const dir = path22.dirname(this.file);
+    const dir = path25.dirname(this.file);
     try {
       mkdirSync8(dir, { recursive: true, mode: 448 });
       try {
@@ -52854,9 +55300,341 @@ function progressReporter(ctx, scrub, heartbeatMs = DEFAULT_HEARTBEAT_MS, meta3 
   };
 }
 
+// src/render-ops.ts
+function safeField(text2, max = 300, redactOutput = true) {
+  const scrubbed = redactOutput ? redact(text2).text : text2;
+  return headerSafe(scrubbed, max);
+}
+function shortHash(hash2) {
+  if (!hash2) return "none";
+  return /^(?:meta|symlink|unreadable|unread):/.test(hash2) ? hash2 : hash2.slice(0, 12);
+}
+function changedCount(summary) {
+  return `${summary.totalChanged}${summary.reason ? "+" : ""}`;
+}
+function formatChangedFile(f) {
+  const code = f.status === "added" ? "A" : f.status === "deleted" ? "D" : f.status === "mode_changed" ? "T" : "M";
+  const tag = f.gitignored ? " [gitignored]" : "";
+  const hashes = f.status === "added" ? `sha256:${shortHash(f.afterHash)}` : f.status === "deleted" ? `was sha256:${shortHash(f.beforeHash)}` : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
+  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
+}
+function renderGitTruthLines(git, redactOutput = true) {
+  const lines = [];
+  const head = git.beforeHead && git.afterHead ? git.beforeHead === git.afterHead ? `${git.afterHead.slice(0, 12)} (unchanged)` : `${git.beforeHead.slice(0, 12)} -> ${git.afterHead.slice(0, 12)}` : git.afterHead ? `(unborn) -> ${git.afterHead.slice(0, 12)}` : git.beforeHead ? `${git.beforeHead.slice(0, 12)} -> (unborn)` : "unborn";
+  const branch = git.branch ? ` | branch: ${safeField(git.branch, 120, redactOutput)}` : "";
+  const commitCount = git.totalCommits ?? git.commits?.length ?? 0;
+  const commitsTag = commitCount > 0 ? ` | ${commitCount} commit(s)` : "";
+  const dirtyTag = git.porcelain?.length ? ` | ${git.porcelain.length}${git.porcelainTruncated ? "+" : ""} dirty path(s)` : ` | working tree ${emptyStatusText(git)}`;
+  lines.push(`git truth: HEAD ${head}${branch}${commitsTag}${dirtyTag}`);
+  if (git.commits?.length) {
+    for (const c of git.commits.slice(0, 10)) {
+      lines.push(`  commit ${c.sha.slice(0, 12)} ${safeField(c.subject, 200, redactOutput)}`);
+    }
+    const total = git.totalCommits ?? git.commits.length;
+    if (total > 10) lines.push(`  ... and ${total - 10} more commit(s)`);
+  }
+  if (git.diffStat) {
+    lines.push("git diff --stat:");
+    for (const l of git.diffStat.split(/\r?\n/)) {
+      lines.push(`  ${safeField(l, 240, redactOutput)}`);
+    }
+  }
+  if (git.porcelain?.length) {
+    lines.push(
+      `git status --porcelain (${git.porcelain.length}${git.porcelainTruncated ? "+" : ""}):`
+    );
+    for (const l of git.porcelain.slice(0, 20)) {
+      lines.push(`  ${safeField(l, 240, redactOutput)}`);
+    }
+    if (git.porcelain.length > 20 || git.porcelainTruncated) {
+      lines.push("  ... (more paths in git status)");
+    }
+  }
+  return lines;
+}
+function renderSeatbeltDenialLines(denials, redactOutput = true) {
+  if (!denials?.length) return [];
+  const total = denials.reduce((sum, d) => sum + d.count, 0);
+  const lines = [
+    `SEATBELT WRITE DENIALS (${denials.length} path(s), ${total} event(s) blocked by macOS sandbox; add write_profiles or scratch_dir/writable_dirs if expected):`
+  ];
+  for (const d of denials.slice(0, 15)) {
+    const times = d.count > 1 ? ` (x${d.count})` : "";
+    lines.push(
+      `  ${safeField(d.process, 60, false)}: ${safeField(d.operation, 60, false)} ${safeField(d.path, 260, redactOutput)}${times}`
+    );
+  }
+  if (denials.length > 15) {
+    lines.push(`  ... and ${denials.length - 15} more denied path(s)`);
+  }
+  return lines;
+}
+function renderWriteSummaryLines(summary, maxShown = 40, runView = false, redactOutput = true) {
+  const lines = [];
+  if (summary.git) {
+    lines.push(...renderGitTruthLines(summary.git, redactOutput));
+  }
+  if (summary.scopeViolations?.length) {
+    lines.push(
+      `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ${summary.scopeViolations.slice(0, 10).map((v) => safeField(v, 200, redactOutput)).join(", ")}${summary.scopeViolations.length > 10 ? "\u2026" : ""}`
+    );
+  }
+  const unscanned = summary.unscannedDirs?.length ? [
+    `not scanned: ${summary.unscannedDirs.map((d) => safeField(d, 200, redactOutput)).join(", ")} (dependency and build folders; a change in them is listed only for files git does not ignore)`
+  ] : [];
+  if (summary.totalChanged === 0) {
+    lines.push(
+      summary.reason ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})` : "changed files: none",
+      ...unscanned
+    );
+    return lines;
+  }
+  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
+  const noteParts = [
+    ...summary.truncated ? ["list truncated"] : [],
+    ...summary.reason ? [`scan note: ${safeField(summary.reason, 200, redactOutput)}`] : []
+  ];
+  lines.push(
+    `write summary: every file changed under the run's roots while it ran, by any process (not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
+    `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
+    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile)
+  );
+  const shown = Math.min(summary.changedFiles.length, maxShown);
+  const total = Math.max(summary.totalChanged, summary.changedFiles.length);
+  if (total > shown) {
+    lines.push(
+      runView ? `  \u2026 and ${total - shown} more not recorded (a run keeps its first ${shown}; with backup: true its backup manifest lists every file)` : `  \u2026 and ${total - shown} more (inspect via get_run)`
+    );
+  }
+  lines.push(...unscanned);
+  return lines;
+}
+function renderSteerResult(res, nonce) {
+  const rec = res.record;
+  const mode = res.mode ?? "append";
+  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode !== "append" ? ` | mode: ${mode}` : ""}`;
+  if (res.accepted) {
+    if (mode === "replace") {
+      return `${head}
+[${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run the new prompt when this run starts. get_run shows whether it was delivered.`;
+    }
+    if (mode === "interrupt" && res.interrupted) {
+      return `${head}
+[${SERVER_NAME} ${nonce}] interrupting active turn and queueing steer #${res.position}: partial output is preserved and the steered turn will start immediately inside the same run, slot, and write lock. get_run shows whether it was delivered.`;
+    }
+    if (rec.state === "queued") {
+      return `${head}
+[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: this run is still queued, so it will be folded into turn 1's prompt when the run starts (or sent when the current turn ends if it starts first). get_run shows whether it was delivered.`;
+    }
+    const deadline = rec.deadline !== void 0 ? ` Execution deadline: ${new Date(rec.deadline).toISOString()}.` : "";
+    const notInterrupted = mode === "interrupt" ? "the active turn was not interrupted, because it has no session to continue yet or is already stopping; " : "";
+    return `${head}
+[${SERVER_NAME} ${nonce}] ${notInterrupted}queued as steer #${res.position}: it is sent when the run's current turn ends, as the next turn of the same conversation.${deadline} get_run shows whether it was delivered.`;
+  }
+  const follow = rec.sessionId ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".` : "";
+  return `${head}
+[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
+}
+function otherSessionsLine(count, action) {
+  return `left alone: ${count} active run(s) that other host sessions started. To ${action} one of them, pass its run_id (list_runs with state="active" shows them).`;
+}
+function structuredSteerBroadcast(res) {
+  return {
+    mode: res.mode,
+    total: res.total,
+    accepted: res.accepted,
+    rejected: res.rejected,
+    results: res.results.map((r) => ({
+      run_id: r.runId,
+      accepted: r.accepted,
+      mode: r.mode,
+      ...r.interrupted ? { interrupted: true } : {},
+      ...r.state ? { state: r.state } : {},
+      ...r.position !== void 0 ? { position: r.position } : {},
+      ...r.reason ? { reason: r.reason } : {}
+    }))
+  };
+}
+function renderSteerBroadcast(res, nonce) {
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] steer_run broadcast | mode: ${res.mode} | ${res.accepted} of ${res.total} accepted`
+  ];
+  if (res.otherSessions) {
+    lines.push(`[${SERVER_NAME} ${nonce}] ${otherSessionsLine(res.otherSessions, "steer")}`);
+  }
+  if (res.total === 0) {
+    lines.push(
+      `[${SERVER_NAME} ${nonce}] no active runs ${res.otherSessions ? "of this session" : "owned by this bridge"} to steer.`
+    );
+    return lines.join("\n");
+  }
+  for (const r of res.results) {
+    const state = r.state ? ` [${safeField(r.state, 30, false)}]` : "";
+    const detail = r.accepted ? r.mode === "replace" ? "queued prompt replaced in place" : r.interrupted ? `interrupting active turn (steer #${r.position})` : r.mode === "interrupt" && r.state === "running" ? `not interrupted yet, queued as steer #${r.position} for the end of the turn` : `queued as steer #${r.position}` : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
+    lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
+  }
+  return lines.join("\n");
+}
+function structuredCancelOutcomes(res) {
+  return [
+    ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
+    ...(res.paused ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "paused",
+      state: "paused",
+      ...c.checkpoint ? { checkpoint: c.checkpoint } : {}
+    })),
+    ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
+    ...(res.unconfirmed ?? []).map((c) => ({
+      run_id: c.runId,
+      status: "unconfirmed",
+      state: c.state
+    })),
+    ...res.alreadyFinished.map((c) => ({
+      run_id: c.runId,
+      status: "already_finished",
+      state: c.state
+    })),
+    ...res.otherProcess.map((c) => ({
+      run_id: c.runId,
+      status: "other_process",
+      state: c.state,
+      pid: c.pid
+    })),
+    ...res.notFound.map((run_id) => ({ run_id, status: "not_found" }))
+  ];
+}
+function renderCancelResult(res, nonce, drain) {
+  const lines = [];
+  if (drain) {
+    lines.push(
+      drain.draining ? drain.safeToUpdate ? "drain mode: ON - SAFE TO UPDATE (0 in-flight, 0 queued)" : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update` : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`
+    );
+    lines.push(...sessionDrainNote(drain));
+  }
+  for (const c of res.pending ?? [])
+    lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);
+  for (const c of res.unconfirmed ?? [])
+    lines.push(
+      `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`
+    );
+  if (res.paused?.length) {
+    lines.push(`paused (${res.paused.length}):`);
+    for (const c of res.paused) {
+      const saved = c.checkpoint?.saved !== false;
+      const canResume = c.canResume ?? Boolean(saved && c.checkpoint?.hasBrief || c.sessionId || c.writeSummary);
+      const resumeHint = !canResume ? "no recovery brief or output available; re-dispatch with full prompt" : saved ? `resume with follow_up(resume_run_id="${c.runId}")` : `fallback resume available via follow_up(resume_run_id="${c.runId}")`;
+      const statusPart = !saved ? c.previousState === "queued" ? "paused while queued - checkpoint file could not be saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed; checkpoint file could not be saved` : "paused while running write turn - checkpoint file could not be saved" : "paused - checkpoint file could not be saved" : c.previousState === "queued" ? "paused while queued - checkpoint saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed` : "paused while running write turn - checkpoint saved" : "paused cleanly - checkpoint saved";
+      const note = `${statusPart}; ${resumeHint}`;
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
+      );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
+    }
+  }
+  if (res.cancelled.length) {
+    lines.push(`cancelled (${res.cancelled.length}):`);
+    for (const c of res.cancelled) {
+      const note = c.fanoutNotPausable ? `cancelled fan-out parent (not resumably pausable as a group; pause or resume individual leg run_ids${c.fanoutLegs?.length ? `: ${c.fanoutLegs.join(", ")}` : ""})` : c.previousState === "queued" ? "dequeued before start - zero side effects" : c.hadSideEffects ? c.writeSummary ? `cancelled while running write turn - ${changedCount(c.writeSummary)} file(s) changed` : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files" : "cancelled while running";
+      lines.push(
+        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
+      );
+      if (c.writeSummary) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+          lines.push(`    ${wsLine}`);
+        }
+      }
+    }
+  }
+  if (res.alreadyFinished.length) {
+    lines.push(
+      `already finished (${res.alreadyFinished.length}): ` + res.alreadyFinished.map((f) => `${f.runId} (${f.state})`).join(", ")
+    );
+  }
+  for (const o of res.otherProcess) {
+    lines.push(
+      `not cancelled: ${o.runId} is ${o.state} in another bridge process (pid ${o.pid}); cancel it from the session that started it`
+    );
+  }
+  if (res.notFound.length) {
+    lines.push(`not found: ${res.notFound.join(", ")}`);
+  }
+  if (lines.length === 0) {
+    lines.push(
+      `no matching active or queued runs${res.otherSessions ? " of this session" : ""} to cancel`
+    );
+  }
+  if (res.otherSessions) lines.push(otherSessionsLine(res.otherSessions, "cancel"));
+  return `[${SERVER_NAME} ${nonce}] cancel_run
+${lines.join("\n")}`;
+}
+function structuredBulkResumeResult(res) {
+  return {
+    dry_run: res.dryRun,
+    mode: res.mode,
+    total: res.total,
+    resumed: res.resumed,
+    ...res.dryRun ? { would_resume: res.wouldResume } : {},
+    skipped: res.skipped,
+    failed: res.failed,
+    resumed_run_ids: res.resumedRunIds,
+    items: res.items.map((it) => ({
+      prior_run_id: it.priorRunId,
+      ...it.priorState ? { prior_state: it.priorState } : {},
+      ...it.tool ? { tool: it.tool } : {},
+      ...it.cwd ? { cwd: it.cwd } : {},
+      action: it.action,
+      ...it.newRunId ? { new_run_id: it.newRunId } : {},
+      ...it.mode ? { mode: it.mode } : {},
+      ...it.model ? { model: it.model } : {},
+      ...it.reason ? { reason: it.reason } : {}
+    }))
+  };
+}
+function renderBulkResumeResult(res, nonce, redactOutput = true) {
+  const summary = res.dryRun ? `${res.wouldResume} would resume, ${res.skipped} skipped (dry_run)` : `${res.resumed} resumed, ${res.skipped} skipped, ${res.failed} failed`;
+  const lines = [
+    `[${SERVER_NAME} ${nonce}] follow_up bulk recovery | mode: ${res.mode} | ${summary}`
+  ];
+  if (res.total === 0) {
+    lines.push(`[${SERVER_NAME} ${nonce}] no matching paused or interrupted runs found.`);
+    return lines.join("\n");
+  }
+  for (const it of res.items) {
+    const st = it.priorState ? ` [${it.priorState}]` : "";
+    const detail = it.action === "resumed" ? `resumed -> ${safeField(it.newRunId ?? "unknown", 80, false)}${it.model ? ` (model=${safeField(it.model, 120, redactOutput)})` : ""}` : it.action === "would_resume" ? `would resume (${it.mode ?? res.mode})` : `${it.action}: ${safeField(it.reason ?? "unknown", 240, redactOutput)}`;
+    lines.push(
+      `[${SERVER_NAME} ${nonce}]   ${safeField(it.priorRunId, 80, false)}${st}: ${detail}`
+    );
+  }
+  if (res.resumedRunIds.length > 0) {
+    const chunkSize = 32;
+    if (res.resumedRunIds.length <= chunkSize) {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`
+      );
+    } else {
+      lines.push(
+        `[${SERVER_NAME} ${nonce}] Poll resumed runs in batches of <=${chunkSize} (get_run accepts up to ${chunkSize} run_ids per call):`
+      );
+      for (let i = 0; i < res.resumedRunIds.length; i += chunkSize) {
+        const batch = res.resumedRunIds.slice(i, i + chunkSize);
+        lines.push(
+          `[${SERVER_NAME} ${nonce}]   get_run(run_ids=[${batch.map((id) => `"${id}"`).join(", ")}], wait_sec=60)`
+        );
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
 // src/upstream-agy.ts
-var UPSTREAM_AGY_VERSION = "1.5.30";
-var UPSTREAM_AGY_RELEASE_URL = "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30";
+var UPSTREAM_AGY_VERSION = "1.6.2";
+var UPSTREAM_AGY_RELEASE_URL = "https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2";
 
 // src/render-status.ts
 function formatAgeSec(from, to = Date.now()) {
@@ -52934,7 +55712,8 @@ function renderStatus(status, available, nonce, version2, protocolLabel, effecti
     ...renderBridgeSpend(status.bridgeSpend),
     ...renderBurnRate(status.burnRate),
     ...status.drain?.draining ? [
-      status.drain.safeToUpdate ? `drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued${status.drain.since ? `; draining ${formatAgeSec(status.drain.since, now)}` : ""})` : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`
+      status.drain.safeToUpdate ? `drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued${status.drain.since ? `; draining ${formatAgeSec(status.drain.since, now)}` : ""})` : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`,
+      ...sessionDrainNote(status.drain)
     ] : [],
     ...status.upstream ? [upstreamLine(status.upstream, diagnostics?.login)] : [],
     ...loginLine ? [loginLine] : [],
@@ -52974,7 +55753,7 @@ function renderStatus(status, available, nonce, version2, protocolLabel, effecti
       const end = r.finishedAt ?? now;
       const elapsed = r.startedAt ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}` : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
       lines.push(
-        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`
+        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${changedCount(r.writeSummary)} file(s)` : ""}`
       );
     }
   }
@@ -53036,319 +55815,10 @@ function renderStatus(status, available, nonce, version2, protocolLabel, effecti
 ${lines.join("\n")}`;
 }
 
-// src/render-ops.ts
-function safeField(text2, max = 300, redactOutput = true) {
-  const scrubbed = redactOutput ? redact(text2).text : text2;
-  return headerSafe(scrubbed, max);
-}
-function shortHash(hash2) {
-  if (!hash2) return "none";
-  return hash2.startsWith("meta:") || hash2.startsWith("symlink:") || hash2.startsWith("unreadable:") ? hash2 : hash2.slice(0, 12);
-}
-function formatChangedFile(f) {
-  const code = f.status === "added" ? "A" : f.status === "deleted" ? "D" : f.status === "mode_changed" ? "T" : "M";
-  const tag = f.gitignored ? " [gitignored]" : "";
-  const hashes = f.status === "added" ? `sha256:${shortHash(f.afterHash)}` : f.status === "deleted" ? `was sha256:${shortHash(f.beforeHash)}` : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
-  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
-}
-function renderGitTruthLines(git, redactOutput = true) {
-  const lines = [];
-  const head = git.beforeHead && git.afterHead ? git.beforeHead === git.afterHead ? `${git.afterHead.slice(0, 12)} (unchanged)` : `${git.beforeHead.slice(0, 12)} -> ${git.afterHead.slice(0, 12)}` : git.afterHead ? `(unborn) -> ${git.afterHead.slice(0, 12)}` : git.beforeHead ? `${git.beforeHead.slice(0, 12)} -> (unborn)` : "unborn";
-  const branch = git.branch ? ` | branch: ${safeField(git.branch, 120, redactOutput)}` : "";
-  const commitCount = git.totalCommits ?? git.commits?.length ?? 0;
-  const commitsTag = commitCount > 0 ? ` | ${commitCount} commit(s)` : "";
-  const dirtyTag = git.porcelain?.length ? ` | ${git.porcelain.length}${git.porcelainTruncated ? "+" : ""} dirty path(s)` : " | working tree clean";
-  lines.push(`git truth: HEAD ${head}${branch}${commitsTag}${dirtyTag}`);
-  if (git.commits?.length) {
-    for (const c of git.commits.slice(0, 10)) {
-      lines.push(`  commit ${c.sha.slice(0, 12)} ${safeField(c.subject, 200, redactOutput)}`);
-    }
-    const total = git.totalCommits ?? git.commits.length;
-    if (total > 10) lines.push(`  ... and ${total - 10} more commit(s)`);
-  }
-  if (git.diffStat) {
-    lines.push("git diff --stat:");
-    for (const l of git.diffStat.split(/\r?\n/)) {
-      lines.push(`  ${safeField(l, 240, redactOutput)}`);
-    }
-  }
-  if (git.porcelain?.length) {
-    lines.push(
-      `git status --porcelain (${git.porcelain.length}${git.porcelainTruncated ? "+" : ""}):`
-    );
-    for (const l of git.porcelain.slice(0, 20)) {
-      lines.push(`  ${safeField(l, 240, redactOutput)}`);
-    }
-    if (git.porcelain.length > 20 || git.porcelainTruncated) {
-      lines.push("  ... (more paths in git status)");
-    }
-  }
-  return lines;
-}
-function renderSeatbeltDenialLines(denials, redactOutput = true) {
-  if (!denials?.length) return [];
-  const total = denials.reduce((sum, d) => sum + d.count, 0);
-  const lines = [
-    `SEATBELT WRITE DENIALS (${denials.length} path(s), ${total} event(s) blocked by macOS sandbox; add write_profiles or scratch_dir/writable_dirs if expected):`
-  ];
-  for (const d of denials.slice(0, 15)) {
-    const times = d.count > 1 ? ` (x${d.count})` : "";
-    lines.push(
-      `  ${safeField(d.process, 60, false)}: ${safeField(d.operation, 60, false)} ${safeField(d.path, 260, redactOutput)}${times}`
-    );
-  }
-  if (denials.length > 15) {
-    lines.push(`  ... and ${denials.length - 15} more denied path(s)`);
-  }
-  return lines;
-}
-function renderWriteSummaryLines(summary, maxShown = 40, runView = false, redactOutput = true) {
-  const lines = [];
-  if (summary.git) {
-    lines.push(...renderGitTruthLines(summary.git, redactOutput));
-  }
-  if (summary.scopeViolations?.length) {
-    lines.push(
-      `WRITE SCOPE VIOLATION - ${summary.scopeViolations.length} file(s) changed outside the allowed write scope: ${summary.scopeViolations.slice(0, 10).map((v) => safeField(v, 200, redactOutput)).join(", ")}${summary.scopeViolations.length > 10 ? "\u2026" : ""}`
-    );
-  }
-  if (summary.totalChanged === 0) {
-    lines.push(
-      summary.reason ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})` : "changed files: none"
-    );
-    return lines;
-  }
-  const ignoredCount = summary.changedFiles.filter((f) => f.gitignored).length;
-  const noteParts = [
-    ...summary.truncated ? ["list truncated"] : [],
-    ...summary.reason ? [`scan note: ${safeField(summary.reason, 200, redactOutput)}`] : []
-  ];
-  lines.push(
-    `write summary: every file changed under the run's roots while it ran, by any process (not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
-    `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
-    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile)
-  );
-  const shown = Math.min(summary.changedFiles.length, maxShown);
-  const total = Math.max(summary.totalChanged, summary.changedFiles.length);
-  if (total > shown) {
-    lines.push(
-      runView ? `  \u2026 and ${total - shown} more not recorded (a run keeps its first ${shown}; with backup: true its backup manifest lists every file)` : `  \u2026 and ${total - shown} more (inspect via get_run)`
-    );
-  }
-  return lines;
-}
-function renderSteerResult(res, nonce) {
-  const rec = res.record;
-  const mode = res.mode ?? "append";
-  const head = `[${SERVER_NAME} ${nonce}] steer_run | run: ${rec.runId} | state: ${rec.state}${mode !== "append" ? ` | mode: ${mode}` : ""}`;
-  if (res.accepted) {
-    if (mode === "replace") {
-      return `${head}
-[${SERVER_NAME} ${nonce}] queued prompt replaced in place: turn 1 will run the new prompt when this run starts. get_run shows whether it was delivered.`;
-    }
-    if (mode === "interrupt" && res.interrupted) {
-      return `${head}
-[${SERVER_NAME} ${nonce}] interrupting active turn and queueing steer #${res.position}: partial output is preserved and the steered turn will start immediately inside the same run, slot, and write lock. get_run shows whether it was delivered.`;
-    }
-    if (rec.state === "queued") {
-      return `${head}
-[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: this run is still queued, so it will be folded into turn 1's prompt when the run starts (or sent when the current turn ends if it starts first). get_run shows whether it was delivered.`;
-    }
-    const deadline = rec.deadline !== void 0 ? ` Execution deadline: ${new Date(rec.deadline).toISOString()}.` : "";
-    return `${head}
-[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the run's current turn ends, as the next turn of the same conversation.${deadline} get_run shows whether it was delivered.`;
-  }
-  const follow = rec.sessionId ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".` : "";
-  return `${head}
-[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
-}
-function structuredSteerBroadcast(res) {
-  return {
-    mode: res.mode,
-    total: res.total,
-    accepted: res.accepted,
-    rejected: res.rejected,
-    results: res.results.map((r) => ({
-      run_id: r.runId,
-      accepted: r.accepted,
-      mode: r.mode,
-      ...r.interrupted ? { interrupted: true } : {},
-      ...r.state ? { state: r.state } : {},
-      ...r.position !== void 0 ? { position: r.position } : {},
-      ...r.reason ? { reason: r.reason } : {}
-    }))
-  };
-}
-function renderSteerBroadcast(res, nonce) {
-  const lines = [
-    `[${SERVER_NAME} ${nonce}] steer_run broadcast | mode: ${res.mode} | ${res.accepted} of ${res.total} accepted`
-  ];
-  if (res.total === 0) {
-    lines.push(`[${SERVER_NAME} ${nonce}] no active runs owned by this bridge to steer.`);
-    return lines.join("\n");
-  }
-  for (const r of res.results) {
-    const state = r.state ? ` [${safeField(r.state, 30, false)}]` : "";
-    const detail = r.accepted ? r.mode === "replace" ? "queued prompt replaced in place" : r.interrupted ? `interrupting active turn (steer #${r.position})` : `queued as steer #${r.position}` : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
-    lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
-  }
-  return lines.join("\n");
-}
-function structuredCancelOutcomes(res) {
-  return [
-    ...res.cancelled.map((c) => ({ run_id: c.runId, status: "cancelled", state: "cancelled" })),
-    ...(res.paused ?? []).map((c) => ({
-      run_id: c.runId,
-      status: "paused",
-      state: "paused",
-      ...c.checkpoint ? { checkpoint: c.checkpoint } : {}
-    })),
-    ...(res.pending ?? []).map((c) => ({ run_id: c.runId, status: "pending", state: c.state })),
-    ...(res.unconfirmed ?? []).map((c) => ({
-      run_id: c.runId,
-      status: "unconfirmed",
-      state: c.state
-    })),
-    ...res.alreadyFinished.map((c) => ({
-      run_id: c.runId,
-      status: "already_finished",
-      state: c.state
-    })),
-    ...res.otherProcess.map((c) => ({
-      run_id: c.runId,
-      status: "other_process",
-      state: c.state,
-      pid: c.pid
-    })),
-    ...res.notFound.map((run_id) => ({ run_id, status: "not_found" }))
-  ];
-}
-function renderCancelResult(res, nonce, drain) {
-  const lines = [];
-  if (drain) {
-    lines.push(
-      drain.draining ? drain.safeToUpdate ? "drain mode: ON - SAFE TO UPDATE (0 in-flight, 0 queued)" : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update` : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`
-    );
-  }
-  for (const c of res.pending ?? [])
-    lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);
-  for (const c of res.unconfirmed ?? [])
-    lines.push(
-      `stop unconfirmed: ${c.runId}. A child process may still be running. Inspect the workspace before retrying.`
-    );
-  if (res.paused?.length) {
-    lines.push(`paused (${res.paused.length}):`);
-    for (const c of res.paused) {
-      const saved = c.checkpoint?.saved !== false;
-      const canResume = c.canResume ?? Boolean(saved && c.checkpoint?.hasBrief || c.sessionId || c.writeSummary);
-      const resumeHint = !canResume ? "no recovery brief or output available; re-dispatch with full prompt" : saved ? `resume with follow_up(resume_run_id="${c.runId}")` : `fallback resume available via follow_up(resume_run_id="${c.runId}")`;
-      const statusPart = !saved ? c.previousState === "queued" ? "paused while queued - checkpoint file could not be saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved` : "paused while running write turn - checkpoint file could not be saved" : "paused - checkpoint file could not be saved" : c.previousState === "queued" ? "paused while queued - checkpoint saved" : c.hadSideEffects ? c.writeSummary ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed` : "paused while running write turn - checkpoint saved" : "paused cleanly - checkpoint saved";
-      const note = `${statusPart}; ${resumeHint}`;
-      lines.push(
-        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
-      );
-      if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
-          lines.push(`    ${wsLine}`);
-        }
-      }
-    }
-  }
-  if (res.cancelled.length) {
-    lines.push(`cancelled (${res.cancelled.length}):`);
-    for (const c of res.cancelled) {
-      const note = c.fanoutNotPausable ? `cancelled fan-out parent (not resumably pausable as a group; pause or resume individual leg run_ids${c.fanoutLegs?.length ? `: ${c.fanoutLegs.join(", ")}` : ""})` : c.previousState === "queued" ? "dequeued before start - zero side effects" : c.hadSideEffects ? c.writeSummary ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed` : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files" : "cancelled while running";
-      lines.push(
-        `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
-      );
-      if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
-          lines.push(`    ${wsLine}`);
-        }
-      }
-    }
-  }
-  if (res.alreadyFinished.length) {
-    lines.push(
-      `already finished (${res.alreadyFinished.length}): ` + res.alreadyFinished.map((f) => `${f.runId} (${f.state})`).join(", ")
-    );
-  }
-  for (const o of res.otherProcess) {
-    lines.push(
-      `not cancelled: ${o.runId} is ${o.state} in another bridge process (pid ${o.pid}); cancel it from the session that started it`
-    );
-  }
-  if (res.notFound.length) {
-    lines.push(`not found: ${res.notFound.join(", ")}`);
-  }
-  if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
-  return `[${SERVER_NAME} ${nonce}] cancel_run
-${lines.join("\n")}`;
-}
-function structuredBulkResumeResult(res) {
-  return {
-    dry_run: res.dryRun,
-    mode: res.mode,
-    total: res.total,
-    resumed: res.resumed,
-    ...res.dryRun ? { would_resume: res.wouldResume } : {},
-    skipped: res.skipped,
-    failed: res.failed,
-    resumed_run_ids: res.resumedRunIds,
-    items: res.items.map((it) => ({
-      prior_run_id: it.priorRunId,
-      ...it.priorState ? { prior_state: it.priorState } : {},
-      ...it.tool ? { tool: it.tool } : {},
-      ...it.cwd ? { cwd: it.cwd } : {},
-      action: it.action,
-      ...it.newRunId ? { new_run_id: it.newRunId } : {},
-      ...it.mode ? { mode: it.mode } : {},
-      ...it.model ? { model: it.model } : {},
-      ...it.reason ? { reason: it.reason } : {}
-    }))
-  };
-}
-function renderBulkResumeResult(res, nonce, redactOutput = true) {
-  const summary = res.dryRun ? `${res.wouldResume} would resume, ${res.skipped} skipped (dry_run)` : `${res.resumed} resumed, ${res.skipped} skipped, ${res.failed} failed`;
-  const lines = [
-    `[${SERVER_NAME} ${nonce}] follow_up bulk recovery | mode: ${res.mode} | ${summary}`
-  ];
-  if (res.total === 0) {
-    lines.push(`[${SERVER_NAME} ${nonce}] no matching paused or interrupted runs found.`);
-    return lines.join("\n");
-  }
-  for (const it of res.items) {
-    const st = it.priorState ? ` [${it.priorState}]` : "";
-    const detail = it.action === "resumed" ? `resumed -> ${safeField(it.newRunId ?? "unknown", 80, false)}${it.model ? ` (model=${safeField(it.model, 120, redactOutput)})` : ""}` : it.action === "would_resume" ? `would resume (${it.mode ?? res.mode})` : `${it.action}: ${safeField(it.reason ?? "unknown", 240, redactOutput)}`;
-    lines.push(
-      `[${SERVER_NAME} ${nonce}]   ${safeField(it.priorRunId, 80, false)}${st}: ${detail}`
-    );
-  }
-  if (res.resumedRunIds.length > 0) {
-    const chunkSize = 32;
-    if (res.resumedRunIds.length <= chunkSize) {
-      lines.push(
-        `[${SERVER_NAME} ${nonce}] Use get_run(run_ids=[${res.resumedRunIds.map((id) => `"${id}"`).join(", ")}], wait_sec=60) to wait for resumed runs.`
-      );
-    } else {
-      lines.push(
-        `[${SERVER_NAME} ${nonce}] Poll resumed runs in batches of <=${chunkSize} (get_run accepts up to ${chunkSize} run_ids per call):`
-      );
-      for (let i = 0; i < res.resumedRunIds.length; i += chunkSize) {
-        const batch = res.resumedRunIds.slice(i, i + chunkSize);
-        lines.push(
-          `[${SERVER_NAME} ${nonce}]   get_run(run_ids=[${batch.map((id) => `"${id}"`).join(", ")}], wait_sec=60)`
-        );
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
 // src/render.ts
-function formatPromptFileMeta(file2, sha256, redactOutput = true) {
+function formatPromptFileMeta(file2, sha2562, redactOutput = true) {
   if (!file2) return void 0;
-  const hash2 = sha256 ? ` (sha256:${safeField(sha256.slice(0, 12), 16, false)})` : "";
+  const hash2 = sha2562 ? ` (sha256:${safeField(sha2562.slice(0, 12), 16, false)})` : "";
   return `prompt-file: ${safeField(file2, 200, redactOutput)}${hash2}`;
 }
 function formatOutputFileMeta(file2, bytes, redactOutput = true) {
@@ -53886,6 +56356,7 @@ function structuredRunSummary(r) {
     ...(r.lastStep ?? r.liveSteps) !== void 0 ? { last_step: r.lastStep ?? r.liveSteps } : {},
     ...r.lastProgressAt !== void 0 ? { last_progress_at: r.lastProgressAt } : {},
     ...r.writeSummary ? { changed_files: r.writeSummary.totalChanged } : {},
+    ...r.writeSummary?.reason ? { changed_files_incomplete: r.writeSummary.reason } : {},
     usage_known: recordUsageKnown(r),
     ...r.failureKind ? { failure_kind: r.failureKind, reason: r.failureKind } : {},
     ...r.finishedReason ? { finished_reason: r.finishedReason } : {},
@@ -53936,7 +56407,7 @@ function renderRunAny(result, nonce, opts = {}) {
     const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
     const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
     const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
-    const files = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
+    const files = r.writeSummary ? ` files=${changedCount(r.writeSummary)}` : "";
     lines.push(
       `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${steps}${tokens}${cache}${files}${blocker2}`
     );
@@ -53969,7 +56440,7 @@ function renderRunList(records, nonce) {
   const lines = records.map((r) => {
     const end = r.finishedAt ?? now;
     const elapsed = r.startedAt ? `run=${formatAgeSec(r.startedAt, end)} q=${formatAgeSec(r.enqueuedAt, r.startedAt)}` : `q=${formatAgeSec(r.enqueuedAt, end)}`;
-    const changes = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
+    const changes = r.writeSummary ? ` files=${changedCount(r.writeSummary)}` : "";
     const u = r.usage ?? r.liveUsage;
     const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
     const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
@@ -54235,25 +56706,25 @@ function registerRunResources(server, delegatorOrReady, options = {}) {
 // src/skills-status.ts
 import { lstatSync as lstatSync5, readFileSync as readFileSync11, realpathSync as realpathSync5, statSync as statSync10 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import path23 from "node:path";
+import path26 from "node:path";
 var SKILL_VERSION_FILE = ".antigravity-mcp-version";
 var BUNDLED_SKILL_NAMES = ["antigravity-mcp", "antigravity-mcp-routing"];
 var stampCache = /* @__PURE__ */ new Map();
 function defaultSkillTargets(env = process.env, home = homedir5()) {
-  const xdgConfig = env.XDG_CONFIG_HOME || path23.join(home, ".config");
-  const claudeRoot = env.CLAUDE_CONFIG_DIR || path23.join(home, ".claude");
+  const xdgConfig = env.XDG_CONFIG_HOME || path26.join(home, ".config");
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path26.join(home, ".claude");
   return [
-    { name: "Claude Code", dir: path23.join(claudeRoot, "skills") },
-    { name: "Codex / shared agents", dir: path23.join(home, ".agents", "skills") },
-    { name: "Cursor", dir: path23.join(home, ".cursor", "skills") },
-    { name: "OpenCode", dir: path23.join(xdgConfig, "opencode", "skills") },
-    { name: "Pi", dir: path23.join(home, ".pi", "agent", "skills") },
-    { name: "Windsurf", dir: path23.join(home, ".codeium", "windsurf", "skills") },
-    { name: "GitHub Copilot", dir: path23.join(home, ".copilot", "skills") },
-    { name: "Cline", dir: path23.join(home, ".cline", "skills") },
-    { name: "Roo Code", dir: path23.join(home, ".roo", "skills") },
-    { name: "Goose", dir: path23.join(xdgConfig, "goose", "skills") },
-    { name: "zcode", dir: path23.join(home, ".zcode", "skills") }
+    { name: "Claude Code", dir: path26.join(claudeRoot, "skills") },
+    { name: "Codex / shared agents", dir: path26.join(home, ".agents", "skills") },
+    { name: "Cursor", dir: path26.join(home, ".cursor", "skills") },
+    { name: "OpenCode", dir: path26.join(xdgConfig, "opencode", "skills") },
+    { name: "Pi", dir: path26.join(home, ".pi", "agent", "skills") },
+    { name: "Windsurf", dir: path26.join(home, ".codeium", "windsurf", "skills") },
+    { name: "GitHub Copilot", dir: path26.join(home, ".copilot", "skills") },
+    { name: "Cline", dir: path26.join(home, ".cline", "skills") },
+    { name: "Roo Code", dir: path26.join(home, ".roo", "skills") },
+    { name: "Goose", dir: path26.join(xdgConfig, "goose", "skills") },
+    { name: "zcode", dir: path26.join(home, ".zcode", "skills") }
   ];
 }
 function safeRealpath2(p) {
@@ -54281,13 +56752,13 @@ function readStampVersion(stampPath) {
     return null;
   }
 }
-function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path23.join(homedir5(), ".agents", "skills")) {
+function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path26.join(homedir5(), ".agents", "skills")) {
   const canonicalRealRoot = safeRealpath2(canonicalSkillsDir);
   const reports = [];
   for (const target of targets) {
     const targetRealDir = safeRealpath2(target.dir);
     for (const skill of BUNDLED_SKILL_NAMES) {
-      const dest = path23.join(target.dir, skill);
+      const dest = path26.join(target.dir, skill);
       let st;
       try {
         st = lstatSync5(dest);
@@ -54296,7 +56767,7 @@ function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), 
       }
       let inspectDir = dest;
       if (st.isSymbolicLink()) {
-        const canonicalSkillPath = canonicalRealRoot ? path23.join(canonicalRealRoot, skill) : null;
+        const canonicalSkillPath = canonicalRealRoot ? path26.join(canonicalRealRoot, skill) : null;
         let canonicalIsRealDir = false;
         if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
           try {
@@ -54316,7 +56787,7 @@ function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), 
       } else if (!st.isDirectory()) {
         continue;
       }
-      const installedVersion = readStampVersion(path23.join(inspectDir, SKILL_VERSION_FILE));
+      const installedVersion = readStampVersion(path26.join(inspectDir, SKILL_VERSION_FILE));
       reports.push(
         installedVersion ? {
           target: target.name,
@@ -54347,7 +56818,7 @@ function formatSkillsStatusLine(reports, serverVersion) {
 }
 
 // src/server-handlers.ts
-import path24 from "node:path";
+import path27 from "node:path";
 
 // src/status-view.ts
 import { randomBytes as randomBytes8 } from "node:crypto";
@@ -54448,7 +56919,8 @@ function renderLiveStatus(version2, status, activeRuns, nonce, extraLines = [], 
     `server: ${SERVER_NAME} ${version2} | agy ${status.agyVersion}`,
     ...extraLines,
     ...status.drain?.draining ? [
-      status.drain.safeToUpdate ? "drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued)" : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`
+      status.drain.safeToUpdate ? "drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued)" : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`,
+      ...sessionDrainNote(status.drain)
     ] : [],
     ...loginLine ? [loginLine] : [],
     `runs: ${status.inFlight} in flight, ${status.queued} queued | tokens: ${status.spent}${status.budget !== void 0 ? `/${status.budget}` : ""} | warm: ${status.warm.resident}`
@@ -54589,7 +57061,15 @@ function buildStatusStructured(input2) {
       depth: input2.status.depth
     },
     ...input2.status.upstream ? { upstream: { ...input2.status.upstream } } : {},
-    ...input2.status.drain?.draining ? { drain: { ...input2.status.drain } } : {},
+    ...input2.status.drain?.draining ? {
+      drain: {
+        draining: true,
+        ...input2.status.drain.since !== void 0 ? { since: input2.status.drain.since } : {},
+        inFlight: input2.status.drain.inFlight,
+        queued: input2.status.drain.queued,
+        safeToUpdate: input2.status.drain.safeToUpdate
+      }
+    } : {},
     ...input2.daemon ? {
       daemon: {
         mode: input2.daemon.mode,
@@ -54671,6 +57151,7 @@ function buildSetModelStructured(pref) {
 async function handleStatusTool(input2) {
   const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version: version2, protocolLabel } = input2;
   const observedAt = Date.now();
+  const clientOpt = input2.client ? { client: input2.client } : {};
   const daemonLine = input2.daemon ? `daemon: ${input2.daemon.mode} pid ${input2.daemon.pid} (${input2.daemon.clients} client${input2.daemon.clients === 1 ? "" : "s"}, idle ${input2.daemon.idleSec}s${input2.daemon.pendingRestart ? ", pending restart" : ""})` : void 0;
   const identityLines = [
     bridgeStatusLine(),
@@ -54680,7 +57161,7 @@ async function handleStatusTool(input2) {
   const activeRuns = delegator.activeRuns();
   const recentRuns = delegator.recentRuns(recentRunsLimit);
   if (detail === "live") {
-    const status = delegator.status({ includeRecent: false });
+    const status = delegator.status({ includeRecent: false, ...clientOpt });
     const lastQuota = delegator.lastAccountQuota();
     const liveModelsErr = delegator.modelsLastError();
     const login2 = deriveLoginStatus({ status, modelsError: liveModelsErr, quota: lastQuota });
@@ -54717,7 +57198,7 @@ async function handleStatusTool(input2) {
     delegator.availableAgents(forceRefresh),
     availableP.then((preloaded) => delegator.effectiveRoutes(preloaded))
   ]);
-  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
+  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0, ...clientOpt });
   const modelsErr = available === null ? delegator.modelsLastError() : void 0;
   if (modelsErr) {
     input2.faultLog?.record({
@@ -54739,7 +57220,7 @@ async function handleStatusTool(input2) {
   const extraLines = [...identityLines, input2.updateLine, input2.skillsLine].filter(
     Boolean
   );
-  const diag = {
+  const diag2 = {
     ...modelsErr ? { modelsError: modelsErr.message } : {},
     ...login ? { login } : {},
     ...faults.length ? { faults } : {}
@@ -54754,7 +57235,7 @@ async function handleStatusTool(input2) {
     quota: account,
     routes: effective,
     models: available,
-    ...diag,
+    ...diag2,
     agents,
     now: observedAt,
     ...input2.daemon ? { daemon: input2.daemon } : {},
@@ -54775,7 +57256,7 @@ async function handleStatusTool(input2) {
           account,
           agents,
           extraLines,
-          diag
+          diag2
         )
       }
     ],
@@ -54904,7 +57385,7 @@ ${extraLines}` : ""}`, !invalid);
 }
 
 // src/server-handlers.ts
-var VERSION = BRIDGE_VERSION;
+var VERSION2 = BRIDGE_VERSION;
 var SUPPORTED_PROTOCOL_LABEL = "MCP 2026-07-28 (stateless + MRTR) & 2025-11-25";
 var SERVER_CACHE_HINTS = {
   "tools/list": { ttlMs: 3e5, cacheScope: "public" },
@@ -54963,8 +57444,9 @@ async function applyModelElicitationResponse(delegator, ctx) {
   return { ok: true };
 }
 function createToolHandler(tool, cfg, delegator, options = {}) {
-  const resolveCwd = (cwd) => options.clientCwd && !path24.isAbsolute(cwd) ? path24.resolve(options.clientCwd, cwd) : cwd;
+  const resolveCwd = (cwd) => options.clientCwd && !path27.isAbsolute(cwd) ? path27.resolve(options.clientCwd, cwd) : cwd;
   const canElicit = options.canElicit ?? (() => false);
+  const clientOpt = options.client ? { client: options.client } : {};
   const unsuccessful = (rec) => isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text2, delegationFailed = true) => makeFailedToolResult(cfg, text2, delegationFailed);
   const headerNotice = () => options.consumeHeaderNotice ? options.consumeHeaderNotice() : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()].filter(Boolean).join("; ") || void 0;
@@ -54997,13 +57479,14 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           forceRefresh: parsed.force_refresh === true,
           recentRunsLimit: parsed.recent_runs ?? 5,
           nonce,
-          version: VERSION,
+          version: VERSION2,
           protocolLabel: SUPPORTED_PROTOCOL_LABEL,
           ...updateLine ? { updateLine } : {},
           ...driftLine ? { driftLine } : {},
           ...parsed.detail !== "live" && options.inspectSkills ? { skillsLine: options.inspectSkills() } : {},
           ...options.faultLog ? { faultLog: options.faultLog } : {},
-          ...options.daemonInfo ? { daemon: options.daemonInfo() } : {}
+          ...options.daemonInfo ? { daemon: options.daemonInfo() } : {},
+          ...clientOpt
         });
       }
       if (tool.kind === "configure") {
@@ -55139,7 +57622,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const broadcast = delegator.steerRuns(
           {
             ...parsed.run_ids ? { runIds: parsed.run_ids } : {},
-            ...parsed.all_active ? { allActive: true } : {}
+            ...parsed.all_active ? { allActive: true } : {},
+            ...clientOpt
           },
           parsed.message,
           mode,
@@ -55153,17 +57637,23 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
-        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain);
+        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain, clientOpt);
         const wantsCancel = Boolean(parsed.run_id || parsed.all_queued || parsed.all);
         const result = wantsCancel ? await delegator.cancelRun({
           runId: parsed.run_id,
           allQueued: parsed.all_queued,
           all: parsed.all,
-          pause: parsed.pause
+          pause: parsed.pause,
+          ...clientOpt
         }) : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
-        const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : void 0;
+        const drain = typeof parsed.drain === "boolean" ? delegator.drainState(options.client) : void 0;
         return {
-          content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
+          content: [
+            {
+              type: "text",
+              text: renderCancelResult(result, nonce, drain)
+            }
+          ],
           structuredContent: {
             ...wantsCancel ? { outcomes: structuredCancelOutcomes(result) } : {},
             ...result.paused?.length ? { paused_count: result.paused.length } : {},
@@ -55231,6 +57721,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         ...tool.kind !== "fanout" && routing.output_path ? { outputPath: routing.output_path } : {},
         ...routing.allow_duplicate !== void 0 ? { allowDuplicate: routing.allow_duplicate } : {},
         ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
+        ...clientOpt,
         timeoutSec,
         ...signal ? { signal } : {},
         ...progress ? { onProgress: progress.onProgress } : {}
@@ -55269,7 +57760,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               ...routing.priority ? { priority: routing.priority } : {},
               ...routing.allow_duplicate !== void 0 ? { allowDuplicate: routing.allow_duplicate } : {},
               ...routing.client_ref ? { clientRef: routing.client_ref } : {},
-              ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {}
+              ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
+              ...clientOpt
             });
             return {
               content: [{ type: "text", text: renderBulkResumeResult(bulk, nonce, cfg.redact) }],
@@ -55304,6 +57796,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               ...routing.client_ref ? { clientRef: routing.client_ref } : {},
               ...routing.title ? { title: routing.title } : {},
               ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
+              ...clientOpt,
               ...options.keepAliveOnDisconnect ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect } : {},
               ...signal ? { signal } : {},
               ...progress ? { onProgress: progress.onProgress } : {}
@@ -55516,7 +58009,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         cfg,
         delegator,
         nonce,
-        version: VERSION,
+        version: VERSION2,
         ...options.faultLog ? { faultLog: options.faultLog } : {}
       });
     }
@@ -55560,7 +58053,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
     onSaveError: (code) => faultLog.record({
       category: "store_write_error",
       component: "run-store",
-      version: VERSION,
+      version: VERSION2,
       summary: `run records could not be saved (${code})`,
       code
     })
@@ -55571,7 +58064,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
       onReaped: (rec, pid) => faultLog.record({
         category: "orphan_reaped",
         component: "reaper",
-        version: VERSION,
+        version: VERSION2,
         summary: `reaped orphaned agy child pid ${pid} from ${rec.runId}`
       })
     });
@@ -55579,14 +58072,14 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
   let activeDelegator;
   let stopped = false;
   const updateMonitor = new UpdateMonitor({
-    currentVersion: VERSION,
+    currentVersion: VERSION2,
     cooldownHours: cfg.updateCooldownHours,
     updateCheckMode: cfg.updateCheck,
     env,
     onError: (reason) => faultLog.record({
       category: "update_check_error",
       component: "update",
-      version: VERSION,
+      version: VERSION2,
       summary: reason
     })
   });
@@ -55607,7 +58100,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
       faultLog.record({
         category: caps.notInstalled ? "not_installed" : "degraded_probe",
         component: "server",
-        version: VERSION,
+        version: VERSION2,
         summary: `startup capability probe degraded (${caps.version})`
       });
     } else if (caps.missing.length) {
@@ -55633,7 +58126,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
   unregisterShutdown = runtimeOpts.installSignalHandlers === false ? () => {
   } : installShutdown(shutdown);
   const versionDrift = new VersionDriftMonitor();
-  const inspectSkills = () => formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
+  const inspectSkills = () => formatSkillsStatusLine(inspectInstalledSkills(VERSION2, defaultSkillTargets(env)), VERSION2);
   return {
     shutdown,
     updateMonitor,
@@ -55694,7 +58187,7 @@ function installShutdown(stop, proc = process) {
     }
   };
 }
-function makeDelegatorInstance(cfg, caps, confinement, env = process.env, shared) {
+function makeDelegatorInstance(cfg, caps, confinement, env = process.env, shared2) {
   return new Delegator(
     cfg,
     new ModelRegistry(() => listModels(cfg.agyPath)),
@@ -55705,11 +58198,11 @@ function makeDelegatorInstance(cfg, caps, confinement, env = process.env, shared
       // A separate directory: the hold is not a model, so it never shows as a cooldown.
       upstreamStore: new FileCooldownStore(join3(cacheDir(env), "upstream")),
       preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
-      runStore: shared?.runStore ?? new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
+      runStore: shared2?.runStore ?? new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
         retentionHours: cfg.runRetentionHours
       }),
       reprobeCapabilities: () => probeCapabilities(cfg.agyPath),
-      ...shared?.faultLog ? { faultLog: shared.faultLog } : {}
+      ...shared2?.faultLog ? { faultLog: shared2.faultLog } : {}
     },
     env
   );
@@ -55721,7 +58214,7 @@ function clientCapabilitiesFor(server, ctx) {
 }
 function createMcpServerWithTools(cfg, delegatorOrReady, options) {
   const server = new McpServer(
-    { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
+    { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION2 },
     {
       capabilities: { resources: { subscribe: true, listChanged: true } },
       cacheHints: SERVER_CACHE_HINTS,
@@ -55750,7 +58243,7 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
       if (!seenNotices.has(key)) {
         seenNotices.add(key);
         parts.push(
-          `update available: v${upd.latest} (running v${VERSION}; run \`${upd.upgradeCommand}\`)`
+          `update available: v${upd.latest} (running v${VERSION2}; run \`${upd.upgradeCommand}\`)`
         );
       }
     }
@@ -55766,6 +58259,7 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
     ...clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {},
     faultLog: options.faultLog,
     ...clientCtx?.clientDepth !== void 0 ? { clientDepth: clientCtx.clientDepth } : {},
+    ...clientCtx?.client ? { client: clientCtx.client } : {},
     ...clientCtx?.keepAliveOnDisconnect && clientCtx.isDisconnected ? { keepAliveOnDisconnect: clientCtx.isDisconnected } : {},
     ...clientCtx?.daemonInfo ? { daemonInfo: clientCtx.daemonInfo } : {}
   };
@@ -55815,11 +58309,16 @@ function isSocketListening(socketPath) {
     probe.once("error", () => done(false));
   });
 }
+var DRAINING_REPLY = {
+  ok: false,
+  code: "draining_closing",
+  message: "Daemon is draining to shut down."
+};
 async function startDaemonServer(opts) {
   const env = opts.env ?? process.env;
   const cfg = opts.cfg ?? loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
-  const entryHash = entryFileHash(opts.entryPath, VERSION);
+  const entryHash = entryFileHash(opts.entryPath, VERSION2);
   const paths2 = daemonPaths(configDigest, env);
   const token = randomBytes9(32).toString("hex");
   const startedAt = Date.now();
@@ -55848,6 +58347,7 @@ async function startDaemonServer(opts) {
   };
   if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
   const clients = /* @__PURE__ */ new Map();
+  const sessions = /* @__PURE__ */ new Set();
   const pendingSockets = /* @__PURE__ */ new Set();
   let closed = false;
   let pendingRestart = false;
@@ -55879,7 +58379,7 @@ async function startDaemonServer(opts) {
     const dc = drainCounts();
     return {
       ...runtimeSummary(),
-      version: VERSION,
+      version: VERSION2,
       entryHash,
       ...dc
     };
@@ -55889,7 +58389,7 @@ async function startDaemonServer(opts) {
     pid: process.pid,
     ...pidStart ? { pidStart } : {},
     bootId: PROCESS_BOOT_ID,
-    version: VERSION,
+    version: VERSION2,
     entryHash,
     configDigest,
     socketPath: paths2.socketPath,
@@ -55911,6 +58411,7 @@ async function startDaemonServer(opts) {
       }
     }
   };
+  let attaching = 0;
   const server = net.createServer();
   const DRAIN_CLIENT_GRACE_MS = 500;
   let drainGraceTimer;
@@ -56025,6 +58526,8 @@ async function startDaemonServer(opts) {
       return;
     }
     pendingSockets.add(socket);
+    socket.on("error", () => {
+    });
     socket.once("close", () => pendingSockets.delete(socket));
     socket.setNoDelay?.(true);
     void (async () => {
@@ -56064,7 +58567,7 @@ async function startDaemonServer(opts) {
         return;
       }
       if (hello.type === "ping") {
-        await replyAndEnd(socket, { ok: true, kind: "pong", pid: process.pid, version: VERSION });
+        await replyAndEnd(socket, { ok: true, kind: "pong", pid: process.pid, version: VERSION2 });
         return;
       }
       if (hello.type === "status") {
@@ -56110,33 +58613,61 @@ async function startDaemonServer(opts) {
         return;
       }
       if (stopWhenDrained) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "draining_closing",
-          message: "Daemon is draining to shut down."
-        });
+        await replyAndEnd(socket, DRAINING_REPLY);
         return;
       }
-      const versionMismatch = hello.version !== VERSION || hello.entryHash !== entryHash;
+      const versionMismatch = hello.version !== VERSION2 || hello.entryHash !== entryHash;
       const dc = drainCounts();
       if (versionMismatch) {
         if (clients.size === 0 && dc.inFlight === 0 && dc.queued === 0) {
           await replyAndEnd(socket, {
             ok: false,
             code: "version_mismatch_idle",
-            message: `Idle daemon v${VERSION} (${entryHash}) handing off to client v${hello.version} (${hello.entryHash}).`
+            message: `Idle daemon v${VERSION2} (${entryHash}) handing off to client v${hello.version} (${hello.entryHash}).`
           });
           setImmediate(() => void close({ force: true }));
           return;
         }
         pendingRestart = true;
       }
-      if (clients.size >= MAX_DAEMON_CLIENTS) {
+      if (clients.size + attaching >= MAX_DAEMON_CLIENTS) {
         await replyAndEnd(socket, {
           ok: false,
           code: "busy_limit",
           message: `Daemon client limit reached (${MAX_DAEMON_CLIENTS}).`
         });
+        return;
+      }
+      attaching++;
+      let holdsPlace = true;
+      const releasePlace = () => {
+        if (holdsPlace) attaching--;
+        holdsPlace = false;
+      };
+      socket.once("close", releasePlace);
+      let runEnv;
+      try {
+        if (leftover.length > 0) socket.unshift(leftover);
+        await writeNdjsonLine(socket, { ok: true, kind: "send_env" });
+        const second = await readOneNdjsonLine(socket, { maxBytes: MAX_CLIENT_ENV_BYTES });
+        leftover = second.leftover;
+        runEnv = clientRunEnv(JSON.parse(second.line)?.env);
+      } catch {
+        socket.destroy();
+        return;
+      }
+      if (!runEnv) {
+        releasePlace();
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_request",
+          message: "Malformed client environment."
+        });
+        return;
+      }
+      if (stopWhenDrained) {
+        releasePlace();
+        await replyAndEnd(socket, DRAINING_REPLY);
         return;
       }
       try {
@@ -56145,7 +58676,7 @@ async function startDaemonServer(opts) {
           kind: "attached",
           pid: process.pid,
           bootId: PROCESS_BOOT_ID,
-          version: VERSION,
+          version: VERSION2,
           entryHash,
           draining: dc.draining,
           ...versionMismatch ? { mismatchedVersion: true } : {}
@@ -56164,11 +58695,16 @@ async function startDaemonServer(opts) {
       if (leftover.length > 0) socket.unshift(leftover);
       const clientCwd = typeof hello.clientCwd === "string" && hello.clientCwd ? hello.clientCwd : void 0;
       const clientDepth = typeof hello.clientDepth === "number" && Number.isInteger(hello.clientDepth) && hello.clientDepth >= 0 ? hello.clientDepth : 0;
+      const client = {
+        env: runEnv,
+        othersAccept: () => [...sessions].some((s) => s !== client && s.drainingSince === void 0)
+      };
       const transport = new StdioServerTransport(socket, socket);
       const handle = serveStdio(
         ({ era }) => runtime.createMcpServer(era, {
           clientCwd,
           clientDepth,
+          client,
           keepAliveOnDisconnect: true,
           isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
           daemonInfo: runtimeSummary
@@ -56182,11 +58718,14 @@ async function startDaemonServer(opts) {
       );
       pendingSockets.delete(socket);
       clients.set(socket, handle);
+      sessions.add(client);
+      releasePlace();
       lastBusyAt = Date.now();
       socket.resume();
       const onDetach = () => {
         if (!clients.has(socket)) return;
         clients.delete(socket);
+        sessions.delete(client);
         lastBusyAt = Date.now();
         void handle.close().catch(() => {
         });
@@ -56239,21 +58778,21 @@ var RELATIVE_STORAGE_ENV_KEYS = [
   "TEMP"
 ];
 function resolveAgyPath(agyPath, baseCwd) {
-  if (path25.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path25.sep)) {
+  if (path28.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path28.sep)) {
     return agyPath;
   }
-  return path25.resolve(baseCwd, agyPath);
+  return path28.resolve(baseCwd, agyPath);
 }
 function resolveRoots(roots, baseCwd) {
-  return roots.map((root) => path25.isAbsolute(root) ? root : path25.resolve(baseCwd, root));
+  return roots.map((root) => path28.isAbsolute(root) ? root : path28.resolve(baseCwd, root));
 }
 function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
   let copy;
   for (const key of RELATIVE_STORAGE_ENV_KEYS) {
     const raw = env[key]?.trim();
-    if (!raw || path25.isAbsolute(raw)) continue;
+    if (!raw || path28.isAbsolute(raw)) continue;
     copy ??= { ...env };
-    copy[key] = path25.resolve(baseCwd, raw);
+    copy[key] = path28.resolve(baseCwd, raw);
   }
   if (env.AGY_PATH) {
     const executable = resolveAgyPath(env.AGY_PATH, baseCwd);
@@ -56263,9 +58802,9 @@ function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
     }
   }
   const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
-  if (roots.some((root) => !path25.isAbsolute(root))) {
+  if (roots.some((root) => !path28.isAbsolute(root))) {
     const resolved = resolveRoots(roots, baseCwd);
-    const encoded = resolved.join(path25.delimiter);
+    const encoded = resolved.join(path28.delimiter);
     const decoded = parseRoots(encoded);
     if (decoded.length !== resolved.length || decoded.some((root, i) => root !== resolved[i])) {
       throw new Error("Cannot represent the resolved launch directory in AGY_ALLOWED_ROOTS.");
@@ -56319,27 +58858,38 @@ function connectSocket(socketPath, timeoutMs = 2e3) {
     sock.once("error", onError);
   });
 }
-async function sendControl(meta3, hello) {
+async function sendControl(meta3, hello, clientEnv = {}) {
   const socket = await connectSocket(meta3.socketPath);
-  try {
-    await writeNdjsonLine(socket, hello);
+  socket.on("error", () => {
+  });
+  const exchange = async (message) => {
+    await writeNdjsonLine(socket, message);
     const { line, leftover } = await readOneNdjsonLine(socket);
-    const reply = JSON.parse(line);
-    return { socket, reply, leftover };
+    return { reply: JSON.parse(line), leftover };
+  };
+  try {
+    let answer = await exchange(hello);
+    if (answer.reply.ok && answer.reply.kind === "send_env") {
+      const env = Object.fromEntries(
+        Object.entries(clientEnv).filter((e) => e[1] !== void 0)
+      );
+      answer = await exchange({ env });
+    }
+    return { socket, ...answer };
   } catch (err) {
     socket.destroy();
     throw err;
   }
 }
 async function acquireStartupLock(lockDir) {
-  ensureSafeOwnerDir(path25.dirname(lockDir));
+  ensureSafeOwnerDir(path28.dirname(lockDir));
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (true) {
     try {
       mkdirSync9(lockDir, { mode: 448 });
       try {
         writeFileSync9(
-          path25.join(lockDir, "owner.json"),
+          path28.join(lockDir, "owner.json"),
           JSON.stringify({ pid: process.pid, at: Date.now() }),
           { mode: 384 }
         );
@@ -56355,7 +58905,7 @@ async function acquireStartupLock(lockDir) {
       if (err.code !== "EEXIST") throw err;
       let stale = false;
       try {
-        const ownerRaw = readFileSync12(path25.join(lockDir, "owner.json"), "utf8");
+        const ownerRaw = readFileSync12(path28.join(lockDir, "owner.json"), "utf8");
         const owner = JSON.parse(ownerRaw);
         if (typeof owner.pid === "number" && !isProcessAlive(owner.pid) || typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) {
           stale = true;
@@ -56382,7 +58932,7 @@ async function acquireStartupLock(lockDir) {
   }
 }
 function openBoundedLogFd(logFile) {
-  ensureSafeOwnerDir(path25.dirname(logFile));
+  ensureSafeOwnerDir(path28.dirname(logFile));
   try {
     const st = statSync11(logFile);
     if (st.size > MAX_DAEMON_LOG_BYTES) {
@@ -56401,7 +58951,7 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
   try {
     const child = spawn7(process.execPath, [entryPath, "daemon", "run"], {
       detached: true,
-      cwd: os2.homedir(),
+      cwd: os3.homedir(),
       stdio: ["ignore", logFd, logFd],
       windowsHide: true,
       env: daemonEnv
@@ -56414,18 +58964,34 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
     }
   }
 }
+async function retirePreviousDaemon(cfg, env, client) {
+  const proto = DAEMON_PROTO_VERSION - 1;
+  const configDigest = daemonConfigDigest(cfg, env, proto);
+  const meta3 = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
+  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) return;
+  const { socket } = await sendControl(meta3, {
+    type: "attach",
+    proto,
+    token: meta3.token,
+    version: VERSION2,
+    configDigest,
+    clientDepth: 0,
+    ...client
+  });
+  socket.destroy();
+}
 async function connectOrStartDaemon(opts) {
-  const clientCwd = path25.resolve(opts.clientCwd ?? process.cwd());
-  const entryPath = path25.resolve(clientCwd, opts.entryPath);
+  const clientCwd = path28.resolve(opts.clientCwd ?? process.cwd());
+  const entryPath = path28.resolve(clientCwd, opts.entryPath);
   const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
   const cfg = opts.cfg ? {
     ...opts.cfg,
     agyPath: resolveAgyPath(opts.cfg.agyPath, clientCwd),
     allowedRoots: resolveRoots(opts.cfg.allowedRoots, clientCwd),
-    ...opts.cfg.runStoreDir && !path25.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path25.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
+    ...opts.cfg.runStoreDir && !path28.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path28.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
   } : loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
-  const entryHash = entryFileHash(entryPath, VERSION);
+  const entryHash = entryFileHash(entryPath, VERSION2);
   const paths2 = daemonPaths(configDigest, env);
   const clientDepth = opts.clientDepth ?? delegationDepth(env);
   if (paths2.socketDir) ensureSafeOwnerDir(paths2.socketDir);
@@ -56434,16 +59000,20 @@ async function connectOrStartDaemon(opts) {
     if (!meta3 || meta3.configDigest !== configDigest) return { ok: false };
     if (!isProcessAlive(meta3.pid, meta3.pidStart)) return { ok: false };
     try {
-      const { socket, reply, leftover } = await sendControl(meta3, {
-        type: "attach",
-        proto: DAEMON_PROTO_VERSION,
-        token: meta3.token,
-        version: VERSION,
-        entryHash,
-        configDigest,
-        clientCwd,
-        clientDepth
-      });
+      const { socket, reply, leftover } = await sendControl(
+        meta3,
+        {
+          type: "attach",
+          proto: DAEMON_PROTO_VERSION,
+          token: meta3.token,
+          version: VERSION2,
+          entryHash,
+          configDigest,
+          clientCwd,
+          clientDepth
+        },
+        opts.env ?? process.env
+      );
       if (reply.ok && reply.kind === "attached") {
         return {
           ok: true,
@@ -56496,6 +59066,8 @@ async function connectOrStartDaemon(opts) {
       }
     }
     spawnDetachedDaemon(entryPath, paths2.logFile, env);
+    void retirePreviousDaemon(cfg, env, { entryHash, clientCwd }).catch(() => {
+    });
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const attempt = await tryAttach();
@@ -56746,15 +59318,15 @@ async function main() {
   if (args.length > 0) {
     const [cmd, ...rest] = args;
     if (cmd === "--version" || cmd === "-v") {
-      console.log(VERSION);
+      console.log(VERSION2);
       return;
     }
     if (cmd === "--help" || cmd === "-h") {
-      console.log(formatCliHelp(VERSION));
+      console.log(formatCliHelp(VERSION2));
       return;
     }
     if (cmd === "update") {
-      process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
+      process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION2 });
       return;
     }
     if (cmd === "daemon") {
@@ -56787,7 +59359,7 @@ async function main() {
     faultLog.record({
       category: "daemon_fallback",
       component: "daemon",
-      version: VERSION,
+      version: VERSION2,
       summary: `local daemon unavailable; fell back to direct stdio (${msg})`
     });
     console.error(

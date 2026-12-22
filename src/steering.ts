@@ -619,6 +619,8 @@ export interface SteerBroadcastResult {
   accepted: number;
   rejected: number;
   results: SteerReceipt[];
+  /** Active runs that `all_active` left alone, because another host session started them. */
+  otherSessions?: number;
 }
 
 /**

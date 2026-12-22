@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
-import { fixtureGit } from "./support.js";
+import { fixtureGit, killLeftover, readPid } from "./support.js";
 import { pathToFileURL } from "node:url";
 
 const RELAY = path.join(
@@ -185,11 +185,7 @@ function fixture(sourceRepo = templateRepo, tempParent = tmpdir()) {
   };
   const trackPid = (pid: number) => localPids.push(pid);
   const cleanup = () => {
-    for (const pid of localPids.splice(0)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    }
+    for (const pid of localPids.splice(0)) killLeftover(pid);
     for (const child of localChildren.splice(0)) if (child.exitCode === null) child.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });
   };
@@ -444,8 +440,7 @@ describe.concurrent("standalone relay result lifecycle", () => {
     async () =>
       withFixture(async (f) => {
         const run = f.launch([], { RELAY_FIXTURE_SCENARIO: "descendant" });
-        await until(() => existsSync(f.target));
-        const pid = Number(readFileSync(f.target, "utf8"));
+        const pid = await readPid(f.target);
         f.trackPid(pid);
         expect(alive(pid)).toBe(true);
         run.child.kill("SIGTERM");
@@ -690,9 +685,7 @@ describe.concurrent("standalone relay swarm fixes (E2, E3, E4, E6, E7)", () => {
           RELAY_FIXTURE_VERSION_READY: versionReady,
           RELAY_FIXTURE_VERSION_SLEEP_MS: "10000",
         });
-        await until(() => existsSync(versionReady));
-        const versionPid = Number(readFileSync(versionReady, "utf8"));
-        f.trackPid(versionPid);
+        f.trackPid(await readPid(versionReady));
         run.child.kill("SIGTERM");
         const { code, result } = await run.done;
         expect(code).toBe(143);
@@ -728,8 +721,7 @@ describe.concurrent("standalone relay swarm fixes (E2, E3, E4, E6, E7)", () => {
           RM_LOG: rmLog,
           NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
         });
-        await until(() => existsSync(versionReady));
-        f.trackPid(Number(readFileSync(versionReady, "utf8")));
+        f.trackPid(await readPid(versionReady));
         run.child.kill("SIGTERM");
         const { code } = await run.done;
         expect(code).toBe(143);

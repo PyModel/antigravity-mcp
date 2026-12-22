@@ -23,7 +23,7 @@
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
-**Package:** `@pymodel/antigravity-mcp@2.13.0`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
+**Package:** `@pymodel/antigravity-mcp@2.14.0`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
 ## Claude Code plugin & live monitor
 
@@ -44,28 +44,28 @@ Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live mon
 
 ## Models and plan availability
 
-**For Antigravity access, checked November 21, 2026. Google AI Pro includes some Gemini 4 families; Google AI Ultra includes all four current Gemini 4 families. Carbon is not included with personal Pro.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
+**For Antigravity access, checked December 21, 2026. Every plan includes Gemini Helium and Gemini Hydrogen. Paid Google AI Pro and Google AI Ultra add Neon, Carbon, Orchestrator and Claude.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
 
-| Model                        | Free / Plus | Paid Pro               | Ultra | Pro trial                           |
-| ---------------------------- | ----------- | ---------------------- | ----- | ----------------------------------- |
-| Gemini 4 Neon                | No          | Yes                    | Yes   | Eligible premium-device trials only |
-| Gemini 4 Carbon              | No          | No                     | Yes   | No                                  |
-| Gemini 4 Argon               | No          | Yes                    | Yes   | Eligible premium-device trials only |
-| Gemini 4 Hydrogen            | No          | Yes                    | Yes   | No                                  |
-| Orchestrator                 | No          | Yes, eligible planners | Yes   | Eligible premium-device trials only |
-| Gemini 3.8 Flash             | Yes         | Yes                    | Yes   | Yes                                 |
-| Claude Sonnet 5.5 / Opus 5.5 | No          | Yes                    | Yes   | No                                  |
+| Model                        | Free / Plus | Paid Pro | Ultra | Pro trial                           |
+| ---------------------------- | ----------- | -------- | ----- | ----------------------------------- |
+| Gemini Neon                  | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Gemini Carbon                | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Gemini Helium                | Yes         | Yes      | Yes   | Yes                                 |
+| Gemini Hydrogen              | Yes         | Yes      | Yes   | Yes                                 |
+| Orchestrator                 | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Claude Sonnet 5.5 / Opus 5.5 | No          | Yes      | Yes   | No                                  |
 
-Source: [Google Antigravity model availability](https://antigravity.google/docs/models). “All four” does not mean every historical or Enterprise-only model. Enterprise/Workspace access follows separate licensing. Older Claude 4.6 and GPT-OSS rows are scheduled for removal on November 30, 2026; the resolver therefore uses live inventory rather than a permanent allowlist.
+Source: [Google Antigravity model availability](https://antigravity.google/docs/models). Google lists Gemini Argon, Gemini 3.8, 3.7 and 3.6 Flash, and Gemini 3.1 Pro for Enterprise only. Enterprise/Workspace access follows separate licensing. The list changes often, so the resolver uses live inventory rather than a permanent allowlist.
 
 ### Gemini 4 IDs and effort
 
-| Family   | AGY CLI ID pattern         | Listed effort variants in the supplied account snapshot |
-| -------- | -------------------------- | ------------------------------------------------------- |
-| Neon     | `gemini-4-neon-<tier>`     | `low`, `medium`, `high`, `xhigh`                        |
-| Hydrogen | `gemini-4-hydrogen-<tier>` | `low`, `medium`, `high`, `xhigh`                        |
-| Carbon   | `gemini-4-carbon-<tier>`   | `low`, `medium`, `high`                                 |
-| Argon    | `gemini-4-argon-<tier>`    | `low`, `medium`, `high`                                 |
+| Family   | AGY CLI ID pattern         | Listed effort variants in the supplied account snapshot                                          |
+| -------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| Neon     | `gemini-4-neon-<tier>`     | `low`, `medium`, `high`, `xhigh`                                                                 |
+| Hydrogen | `gemini-4-hydrogen-<tier>` | `low`, `medium`, `high`, `xhigh`                                                                 |
+| Helium   | `gemini-helium-<tier>`     | `low`, `medium`, `high`, `xhigh` (from the agy 1.6.1 listing on 2026-12-21, not in the snapshot) |
+| Carbon   | `gemini-4-carbon-<tier>`   | `low`, `medium`, `high`                                                                          |
+| Argon    | `gemini-4-argon-<tier>`    | `low`, `medium`, `high`                                                                          |
 
 This account snapshot is a regression fixture, not a universal entitlement promise. The [headless documentation](https://antigravity.google/docs/cli/headless/) publishes examples; the installed CLI's listing decides which variants can run. No `max` variant was supplied. If an account later lists one, the bridge can resolve it without inventing one today.
 
@@ -75,12 +75,12 @@ Orchestrator uses separate opaque IDs when offered: `gemini-pro-orchestrator-neo
 
 Use these as evaluation candidates, based on [Google's model-selection guide](https://aistudio.google.com/docs/choosing-a-model), rather than measured performance guarantees for this bridge:
 
-| Work                                                    | Candidate to try                                             | When to increase effort or change model                  |
-| ------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------- |
-| Bounded search, extraction, routine implementation      | Hydrogen Medium; Flash when appropriate for the account      | Verification fails or the task requires deeper reasoning |
-| Interactive debugging, architecture, multi-file changes | Neon Medium                                                  | Try High, then XHigh for difficult cases                 |
-| Long-running verification and demanding reviews         | Carbon High on Ultra; Argon High as another available option | Compare accepted-task quality, elapsed time, and usage   |
-| Integrated planner/executor workflow                    | A listed Orchestrator                                        | Evaluate it separately from independent fan-out          |
+| Work                                                    | Candidate to try                      | When to increase effort or change model                  |
+| ------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------- |
+| Bounded search, extraction, routine implementation      | Hydrogen Medium or Helium Medium      | Verification fails or the task requires deeper reasoning |
+| Interactive debugging, architecture, multi-file changes | Neon Medium                           | Try High, then XHigh for difficult cases                 |
+| Long-running verification and demanding reviews         | Carbon High; Argon High on Enterprise | Compare accepted-task quality, elapsed time, and usage   |
+| Integrated planner/executor workflow                    | A listed Orchestrator                 | Evaluate it separately from independent fan-out          |
 
 Built-in tool chains now route **Gemini 4 first** with legacy Gemini 3 Flash/Pro fallbacks, and when `AGY_DEFAULT_MODEL` is unset the bridge automatically picks the best offered model from your live `agy models` listing. Use `set_model` to pin a specific variant. Start with the lowest effort that meets the task's acceptance criteria; higher effort can increase output/thinking usage and latency. API token rates do not translate into a fixed AGY credit charge per task.
 
@@ -261,7 +261,7 @@ antigravity-mcp daemon status           # inspect the persistent local daemon (P
 antigravity-mcp daemon stop --drain     # drain in-flight runs, then stop the local daemon (--force stops immediately)
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.13.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.14.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp
@@ -415,7 +415,7 @@ Call `set_model` with no arguments to accept the verified default, or specify a 
 { "model": "gemini-4-neon-medium" }
 ```
 
-On an Ultra account that lists Carbon, pin Carbon Medium with:
+On an account that lists Carbon, pin Carbon Medium with:
 
 ```json
 { "model": "gemini-4-carbon-medium" }
@@ -519,7 +519,7 @@ All optional, via environment variables:
 | `AGY_MAX_CACHE_READ_TOKENS_PER_RUN` | unset                                  | Per-call cached-read token ceiling enforced mid-stream via `stream-json` (agy reports `cache_read_tokens` apart from `total_tokens`); returns partial output and `session_id` if exceeded                                                                                                                                                                                                                 |
 | `AGY_BUDGET_TOKENS`                 | unset                                  | Refuse new dispatches once reported spend reaches this threshold; includes reported failed turns. An in-flight turn can exceed it; this is not a billing cap                                                                                                                                                                                                                                              |
 | `AGY_ALLOWED_ROOTS`                 | unset (unrestricted)                   | Roots that `cwd`, `dirs`, `files`, schema file paths, and derived workspace roots may not escape, symlinks followed; separated by `:` (`;` on Windows) or commas. Input validation, not a sandbox                                                                                                                                                                                                         |
-| `AGY_WRITE_CONFINEMENT`             | `off`                                  | Default macOS write confinement for `write: true` runs (`workspace` confines to `cwd` or `write_paths`, automatically carving out linked git worktree metadata; `require` fails closed when unavailable; `off` disables unless per-call `write_scope`/`write_paths` is set)                                                                                                                               |
+| `AGY_WRITE_CONFINEMENT`             | `off`                                  | Default macOS write confinement for `write: true` runs (`workspace` confines to `cwd` and `dirs`, or to `write_paths`, automatically carving out linked git worktree metadata; `require` fails closed when unavailable; `off` disables unless per-call `write_scope`/`write_paths` is set)                                                                                                                |
 | `AGY_WRITE_PROFILES`                | unset                                  | Comma-separated opt-in capability profiles carved out under macOS write confinement without adding write locks (`go`, `node`, `rust`, `python`, `caches`, `docker`, `sockets`)                                                                                                                                                                                                                            |
 | `AGY_WRITE_LOCK`                    | `overlap`                              | How concurrent `write: true` runs serialize: `overlap` (serialize only runs whose effective writable paths overlap under enforced confinement; expand to the git toplevel when unrestricted or unenforced), `repo` (always expand to the git toplevel), or `off` (disable write locking; lock-wait time does not count against `timeout_sec`)                                                             |
 | `AGY_WRITE_BACKUP`                  | `false`                                | Snapshot files before write runs by default (also available per call via `backup: true`); untouched backups are pruned on completion                                                                                                                                                                                                                                                                      |
@@ -535,7 +535,7 @@ All optional, via environment variables:
 | `AGY_IDLE_STALL_SEC`                | unset                                  | Opt-in mid-run idle/stall watchdog in seconds: stops agy cleanly (preserving partial output and `session_id`) when stdout, stderr, and log output all go silent for this long (overridden per call by `idle_timeout_sec`)                                                                                                                                                                                 |
 | `AGY_WRAP_UP_SEC`                   | `0`                                    | Opt-in soft-deadline wrap-up reserve in seconds (`0` disables, max `600`): splits `timeout_sec` into a work phase plus a strictly read-only (`plan`) summary turn if the work phase times out with a live session (overridden per call by `wrap_up_sec`)                                                                                                                                                  |
 | `AGY_UPSTREAM_WAIT_SEC`             | `600`                                  | After network failures, how long a run waits for agy's model service to recover before it fails without starting                                                                                                                                                                                                                                                                                          |
-| `AGY_AUTH_STALL_SEC`                | `60`                                   | Fail a run as `unauthenticated` when agy logged an auth error at startup and streamed nothing for this long                                                                                                                                                                                                                                                                                               |
+| `AGY_AUTH_STALL_SEC`                | `60`                                   | Fail a run as `unauthenticated` when agy logged an auth error at startup and streamed nothing for this long. The startup line `You are not logged into Antigravity` does not count, because agy logs it for signed-in accounts too                                                                                                                                                                        |
 | `AGY_READ_ONLY_ENFORCEMENT`         | `auto`                                 | `auto`/`workspace` runs read-only calls under macOS workspace-scoped write confinement (blocking writes to workspace roots while letting shell tools, web search, caches, MCP helpers, and `writable_dirs` work) and watches elsewhere; `require` refuses unconfined runs; `strict` uses deny-by-default global write confinement (with PTY + `writable_dirs`) and refuses unconfined runs; `off` watches |
 | `AGY_UPDATE_CHECK`                  | `notify`                               | `notify` runs a non-blocking post-handshake npm check (ETag + 24h cache) and surfaces eligible updates in `agy_status`, `stderr`, and once in the nonce header; `off` disables it (also honors `CI`, `NO_UPDATE_NOTIFIER`, `DO_NOT_TRACK`)                                                                                                                                                                |
 | `AGY_UPDATE_COOLDOWN_HOURS`         | `24`                                   | Minimum release age in hours (0–168) before a new npm version is surfaced or installed by default; `0` disables the supply-chain cooldown                                                                                                                                                                                                                                                                 |
@@ -563,10 +563,27 @@ All optional, via environment variables:
 > `AGY_READ_ONLY_SANDBOX` defaults to `false` because `agy`'s own `--sandbox` (`exebox`) collides
 > with macOS `sandbox-exec` and breaks PTY allocation and shell commands; opt in with
 > `AGY_READ_ONLY_SANDBOX=true` or per-call `sandbox: true`. For `write: true` runs, macOS write
-> confinement (`AGY_WRITE_CONFINEMENT=auto`) restricts writes to `cwd` or explicit `write_paths`,
-> and every write run reports changed files with SHA-256 before/after hashes (including gitignored
-> files) plus optional pre-run `backup: true`. The sandbox is probed asynchronously at startup;
-> where it cannot run — Linux, or a bridge that is itself sandboxed — read-only runs are watched
+> confinement is off by default. `AGY_WRITE_CONFINEMENT=workspace` or `write_scope: "workspace"`
+> restricts writes to `cwd`, every `dirs` root and `writable_dirs`, so an extra `dirs` root is
+> writable too; pass context folders as `reference_dirs`. `write_paths` restricts writes to the
+> listed paths and `writable_dirs`. `~/.gemini`, temp directories, linked git worktree metadata
+> and `write_profiles` caches stay writable in both. Where the sandbox cannot run, such a write
+> run goes ahead as `watched, not enforced`; `AGY_WRITE_CONFINEMENT=require` refuses it instead.
+> Every write run reports changed files with SHA-256 before/after hashes (including gitignored
+> files) plus optional pre-run `backup: true`.
+> That report also covers git hooks and git
+> configuration, and names the dependency and build folders it did not scan. Write confinement
+> refuses writes to the hooks and the configuration of the workspace's repository and its
+> submodules. In such a run `git config`, `git remote add` and `git submodule update --init` fail,
+> and a new branch gets no upstream, even when git says that it set one. To allow them, name the
+> configuration file and the same path with `.lock` in `write_paths`, with the other paths the run
+> needs: `.git/config` and `.git/config.lock`, or in a linked worktree or a submodule the path that
+> `git rev-parse --git-path config` prints. A named hook stays writable, the other hooks do not.
+> With more than 100 submodules one lock covers their whole `modules` folder, so a commit in a
+> submodule fails too. The scope line of the report says when hooks and configuration could be
+> locked only in part; `AGY_WRITE_CONFINEMENT=require` refuses such a run. A backup leaves out git
+> configuration and hooks outside the workspace, unless `write_paths` names them.
+> The sandbox is probed asynchronously at startup; where it cannot run — Linux, or a bridge that is itself sandboxed — read-only runs are watched
 > instead (`read-only: watched, not enforced`), and `AGY_READ_ONLY_ENFORCEMENT=require` or `strict`
 > refuses them outright. `agy_status` reports which applies.
 >
@@ -581,7 +598,9 @@ All optional, via environment variables:
 > covers `cwd` and every directory the call hands agy. In
 > a git repository it covers HEAD, the content and mode of every tracked change, the content of
 > every untracked file, and the mode, size and mtime of every ignored entry, ignored directories
-> walked the same way. A dependency or build tree at the repository top (`node_modules`, `.venv`,
+> walked the same way. In `.git` it covers what decides which code your next git command runs: the
+> hooks (also those of `core.hooksPath`) and the configuration, except branch tracking entries. A
+> dependency or build tree at the repository top (`node_modules`, `.venv`,
 > `venv`, `__pycache__`, `.next`, `dist`) counts as one entry — so a `.env` or `build/out.js` written
 > in plan mode is seen, while a rewrite deep inside `node_modules` is not. Outside git it compares
 > path, type, size, mode and mtime. Both are bounded to 20,000 entries and 10s. Measured on an Apple
@@ -662,7 +681,7 @@ Delegated work runs through your own `agy` sign-in, so Google's [Antigravity Add
 
 Releases are automated and need no stored registry tokens:
 
-1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/plugin.json`, this README, and the changelog.
+1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/plugin.json`, this README, and the changelog. A breaking change (`!`) gives a major version, a `feat` a minor version, and one to four `fix` commits a patch. From five fixes on, a release is a minor version ([scripts/release-config.mjs](scripts/release-config.mjs)).
 2. Merging that PR tags `vX.Y.Z` and creates the GitHub release.
 3. The same [Release workflow](.github/workflows/release.yml) then runs the gates and publishes `@pymodel/antigravity-mcp` to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC, with provenance), and `io.github.PyModel/antigravity-mcp` to the [MCP Registry](https://registry.modelcontextprotocol.io) with `mcp-publisher login github-oidc`.
 

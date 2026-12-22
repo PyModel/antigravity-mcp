@@ -9,6 +9,7 @@ import {
   WarmTurnUncertain,
   WarmUnavailable,
   type SessionProcess,
+  type SessionSpawnOptions,
 } from "../src/warm.js";
 
 const TURN = { timeoutMs: 60_000 };
@@ -26,7 +27,7 @@ afterEach(() => {
 
 /** A resident agy that answers whatever the driver writes to it. */
 function fakeSession() {
-  const spawned: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
+  const spawned: ({ args: string[] } & SessionSpawnOptions)[] = [];
   const written: string[] = [];
   const kills: string[] = [];
   let activeEmit: (chunk: string) => void = () => {};
@@ -393,6 +394,26 @@ describe("WarmSessions", () => {
     s.answer("ok");
     await p;
     expect(s.spawned[0]!.env).toEqual({ AGY_DELEGATION_DEPTH: "1" });
+    warm.shutdown();
+  });
+
+  it("does not reuse a resident for a session with another environment", async () => {
+    const s = fakeSession();
+    const warm = new WarmSessions(cfg, fullCaps, { spawnSession: s.spawnSession });
+    const first = warm.turn("conv-1", "/repo", "q", { ...TURN, baseEnv: { TOKEN: "a", X: "1" } });
+    s.answer("ok");
+    await first;
+    // The same values in another order are the same environment.
+    const again = warm.turn("conv-1", "/repo", "q", { ...TURN, baseEnv: { X: "1", TOKEN: "a" } });
+    s.answer("ok");
+    await again;
+    expect(s.spawned).toHaveLength(1);
+    expect(s.spawned[0]!.baseEnv).toEqual({ TOKEN: "a", X: "1" });
+
+    await expect(
+      warm.turn("conv-1", "/repo", "q", { ...TURN, baseEnv: { TOKEN: "b", X: "1" } }),
+    ).rejects.toThrow(/different execution options/);
+    expect(warm.stats().resident).toBe(0);
     warm.shutdown();
   });
 

@@ -57,7 +57,7 @@ const PATTERNS: [FailureKind, RegExp][] = [
   ["quota", QUOTA_RE],
   [
     "unauthenticated",
-    /unauthenticated|not logged in|authentication (?:failed|required)|please (?:re-?)?(?:log\s*in|sign\s*in)|visit the URL to (?:log|sign) in|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i,
+    /unauthenticated|not logged in|silent auth failed|authentication (?:failed|required)|please (?:re-?)?(?:log\s*in|sign\s*in)|visit the URL to (?:log|sign) in|invalid credentials|PERMISSION_DENIED|UNAUTHENTICATED|\b(?:code|status|HTTP)[\s:=]*401\b|\b401 Unauthorized\b|\bauth\w*\s+(has\s+)?expired|\btoken\s+(has\s+)?expired|re-authenticate/i,
   ],
   [
     "network",
@@ -97,6 +97,35 @@ export const INTERACTIVE_AUTH_PROMPT_RE =
 export function classifyMessage(text: string): FailureKind | undefined {
   for (const [kind, re] of PATTERNS) if (re.test(text)) return kind;
   return undefined;
+}
+
+/**
+ * agy writes this to its log at every start, before its token cache is filled,
+ * for a signed-in account too (#148). In the log it says nothing about the
+ * account. On stderr or in an envelope it is a real failure, so only the
+ * readers of the log leave it out.
+ */
+const STARTUP_LOGIN_RE = /(?:You are )?not logged into Antigravity\.?/gi;
+/** Print mode's own verdict that the account is signed in, logged once per start. */
+const SILENT_LOGIN_OK_RE = /\bPrint mode: silent auth succeeded\b/i;
+
+/** What one complete line of agy's log says about the login; undefined when nothing. */
+export function loginSignalOf(logLine: string): "ok" | "failed" | undefined {
+  if (SILENT_LOGIN_OK_RE.test(logLine)) return "ok";
+  return classifyMessage(logLine.replace(STARTUP_LOGIN_RE, "")) === "unauthenticated"
+    ? "failed"
+    : undefined;
+}
+
+/** agy's log without the login lines that a later successful login, or a normal start, explains. */
+function withoutSettledLoginLines(log: string): string {
+  const lines = log.split(/\r?\n/);
+  const signals = lines.map(loginSignalOf);
+  const signedInAt = signals.lastIndexOf("ok");
+  return lines
+    .filter((_line, i) => i > signedInAt || signals[i] !== "failed")
+    .map((line) => line.replace(STARTUP_LOGIN_RE, ""))
+    .join("\n");
 }
 
 export interface ClassifyInput {
@@ -279,7 +308,8 @@ export function classifyTimedOutCause(input: {
   const structuredKind = kindOfDetails(parseAgyError(stderr));
   const envError = envelope?.error?.trim() ?? "";
   const stderrText = stderr.trim();
-  const candidates = [envError, stderrText, trailingLog?.trim() ?? ""].filter(Boolean);
+  const logText = trailingLog ? withoutSettledLoginLines(trailingLog).trim() : "";
+  const candidates = [envError, stderrText, logText].filter(Boolean);
   for (const text of candidates) {
     const fromText = classifyMessage(text);
     const kind = fromText && SPECIFIC_KINDS.has(fromText) ? fromText : (structuredKind ?? fromText);

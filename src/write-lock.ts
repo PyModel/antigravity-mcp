@@ -1,10 +1,10 @@
-import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathsOverlap } from "./concurrency.js";
 import type { WriteLockMode } from "./config.js";
 import type { WriteConfinementPlan } from "./delegation-policy.js";
 import { canonical } from "./egress.js";
+import { startGit } from "./git-safe.js";
 
 const GIT_TOPLEVEL_TIMEOUT_MS = 2_000;
 /**
@@ -53,8 +53,7 @@ function gitToplevel(dir: string, signal?: AbortSignal): Promise<string | undefi
 
 function probeToplevel(dir: string, signal?: AbortSignal): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      "git",
+    const child = startGit(
       ["rev-parse", "--show-toplevel"],
       {
         cwd: dir,
@@ -67,7 +66,7 @@ function probeToplevel(dir: string, signal?: AbortSignal): Promise<string | unde
           reject(cancelled());
           return;
         }
-        const trimmed = String(stdout ?? "").trim();
+        const trimmed = stdout.trim();
         if (err || !trimmed) {
           resolve(undefined);
           return;
@@ -75,8 +74,8 @@ function probeToplevel(dir: string, signal?: AbortSignal): Promise<string | unde
         resolve(canonical(trimmed));
       },
     );
-    child.stdin?.on("error", () => {});
-    child.stdin?.end();
+    child?.stdin?.on("error", () => {});
+    child?.stdin?.end();
   });
 }
 

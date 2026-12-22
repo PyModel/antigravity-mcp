@@ -26,11 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 24 }
       - name: Rerun runner-starved jobs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AGGREGATE_JOBS: test
-          MAX_ATTEMPTS: "3"
+          # A starved attempt ends after about 15 minutes and uses no macOS time, so
+          # this waits out about two hours of shortage; three attempts were not enough.
+          MAX_ATTEMPTS: "8"
         run: node scripts/retry-starved-runs.mjs

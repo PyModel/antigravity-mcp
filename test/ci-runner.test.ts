@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import vitestConfig from "../vitest.config.js";
 import {
   collectDescendants,
   findTaggedPids,
@@ -13,6 +14,7 @@ import {
   signalProcessTree,
   snapshotProcessTree,
 } from "../scripts/run-ci-tests.mjs";
+import { killLeftover, readPid } from "./support.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const temps: string[] = [];
@@ -250,18 +252,11 @@ describe("scripts/run-ci-tests.mjs", () => {
       expect(stderr).toContain("Escalating to SIGKILL");
       expect(existsSync(readyFile)).toBe(true);
 
-      const gcPid = Number(readFileSync(grandchildPidFile, "utf8").trim());
-      expect(Number.isInteger(gcPid) && gcPid > 0).toBe(true);
+      const gcPid = await readPid(grandchildPidFile);
       try {
         expect(await waitUntilDead(gcPid)).toBe(true);
       } finally {
-        if (isAlive(gcPid)) {
-          try {
-            process.kill(-gcPid, "SIGKILL");
-          } catch {
-            // already dead
-          }
-        }
+        killLeftover(gcPid, { group: true });
       }
     },
     15_000,
@@ -315,18 +310,11 @@ describe("scripts/run-ci-tests.mjs", () => {
       expect(res.exitCode).toBe(124);
       expect(res.timedOut).toBe(true);
       expect(existsSync(readyFile)).toBe(true);
-      const helperPid = Number(readFileSync(helperPidFile, "utf8").trim());
-      expect(Number.isInteger(helperPid) && helperPid > 0).toBe(true);
+      const helperPid = await readPid(helperPidFile);
       try {
         expect(await waitUntilDead(helperPid)).toBe(true);
       } finally {
-        if (isAlive(helperPid)) {
-          try {
-            process.kill(-helperPid, "SIGKILL");
-          } catch {
-            // already dead
-          }
-        }
+        killLeftover(helperPid, { group: true });
       }
     },
     15_000,
@@ -372,11 +360,10 @@ describe("scripts/run-ci-tests.mjs", () => {
         runner.once("close", (code) => resolve(code)),
       );
 
+      let leftover: number | undefined;
       try {
-        const deadline = Date.now() + 5_000;
-        while (!existsSync(childPidFile) && Date.now() < deadline) await delay(20);
-        expect(existsSync(childPidFile)).toBe(true);
-        const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+        const childPid = await readPid(childPidFile);
+        leftover = childPid;
 
         const sentAt = Date.now();
         runner.kill("SIGTERM");
@@ -389,23 +376,8 @@ describe("scripts/run-ci-tests.mjs", () => {
         expect(stderr).toContain("Escalating to SIGKILL");
         expect(await waitUntilDead(childPid)).toBe(true);
       } finally {
-        if (runner.pid && isAlive(runner.pid)) {
-          try {
-            process.kill(-runner.pid, "SIGKILL");
-          } catch {
-            // already dead
-          }
-        }
-        if (existsSync(childPidFile)) {
-          const childPid = Number(readFileSync(childPidFile, "utf8").trim());
-          if (Number.isInteger(childPid) && isAlive(childPid)) {
-            try {
-              process.kill(-childPid, "SIGKILL");
-            } catch {
-              // already dead
-            }
-          }
-        }
+        killLeftover(runner.pid, { group: true });
+        killLeftover(leftover, { group: true });
       }
     },
     15_000,
@@ -420,6 +392,25 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(cfg).toContain("GITHUB_ACTIONS");
     expect(cfg).toContain("testTimeout:");
   });
+  it("dist/ is built once before the workers start, never from inside a test file", () => {
+    const { globalSetup, projects = [] } = vitestConfig.test ?? {};
+    expect(globalSetup).not.toContain("test/global-build.ts");
+    const building = projects.flatMap((p) =>
+      typeof p === "object" && "test" in p && p.test?.globalSetup?.includes("test/global-build.ts")
+        ? [p.test.include]
+        : [],
+    );
+    // A unit-only run selects no file here, so it leaves an existing dist/ alone.
+    expect(building).toEqual([["test/e2e-*.test.ts"]]);
+    const testDir = path.join(REPO_ROOT, "test");
+    const builders = readdirSync(testDir)
+      .filter((f) => f.endsWith(".test.ts"))
+      .filter((f) =>
+        /\[\s*"run",\s*"build"\s*\]/.test(readFileSync(path.join(testDir, f), "utf8")),
+      );
+    expect(builders).toEqual([]);
+  });
+
   it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const buildIdx = ci.indexOf("npm run build");

@@ -660,6 +660,7 @@ export async function executeFanout(params: {
       fanoutParent: true,
       ...(req.briefPrecedence ? { briefPrecedence: true } : {}),
       ...(req.title ? { title: req.title } : {}),
+      ...(req.client ? { client: req.client } : {}),
     },
     async (ctx) => {
       const startedAt = now();

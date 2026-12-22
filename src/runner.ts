@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import type { Confinement, ReadOnlyWrapOptions, WriteConfinementSpec } from "./confine.js";
 import { rm, stat } from "node:fs/promises";
@@ -15,8 +15,8 @@ import {
 } from "./envelope.js";
 import {
   AgyFailure,
-  classifyMessage,
   INTERACTIVE_AUTH_PROMPT_RE,
+  loginSignalOf,
   InvalidRequestError,
   markNotStarted,
   MAX_RAW_OUTPUT_BYTES,
@@ -67,6 +67,8 @@ export interface RunRequest {
   signal?: AbortSignal;
   /** Extra environment for the child, e.g. the delegation-depth counter. */
   env?: Record<string, string>;
+  /** What the child inherits in place of this process's environment. */
+  baseEnv?: Readonly<Record<string, string>>;
   /** Deny agy and its children every write beneath these roots. Needs `RunnerDeps.confinement`. */
   confineTo?: string[];
   /** Optional read-only confinement options (e.g. writable scratch carve-outs, mode). */
@@ -140,7 +142,10 @@ export interface AgyProcess {
 
 export interface SpawnOptions {
   cwd: string;
+  /** Added to the inherited environment. */
   env?: Record<string, string>;
+  /** Inherited in place of this process's environment. */
+  baseEnv?: Readonly<Record<string, string>>;
 }
 
 export type SpawnAgy = (file: string, args: string[], opts: SpawnOptions) => AgyProcess;
@@ -176,11 +181,23 @@ const MAX_STDERR_BYTES = 1024 * 1024;
 const MAX_TRAILING_LOG_CHARS = 1024 * 1024;
 
 const spawnDetached: SpawnAgy = (file, args, opts) => {
-  const child = spawn(file, args, {
-    cwd: opts.cwd,
-    ...agyProcessOptions,
-    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(file, args, {
+      cwd: opts.cwd,
+      ...agyProcessOptions,
+      env: { ...(opts.baseEnv ?? process.env), ...opts.env },
+    });
+  } catch (err) {
+    // Node throws, and emits no "error", when `cwd` is a file.
+    const error = err as NodeJS.ErrnoException;
+    return {
+      stdout: () => "",
+      stderr: () => "",
+      wait: async () => ({ code: null, error }),
+      kill: () => true,
+    };
+  }
   child.stdin?.on("error", () => {});
   child.stdin?.end();
 
@@ -456,6 +473,7 @@ export async function runAgy(
       child = spawnAgy(command.file, command.args, {
         cwd: req.cwd,
         ...(req.env ? { env: req.env } : {}),
+        ...(req.baseEnv ? { baseEnv: req.baseEnv } : {}),
       });
       const proc = child;
       if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {
@@ -649,15 +667,19 @@ export async function runAgy(
           // agy can sit on a failed login for minutes before exiting. Under stream-json,
           // an auth error in its startup log followed by no upstream progress for authStallMs
           // fails the run as unauthenticated. Non-stream runs cannot observe step progress,
-          // and any upstream activity permanently disarms the watch.
+          // and any upstream activity permanently disarms the watch. A later successful
+          // login clears the error, so a slow first step is not mistaken for it (#148).
           const watchStream = outputFormat === "stream-json";
-          if (watchStream && !authWatchDisarmed && !authLineSeen && appended) {
-            const matched = appended
-              .split(/\r?\n/)
-              .find((l) => classifyMessage(l) === "unauthenticated");
-            if (matched) {
-              authLineSeen = matched;
-              authLineAt = Date.now();
+          if (watchStream && !authWatchDisarmed && appended) {
+            for (const line of appended.split(/\r?\n/)) {
+              const signal = loginSignalOf(line);
+              if (signal === "ok") {
+                authLineSeen = undefined;
+                authLineAt = undefined;
+              } else if (signal === "failed" && !authLineSeen) {
+                authLineSeen = line;
+                authLineAt = Date.now();
+              }
             }
           }
           if (

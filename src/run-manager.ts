@@ -8,7 +8,7 @@ import type { AgyUsage } from "./envelope.js";
 import { sanitizeRunTitle } from "./live-runs.js";
 import { InvalidRequestError, type FailureKind } from "./failure.js";
 import type { Lane, Priority } from "./concurrency.js";
-import type { Delegation } from "./delegation-types.js";
+import type { ClientSession, Delegation } from "./delegation-types.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import {
   computeRunFingerprint,
@@ -113,6 +113,8 @@ export interface ManagedRunMeta {
   title?: string;
   /** Prior run_id that this run was resumed from (`AG-22`). */
   resumedFromRunId?: string;
+  /** The host session that started it; kept in memory only. */
+  client?: ClientSession;
 }
 
 export interface LiveRunHandle {
@@ -121,6 +123,7 @@ export interface LiveRunHandle {
   readonly promise: Promise<Delegation>;
   record: RunRecord;
   deduplicated?: boolean;
+  readonly client?: ClientSession;
   onRunning?: (model?: string) => void;
 }
 
@@ -189,9 +192,10 @@ export class RunManager {
   }): DuplicateCheckResult<LiveRunHandle> {
     return resolveDuplicate({
       ...opts,
-      live: this.live.values(),
+      live: [...this.live.values()],
       unsaved: this.unsavedFallback.values(),
       findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
+      findRun: (runId) => this.get(runId),
     });
   }
 
@@ -527,7 +531,13 @@ export class RunManager {
     // Prevent unhandled rejection when a detached/background run fails before anyone calls get_run.
     promise.catch(() => {});
 
-    handle = { runId, controller, promise, record };
+    handle = {
+      runId,
+      controller,
+      promise,
+      record,
+      ...(meta.client ? { client: meta.client } : {}),
+    };
     this.live.set(runId, handle);
     return handle;
   }
@@ -783,12 +793,16 @@ export class RunManager {
     this.persist({ ...rec, resumedByRunId: newRunId });
   }
 
-  /** Deterministically cancels, pauses, or dequeues one run, all queued runs, or all active runs. */
+  /**
+   * Deterministically cancels, pauses, or dequeues one run, or all queued or all
+   * active runs of `client` (of every session when none is given).
+   */
   cancel(opts: {
     runId?: string;
     allQueued?: boolean;
     all?: boolean;
     pause?: boolean;
+    client?: ClientSession;
   }): Promise<CancelResult> {
     return cancelRuns(this.live, (id) => this.get(id), opts);
   }

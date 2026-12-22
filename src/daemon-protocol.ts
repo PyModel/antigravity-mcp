@@ -9,8 +9,11 @@ import { configDir } from "./preferences.js";
 import { readProcessStartToken } from "./process-identity.js";
 import { runsDir } from "./run-store.js";
 
-export const DAEMON_PROTO_VERSION = 1;
+/** 2: an attaching client also sends its environment. */
+export const DAEMON_PROTO_VERSION = 2;
 export const MAX_HANDSHAKE_BYTES = 16 * 1024;
+/** Above what an OS lets a process start with, also after JSON escaping. */
+export const MAX_CLIENT_ENV_BYTES = 16 * 1024 * 1024;
 export const HANDSHAKE_TIMEOUT_MS = 5_000;
 export const MAX_DAEMON_CLIENTS = 64;
 export const MAX_DAEMON_LOG_BYTES = 256 * 1024;
@@ -29,7 +32,7 @@ export interface DaemonPaths {
 }
 
 export interface DaemonMeta {
-  proto: 1;
+  proto: typeof DAEMON_PROTO_VERSION;
   pid: number;
   pidStart?: string;
   bootId: string;
@@ -64,7 +67,7 @@ export interface DaemonStatusPayload extends DaemonRuntimeSummary {
 export type DaemonClientHello =
   | {
       type: "attach";
-      proto: 1;
+      proto: number;
       token: string;
       version: string;
       entryHash: string;
@@ -72,9 +75,19 @@ export type DaemonClientHello =
       clientCwd: string;
       clientDepth: number;
     }
-  | { type: "status"; proto: 1; token: string }
-  | { type: "ping"; proto: 1; token: string }
-  | { type: "stop"; proto: 1; token: string; mode: "drain" | "force" };
+  | { type: "status"; proto: typeof DAEMON_PROTO_VERSION; token: string }
+  | { type: "ping"; proto: typeof DAEMON_PROTO_VERSION; token: string }
+  | {
+      type: "stop";
+      proto: typeof DAEMON_PROTO_VERSION;
+      token: string;
+      mode: "drain" | "force";
+    };
+
+/** The second line of an attach, sent only after the daemon accepted the first. */
+export interface DaemonClientEnv {
+  env: Record<string, string>;
+}
 
 export type DaemonErrorCode =
   | "bad_token"
@@ -86,6 +99,7 @@ export type DaemonErrorCode =
   | "bad_request";
 
 export type DaemonServerReply =
+  | { ok: true; kind: "send_env" }
   | {
       ok: true;
       kind: "attached";
@@ -121,9 +135,12 @@ function sortKeysDeep(value: unknown): unknown {
 export function daemonConfigDigest(
   cfg: Config,
   env: Record<string, string | undefined> = process.env,
+  proto: number = DAEMON_PROTO_VERSION,
 ): string {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
   const canonical = sortKeysDeep({
+    // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
+    ...(proto > 1 ? { proto } : {}),
     cfg: cfgWithoutMode,
     cacheDir: path.resolve(cacheDir(env)),
     configDir: path.resolve(configDir(env)),
@@ -133,6 +150,30 @@ export function daemonConfigDigest(
     agyBin: env.AGY_BIN ?? "",
   });
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+const TEMP_ENV_KEYS: ReadonlySet<string> = new Set(["TMPDIR", "TMP", "TEMP"]);
+
+/**
+ * The environment agy gets for a client's runs: the client's own, never merged
+ * with the daemon's, which is that of whichever client started the daemon. Only
+ * the temp directory stays the daemon's, because the run log and the sandbox
+ * rules are set up with it. Returns undefined when `raw` is not an environment.
+ */
+export function clientRunEnv(
+  raw: unknown,
+  daemonEnv: Record<string, string | undefined> = process.env,
+): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (!entries.every((e): e is [string, string] => typeof e[1] === "string")) return undefined;
+  const temp = Object.entries(daemonEnv).filter(
+    (e): e is [string, string] => TEMP_ENV_KEYS.has(e[0].toUpperCase()) && e[1] !== undefined,
+  );
+  return Object.fromEntries([
+    ...entries.filter(([key]) => !TEMP_ENV_KEYS.has(key.toUpperCase())),
+    ...temp,
+  ]);
 }
 
 /** Short SHA-256 digest of the loaded entrypoint file bytes + version for drift detection. */
@@ -254,13 +295,16 @@ export function writeDaemonMeta(metaFile: string, meta: DaemonMeta): void {
 }
 
 /** Reads and validates `DaemonMeta`, returning null if missing or malformed. */
-export function readDaemonMeta(metaFile: string): DaemonMeta | null {
+export function readDaemonMeta(
+  metaFile: string,
+  proto: number = DAEMON_PROTO_VERSION,
+): DaemonMeta | null {
   try {
     const raw = JSON.parse(readFileSync(metaFile, "utf8")) as Record<string, unknown>;
     if (
       !raw ||
       typeof raw !== "object" ||
-      raw.proto !== DAEMON_PROTO_VERSION ||
+      raw.proto !== proto ||
       typeof raw.pid !== "number" ||
       !Number.isInteger(raw.pid) ||
       raw.pid <= 0 ||
@@ -360,6 +404,8 @@ export function readOneNdjsonLine(
     socket.once("error", onError);
     socket.once("end", onEnd);
     socket.once("close", onEnd);
+    // An earlier line left the socket paused, and a listener does not undo that.
+    socket.resume();
   });
 }
 

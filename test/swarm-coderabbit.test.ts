@@ -26,15 +26,13 @@ import {
 } from "../src/runner-args.js";
 import { gitExclusions, matchesAnyDir, snapshotTree, treeChanged } from "../src/worktree.js";
 import {
-  captureFileManifest,
   createPreRunBackup,
-  diffFileManifests,
   finalizeBackup,
   isBackupDestContained,
   resolveBackupDest,
   safeBackupRelPath,
-  type FileManifest,
-} from "../src/write-tracker.js";
+} from "../src/write-backup.js";
+import { captureFileManifest, diffFileManifests, type FileManifest } from "../src/write-tracker.js";
 import { fakeAgy, FAST_TIMING, fixtureGit, fullCaps, testConfig } from "./support.js";
 
 const temps: string[] = [];
@@ -334,6 +332,7 @@ describe("H5: write-tracker native separator handling and backup containment", (
             mode: 0o100644,
             size: 7,
             mtimeMs: Date.now(),
+            ctimeMs: Date.now(),
             ino: 1,
             sha256: "abc",
           },
@@ -346,6 +345,7 @@ describe("H5: write-tracker native separator handling and backup containment", (
             mode: 0o100644,
             size: 7,
             mtimeMs: Date.now(),
+            ctimeMs: Date.now(),
             ino: 2,
             sha256: "def",
           },

@@ -22,12 +22,14 @@ import { cacheDir } from "../src/cooldown-store.js";
 import { redact } from "../src/egress.js";
 import { matchesAnyDir, snapshotTree, treeChanged } from "../src/worktree.js";
 import {
-  captureFileManifest,
   createPreRunBackup,
-  diffFileManifests,
   finalizeBackup,
   pruneBackups,
   safeBackupRelPath,
+} from "../src/write-backup.js";
+import {
+  captureFileManifest,
+  diffFileManifests,
   toRelativeTrackedPath,
 } from "../src/write-tracker.js";
 

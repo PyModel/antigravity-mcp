@@ -15,12 +15,8 @@ import { parseEnvelope } from "../src/envelope.js";
 import { ModelRegistry } from "../src/models.js";
 import { resolveRoute } from "../src/routing.js";
 import { FileRunStore, isValidRunId } from "../src/run-store.js";
-import {
-  captureFileManifest,
-  createPreRunBackup,
-  diffFileManifests,
-  finalizeBackup,
-} from "../src/write-tracker.js";
+import { createPreRunBackup, finalizeBackup } from "../src/write-backup.js";
+import { captureFileManifest, diffFileManifests } from "../src/write-tracker.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { GEMINI4_LISTING } from "./gemini4-fixture.js";
 import { fixtureGit, testConfig } from "./support.js";

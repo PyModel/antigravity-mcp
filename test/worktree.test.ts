@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gitExclusions, isTopLevelSkip, snapshotTree, treeChanged } from "../src/worktree.js";
-import { safeBackupRelPath } from "../src/write-tracker.js";
+import { safeBackupRelPath } from "../src/write-backup.js";
 
 let dir: string;
 

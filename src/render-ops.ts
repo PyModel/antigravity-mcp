@@ -1,5 +1,6 @@
-import type { DrainState } from "./delegation-types.js";
+import { sessionDrainNote, type DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
+import { emptyStatusText } from "./git-truth.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
 import type { BulkResumeResult } from "./run-resume.js";
@@ -20,9 +21,12 @@ export function safeField(text: string, max = 300, redactOutput = true): string 
 
 function shortHash(hash: string | undefined): string {
   if (!hash) return "none";
-  return hash.startsWith("meta:") || hash.startsWith("symlink:") || hash.startsWith("unreadable:")
-    ? hash
-    : hash.slice(0, 12);
+  return /^(?:meta|symlink|unreadable|unread):/.test(hash) ? hash : hash.slice(0, 12);
+}
+
+/** How many files changed. A plus sign marks a minimum: the scan could not see everything. */
+export function changedCount(summary: WriteSummary): string {
+  return `${summary.totalChanged}${summary.reason ? "+" : ""}`;
 }
 
 function formatChangedFile(f: ChangedFile): string {
@@ -61,7 +65,7 @@ function renderGitTruthLines(git: GitTruthSummary, redactOutput = true): string[
   const commitsTag = commitCount > 0 ? ` | ${commitCount} commit(s)` : "";
   const dirtyTag = git.porcelain?.length
     ? ` | ${git.porcelain.length}${git.porcelainTruncated ? "+" : ""} dirty path(s)`
-    : " | working tree clean";
+    : ` | working tree ${emptyStatusText(git)}`;
   lines.push(`git truth: HEAD ${head}${branch}${commitsTag}${dirtyTag}`);
   if (git.commits?.length) {
     for (const c of git.commits.slice(0, 10)) {
@@ -134,11 +138,18 @@ export function renderWriteSummaryLines(
           .join(", ")}${summary.scopeViolations.length > 10 ? "…" : ""}`,
     );
   }
+  const unscanned = summary.unscannedDirs?.length
+    ? [
+        `not scanned: ${summary.unscannedDirs.map((d) => safeField(d, 200, redactOutput)).join(", ")} ` +
+          "(dependency and build folders; a change in them is listed only for files git does not ignore)",
+      ]
+    : [];
   if (summary.totalChanged === 0) {
     lines.push(
       summary.reason
         ? `changed files: none observed (${safeField(summary.reason, 200, redactOutput)})`
         : "changed files: none",
+      ...unscanned,
     );
     return lines;
   }
@@ -163,6 +174,7 @@ export function renderWriteSummaryLines(
         : `  … and ${total - shown} more (inspect via get_run)`,
     );
   }
+  lines.push(...unscanned);
   return lines;
 }
 
@@ -205,8 +217,12 @@ export function renderSteerResult(
       rec.deadline !== undefined
         ? ` Execution deadline: ${new Date(rec.deadline).toISOString()}.`
         : "";
+    const notInterrupted =
+      mode === "interrupt"
+        ? "the active turn was not interrupted, because it has no session to continue yet or is already stopping; "
+        : "";
     return (
-      `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
+      `${head}\n[${SERVER_NAME} ${nonce}] ${notInterrupted}queued as steer #${res.position}: it is sent when the ` +
       `run's current turn ends, as the next turn of the same conversation.${deadline} ` +
       `get_run shows whether it was delivered.`
     );
@@ -215,6 +231,14 @@ export function renderSteerResult(
     ? ` To continue the conversation, call follow_up with session_id="${rec.sessionId}".`
     : "";
   return `${head}\n[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
+}
+
+/** Says that a bulk action kept to its own session, and how to reach one of the other runs. */
+function otherSessionsLine(count: number, action: "cancel" | "steer"): string {
+  return (
+    `left alone: ${count} active run(s) that other host sessions started. ` +
+    `To ${action} one of them, pass its run_id (list_runs with state="active" shows them).`
+  );
 }
 
 export function structuredSteerBroadcast(res: SteerBroadcastResult): Record<string, unknown> {
@@ -239,8 +263,13 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
   const lines = [
     `[${SERVER_NAME} ${nonce}] steer_run broadcast | mode: ${res.mode} | ${res.accepted} of ${res.total} accepted`,
   ];
+  if (res.otherSessions) {
+    lines.push(`[${SERVER_NAME} ${nonce}] ${otherSessionsLine(res.otherSessions, "steer")}`);
+  }
   if (res.total === 0) {
-    lines.push(`[${SERVER_NAME} ${nonce}] no active runs owned by this bridge to steer.`);
+    lines.push(
+      `[${SERVER_NAME} ${nonce}] no active runs ${res.otherSessions ? "of this session" : "owned by this bridge"} to steer.`,
+    );
     return lines.join("\n");
   }
   for (const r of res.results) {
@@ -250,7 +279,9 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
         ? "queued prompt replaced in place"
         : r.interrupted
           ? `interrupting active turn (steer #${r.position})`
-          : `queued as steer #${r.position}`
+          : r.mode === "interrupt" && r.state === "running"
+            ? `not interrupted yet, queued as steer #${r.position} for the end of the turn`
+            : `queued as steer #${r.position}`
       : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
     lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
   }
@@ -297,6 +328,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update`
         : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
     );
+    lines.push(...sessionDrainNote(drain));
   }
   for (const c of res.pending ?? [])
     lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);
@@ -320,14 +352,14 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           ? "paused while queued - checkpoint file could not be saved"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved`
+              ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed; checkpoint file could not be saved`
               : "paused while running write turn - checkpoint file could not be saved"
             : "paused - checkpoint file could not be saved"
         : c.previousState === "queued"
           ? "paused while queued - checkpoint saved"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed`
               : "paused while running write turn - checkpoint saved"
             : "paused cleanly - checkpoint saved";
       const note = `${statusPart}; ${resumeHint}`;
@@ -350,7 +382,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           ? "dequeued before start - zero side effects"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              ? `cancelled while running write turn - ${changedCount(c.writeSummary)} file(s) changed`
               : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files"
             : "cancelled while running";
       lines.push(
@@ -378,7 +410,12 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   if (res.notFound.length) {
     lines.push(`not found: ${res.notFound.join(", ")}`);
   }
-  if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
+  if (lines.length === 0) {
+    lines.push(
+      `no matching active or queued runs${res.otherSessions ? " of this session" : ""} to cancel`,
+    );
+  }
+  if (res.otherSessions) lines.push(otherSessionsLine(res.otherSessions, "cancel"));
   return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
 }
 

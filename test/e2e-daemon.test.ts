@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -19,6 +20,8 @@ import {
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
   daemonPaths,
+  ensureSafeOwnerDir,
+  MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
   writeDaemonMeta,
@@ -59,6 +62,29 @@ function textOf(result: { content?: unknown }): string {
     .join("\n");
 }
 
+/** Takes the first handshake step only. The socket does not close when the daemon ends its side. */
+function rawAttach(s: { env: Record<string, string>; work: string }) {
+  const configDigest = daemonConfigDigest(loadConfig(s.env), s.env);
+  const meta = readDaemonMeta(daemonPaths(configDigest, s.env).metaFile)!;
+  return async () => {
+    const socket = net.createConnection({ path: meta.socketPath, allowHalfOpen: true });
+    socket.on("error", () => {});
+    await writeNdjsonLine(socket, {
+      type: "attach",
+      proto: DAEMON_PROTO_VERSION,
+      token: meta.token,
+      version: meta.version,
+      entryHash: meta.entryHash,
+      configDigest,
+      clientCwd: s.work,
+      clientDepth: 0,
+    });
+    const { line } = await readOneNdjsonLine(socket);
+    const reply = JSON.parse(line) as { kind?: string; code?: string };
+    return { socket, answer: reply.kind ?? reply.code };
+  };
+}
+
 function makeSandbox(extraEnv: Record<string, string> = {}) {
   // Keep TMPDIR short (/tmp/agy-d-XXXXXX) so POSIX sun_path stays < 96 bytes
   // and each test's daemon socket lives strictly inside its own temp dir.
@@ -95,6 +121,8 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
           .map(Number)
           .filter((p) => Number.isFinite(p))
       : [];
+  /** Lets every run with `@@HOLD` in its prompt finish. */
+  const release = () => writeFileSync(path.join(pids, "release"), "");
   const cleanup = async () => {
     await stopDaemon("force", env, work).catch(() => {});
     await stopDaemon("force", env).catch(() => {});
@@ -107,7 +135,7 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
     }
     rmSync(dir, { recursive: true, force: true });
   };
-  return { dir, work, tmp, env, agyPids, cleanup };
+  return { dir, work, tmp, env, agyPids, release, cleanup };
 }
 
 async function openClient(env: Record<string, string>, cwd?: string) {
@@ -133,12 +161,6 @@ async function openClient(env: Record<string, string>, cwd?: string) {
 describe("AG-21 persistent local daemon (end-to-end)", () => {
   const cleanups: Array<() => Promise<void>> = [];
 
-  beforeAll(() => {
-    if (!process.env.AGY_E2E_SKIP_BUILD) {
-      execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit" });
-    }
-  }, 60_000);
-
   afterEach(async () => {
     while (cleanups.length) {
       await cleanups.pop()!();
@@ -161,7 +183,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     // 1. Background run
     const bgRes = await c1.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:700 bg-survive", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD bg-survive", cwd: s.work, background: true },
     });
     const bgText = textOf(bgRes);
     const bgRunId = /\brun:\s*(\S+)/.exec(bgText)?.[1];
@@ -171,7 +193,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     const syncPromise = c1.client
       .callTool({
         name: "delegate",
-        arguments: { prompt: "@@DELAY:900 sync-survive", cwd: s.work },
+        arguments: { prompt: "@@HOLD sync-survive", cwd: s.work },
       })
       .catch(() => null);
 
@@ -189,13 +211,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         arguments: { detail: "live" },
       })) as { structuredContent?: { daemon?: { pid: number } } };
       expect(st2.structuredContent?.daemon?.pid).toBe(daemonPid);
+      s.release();
 
       // Fetch the background run to completion.
       const bgDone = await c2.client.callTool({
         name: "get_run",
         arguments: { run_id: bgRunId!, wait_sec: 10 },
       });
-      expect(textOf(bgDone)).toContain("delayed:");
+      expect(textOf(bgDone)).toContain("held:");
       expect(textOf(bgDone)).toContain("bg-survive");
 
       // Find and fetch the surviving sync run via list_runs + get_run.
@@ -212,7 +235,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         name: "get_run",
         arguments: { run_id: syncRunId!, wait_sec: 10 },
       });
-      expect(textOf(syncDone)).toContain("delayed:");
+      expect(textOf(syncDone)).toContain("held:");
       expect(textOf(syncDone)).toContain("sync-survive");
     } finally {
       await c2.close();
@@ -297,6 +320,108 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 25_000);
 
+  it("keeps bulk cancel, broadcast steer and drain inside the session that asked", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const a = await openClient(s.env, s.work);
+    const b = await openClient(s.env, s.work);
+    const call = (c: typeof a, name: string, args: Record<string, unknown>) =>
+      c.client.callTool({ name, arguments: args });
+    const stateOf = async (runId: string) =>
+      /state: (\w+)/.exec(textOf(await call(a, "get_run", { run_id: runId })))?.[1];
+    try {
+      const started = await call(a, "delegate", { prompt: "@@SLEEP a-works", background: true });
+      const runId = /\brun:\s*(\S+)/.exec(textOf(started))![1]!;
+      expect(await until(async () => (await stateOf(runId)) === "running", 10_000)).toBe(true);
+
+      const steered = await call(b, "steer_run", { all_active: true, message: "from b" });
+      expect(steered.structuredContent).toMatchObject({ total: 0, accepted: 0 });
+      const cancelled = await call(b, "cancel_run", { all: true });
+      expect(textOf(cancelled)).toContain("left alone: 1 active run(s)");
+      expect(await stateOf(runId)).toBe("running");
+
+      await call(b, "cancel_run", { drain: true });
+      const more = await call(a, "delegate", { prompt: "a goes on", background: true });
+      expect(more.isError).toBeFalsy();
+      const refused = await call(b, "delegate", { prompt: "b is drained" });
+      expect(textOf(refused)).toContain("Bridge is draining");
+
+      await call(a, "cancel_run", { all: true });
+      expect(await until(async () => (await stateOf(runId)) === "cancelled", 10_000)).toBe(true);
+
+      // Idle now, but `a` can still start runs until it drains too.
+      const drainOf = async (c: typeof a) => {
+        const st = await call(c, "agy_status", { detail: "live" });
+        return (st.structuredContent as { drain?: { inFlight: number; safeToUpdate: boolean } })
+          .drain;
+      };
+      expect(await until(async () => (await drainOf(b))?.inFlight === 0, 10_000)).toBe(true);
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      await call(a, "cancel_run", { drain: true });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: true });
+      await call(a, "cancel_run", { drain: false });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      // A session that left does not count.
+      await a.close();
+      expect(await until(async () => (await drainOf(b))?.safeToUpdate === true, 10_000)).toBe(true);
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+    }
+  }, 40_000);
+
+  it("gives agy the environment of the session that asked, and writes it nowhere", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    // Larger than the first handshake line may be, as a real environment can be.
+    const bulk = "x".repeat(100_000);
+    const hidden = "value-that-no-file-may-hold";
+    const otherTmp = path.join(s.dir, "tmp2");
+    mkdirSync(otherTmp);
+    const open = (extra: Record<string, string>) =>
+      openClient({ ...s.env, BULK: bulk, HIDDEN: hidden, ...extra }, s.work);
+    const seen = async (c: Awaited<ReturnType<typeof open>>) => {
+      const res = await c.client.callTool({
+        name: "delegate",
+        arguments: { prompt: "@@ENV:PROJECT_VALUE,ONLY_FIRST,TMPDIR,AGY_DELEGATION_DEPTH" },
+      });
+      const found = /env:(\{.*\})/.exec(textOf(res))?.[1];
+      return JSON.parse(found ?? "null") as Record<string, string | null> | null;
+    };
+    const daemonPid = async (c: Awaited<ReturnType<typeof open>>) =>
+      (
+        (await c.client.callTool({ name: "agy_status", arguments: { detail: "live" } })) as {
+          structuredContent?: { daemon?: { pid: number } };
+        }
+      ).structuredContent?.daemon?.pid;
+
+    const first = await open({ PROJECT_VALUE: "first", ONLY_FIRST: "yes" });
+    const second = await open({ PROJECT_VALUE: "second", TMPDIR: otherTmp });
+    const own = { TMPDIR: s.tmp, AGY_DELEGATION_DEPTH: "1" };
+    try {
+      expect(await daemonPid(second)).toBe(await daemonPid(first));
+      expect(await seen(first)).toEqual({ PROJECT_VALUE: "first", ONLY_FIRST: "yes", ...own });
+      expect(await seen(second)).toEqual({ PROJECT_VALUE: "second", ONLY_FIRST: null, ...own });
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+    }
+    // The everyday shape: a changed value and a restarted host, on the same daemon.
+    const later = await open({ PROJECT_VALUE: "changed" });
+    try {
+      expect(await seen(later)).toEqual({ PROJECT_VALUE: "changed", ONLY_FIRST: null, ...own });
+    } finally {
+      await later.close();
+    }
+
+    const files = readdirSync(s.dir, { recursive: true, withFileTypes: true }).filter((e) =>
+      e.isFile(),
+    );
+    expect(files.length).toBeGreaterThan(3);
+    const holders = files
+      .map((e) => path.join(e.parentPath, e.name))
+      .filter((file) => readFileSync(file, "utf8").includes(hidden));
+    expect(holders).toEqual([]);
+  }, 40_000);
+
   it("spawns exactly one daemon under parallel cold-start contention and rejects wrong tokens", async () => {
     const s = makeSandbox();
     cleanups.push(s.cleanup);
@@ -337,8 +462,124 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 25_000);
 
-  it("supports daemon CLI start/status/stop and auto-exits after AGY_DAEMON_IDLE_SEC", async () => {
+  it("counts clients that still send their environment toward the client limit", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const first = await openClient(s.env, s.work);
+    const attach = rawAttach(s);
+    try {
+      // One place is taken by `first`; no socket below ever gets past the handshake.
+      const burst = await Promise.all(Array.from({ length: MAX_DAEMON_CLIENTS + 5 }, attach));
+      const answers = burst.map((b) => b.answer);
+      expect(answers.filter((a) => a === "send_env")).toHaveLength(MAX_DAEMON_CLIENTS - 1);
+      expect(answers.filter((a) => a === "busy_limit")).toHaveLength(6);
+
+      for (const { socket } of burst) socket.destroy();
+      const free = await until(async () => {
+        const again = await attach();
+        again.socket.destroy();
+        return again.answer === "send_env";
+      }, 5_000);
+      expect(free).toBe(true);
+    } finally {
+      await first.close();
+    }
+  }, 25_000);
+
+  it("gives the place of a refused client back, also when that client stays connected", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const first = await openClient(s.env, s.work);
+    const attach = rawAttach(s);
+    const refused: net.Socket[] = [];
+    try {
+      await Promise.all(
+        Array.from({ length: MAX_DAEMON_CLIENTS - 1 }, async () => {
+          const { socket, answer } = await attach();
+          refused.push(socket);
+          expect(answer).toBe("send_env");
+          await writeNdjsonLine(socket, { env: "not an environment" });
+          const { line } = await readOneNdjsonLine(socket);
+          expect(JSON.parse(line)).toMatchObject({ ok: false, code: "bad_request" });
+        }),
+      );
+      expect(refused.filter((socket) => socket.writable)).toHaveLength(MAX_DAEMON_CLIENTS - 1);
+      const next = await attach();
+      refused.push(next.socket);
+      expect(next.answer).toBe("send_env");
+    } finally {
+      for (const socket of refused) socket.destroy();
+      await first.close();
+    }
+  }, 25_000);
+
+  it("tells a daemon of the previous protocol once that a newer version took over", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const proto = DAEMON_PROTO_VERSION - 1;
+    const configDigest = daemonConfigDigest(loadConfig(s.env), s.env, proto);
+    const paths = daemonPaths(configDigest, s.env);
+    ensureSafeOwnerDir(path.dirname(paths.socketPath));
+    const hellos: Record<string, unknown>[] = [];
+    const old = net.createServer((socket) => {
+      socket.on("error", () => {});
+      void readOneNdjsonLine(socket).then(async ({ line }) => {
+        hellos.push(JSON.parse(line) as Record<string, unknown>);
+        await writeNdjsonLine(socket, { ok: false, code: "version_mismatch_idle", message: "bye" });
+        socket.end();
+      });
+    });
+    await new Promise<void>((r) => old.listen(paths.socketPath, r));
+    const token = "b".repeat(64);
+    writeDaemonMeta(paths.metaFile, {
+      proto: proto as typeof DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      bootId: "old",
+      version: "0.0.1",
+      entryHash: "old",
+      configDigest,
+      socketPath: paths.socketPath,
+      token,
+      startedAt: Date.now(),
+    });
+    try {
+      const attached = await connectOrStartDaemon({ env: s.env, entryPath: SERVER });
+      attached.socket.destroy();
+      expect(attached.pid).not.toBe(process.pid);
+      expect(await until(() => hellos.length > 0, 5_000)).toBe(true);
+      const again = await connectOrStartDaemon({ env: s.env, entryPath: SERVER });
+      again.socket.destroy();
+      expect(hellos).toHaveLength(1);
+      // Never the client's environment: that protocol does not ask for it.
+      expect(hellos[0]).toEqual({
+        type: "attach",
+        proto,
+        token,
+        version: attached.version,
+        entryHash: expect.any(String),
+        configDigest,
+        clientCwd: expect.any(String),
+        clientDepth: 0,
+      });
+    } finally {
+      await new Promise<void>((r) => old.close(() => r()));
+    }
+  }, 25_000);
+
+  it("exits by itself after AGY_DAEMON_IDLE_SEC without clients and runs", async () => {
     const s = makeSandbox({ AGY_DAEMON_IDLE_SEC: "1" });
+    cleanups.push(s.cleanup);
+    const out = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
+      env: s.env,
+      encoding: "utf8",
+    });
+    const pid = Number(/daemon: running \(pid (\d+)/.exec(out)?.[1]);
+    expect(pid).toBeGreaterThan(1);
+    expect(await until(() => !alive(pid), 8_000)).toBe(true);
+  }, 25_000);
+
+  it("supports daemon CLI start, status and stop", async () => {
+    const s = makeSandbox();
     cleanups.push(s.cleanup);
 
     const startOut = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
@@ -355,21 +596,12 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const st = await queryDaemonStatus(s.env);
     expect(st).not.toBeNull();
-    const firstPid = st!.pid;
-
-    // Wait for 1s idle auto-shutdown with zero clients and zero runs.
-    expect(await until(() => !alive(firstPid), 8_000)).toBe(true);
-
-    // Restart and test explicit `daemon stop --force`.
-    execFileSync(process.execPath, [SERVER, "daemon", "start"], { env: s.env });
-    const st2 = await queryDaemonStatus(s.env);
-    expect(st2).not.toBeNull();
     const stopOut = execFileSync(process.execPath, [SERVER, "daemon", "stop", "--force"], {
       env: s.env,
       encoding: "utf8",
     });
     expect(stopOut).toMatch(/Stopped daemon pid/);
-    expect(await until(() => !alive(st2!.pid), 5_000)).toBe(true);
+    expect(await until(() => !alive(st!.pid), 5_000)).toBe(true);
   }, 25_000);
 
   it("drains active runs cleanly on `daemon stop --drain` before exiting", async () => {
@@ -386,7 +618,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const bgRes = await c.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:800 drain-finish", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD drain-finish", cwd: s.work, background: true },
     });
     const runId = /\brun:\s*(\S+)/.exec(textOf(bgRes))?.[1];
     expect(runId).toBeTruthy();
@@ -408,12 +640,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(unlockRes.isError).toBe(true);
     expect(textOf(unlockRes)).toContain("cannot be cleared");
 
-    // The active run must still complete, and the daemon must exit cleanly once idle.
-    const doneRes = await c.client.callTool({
+    // The active run must still complete, and the daemon must exit cleanly once idle. Ask for
+    // the result first: the daemon leaves soon after its last run.
+    const done = c.client.callTool({
       name: "get_run",
       arguments: { run_id: runId!, wait_sec: 10 },
     });
-    expect(textOf(doneRes)).toContain("drain-finish");
+    s.release();
+    expect(textOf(await done)).toContain("drain-finish");
     await c.close();
     expect(await until(() => !alive(daemonPid), 5_000)).toBe(true);
   }, 25_000);

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -156,19 +156,6 @@ const textOf = (res: unknown): string =>
 // Green hosted runs took up to 4.6s for one test (2026-12-08), close to vitest's 5s
 // default, and one macOS run timed out; 20s keeps about 4x headroom.
 describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
-  beforeAll(() => {
-    // Always rebuild unless CI already ran `npm run build` before tests;
-    // a stale bundle would let local runs pass against old code.
-    if (process.env.AGY_E2E_SKIP_BUILD === "1" && existsSync(SERVER)) return;
-    execFileSync("npm", ["run", "build"], {
-      cwd: ROOT,
-      stdio: "ignore",
-      timeout: 60_000,
-      shell: process.platform === "win32",
-      windowsHide: true,
-    });
-  }, 65_000);
-
   it("handshakes with the package version and lists every tool", async () =>
     withSession(async ({ connect }) => {
       const client = await connect();
@@ -343,7 +330,11 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
 
   describe.concurrent("when the client goes away mid-run", () => {
     /** Handshake by hand, so the test controls exactly how the pipe closes. */
-    async function startRaw(env: Record<string, string>, work: string) {
+    async function startRaw(
+      env: Record<string, string>,
+      work: string,
+      extra: { background?: boolean } = {},
+    ) {
       const child = spawn(process.execPath, [SERVER], { env, stdio: ["pipe", "pipe", "ignore"] });
       try {
         let out = "";
@@ -378,7 +369,7 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
-          params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work } },
+          params: { name: "delegate", arguments: { prompt: "@@SLEEP", cwd: work, ...extra } },
         });
         return child;
       } catch (err) {
@@ -387,23 +378,27 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
       }
     }
 
-    it("exits and reaps agy when stdin closes", async () => {
-      const s = sandbox();
-      let child: Awaited<ReturnType<typeof startRaw>> | undefined;
-      try {
-        child = await startRaw(s.env, s.work);
-        expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
-        child.stdin.end();
-        expect(
-          await until(() => child!.exitCode !== null || child!.signalCode !== null, 15_000),
-        ).toBe(true);
-        const [pid] = s.agyPids();
-        expect(await until(() => !alive(pid!), 5_000)).toBe(true);
-      } finally {
-        if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
-        s.cleanup();
-      }
-    }, 40_000);
+    it.each([{}, { background: true }])(
+      "exits and reaps agy when stdin closes: %j",
+      async (extra) => {
+        const s = sandbox();
+        let child: Awaited<ReturnType<typeof startRaw>> | undefined;
+        try {
+          child = await startRaw(s.env, s.work, extra);
+          expect(await until(() => s.agyPids().length === 1, 10_000)).toBe(true);
+          child.stdin.end();
+          expect(
+            await until(() => child!.exitCode !== null || child!.signalCode !== null, 15_000),
+          ).toBe(true);
+          const [pid] = s.agyPids();
+          expect(await until(() => !alive(pid!), 5_000)).toBe(true);
+        } finally {
+          if (child?.pid && alive(child.pid)) child.kill("SIGKILL");
+          s.cleanup();
+        }
+      },
+      40_000,
+    );
 
     it("reaps agy when the server is sent SIGTERM", async () => {
       const s = sandbox();

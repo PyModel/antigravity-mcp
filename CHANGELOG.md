@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.14.0](https://github.com/PyModel/antigravity-mcp/compare/v2.13.0...v2.14.0) (2026-12-22)
+
+### Bug Fixes
+
+* **daemon:** keep bulk run actions inside the calling session ([#176](https://github.com/PyModel/antigravity-mcp/pull/176))
+* **daemon:** start agy with the environment of the session that asked ([#180](https://github.com/PyModel/antigravity-mcp/pull/180))
+* do not repeat a finished write or lose an interrupted run ([#177](https://github.com/PyModel/antigravity-mcp/pull/177))
+* keep the server alive when a workspace root is a file ([#187](https://github.com/PyModel/antigravity-mcp/pull/187))
+* refuse every second copy of a write, and report cut-off scans right ([#186](https://github.com/PyModel/antigravity-mcp/pull/186))
+* **runner:** stop ending healthy runs as not signed in ([#175](https://github.com/PyModel/antigravity-mcp/pull/175))
+* **tracking:** report and refuse changes to git hooks and configuration ([#181](https://github.com/PyModel/antigravity-mcp/pull/181))
+
+### CI & Automation
+
+* bump setup-node to 7.2.0 and release-please-action to 5.0.3 ([#150](https://github.com/PyModel/antigravity-mcp/pull/150))
+* **release:** shorten the release notes and size a release by its fixes ([#183](https://github.com/PyModel/antigravity-mcp/pull/183))
+* wait out longer macOS runner shortages before a run stays red ([#182](https://github.com/PyModel/antigravity-mcp/pull/182))
+
+### Thanks
+
+Thanks to @nixlcode for reporting issues.
+
 ## [2.13.0](https://github.com/PyModel/antigravity-mcp/compare/v2.12.0...v2.13.0) (2026-12-16)
 
 

@@ -8,7 +8,7 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@2.13.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.14.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
@@ -334,6 +334,25 @@ named pipe), so in-flight runs continue across host disconnects and restarts and
 can be fetched later with `get_run` or `list_runs`. Use `antigravity-mcp daemon status`
 or `antigravity-mcp daemon stop --drain` to inspect or shut down the daemon, or set
 `AGY_DAEMON=off` to run an isolated per-client stdio process.
+
+Every host session on the daemon sees all runs, but a bulk action stays inside the
+session that asked for it: `cancel_run` with `all`, `all_queued` or `drain`, and
+`steer_run` with `all_active`, leave the runs of other sessions alone and say how
+many there are. To act on a run from another or an earlier session, name its `run_id`.
+After a session's `drain`, `safe_to_update` stays `false` while another attached session
+can still start runs. A session that attaches later can start runs too, so restart the
+daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
+
+agy gets the environment variables of the session that asked for the run, not those of
+the daemon. The temp directory is the exception: it is the daemon's. The model list, the
+account quota and the model choice that depends on it use the daemon's own environment,
+and all its sessions share them. Sessions with another `HOME` or `PATH` get another daemon.
+An `idempotency_key` does not cover the environment: the same request with the same key
+returns the saved run, also from a session with other variables.
+
+A new version of the daemon protocol starts a new daemon, and the old one exits after its
+last client and run. Until then, new sessions can read a run of the old daemon, but only a
+session that is still attached to the old daemon can cancel or steer it.
 
 ## Authentication and environment settings
 

@@ -1,6 +1,6 @@
 {
   "name": "@pymodel/antigravity-mcp",
-  "version": "2.13.0",
+  "version": "2.14.0",
   "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
   "mcpName": "io.github.PyModel/antigravity-mcp",
   "type": "module",
@@ -74,12 +74,13 @@
     "@commitlint/config-conventional": "^21.2.4",
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "fast-check": "^5.0.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.1",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1",
-    "esbuild": "^0.28.2"
+    "vitest": "^5.1.1"
   },
   "lint-staged": {
     "*.{ts,js,json,md,yml,yaml}": "prettier --write"

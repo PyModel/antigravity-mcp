@@ -23,7 +23,7 @@ Separate these concepts:
 | Composite model      | `gemini-pro-orchestrator-neon` | A listed planner/executor option, not two independent votes |
 | Subscription         | Pro, Ultra, Enterprise         | Eligibility and quota; not a token-rate identifier          |
 
-The [README availability table](../../README.md#models-and-plan-availability) records the current personal-plan matrix. The material distinction is Carbon's Ultra entitlement, with further trial restrictions on Pro. Enterprise and custom-provider inventories are separate. The router therefore asks `agy models`; plan names do not authorize a model missing from that inventory. [S1, S2]
+The [README availability table](../../README.md#models-and-plan-availability) records the current personal-plan matrix. On November 21 the material distinction was Carbon's Ultra entitlement, with further trial restrictions on Pro. Google has since added Carbon to paid Pro (checked December 21, 2026). Enterprise and custom-provider inventories are separate. The router therefore asks `agy models`; plan names do not authorize a model missing from that inventory. [S1, S2]
 
 Recognize `low`, `medium`, `high`, `xhigh`, and `max` vocabulary while verifying each family/variant. Neon and Hydrogen offer Extra/XHigh in current AGY documentation; Carbon and Argon do not thereby acquire that tier. Unknown labels remain selectable as exact listed identities. Orchestrator's parenthetical planner name must not become an effort. [S1, S3]
 

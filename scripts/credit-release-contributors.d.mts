@@ -4,14 +4,9 @@ import type {
   NewContributorEntry,
   PrCreditMeta,
 } from "./release-contributors-github.mjs";
+import type { ReleaseCreditExtras } from "./release-notes-style.mjs";
 
 export type { GitHubClientConfig, IssueCreditMeta, NewContributorEntry, PrCreditMeta };
-
-export interface ReleaseCreditExtras {
-  newContributors?: readonly NewContributorEntry[];
-  reviewers?: readonly string[];
-  reporters?: readonly string[];
-}
 
 export function isBotLogin(login: string | null | undefined, type?: string): boolean;
 export function extractCoAuthorLogins(message: string): string[];
@@ -20,19 +15,10 @@ export function dedupeLogins(
   opts?: { sort?: boolean },
 ): string[];
 export function formatThankYouLine(contributors: readonly string[]): string;
-export function formatNewContributorsSection(
-  newContributors: readonly NewContributorEntry[],
-): string;
 export function wrapLine(text: string, maxWidth?: number): string;
 export function parseCompareBaseTag(text: string): string | null;
 export function extractReferencedCommitShas(text: string): string[];
 export function parseVersionFromText(text: string): string | null;
-export function enrichReleaseNotes(
-  notes: string,
-  commitAuthorsBySha: ReadonlyMap<string, readonly string[]>,
-  contributors: readonly string[],
-  extras?: ReleaseCreditExtras,
-): string;
 export function enrichPullRequestBody(
   prBody: string,
   commitAuthorsBySha: ReadonlyMap<string, readonly string[]>,
@@ -77,6 +63,7 @@ export function creditReleasePullRequest(options: {
   repo: string;
   prNumber: number;
   client: GitHubClientConfig;
+  maintainers?: readonly string[];
 }): Promise<{
   prUpdated: boolean;
   commitUpdated: boolean;
@@ -91,6 +78,7 @@ export function creditPublishedRelease(options: {
   releaseId?: number;
   tagName?: string;
   client: GitHubClientConfig;
+  maintainers?: readonly string[];
 }): Promise<{
   releaseUpdated: boolean;
   contributors: string[];

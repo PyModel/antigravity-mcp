@@ -3,7 +3,7 @@
 // surface the bridge uses: --version, --help, `models`, and print mode with a
 // JSON envelope. Behaviour is chosen by a marker in the prompt so one binary
 // serves every case.
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const argv = process.argv.slice(2);
@@ -84,15 +84,20 @@ if (prompt.includes("@@SLEEP")) {
   process.on("SIGTERM", () => {});
   setInterval(() => {}, 1000);
   setTimeout(() => process.exit(1), 60_000);
-} else if (prompt.includes("@@DELAY:")) {
-  const m = /@@DELAY:(\d+)/.exec(prompt);
-  const ms = Math.min(10_000, Math.max(50, Number(m?.[1] ?? 500)));
-  if (process.env.FAKE_AGY_PIDS) {
-    writeFileSync(path.join(process.env.FAKE_AGY_PIDS, String(process.pid)), "");
-  }
-  setTimeout(() => {
-    console.log(envelope(`delayed: ${prompt.slice(-60)}`, requested ?? "conv-delay-1"));
-  }, ms);
+} else if (prompt.includes("@@HOLD")) {
+  // Runs until the test releases it. A fixed time can end before a slow machine gets there.
+  const release = path.join(process.env.FAKE_AGY_PIDS, "release");
+  writeFileSync(path.join(process.env.FAKE_AGY_PIDS, String(process.pid)), "");
+  setTimeout(() => process.exit(1), 60_000).unref();
+  const poll = setInterval(() => {
+    if (!existsSync(release)) return;
+    clearInterval(poll);
+    console.log(envelope(`held: ${prompt.slice(-60)}`, requested ?? "conv-hold-1"));
+  }, 20);
+} else if (prompt.includes("@@ENV:")) {
+  const names = /@@ENV:([\w,]+)/.exec(prompt)[1].split(",");
+  const values = Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]));
+  console.log(envelope("env:" + JSON.stringify(values), requested ?? "conv-env-1"));
 } else if (prompt.includes("@@CWD")) {
   console.log(envelope(`cwd:${process.cwd()}`, requested ?? "conv-cwd-1"));
 } else if (prompt.includes("@@FORK")) {
