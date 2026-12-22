@@ -402,12 +402,6 @@ export async function captureFileManifest(
       // Vanished mid-scan; diff will reflect actual after-state.
     }
   });
-  // Git goes on listing the files of a folder after a link took its place.
-  for (const { absPath } of toProcess.slice(0, phase1Count)) {
-    let dir = path.dirname(absPath);
-    while (dir.length > 1 && !files.has(dir) && dir !== path.dirname(dir)) dir = path.dirname(dir);
-    if (files.has(dir)) files.delete(absPath);
-  }
   const control = await controlScan;
   incompleteReason ??= control.unknown;
   for (const { path: absPath, state, doubt: _doubt, ...file } of control.files) {
@@ -521,11 +515,21 @@ function treeLookup(anchors: readonly string[]) {
 async function completeScan(before: FileManifest, after: FileManifest) {
   const files = new Map(after.files);
   const unknown = new Set<string>();
-  const missed = [...before.files.values()].filter((b) => {
+  // Git goes on listing the files of a folder after a link took its place, and a path below
+  // it still opens. A link that the first scan saw too is only another way to its files.
+  const isBelowNewLink = (file: string): boolean => {
+    const dir = path.dirname(file);
+    if (dir === file) return false;
+    return (after.files.has(dir) && !before.files.has(dir)) || isBelowNewLink(dir);
+  };
+  const missed: FileEntry[] = [];
+  for (const b of before.files.values()) {
     const a = after.files.get(b.absPath);
-    return !a || (a.unread && !untouched(b, a));
-  });
-  const entryAt = treeLookup([...before.roots, ...(before.named ?? [])]);
+    if (b.gitState === undefined && isBelowNewLink(b.absPath)) files.delete(b.absPath);
+    else if (!a || (a.unread && !untouched(b, a))) missed.push(b);
+  }
+  const controlDirs = missed.filter((b) => b.gitState).map((b) => path.dirname(b.absPath));
+  const entryAt = treeLookup([...before.roots, ...(before.named ?? []), ...controlDirs]);
   const deadline = Date.now() + DEADLINE_MS;
   await runPool(missed, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
@@ -537,9 +541,7 @@ async function completeScan(before: FileManifest, after: FileManifest) {
     }
     files.delete(absPath);
     try {
-      if (b.gitState === undefined && !before.named?.has(absPath) && !(await entryAt(absPath))) {
-        return;
-      }
+      if (!before.named?.has(absPath) && !(await entryAt(absPath))) return;
       const st = await lstat(absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
       if (b.gitState !== undefined) {

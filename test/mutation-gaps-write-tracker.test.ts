@@ -308,6 +308,10 @@ describe("a file that a scan did not reach", () => {
     const hook = (name: string) => path.join(".git", "hooks", name);
     const added = await changesOf(root, () => writeFileSync(path.join(hooks, "aaa"), "y"));
     expect(statusOf(added)).toEqual({ [hook("aaa")]: "added" });
+    const renamed = await changesOf(root, () =>
+      renameSync(path.join(hooks, "aaa"), path.join(hooks, "AAA")),
+    );
+    expect(statusOf(renamed)).toEqual({ [hook("aaa")]: "deleted", [hook("AAA")]: "added" });
   });
 
   it.each([
@@ -326,8 +330,10 @@ describe("a file that a scan did not reach", () => {
   it.runIf(POSIX).each([
     ["link", "plain"],
     ["link", "git"],
+    ["link", "named"],
     ["file", "plain"],
     ["file", "git"],
+    ["file", "named"],
   ])(
     "is called deleted, and keeps its backup, when a %s takes the place of its folder (%s root)",
     async (kind, rootKind) => {
@@ -341,18 +347,44 @@ describe("a file that a scan did not reach", () => {
         fixtureGit(root, ["init", "-q"]);
         fixtureGit(root, ["add", "."]);
       }
-      const before = await captureFileManifest([root]);
+      const opts = rootKind === "named" ? { includePaths: [dir] } : {};
+      const before = await captureFileManifest([root], opts);
       const backup = await createPreRunBackup("run_swapped", before);
       renameSync(dir, elsewhere);
       if (kind === "link") symlinkSync(elsewhere, dir);
       else writeFileSync(dir, "x");
-      const after = await captureFileManifest([root], { previous: before });
+      const after = await captureFileManifest([root], { ...opts, previous: before });
       const summary = await diffFileManifests(before, after, { cwd: root });
       expect(statusOf(summary)).toEqual({ dir: "added", [path.join("dir", "file")]: "deleted" });
       const saved = await finalizeBackup(backup, summary);
       expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
     },
   );
+
+  it.runIf(POSIX)("is reported below a link that was there before the run", async () => {
+    const root = tempDir("agy-gap-old-link-");
+    const elsewhere = tempDir("agy-gap-old-link-to-");
+    fixtureGit(root, ["init", "-q"]);
+    // Git still tracks tracked/f, although a link has already replaced the folder.
+    mkdirSync(path.join(root, "tracked"));
+    writeFileSync(path.join(root, "tracked", "f"), "f");
+    fixtureGit(root, ["add", "."]);
+    rmSync(path.join(root, "tracked"), { recursive: true });
+    for (const n of ["f", "gone"]) writeFileSync(path.join(elsewhere, n), n);
+    for (const n of ["tracked", "extra"]) symlinkSync(elsewhere, path.join(root, n));
+    const roots = [root, path.join(root, "extra")];
+    const before = await captureFileManifest(roots);
+    writeFileSync(path.join(elsewhere, "f"), "changed");
+    rmSync(path.join(elsewhere, "gone"));
+    writeFileSync(path.join(elsewhere, "new"), "new");
+    const after = await captureFileManifest(roots, { previous: before });
+    expect(statusOf(await diffFileManifests(before, after, { cwd: root }))).toEqual({
+      [path.join("extra", "f")]: "modified",
+      [path.join("extra", "gone")]: "deleted",
+      [path.join("extra", "new")]: "added",
+      [path.join("tracked", "f")]: "modified",
+    });
+  });
 
   it.runIf(POSIX)("is found by the name that the caller gave, also through a link", async () => {
     const root = tempDir("agy-gap-named-");
