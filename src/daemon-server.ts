@@ -473,7 +473,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
         socket.destroy();
         return;
       }
+      // A refused peer can keep its end open, so its place does not wait for the close.
       if (!runEnv) {
+        releasePlace();
         await replyAndEnd(socket, {
           ok: false,
           code: "bad_request",
@@ -483,6 +485,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       }
       // A stop can arrive while the environment is on its way.
       if (stopWhenDrained) {
+        releasePlace();
         await replyAndEnd(socket, DRAINING_REPLY);
         return;
       }

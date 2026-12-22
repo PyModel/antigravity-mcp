@@ -344,8 +344,15 @@ can still start runs. A session that attaches later can start runs too, so resta
 daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
 
 agy gets the environment variables of the session that asked for the run, not those of
-the daemon. The temp directory is the exception: it is the daemon's. The model list and
-the account quota are read once for the daemon, with its own environment.
+the daemon. The temp directory is the exception: it is the daemon's. The model list, the
+account quota and the model choice that depends on it use the daemon's own environment,
+and all its sessions share them. Sessions with another `HOME` or `PATH` get another daemon.
+An `idempotency_key` does not cover the environment: the same request with the same key
+returns the saved run, also from a session with other variables.
+
+A new version of the daemon protocol starts a new daemon, and the old one exits after its
+last client and run. Until then, new sessions can read a run of the old daemon, but only a
+session that is still attached to the old daemon can cancel or steer it.
 
 ## Authentication and environment settings
 

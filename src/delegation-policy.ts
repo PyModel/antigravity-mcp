@@ -223,7 +223,7 @@ export function writeConfinementPlanFor(
   ];
   const profileTag = profiles.length ? `; profiles: ${profiles.join(",")}` : "";
   const worktreeCarves = resolveLinkedWorktreeCarveOuts(roots);
-  const profileCarves = resolveWriteProfileCarveOuts(profiles, req.client?.env);
+  const profileCarves = resolveWriteProfileCarveOuts(profiles, req.client?.env, undefined, req.cwd);
   const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
   const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
   const readonlyDirs = req.referenceDirs?.length ? [...req.referenceDirs] : undefined;

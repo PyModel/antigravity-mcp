@@ -61,6 +61,29 @@ function textOf(result: { content?: unknown }): string {
     .join("\n");
 }
 
+/** Takes the first handshake step only. The socket does not close when the daemon ends its side. */
+function rawAttach(s: { env: Record<string, string>; work: string }) {
+  const configDigest = daemonConfigDigest(loadConfig(s.env), s.env);
+  const meta = readDaemonMeta(daemonPaths(configDigest, s.env).metaFile)!;
+  return async () => {
+    const socket = net.createConnection({ path: meta.socketPath, allowHalfOpen: true });
+    socket.on("error", () => {});
+    await writeNdjsonLine(socket, {
+      type: "attach",
+      proto: DAEMON_PROTO_VERSION,
+      token: meta.token,
+      version: meta.version,
+      entryHash: meta.entryHash,
+      configDigest,
+      clientCwd: s.work,
+      clientDepth: 0,
+    });
+    const { line } = await readOneNdjsonLine(socket);
+    const reply = JSON.parse(line) as { kind?: string; code?: string };
+    return { socket, answer: reply.kind ?? reply.code };
+  };
+}
+
 function makeSandbox(extraEnv: Record<string, string> = {}) {
   // Keep TMPDIR short (/tmp/agy-d-XXXXXX) so POSIX sun_path stays < 96 bytes
   // and each test's daemon socket lives strictly inside its own temp dir.
@@ -439,25 +462,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     const s = makeSandbox();
     cleanups.push(s.cleanup);
     const first = await openClient(s.env, s.work);
-    const digest = daemonConfigDigest(loadConfig(s.env), s.env);
-    const meta = readDaemonMeta(daemonPaths(digest, s.env).metaFile)!;
-    const attach = async () => {
-      const socket = net.createConnection(meta.socketPath);
-      socket.on("error", () => {});
-      await writeNdjsonLine(socket, {
-        type: "attach",
-        proto: DAEMON_PROTO_VERSION,
-        token: meta.token,
-        version: meta.version,
-        entryHash: meta.entryHash,
-        configDigest: digest,
-        clientCwd: s.work,
-        clientDepth: 0,
-      });
-      const { line } = await readOneNdjsonLine(socket);
-      const reply = JSON.parse(line) as { kind?: string; code?: string };
-      return { socket, answer: reply.kind ?? reply.code };
-    };
+    const attach = rawAttach(s);
     try {
       // One place is taken by `first`; no socket below ever gets past the handshake.
       const burst = await Promise.all(Array.from({ length: MAX_DAEMON_CLIENTS + 5 }, attach));
@@ -473,6 +478,33 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
       }, 5_000);
       expect(free).toBe(true);
     } finally {
+      await first.close();
+    }
+  }, 25_000);
+
+  it("gives the place of a refused client back, also when that client stays connected", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const first = await openClient(s.env, s.work);
+    const attach = rawAttach(s);
+    const refused: net.Socket[] = [];
+    try {
+      await Promise.all(
+        Array.from({ length: MAX_DAEMON_CLIENTS - 1 }, async () => {
+          const { socket, answer } = await attach();
+          refused.push(socket);
+          expect(answer).toBe("send_env");
+          await writeNdjsonLine(socket, { env: "not an environment" });
+          const { line } = await readOneNdjsonLine(socket);
+          expect(JSON.parse(line)).toMatchObject({ ok: false, code: "bad_request" });
+        }),
+      );
+      expect(refused.filter((socket) => socket.writable)).toHaveLength(MAX_DAEMON_CLIENTS - 1);
+      const next = await attach();
+      refused.push(next.socket);
+      expect(next.answer).toBe("send_env");
+    } finally {
+      for (const socket of refused) socket.destroy();
       await first.close();
     }
   }, 25_000);
