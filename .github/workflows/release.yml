@@ -83,6 +83,8 @@ jobs:
           token: ${{ steps.bot_token.outputs.token || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # `publish` listens to the first run only, so only that one may create a release.
+          skip-github-release: true
       - name: Style the release PR, commit, and notes, and thank contributors
         if: steps.release.outputs.prs_created == 'true' || steps.release.outputs.release_created == 'true'
         env:

@@ -2,6 +2,7 @@
   "release-type": "node",
   "versioning": "always-bump-minor",
   "include-component-in-tag": false,
+  "always-update": true,
   "pull-request-title-pattern": "chore(release): v${version}",
   "pull-request-header": "Merging this pull request publishes the version below to npm and the MCP Registry, and then moves `stable`.",
   "pull-request-footer": "The release bot keeps this pull request up to date. Do not edit it by hand.",

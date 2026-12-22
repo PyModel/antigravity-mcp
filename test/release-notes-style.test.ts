@@ -166,6 +166,11 @@ describe("the size of the next release", () => {
     expect(chooseReleaseConfig([...fixes(LARGE_FIX_SET), message])).toBe(DEFAULT_CONFIG);
   });
 
+  it("does not take prose about breaking changes for one", () => {
+    const prose = "docs: versions\n\nBREAKING CHANGE still gives a major version.";
+    expect(chooseReleaseConfig([...fixes(LARGE_FIX_SET), prose])).toBe(MINOR_CONFIG);
+  });
+
   it("counts from the released version, and nothing before its tag exists", () => {
     const root = mkdtempSync(path.join(tmpdir(), "agy-release-size-"));
     temps.push(root);
@@ -188,6 +193,8 @@ describe("the size of the next release", () => {
     const { versioning, ...minor } = read(MINOR_CONFIG);
     expect(versioning).toBe("always-bump-minor");
     expect(minor).toEqual(read(DEFAULT_CONFIG));
+    // Without it, a repeated run reports no pull request, and the steps after it do nothing.
+    expect(minor["always-update"]).toBe(true);
   });
 
   it("is chosen in the release workflow, with the whole history", () => {
@@ -199,6 +206,7 @@ describe("the size of the next release", () => {
     // The second run needs the same version of the action, and the heading of the changelog.
     const pins = [...job.matchAll(/release-please-action@(\S+)/g)].map((m) => m[1]);
     expect(pins).toEqual([pins[0], pins[0]]);
+    expect(job.match(/skip-github-release: true/g)).toHaveLength(1);
     const heading = /contains\(steps\.release\.outputs\.pr, '(.+)'\)/.exec(job)?.[1];
     expect(readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8")).toContain(`\n${heading}\n`);
     const printed = execFileSync(process.execPath, ["scripts/release-config.mjs"], {

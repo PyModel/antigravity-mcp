@@ -23,7 +23,7 @@ export const MINOR_CONFIG = "release-please-config.minor.json";
 export const LARGE_FIX_SET = 5;
 
 const SUBJECT_RE = /^(\w+)(?:\([^)]*\))?(!)?: /;
-const BREAKING_RE = /^BREAKING[ -]CHANGE\b/m;
+const BREAKING_RE = /^BREAKING[ -]CHANGE(?::| #)/m;
 
 /** @param messages full commit messages since the last release */
 export function chooseReleaseConfig(messages) {
