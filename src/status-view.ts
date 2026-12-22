@@ -365,7 +365,17 @@ export function buildStatusStructured(input: {
       depth: input.status.depth,
     },
     ...(input.status.upstream ? { upstream: { ...input.status.upstream } } : {}),
-    ...(input.status.drain?.draining ? { drain: { ...input.status.drain } } : {}),
+    ...(input.status.drain?.draining
+      ? {
+          drain: {
+            draining: true,
+            ...(input.status.drain.since !== undefined ? { since: input.status.drain.since } : {}),
+            inFlight: input.status.drain.inFlight,
+            queued: input.status.drain.queued,
+            safeToUpdate: input.status.drain.safeToUpdate,
+          },
+        }
+      : {}),
     ...(input.daemon
       ? {
           daemon: {

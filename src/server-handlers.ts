@@ -415,9 +415,7 @@ export function createToolHandler(
           content: [
             {
               type: "text",
-              text: renderCancelResult(result, nonce, drain, {
-                sharedBridge: Boolean(options.client),
-              }),
+              text: renderCancelResult(result, nonce, drain),
             },
           ],
           structuredContent: {

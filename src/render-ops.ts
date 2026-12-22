@@ -300,12 +300,7 @@ export function structuredCancelOutcomes(res: CancelResult) {
   ];
 }
 
-export function renderCancelResult(
-  res: CancelResult,
-  nonce: string,
-  drain?: DrainState,
-  opts: { sharedBridge?: boolean } = {},
-): string {
+export function renderCancelResult(res: CancelResult, nonce: string, drain?: DrainState): string {
   const lines: string[] = [];
   if (drain) {
     lines.push(
@@ -315,7 +310,7 @@ export function renderCancelResult(
           : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update`
         : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
     );
-    if (drain.draining && opts.sharedBridge) {
+    if (drain.sessionOnly) {
       lines.push(
         "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
           "and other sessions can still start runs; `antigravity-mcp daemon stop --drain` drains them all.",

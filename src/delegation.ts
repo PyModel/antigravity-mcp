@@ -342,6 +342,7 @@ export class Delegator {
     const draining = since !== undefined;
     return {
       draining,
+      ...(draining && this.bridgeDrain.drainingSince === undefined ? { sessionOnly: true } : {}),
       ...(since !== undefined ? { since } : {}),
       inFlight,
       queued,
@@ -381,7 +382,7 @@ export class Delegator {
     assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
     const steerable = targets.allActive
       ? this.runs
-          .list({ state: "active", limit: 200 })
+          .list({ state: "active", limit: Number.MAX_SAFE_INTEGER })
           .filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout)
           .map((r) => r.runId)
       : (targets.runIds ?? []);

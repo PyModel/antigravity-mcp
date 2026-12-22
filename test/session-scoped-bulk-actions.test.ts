@@ -167,6 +167,22 @@ describe("bulk actions on a bridge that several sessions share", () => {
     expect(textOf(none)).toContain("left alone: 2 active run(s)");
   });
 
+  it("steer_run all_active reaches the caller's run behind hundreds of newer ones", async () => {
+    const { session, until } = sharedBridge(1);
+    const a = session({});
+    const b = session({});
+    const mine = await a.start("a's work");
+    await until(mine, "running");
+    const others = 205;
+    for (let i = 0; i < others; i++) await b.start(`b waits ${i}`);
+
+    const res = await a.call("steer_run", { all_active: true, message: "still there?" });
+
+    expect(structuredOf(res)).toMatchObject({ total: 1, accepted: 1 });
+    expect(textOf(res)).toContain(mine);
+    expect(textOf(res)).toContain(`left alone: ${others} active run(s)`);
+  });
+
   it("a run named by its ID stays reachable from another session", async () => {
     const { session, until } = sharedBridge();
     const theirs = await session({}).start("b's work");
@@ -208,7 +224,14 @@ describe("bulk actions on a bridge that several sessions share", () => {
 
     const drainOf = async (s: typeof a) =>
       structuredOf(await s.call("agy_status", { detail: "live" })).drain;
-    expect(await drainOf(a)).toMatchObject({ draining: true, inFlight: 2 });
+    // Exactly the fields of the published output schema.
+    expect(await drainOf(a)).toEqual({
+      draining: true,
+      since: expect.any(Number),
+      inFlight: 2,
+      queued: 0,
+      safeToUpdate: false,
+    });
     expect(await drainOf(b)).toBeUndefined();
 
     // Another session cannot end the drain of this one.
@@ -222,6 +245,10 @@ describe("bulk actions on a bridge that several sessions share", () => {
     const { delegator, session } = sharedBridge();
     delegator.setDraining(true, { lock: true });
     for (const s of [session({}), session({}), session()]) {
+      // Everyone is refused already, so this must not promise that others go on.
+      const drained = textOf(await s.call("cancel_run", { drain: true }));
+      expect(drained).toContain("drain mode: ON");
+      expect(drained).not.toContain("this session only");
       expect(textOf(await s.call("delegate", { prompt: "new", cwd: "/tmp" }))).toContain(
         "Bridge is draining",
       );

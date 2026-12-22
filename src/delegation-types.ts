@@ -33,6 +33,8 @@ export interface ClientSession {
 
 export interface DrainState {
   draining: boolean;
+  /** Only the asking session's new runs are refused; the bridge still takes those of others. */
+  sessionOnly?: true;
   since?: number;
   inFlight: number;
   queued: number;
