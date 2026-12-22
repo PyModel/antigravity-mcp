@@ -192,7 +192,7 @@ export class RunManager {
   }): DuplicateCheckResult<LiveRunHandle> {
     return resolveDuplicate({
       ...opts,
-      live: this.live.values(),
+      live: [...this.live.values()],
       unsaved: this.unsavedFallback.values(),
       findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
       findRun: (runId) => this.get(runId),

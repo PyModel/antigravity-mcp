@@ -130,7 +130,8 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   lane: Lane;
   allowDuplicate?: boolean;
   fanoutParent?: boolean;
-  live: Iterable<H>;
+  /** Read twice, so a one-shot iterator does not do. */
+  live: readonly H[];
   unsaved: Iterable<RunRecord>;
   findSaved: (key: string, role: boolean) => RunRecord | null;
   findRun: (runId: string) => RunRecord | null;

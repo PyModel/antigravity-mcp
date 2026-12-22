@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { continueWithSteers, SteerBox } from "../src/steering.js";
 import { NotRepeatedError, type Delegation } from "../src/delegation-types.js";
+import { DuplicateRunError } from "../src/run-idempotency.js";
 import { RunManager } from "../src/run-manager.js";
 import {
   FileRunStore,
@@ -372,6 +373,25 @@ describe("observed cancellation", () => {
     expect(runs.checkDuplicate({ idempotencyKey, lane: "write", retryFailed: true })).toMatchObject(
       { kind: "next-attempt", attempt: 2 },
     );
+  });
+  it("refuses a second copy of an active write under a new or absent key", async () => {
+    const runs = new RunManager();
+    const fingerprint = "work:v2:exec";
+    const h = runs.start({ ...base, idempotencyKey: "first", fingerprint }, ({ signal }) => {
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("stop")), { once: true }),
+      );
+    });
+    try {
+      const again = { lane: "write", fingerprint } as const;
+      for (const idempotencyKey of ["second", undefined]) {
+        expect(() => runs.checkDuplicate({ ...again, idempotencyKey })).toThrow(DuplicateRunError);
+        expect(runs.checkDuplicate({ ...again, idempotencyKey, allowDuplicate: true })).toBeNull();
+      }
+      expect(runs.checkDuplicate({ ...again, idempotencyKey: "first" })?.kind).toBe("reuse-live");
+    } finally {
+      await runs.cancel({ runId: h.runId });
+    }
   });
   it("returns a structured refusal without implying that the run will stop", async () => {
     const { call, store, delegator } = handler();

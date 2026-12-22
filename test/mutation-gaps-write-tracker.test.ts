@@ -25,14 +25,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheDir } from "../src/cooldown-store.js";
 import type { WriteSummary } from "../src/run-store.js";
 import {
-  captureFileManifest,
   createPreRunBackup,
-  diffFileManifests,
   finalizeBackup,
-  findWriteScopeViolations,
   pruneBackups,
   resolveBackupDest,
   safeBackupRelPath,
+} from "../src/write-backup.js";
+import {
+  captureFileManifest,
+  diffFileManifests,
+  findWriteScopeViolations,
   startWriteTracking,
 } from "../src/write-tracker.js";
 import { fixtureGit, NULL_DEVICE } from "./support.js";
@@ -161,6 +163,70 @@ describe("the ten-second limit", () => {
     vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(11_000);
     const manifest = await captureFileManifest([root]);
     expect(manifest.incompleteReason).toBe("write-tracking hash exceeded 10s");
+  });
+});
+
+describe("a file that a scan did not reach in time", () => {
+  /** Lets a scan list the files in `dirs` directories, then ends its time after `hashed` files. */
+  const runOutOfTimeAfter = (hashed: number, dirs = 1) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(11_000);
+    for (let i = 0; i < 1 + dirs + hashed; i++) clock.mockReturnValueOnce(0);
+    return clock;
+  };
+  const NAMES = ["edited", "gone", "kept", "replaced"];
+  const fill = (prefix: string) => {
+    const root = tempDir(prefix);
+    for (const n of NAMES) writeFileSync(path.join(root, n), n);
+    return root;
+  };
+
+  it("is not called deleted while it is on disk, and keeps its backup", async () => {
+    vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-late-cache-"));
+    const root = fill("agy-gap-late-after-");
+    const before = await captureFileManifest([root]);
+    const backup = await createPreRunBackup("run_late", before);
+    writeFileSync(path.join(root, "edited"), "changed");
+    rmSync(path.join(root, "gone"));
+    rmSync(path.join(root, "replaced"));
+    mkdirSync(path.join(root, "replaced"));
+    const clock = runOutOfTimeAfter(0, 2);
+    const after = await captureFileManifest([root], { previous: before });
+    clock.mockRestore();
+    const summary = await diffFileManifests(before, after, { cwd: root });
+
+    expect(statusOf(summary)).toEqual({ gone: "deleted", replaced: "deleted" });
+    expect(summary.reason).toBe("write-tracking hash exceeded 10s");
+    const dir = await finalizeBackup(backup, summary);
+    expect(readdirSync(path.join(dir!, "files")).sort()).toEqual(NAMES);
+  });
+
+  it("keeps the backup when no other file changed", async () => {
+    vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-late-cache-"));
+    const root = fill("agy-gap-late-only-");
+    const before = await captureFileManifest([root]);
+    const backup = await createPreRunBackup("run_late_only", before);
+    writeFileSync(path.join(root, "edited"), "changed");
+    const clock = runOutOfTimeAfter(0);
+    const after = await captureFileManifest([root], { previous: before });
+    clock.mockRestore();
+    const summary = await diffFileManifests(before, after, { cwd: root });
+
+    expect(summary.totalChanged).toBe(0);
+    const dir = await finalizeBackup(backup, summary);
+    expect(readFileSync(path.join(dir!, "files", "edited"), "utf8")).toBe("edited");
+  });
+
+  it("is not called added because only the earlier scan ran out of time", async () => {
+    const root = fill("agy-gap-late-before-");
+    const clock = runOutOfTimeAfter(1);
+    const before = await captureFileManifest([root]);
+    clock.mockRestore();
+    writeFileSync(path.join(root, "new"), "new");
+    const after = await captureFileManifest([root], { previous: before });
+    const summary = await diffFileManifests(before, after, { cwd: root });
+
+    expect(statusOf(summary)).toEqual({ new: "added" });
+    expect(summary.reason).toBe("write-tracking hash exceeded 10s");
   });
 });
 

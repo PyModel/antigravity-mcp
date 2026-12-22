@@ -14,7 +14,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "../src/worktree.js";
-import { createPreRunBackup, captureFileManifest } from "../src/write-tracker.js";
+import { createPreRunBackup } from "../src/write-backup.js";
+import { captureFileManifest } from "../src/write-tracker.js";
 import {
   addSubmodule,
   git,
