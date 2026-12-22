@@ -580,6 +580,12 @@ async function scanSnapshot(
   listing: ReturnType<typeof listGitConfig>,
 ): Promise<TreeSnapshot> {
   const hash = createHash("sha256");
+  const file = await lstat(cwd).catch(() => undefined);
+  if (file?.isFile()) {
+    const { mode, size, mtimeMs } = file;
+    if (!matchesAnyDir(cwd, excludedDirs)) hash.update(`${mode}:${size}:${mtimeMs}`);
+    return { method: "scan", digest: hash.digest("hex") };
+  }
   const budget = await newBudget(listing);
   const stop = await walk(hash, cwd, budget, true, excludedDirs);
   if (stop) return { method: "none", reason: `${describe(stop)}; not fingerprinted` };
