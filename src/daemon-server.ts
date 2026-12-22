@@ -26,6 +26,7 @@ import {
   type DaemonServerReply,
   type DaemonStatusPayload,
 } from "./daemon-protocol.js";
+import type { ClientSession } from "./delegation-types.js";
 import { SERVER_NAME } from "./identity.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import { PROCESS_BOOT_ID } from "./run-store.js";
@@ -116,6 +117,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
   const ignoreSighup = () => {};
   if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
   const clients = new Map<net.Socket, StdioServerHandle>();
+  const sessions = new Set<ClientSession>();
   const pendingSockets = new Set<net.Socket>();
   let closed = false;
   let pendingRestart = false;
@@ -481,12 +483,17 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           ? hello.clientDepth
           : 0;
 
+      const client: ClientSession = {
+        othersAccept: () =>
+          [...sessions].some((s) => s !== client && s.drainingSince === undefined),
+      };
       const transport = new StdioServerTransport(socket, socket);
       const handle = serveStdio(
         ({ era }) =>
           runtime.createMcpServer(era, {
             clientCwd,
             clientDepth,
+            client,
             keepAliveOnDisconnect: true,
             isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
             daemonInfo: runtimeSummary,
@@ -500,12 +507,14 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       );
       pendingSockets.delete(socket);
       clients.set(socket, handle);
+      sessions.add(client);
       lastBusyAt = Date.now();
       socket.resume();
 
       const onDetach = () => {
         if (!clients.has(socket)) return;
         clients.delete(socket);
+        sessions.delete(client);
         lastBusyAt = Date.now();
         void handle.close().catch(() => {});
         maybeStopIfIdleOrDrained();

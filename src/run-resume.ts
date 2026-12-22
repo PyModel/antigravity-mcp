@@ -7,7 +7,7 @@ import {
 import type { Priority } from "./concurrency.js";
 import type { Config } from "./config.js";
 import type { DispatchOutcome } from "./delegation-policy.js";
-import type { DelegationRequest, WriteScope } from "./delegation-types.js";
+import type { ClientSession, DelegationRequest, WriteScope } from "./delegation-types.js";
 import { InvalidRequestError } from "./failure.js";
 import { captureGitAfter } from "./git-truth.js";
 import type { Effort } from "./models.js";
@@ -47,6 +47,7 @@ export interface ResumeSingleRequest {
   clientRef?: string;
   title?: string;
   depthOverride?: number;
+  client?: ClientSession;
   keepAliveOnDisconnect?: () => boolean;
   /** Internal flag used by `resumeBulkRuns` when it already holds the per-prior claim. */
   _alreadyClaimed?: boolean;
@@ -81,6 +82,7 @@ export interface BulkResumeRequest {
   allowDuplicate?: boolean;
   clientRef?: string;
   depthOverride?: number;
+  client?: ClientSession;
 }
 
 export interface BulkResumeItem {
@@ -337,6 +339,7 @@ export async function resumeSingleRun(
           : {}),
         resumedFromRunId: prior.runId,
         ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
+        ...(req.client ? { client: req.client } : {}),
         ...(req.signal ? { signal: req.signal } : {}),
         ...(req.onProgress ? { onProgress: req.onProgress } : {}),
       };
@@ -426,6 +429,7 @@ export async function resumeSingleRun(
         // Preserve original brief across chained checkpoint resumes without wrapping handoff headers.
         originalBrief: spec?.briefExcerpt ?? "",
         ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
+        ...(req.client ? { client: req.client } : {}),
         ...(req.signal ? { signal: req.signal } : {}),
         ...(req.onProgress ? { onProgress: req.onProgress } : {}),
       };
@@ -591,6 +595,7 @@ export async function resumeBulkRuns(
         background: true,
         clientRef: req.clientRef,
         ...(req.depthOverride !== undefined ? { depthOverride: req.depthOverride } : {}),
+        ...(req.client ? { client: req.client } : {}),
         _alreadyClaimed: true,
       });
       const newRunId = extractDispatchedRunId(outcome);

@@ -2,6 +2,7 @@ import { formatUntil, renderAccountQuota, type AccountQuota } from "./account-qu
 import { renderBridgeSpend, renderBurnRate } from "./bridge-spend.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { Delegator } from "./delegation.js";
+import { sessionDrainNote } from "./delegation-types.js";
 import { authRecoveryAdvice } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
@@ -159,6 +160,7 @@ export function renderStatus(
           status.drain.safeToUpdate
             ? `drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued${status.drain.since ? `; draining ${formatAgeSec(status.drain.since, now)}` : ""})`
             : `drain mode: ON - refusing new dispatches; waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued before safe_to_update`,
+          ...sessionDrainNote(status.drain),
         ]
       : []),
     ...(status.upstream ? [upstreamLine(status.upstream, diagnostics?.login)] : []),

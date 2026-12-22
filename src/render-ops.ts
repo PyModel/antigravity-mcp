@@ -1,4 +1,4 @@
-import type { DrainState } from "./delegation-types.js";
+import { sessionDrainNote, type DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
@@ -217,6 +217,14 @@ export function renderSteerResult(
   return `${head}\n[${SERVER_NAME} ${nonce}] not queued: ${res.reason}.${follow}`;
 }
 
+/** Says that a bulk action kept to its own session, and how to reach one of the other runs. */
+function otherSessionsLine(count: number, action: "cancel" | "steer"): string {
+  return (
+    `left alone: ${count} active run(s) that other host sessions started. ` +
+    `To ${action} one of them, pass its run_id (list_runs with state="active" shows them).`
+  );
+}
+
 export function structuredSteerBroadcast(res: SteerBroadcastResult): Record<string, unknown> {
   return {
     mode: res.mode,
@@ -239,8 +247,13 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
   const lines = [
     `[${SERVER_NAME} ${nonce}] steer_run broadcast | mode: ${res.mode} | ${res.accepted} of ${res.total} accepted`,
   ];
+  if (res.otherSessions) {
+    lines.push(`[${SERVER_NAME} ${nonce}] ${otherSessionsLine(res.otherSessions, "steer")}`);
+  }
   if (res.total === 0) {
-    lines.push(`[${SERVER_NAME} ${nonce}] no active runs owned by this bridge to steer.`);
+    lines.push(
+      `[${SERVER_NAME} ${nonce}] no active runs ${res.otherSessions ? "of this session" : "owned by this bridge"} to steer.`,
+    );
     return lines.join("\n");
   }
   for (const r of res.results) {
@@ -297,6 +310,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update`
         : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
     );
+    lines.push(...sessionDrainNote(drain));
   }
   for (const c of res.pending ?? [])
     lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);
@@ -378,7 +392,12 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
   if (res.notFound.length) {
     lines.push(`not found: ${res.notFound.join(", ")}`);
   }
-  if (lines.length === 0) lines.push("no matching active or queued runs to cancel");
+  if (lines.length === 0) {
+    lines.push(
+      `no matching active or queued runs${res.otherSessions ? " of this session" : ""} to cancel`,
+    );
+  }
+  if (res.otherSessions) lines.push(otherSessionsLine(res.otherSessions, "cancel"));
   return `[${SERVER_NAME} ${nonce}] cancel_run\n${lines.join("\n")}`;
 }
 

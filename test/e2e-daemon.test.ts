@@ -291,6 +291,55 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 25_000);
 
+  it("keeps bulk cancel, broadcast steer and drain inside the session that asked", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const a = await openClient(s.env, s.work);
+    const b = await openClient(s.env, s.work);
+    const call = (c: typeof a, name: string, args: Record<string, unknown>) =>
+      c.client.callTool({ name, arguments: args });
+    const stateOf = async (runId: string) =>
+      /state: (\w+)/.exec(textOf(await call(a, "get_run", { run_id: runId })))?.[1];
+    try {
+      const started = await call(a, "delegate", { prompt: "@@SLEEP a-works", background: true });
+      const runId = /\brun:\s*(\S+)/.exec(textOf(started))![1]!;
+      expect(await until(async () => (await stateOf(runId)) === "running", 10_000)).toBe(true);
+
+      const steered = await call(b, "steer_run", { all_active: true, message: "from b" });
+      expect(steered.structuredContent).toMatchObject({ total: 0, accepted: 0 });
+      const cancelled = await call(b, "cancel_run", { all: true });
+      expect(textOf(cancelled)).toContain("left alone: 1 active run(s)");
+      expect(await stateOf(runId)).toBe("running");
+
+      await call(b, "cancel_run", { drain: true });
+      const more = await call(a, "delegate", { prompt: "a goes on", background: true });
+      expect(more.isError).toBeFalsy();
+      const refused = await call(b, "delegate", { prompt: "b is drained" });
+      expect(textOf(refused)).toContain("Bridge is draining");
+
+      await call(a, "cancel_run", { all: true });
+      expect(await until(async () => (await stateOf(runId)) === "cancelled", 10_000)).toBe(true);
+
+      // Idle now, but `a` can still start runs until it drains too.
+      const drainOf = async (c: typeof a) => {
+        const st = await call(c, "agy_status", { detail: "live" });
+        return (st.structuredContent as { drain?: { inFlight: number; safeToUpdate: boolean } })
+          .drain;
+      };
+      expect(await until(async () => (await drainOf(b))?.inFlight === 0, 10_000)).toBe(true);
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      await call(a, "cancel_run", { drain: true });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: true });
+      await call(a, "cancel_run", { drain: false });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      // A session that left does not count.
+      await a.close();
+      expect(await until(async () => (await drainOf(b))?.safeToUpdate === true, 10_000)).toBe(true);
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+    }
+  }, 40_000);
+
   it("spawns exactly one daemon under parallel cold-start contention and rejects wrong tokens", async () => {
     const s = makeSandbox();
     cleanups.push(s.cleanup);

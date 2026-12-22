@@ -1,4 +1,5 @@
 import { PAUSE_ABORT_REASON, type RunCheckpoint } from "./checkpoint.js";
+import type { ClientSession } from "./delegation-types.js";
 import type { LiveRunHandle } from "./run-manager.js";
 import { isTerminalState, type RunRecord, type RunState, type WriteSummary } from "./run-store.js";
 
@@ -28,6 +29,8 @@ export interface CancelResult {
   pending?: { runId: string; state: RunState }[];
   unconfirmed?: { runId: string; state: RunState }[];
   notFound: string[];
+  /** Matching runs that a bulk request left alone, because another host session started them. */
+  otherSessions?: number;
 }
 
 export async function cancelRuns(
@@ -38,6 +41,7 @@ export async function cancelRuns(
     allQueued?: boolean;
     all?: boolean;
     pause?: boolean;
+    client?: ClientSession;
   },
 ): Promise<CancelResult> {
   const result: CancelResult = {
@@ -62,11 +66,13 @@ export async function cancelRuns(
         result.otherProcess.push({ runId: saved.runId, state: saved.state, pid: saved.pid });
       } else result.alreadyFinished.push({ runId: saved.runId, state: saved.state });
     }
-  } else if (opts.all) {
-    targets.push(...liveRuns.values());
-  } else if (opts.allQueued) {
+  } else if (opts.all || opts.allQueued) {
     for (const h of liveRuns.values()) {
-      if (h.record.state === "queued") targets.push(h);
+      if (!opts.all && h.record.state !== "queued") continue;
+      if (!opts.client || h.client === opts.client) targets.push(h);
+      else if (!isTerminalState(h.record.state)) {
+        result.otherSessions = (result.otherSessions ?? 0) + 1;
+      }
     }
   }
 

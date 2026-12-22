@@ -21,12 +21,38 @@ import type { TreeSnapshot } from "./worktree.js";
 
 export type WriteScope = "unrestricted" | "workspace" | "paths";
 
+/**
+ * One host session, compared by reference. In daemon mode several sessions
+ * share a bridge, and a bulk action in one must not reach another's runs.
+ * Without one (a direct server) every run belongs to the only session.
+ */
+export interface ClientSession {
+  /** Set while this session refuses its own new runs (`cancel_run({ drain: true })`). */
+  drainingSince?: number;
+  /** True while another attached session still accepts new runs. Set by the shared daemon. */
+  othersAccept?: () => boolean;
+}
+
 export interface DrainState {
   draining: boolean;
+  /** Only the asking session's new runs are refused; the bridge still takes those of others. */
+  sessionOnly?: true;
   since?: number;
   inFlight: number;
   queued: number;
   safeToUpdate: boolean;
+}
+
+/** What a drain of only the asking session does not stop. */
+export function sessionDrainNote(drain?: DrainState): string[] {
+  return drain?.sessionOnly
+    ? [
+        "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
+          "and safe_to_update stays false while another attached session can still start runs. A session that " +
+          "attaches later can start runs too: restart the daemon with `antigravity-mcp daemon stop --drain`, " +
+          "which drains every session.",
+      ]
+    : [];
 }
 
 /** Builds a `not_started` failure when the bridge is draining for upgrade/restart (`AG-21`). */
@@ -129,6 +155,8 @@ export interface DelegationRequest {
   originalBrief?: string;
   /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
   depthOverride?: number;
+  /** The host session that asked for this run. */
+  client?: ClientSession;
 }
 
 export interface ReadOnlyState {

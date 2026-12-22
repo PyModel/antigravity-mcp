@@ -4,6 +4,7 @@ import type { AccountQuota } from "./account-quota.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import type { Delegator, DelegatorStatus } from "./delegation.js";
+import { sessionDrainNote, type ClientSession } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
 import { classifyMessage } from "./failure.js";
 import type { FaultEntry, FaultLog } from "./fault-log.js";
@@ -168,6 +169,7 @@ export function renderLiveStatus(
           status.drain.safeToUpdate
             ? "drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued)"
             : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`,
+          ...sessionDrainNote(status.drain),
         ]
       : []),
     ...(loginLine ? [loginLine] : []),
@@ -364,7 +366,17 @@ export function buildStatusStructured(input: {
       depth: input.status.depth,
     },
     ...(input.status.upstream ? { upstream: { ...input.status.upstream } } : {}),
-    ...(input.status.drain?.draining ? { drain: { ...input.status.drain } } : {}),
+    ...(input.status.drain?.draining
+      ? {
+          drain: {
+            draining: true,
+            ...(input.status.drain.since !== undefined ? { since: input.status.drain.since } : {}),
+            inFlight: input.status.drain.inFlight,
+            queued: input.status.drain.queued,
+            safeToUpdate: input.status.drain.safeToUpdate,
+          },
+        }
+      : {}),
     ...(input.daemon
       ? {
           daemon: {
@@ -472,9 +484,11 @@ export async function handleStatusTool(input: {
   skillsLine?: string;
   faultLog?: FaultLog;
   daemon?: DaemonRuntimeSummary;
+  client?: ClientSession;
 }): Promise<CallToolResult> {
   const { delegator, detail, forceRefresh, recentRunsLimit, nonce, version, protocolLabel } = input;
   const observedAt = Date.now();
+  const clientOpt = input.client ? { client: input.client } : {};
   const daemonLine = input.daemon
     ? `daemon: ${input.daemon.mode} pid ${input.daemon.pid} (${input.daemon.clients} client${input.daemon.clients === 1 ? "" : "s"}, idle ${input.daemon.idleSec}s${input.daemon.pendingRestart ? ", pending restart" : ""})`
     : undefined;
@@ -486,7 +500,7 @@ export async function handleStatusTool(input: {
   const activeRuns = delegator.activeRuns();
   const recentRuns = delegator.recentRuns(recentRunsLimit);
   if (detail === "live") {
-    const status = delegator.status({ includeRecent: false });
+    const status = delegator.status({ includeRecent: false, ...clientOpt });
     const lastQuota = delegator.lastAccountQuota();
     const liveModelsErr = delegator.modelsLastError();
     const login = deriveLoginStatus({ status, modelsError: liveModelsErr, quota: lastQuota });
@@ -526,7 +540,7 @@ export async function handleStatusTool(input: {
     availableP.then((preloaded) => delegator.effectiveRoutes(preloaded)),
   ]);
   // Read status after accountQuota so reconciled cooldowns appear immediately.
-  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0 });
+  const fullStatus = delegator.status({ includeRecent: recentRunsLimit !== 0, ...clientOpt });
   const modelsErr = available === null ? delegator.modelsLastError() : undefined;
   if (modelsErr) {
     input.faultLog?.record({
