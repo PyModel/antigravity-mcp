@@ -339,6 +339,8 @@ Every host session on the daemon sees all runs, but a bulk action stays inside t
 session that asked for it: `cancel_run` with `all`, `all_queued` or `drain`, and
 `steer_run` with `all_active`, leave the runs of other sessions alone and say how
 many there are. To act on a run from another or an earlier session, name its `run_id`.
+After a session's `drain`, `safe_to_update` stays `false` while another attached session
+can still start runs; `antigravity-mcp daemon stop --drain` drains them all.
 
 ## Authentication and environment settings
 

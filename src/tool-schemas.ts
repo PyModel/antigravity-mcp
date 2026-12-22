@@ -160,7 +160,7 @@ export const CANCEL_RUN_SCHEMA = z
       .boolean()
       .optional()
       .describe(
-        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches of this session cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0; on a shared daemon, other sessions can still start runs after that.",
+        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches of this session cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0 and no other session attached to the shared daemon can start runs.",
       ),
   })
   .refine(

@@ -325,6 +325,22 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
       await call(a, "cancel_run", { all: true });
       expect(await until(async () => (await stateOf(runId)) === "cancelled", 10_000)).toBe(true);
+
+      // Idle now, but `a` can still start runs until it drains too.
+      const drainOf = async (c: typeof a) => {
+        const st = await call(c, "agy_status", { detail: "live" });
+        return (st.structuredContent as { drain?: { inFlight: number; safeToUpdate: boolean } })
+          .drain;
+      };
+      expect(await until(async () => (await drainOf(b))?.inFlight === 0, 10_000)).toBe(true);
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      await call(a, "cancel_run", { drain: true });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: true });
+      await call(a, "cancel_run", { drain: false });
+      expect(await drainOf(b)).toMatchObject({ safeToUpdate: false });
+      // A session that left does not count.
+      await a.close();
+      expect(await until(async () => (await drainOf(b))?.safeToUpdate === true, 10_000)).toBe(true);
     } finally {
       await Promise.all([a.close(), b.close()]);
     }

@@ -29,6 +29,8 @@ export type WriteScope = "unrestricted" | "workspace" | "paths";
 export interface ClientSession {
   /** Set while this session refuses its own new runs (`cancel_run({ drain: true })`). */
   drainingSince?: number;
+  /** True while another attached session still accepts new runs. Set by the shared daemon. */
+  othersAccept?: () => boolean;
 }
 
 export interface DrainState {
@@ -41,12 +43,13 @@ export interface DrainState {
   safeToUpdate: boolean;
 }
 
-/** What "safe to update" does not promise while only the asking session drains. */
+/** What a drain of only the asking session does not stop. */
 export function sessionDrainNote(drain?: DrainState): string[] {
   return drain?.sessionOnly
     ? [
         "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
-          "and other sessions can still start runs; `antigravity-mcp daemon stop --drain` drains them all.",
+          "and safe_to_update stays false while another attached session can still start runs; " +
+          "`antigravity-mcp daemon stop --drain` drains them all.",
       ]
     : [];
 }

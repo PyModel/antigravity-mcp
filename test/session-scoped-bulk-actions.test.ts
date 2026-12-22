@@ -223,9 +223,7 @@ describe("bulk actions on a bridge that several sessions share", () => {
     await until(other, "running");
 
     for (const detail of ["live", "full"])
-      expect(textOf(await a.call("agy_status", { detail }))).toContain(
-        "other sessions can still start runs",
-      );
+      expect(textOf(await a.call("agy_status", { detail }))).toContain("this session only");
     const drainOf = async (s: typeof a) =>
       structuredOf(await s.call("agy_status", { detail: "live" })).drain;
     // Exactly the fields of the published output schema.
@@ -243,6 +241,21 @@ describe("bulk actions on a bridge that several sessions share", () => {
     expect(await drainOf(a)).toMatchObject({ draining: true });
     await a.call("cancel_run", { drain: false });
     await until(await a.start("a goes on"), "running");
+  });
+
+  it("an idle bridge is safe to update only when no other attached session can start runs", async () => {
+    const { session } = sharedBridge();
+    let othersAccept = true;
+    const a = session({ othersAccept: () => othersAccept });
+    const drained = await a.call("cancel_run", { drain: true });
+    expect(structuredOf(drained)).toMatchObject({ in_flight: 0, queued: 0, safe_to_update: false });
+    expect(textOf(drained)).not.toContain("SAFE TO UPDATE");
+    expect(textOf(await a.call("agy_status", { detail: "live" }))).not.toContain("SAFE TO UPDATE");
+
+    othersAccept = false;
+    expect(structuredOf(await a.call("agy_status", { detail: "live" })).drain).toMatchObject({
+      safeToUpdate: true,
+    });
   });
 
   it("a stopping daemon refuses new runs of every session, and no session can undo it", async () => {

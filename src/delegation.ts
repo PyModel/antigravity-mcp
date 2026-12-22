@@ -340,13 +340,15 @@ export class Delegator {
     );
     const since = this.bridgeDrain.drainingSince ?? client?.drainingSince;
     const draining = since !== undefined;
+    const sessionOnly = draining && this.bridgeDrain.drainingSince === undefined;
     return {
       draining,
-      ...(draining && this.bridgeDrain.drainingSince === undefined ? { sessionOnly: true } : {}),
+      ...(sessionOnly ? { sessionOnly } : {}),
       ...(since !== undefined ? { since } : {}),
       inFlight,
       queued,
-      safeToUpdate: draining && inFlight === 0 && queued === 0,
+      safeToUpdate:
+        draining && inFlight === 0 && queued === 0 && !(sessionOnly && client?.othersAccept?.()),
     };
   }
 
