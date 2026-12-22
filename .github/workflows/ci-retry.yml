@@ -32,5 +32,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AGGREGATE_JOBS: test
-          MAX_ATTEMPTS: "3"
+          # A starved attempt ends after about 15 minutes and uses no macOS time, so
+          # this waits out about two hours of shortage; three attempts were not enough.
+          MAX_ATTEMPTS: "8"
         run: node scripts/retry-starved-runs.mjs
