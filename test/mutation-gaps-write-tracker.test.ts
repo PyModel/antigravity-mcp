@@ -169,7 +169,7 @@ describe("the ten-second limit", () => {
 describe("a file that a scan did not reach", () => {
   /** Lets a scan list the files in `dirs` directories, then ends its time after `hashed` files. */
   const runOutOfTimeAfter = (hashed: number, dirs = 1) => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(11_000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(20_000);
     for (let i = 0; i < 1 + dirs + hashed; i++) clock.mockReturnValueOnce(0);
     return clock;
   };
@@ -288,8 +288,11 @@ describe("a file that a scan did not reach", () => {
     };
     const unread = (await changesAt(11_000)).changedFiles.find((c) => c.path === "edited");
     expect(unread?.afterHash).toMatch(/^unread:/);
+    // "gone" and "replaced" are not in the later scan. The others have a new change time.
     const { reason } = await changesAt(16_000);
-    expect(reason).toMatch(/^write-tracking hash exceeded 10s; \d file\(s\) could not be checked/);
+    expect(reason).toBe(
+      "write-tracking hash exceeded 10s; 2 file(s) could not be checked after the run",
+    );
   });
 
   it("is not called deleted because a full hooks folder pushed it past the limit", async () => {
@@ -320,15 +323,24 @@ describe("a file that a scan did not reach", () => {
     expect(statusOf(summary)).toEqual({ [from]: "deleted", [to]: "added" });
   });
 
-  it.runIf(POSIX).each(["link", "file"])(
-    "is called deleted, and keeps its backup, when a %s takes the place of its folder",
-    async (kind) => {
+  it.runIf(POSIX).each([
+    ["link", "plain"],
+    ["link", "git"],
+    ["file", "plain"],
+    ["file", "git"],
+  ])(
+    "is called deleted, and keeps its backup, when a %s takes the place of its folder (%s root)",
+    async (kind, rootKind) => {
       vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-swapped-cache-"));
       const root = tempDir("agy-gap-swapped-");
       const elsewhere = path.join(tempDir("agy-gap-elsewhere-"), "dir");
       const dir = path.join(root, "dir");
       mkdirSync(dir);
       writeFileSync(path.join(dir, "file"), "content");
+      if (rootKind === "git") {
+        fixtureGit(root, ["init", "-q"]);
+        fixtureGit(root, ["add", "."]);
+      }
       const before = await captureFileManifest([root]);
       const backup = await createPreRunBackup("run_swapped", before);
       renameSync(dir, elsewhere);
@@ -341,6 +353,36 @@ describe("a file that a scan did not reach", () => {
       expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
     },
   );
+
+  it.runIf(POSIX)("is found by the name that the caller gave, also through a link", async () => {
+    const root = tempDir("agy-gap-named-");
+    const outside = tempDir("agy-gap-named-out-");
+    const linkedRoot = path.join(tempDir("agy-gap-named-link-"), "root");
+    mkdirSync(path.join(root, "src"));
+    for (const n of ["f", "g"]) writeFileSync(path.join(root, "src", n), n);
+    writeFileSync(path.join(outside, "h"), "h");
+    symlinkSync("src", path.join(root, "ln"));
+    symlinkSync(root, linkedRoot);
+    const names = [path.join("ln", "f"), path.join(outside, "h")];
+    const opts = { includePaths: names };
+    const before = await captureFileManifest([linkedRoot], opts);
+    writeFileSync(path.join(root, "src", "f"), "changed");
+    writeFileSync(path.join(outside, "h"), "changed");
+    const clock = runOutOfTimeAfter(0, 2);
+    const after = await captureFileManifest([linkedRoot], { ...opts, previous: before });
+    clock.mockRestore();
+    // As if a limit had cut the later scan off before it listed anything.
+    const summary = await diffFileManifests(
+      before,
+      { ...after, files: new Map() },
+      { cwd: linkedRoot },
+    );
+    expect(statusOf(summary)).toEqual({
+      [names[0]!]: "modified",
+      [names[1]!]: "modified",
+      [path.join("src", "f")]: "modified",
+    });
+  });
 
   it.runIf(POSIX && process.getuid?.() !== 0)(
     "is named in the reason, and keeps its backup, when it cannot be looked at",
@@ -358,10 +400,13 @@ describe("a file that a scan did not reach", () => {
         const summary = await diffFileManifests(before, after, { cwd: root });
         expect(summary.totalChanged).toBe(0);
         expect(summary.reason).toBe(
-          "1 file(s) could not be checked after the run; 1 folder(s) could not be listed after the run",
+          "1 file(s) could not be checked after the run; 1 folder(s) could not be listed before or after the run",
         );
         const saved = await finalizeBackup(backup, summary);
         expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
+        // A folder that nobody could list before the run either is no news.
+        const again = await captureFileManifest([root], { previous: after });
+        expect((await diffFileManifests(after, again, { cwd: root })).reason).toBeUndefined();
       } finally {
         chmodSync(dir, 0o755);
       }

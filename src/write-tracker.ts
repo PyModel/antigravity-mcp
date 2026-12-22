@@ -37,7 +37,7 @@ const MAX_REPORTED_CHANGES = 200;
 const DEADLINE_MS = 10_000;
 const IO_CONCURRENCY = 24;
 const REHASH_ALWAYS_LIMIT = 1_500;
-/** After its time for hashing, a scan may still take this long to look at the other files. */
+/** After its time for hashing, the second look may still take this long for the other files. */
 const STAT_GRACE_MS = 5_000;
 
 export interface FileEntry {
@@ -63,6 +63,8 @@ export interface FileManifest {
   incompleteReason?: string;
   /** Folders that are there, but could not be listed. */
   unlistedDirs?: ReadonlySet<string>;
+  /** What `includePaths` named, as it was named: a link or another spelling may lead there. */
+  named?: ReadonlySet<string>;
   /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
   gitignoredSkipped?: boolean;
   /** Where git's hooks and configuration were read from; the next scan looks there again. */
@@ -343,12 +345,14 @@ export async function captureFileManifest(
     }
   }
 
+  const named = new Set<string>();
   const walkedTargets: string[] = [];
   for (const rawTarget of opts.includePaths ?? []) {
     // Relative targets are anchored at the primary root, as documented.
     const abs = path.resolve(roots[0] ?? process.cwd(), rawTarget);
     try {
       const st = await lstat(abs);
+      named.add(abs);
       if (st.isDirectory()) {
         await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1_000 });
         if (!incompleteReason) walkedTargets.push(abs);
@@ -386,10 +390,8 @@ export async function captureFileManifest(
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
 
   await runPool(toProcess, IO_CONCURRENCY, async (file) => {
-    const now = Date.now();
-    const late = now > deadline;
+    const late = Date.now() > deadline;
     if (late) incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS / 1000}s`;
-    if (now > deadline + STAT_GRACE_MS) return;
     try {
       const st = await lstat(file.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
@@ -400,6 +402,12 @@ export async function captureFileManifest(
       // Vanished mid-scan; diff will reflect actual after-state.
     }
   });
+  // Git goes on listing the files of a folder after a link took its place.
+  for (const { absPath } of toProcess.slice(0, phase1Count)) {
+    let dir = path.dirname(absPath);
+    while (dir.length > 1 && !files.has(dir) && dir !== path.dirname(dir)) dir = path.dirname(dir);
+    if (files.has(dir)) files.delete(absPath);
+  }
   const control = await controlScan;
   incompleteReason ??= control.unknown;
   for (const { path: absPath, state, doubt: _doubt, ...file } of control.files) {
@@ -415,6 +423,7 @@ export async function captureFileManifest(
     control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
     ...(unlistedDirs.size ? { unlistedDirs } : {}),
+    ...(named.size ? { named } : {}),
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
     ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
@@ -478,12 +487,15 @@ export function findWriteScopeViolations(
 /**
  * Looks up a path the way a scan finds it: folder by folder, by its exact name, and never
  * through a link. `lstat` alone also finds a file by another spelling of its name on some
- * disks, and by a link that took the place of its folder.
+ * disks, and by a link that took the place of its folder. The lookup starts at `anchors`.
  */
-function treeLookup(roots: readonly string[]) {
+function treeLookup(anchors: readonly string[]) {
   const listings = new Map<string, Promise<Map<string, Dirent> | undefined>>();
   const read = async (dir: string) => {
-    const anchored = roots.includes(dir) || !roots.some((root) => isEqualOrInside(dir, root));
+    const anchored =
+      anchors.includes(dir) ||
+      dir === path.dirname(dir) ||
+      !anchors.some((anchor) => isEqualOrInside(dir, anchor));
     if (!anchored && !(await entryAt(dir))?.isDirectory()) return undefined;
     try {
       const entries = await readdir(dir, { withFileTypes: true });
@@ -513,7 +525,7 @@ async function completeScan(before: FileManifest, after: FileManifest) {
     const a = after.files.get(b.absPath);
     return !a || (a.unread && !untouched(b, a));
   });
-  const entryAt = treeLookup(before.roots);
+  const entryAt = treeLookup([...before.roots, ...(before.named ?? [])]);
   const deadline = Date.now() + DEADLINE_MS;
   await runPool(missed, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
@@ -525,14 +537,16 @@ async function completeScan(before: FileManifest, after: FileManifest) {
     }
     files.delete(absPath);
     try {
-      const entry = await entryAt(absPath);
-      if (!entry?.isFile() && !entry?.isSymbolicLink()) return;
+      if (b.gitState === undefined && !before.named?.has(absPath) && !(await entryAt(absPath))) {
+        return;
+      }
+      const st = await lstat(absPath);
+      if (!st.isFile() && !st.isSymbolicLink()) return;
       if (b.gitState !== undefined) {
         const read = await readControlFile({ path: absPath, kind: "file" });
         if (read) files.set(absPath, { ...b, ...read, gitState: read.state });
         return;
       }
-      const st = await lstat(absPath);
       files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, now > deadline));
     } catch (err) {
       if (!isGone(err)) unknown.add(relPath);
@@ -543,11 +557,13 @@ async function completeScan(before: FileManifest, after: FileManifest) {
 
 /** Why a report can miss a change, or name one that was none. */
 function doubtAbout(before: FileManifest, after: FileManifest, unknown: number) {
-  const locked = [...(after.unlistedDirs ?? [])].filter((dir) => !before.unlistedDirs?.has(dir));
+  const was = before.unlistedDirs ?? new Set<string>();
+  const is = after.unlistedDirs ?? new Set<string>();
+  const locked = [...new Set([...was, ...is])].filter((dir) => was.has(dir) !== is.has(dir));
   const reasons = [
     before.incompleteReason ?? after.incompleteReason,
     unknown && `${unknown} file(s) could not be checked after the run`,
-    locked.length && `${locked.length} folder(s) could not be listed after the run`,
+    locked.length && `${locked.length} folder(s) could not be listed before or after the run`,
   ];
   return reasons.filter(Boolean).join("; ") || undefined;
 }
