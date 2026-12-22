@@ -460,6 +460,7 @@ export interface ControlFile {
   mode: number;
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
   ino: number;
   sha256: string;
   /** Equal for two versions that mean the same to git. */
@@ -468,7 +469,7 @@ export interface ControlFile {
   doubt?: string;
 }
 
-async function readControlFile(target: ControlTarget): Promise<ControlFile | undefined> {
+export async function readControlFile(target: ControlTarget): Promise<ControlFile | undefined> {
   const link = await lstat(target.path).catch(() => undefined);
   if (!link) return undefined;
   // Follow a link: git runs, or reads, what it points to.
@@ -496,12 +497,13 @@ async function readControlFile(target: ControlTarget): Promise<ControlFile | und
     digest = `symlink:${sha256(`${leadsTo}\0${digest}`)}`;
     state = `${leadsTo}\0${state}`;
   }
-  const { mode, size, mtimeMs, ino } = st;
+  const { mode, size, mtimeMs, ctimeMs, ino } = st;
   return {
     path: target.path,
     mode,
     size,
     mtimeMs,
+    ctimeMs,
     ino,
     sha256: digest,
     state,

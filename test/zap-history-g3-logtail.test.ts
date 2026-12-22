@@ -33,25 +33,31 @@ const ATOMS = ["a", "429", " ", "é", "中", "😀", "\n", "RESOURCE_EXHAUSTED",
 describe("G3 LogTail", () => {
   it("P-G3-LOGTAIL-UTF8 (3f049c2): reads at arbitrary byte boundaries reassemble the exact text", async () => {
     const rng = makeRng(SEED);
-    for (let round = 0; round < 80; round++) {
+    const rounds = Array.from({ length: 80 }, () => {
       const text = Array.from({ length: rng.int(1, 60) }, () => rng.pick(ATOMS)).join("");
-      const bytes = Buffer.from(text, "utf8");
-      const file = path.join(dir, `utf8-${round}.log`);
-      writeFileSync(file, "");
-      const tail = new LogTail(file);
-      let got = "";
-      let at = 0;
+      const bytes = Buffer.byteLength(text, "utf8");
       const cuts: number[] = [];
-      while (at < bytes.length) {
-        const n = rng.int(1, Math.min(7, bytes.length - at));
-        appendFileSync(file, bytes.subarray(at, at + n));
-        at += n;
-        cuts.push(at);
-        got += await tail.read();
-      }
-      got += await tail.flush();
-      expect({ round, cuts, got }).toEqual({ round, cuts, got: text });
-    }
+      for (let at = 0; at < bytes; cuts.push(at)) at += rng.int(1, Math.min(7, bytes - at));
+      return { text, cuts };
+    });
+    // Side by side: thousands of small reads one after another are slow on a busy machine.
+    await Promise.all(
+      rounds.map(async ({ text, cuts }, round) => {
+        const bytes = Buffer.from(text, "utf8");
+        const file = path.join(dir, `utf8-${round}.log`);
+        writeFileSync(file, "");
+        const tail = new LogTail(file);
+        let got = "";
+        let from = 0;
+        for (const cut of cuts) {
+          appendFileSync(file, bytes.subarray(from, cut));
+          from = cut;
+          got += await tail.read();
+        }
+        got += await tail.flush();
+        expect({ round, cuts, got }).toEqual({ round, cuts, got: text });
+      }),
+    );
   }, 15_000);
 
   it("P-G3-LOGTAIL-SERIAL (4529ab6): an overlapping read and flush return every byte exactly once", async () => {

@@ -75,8 +75,7 @@ describe("AG-24a: reference_dirs are context, not write-lock roots", () => {
       });
       expect(asCall(res).isError).toBeUndefined();
     }
-    for (let i = 0; i < 50 && agy.runs.length < 2; i++) await tick();
-    expect(agy.runs.length).toBe(2);
+    await expect.poll(() => agy.runs.length, { timeout: 5_000 }).toBe(2);
     for (const run of agy.runs) expect(valuesOf(run, "--add-dir")).toContain(briefs);
   });
 
@@ -122,7 +121,7 @@ describe("AG-24b: on_write_conflict", () => {
       await delegate({ prompt: "first", cwd: laneA, write: true, background: true }),
     );
     const holder = runIdOf(first)!;
-    for (let i = 0; i < 50 && agy.runs.length < 1; i++) await tick();
+    await expect.poll(() => agy.runs.length, { timeout: 5_000 }).toBe(1);
 
     const refused = await delegate({
       prompt: "second",
@@ -147,6 +146,7 @@ describe("AG-24b: on_write_conflict", () => {
     const second = textOf(
       await delegate({ prompt: "second", cwd: laneA, write: true, background: true }),
     );
+    await expect.poll(() => agy.runs.length, { timeout: 5_000 }).toBe(1);
     await tick(50);
     expect(agy.runs.length).toBe(1);
     expect(textOf(await getRun({ run_id: runIdOf(second)! }))).toMatch(/state: queued/);

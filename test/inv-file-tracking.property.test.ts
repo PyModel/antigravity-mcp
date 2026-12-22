@@ -18,11 +18,10 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createPreRunBackup, finalizeBackup } from "../src/write-backup.js";
 import {
   captureFileManifest,
-  createPreRunBackup,
   diffFileManifests,
-  finalizeBackup,
   findWriteScopeViolations,
 } from "../src/write-tracker.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";

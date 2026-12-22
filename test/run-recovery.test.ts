@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { buildCheckpointHandoffPrompt } from "../src/checkpoint.js";
 import { continueWithSteers, SteerBox } from "../src/steering.js";
 import { NotRepeatedError, type Delegation } from "../src/delegation-types.js";
+import { DuplicateRunError } from "../src/run-idempotency.js";
 import { RunManager } from "../src/run-manager.js";
 import {
   FileRunStore,
@@ -14,7 +16,12 @@ import {
   MemoryRunStore,
   type RunRecord,
 } from "../src/run-store.js";
-import { renderRunRecord, structuredRunSummary, structuredCancelOutcomes } from "../src/render.js";
+import {
+  renderRunList,
+  renderRunRecord,
+  structuredCancelOutcomes,
+  structuredRunSummary,
+} from "../src/render.js";
 import { createToolHandler } from "../src/server.js";
 import { fakeAgy, makeDelegator, toolNamed, type FakeAgyOptions } from "./support.js";
 
@@ -372,6 +379,76 @@ describe("observed cancellation", () => {
     expect(runs.checkDuplicate({ idempotencyKey, lane: "write", retryFailed: true })).toMatchObject(
       { kind: "next-attempt", attempt: 2 },
     );
+  });
+  it("refuses a second copy of an active write under a new or absent key", async () => {
+    const runs = new RunManager();
+    const fingerprint = "work:v2:exec";
+    const h = runs.start({ ...base, idempotencyKey: "first", fingerprint }, ({ signal }) => {
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("stop")), { once: true }),
+      );
+    });
+    try {
+      const again = { lane: "write", fingerprint } as const;
+      for (const idempotencyKey of ["second", undefined]) {
+        expect(() => runs.checkDuplicate({ ...again, idempotencyKey })).toThrow(DuplicateRunError);
+        expect(runs.checkDuplicate({ ...again, idempotencyKey, allowDuplicate: true })).toBeNull();
+      }
+      expect(runs.checkDuplicate({ ...again, idempotencyKey: "first" })?.kind).toBe("reuse-live");
+    } finally {
+      await runs.cancel({ runId: h.runId });
+    }
+  });
+  it("refuses the next attempt of a failed write while the same work runs under another key", async () => {
+    const runs = new RunManager();
+    const work = { ...base, fingerprint: "work:v2:exec" };
+    const failed = runs.start({ ...work, idempotencyKey: "first" }, async ({ markRunning }) => {
+      markRunning();
+      throw new Error("failed");
+    });
+    await failed.promise.catch(() => {});
+    const retry = {
+      lane: "write",
+      fingerprint: work.fingerprint,
+      idempotencyKey: "first",
+      retryFailed: true,
+    } as const;
+    expect(runs.checkDuplicate(retry)).toMatchObject({ kind: "next-attempt", attempt: 2 });
+    const active = runs.start({ ...work, idempotencyKey: "second" }, ({ signal }) => {
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("stop")), { once: true }),
+      );
+    });
+    try {
+      expect(() => runs.checkDuplicate(retry)).toThrow(DuplicateRunError);
+      expect(runs.checkDuplicate({ ...retry, allowDuplicate: true })?.kind).toBe("next-attempt");
+    } finally {
+      await runs.cancel({ runId: active.runId });
+    }
+    expect(runs.checkDuplicate(retry)).toMatchObject({ kind: "next-attempt", attempt: 2 });
+  });
+  it("never shows the changes of a scan that ended early as a complete list", () => {
+    const complete = record({ writeSummary: { changedFiles: [], totalChanged: 0 } });
+    const reason = "the scan ended early";
+    const partial = { ...complete, writeSummary: { ...complete.writeSummary!, reason } };
+    const handoff = (prior: RunRecord) =>
+      buildCheckpointHandoffPrompt({
+        prior,
+        spec: null,
+        hasPromptFile: false,
+        redactOutput: true,
+        allowLeadingDash: true,
+      });
+
+    expect(renderRunList([complete], "abc")).toContain(" files=0 ");
+    expect(renderRunList([partial], "abc")).toContain(" files=0+ ");
+    expect(structuredRunSummary(complete)).not.toHaveProperty("changed_files_incomplete");
+    expect(structuredRunSummary(partial)).toMatchObject({
+      changed_files: 0,
+      changed_files_incomplete: reason,
+    });
+    expect(handoff(complete)).not.toContain("before interruption");
+    expect(handoff(partial)).toContain(`This list can be incomplete: ${reason}.`);
   });
   it("returns a structured refusal without implying that the run will stop", async () => {
     const { call, store, delegator } = handler();

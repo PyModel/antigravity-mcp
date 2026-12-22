@@ -3,7 +3,7 @@
 // safeBackupRelPath is exported at a8d5b67 (pre-fix) and dcb4915; it takes a path API since 261b790.
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { safeBackupRelPath } from "../src/write-tracker.js";
+import { safeBackupRelPath } from "../src/write-backup.js";
 import { makeRng, G4_SEED } from "./zap-history-rng.js";
 
 const SEGS = ["a", "b", "..", "..", ".", "..foo", "...", "C:", "d:", "x y", "_up_"];

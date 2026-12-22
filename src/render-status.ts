@@ -7,6 +7,7 @@ import { authRecoveryAdvice } from "./failure.js";
 import type { FaultEntry } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import { formatTokenCount } from "./progress.js";
+import { changedCount } from "./render-ops.js";
 import { COUNCIL_SLOTS } from "./routing.js";
 import type { LoginStatus } from "./status-view.js";
 import { headerSafe } from "./steering.js";
@@ -216,7 +217,7 @@ export function renderStatus(
         ? `run=${formatAgeSec(r.startedAt, end)}${r.startedAt > r.enqueuedAt ? ` (q=${formatAgeSec(r.enqueuedAt, r.startedAt)})` : ""}`
         : `queued=${formatAgeSec(r.enqueuedAt, end)} (not started)`;
       lines.push(
-        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${r.writeSummary.totalChanged} file(s)` : ""}`,
+        `  ${headerSafe(r.runId, 80)} [${headerSafe(r.state, 30)}] ${headerSafe(r.tool, 60)} | model=${headerSafe(r.model ?? "unknown", 120)} | ${elapsed}${r.usage?.totalTokens ? ` | ${r.usage.totalTokens} tok` : ""}${r.usage?.cacheReadTokens ? ` (${formatTokenCount(r.usage.cacheReadTokens)} cache)` : ""}${r.writeSummary ? ` | ${changedCount(r.writeSummary)} file(s)` : ""}`,
       );
     }
   }
