@@ -1,0 +1,568 @@
+// Closes mutation gaps in src/write-tracker.ts: incomplete scans, edits that keep size or
+// mtime, scope violations, and the limits and privacy of pre-run backups.
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+  writeSync,
+  openSync,
+  closeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cacheDir } from "../src/cooldown-store.js";
+import type { WriteSummary } from "../src/run-store.js";
+import {
+  captureFileManifest,
+  createPreRunBackup,
+  diffFileManifests,
+  finalizeBackup,
+  findWriteScopeViolations,
+  pruneBackups,
+  resolveBackupDest,
+  safeBackupRelPath,
+  startWriteTracking,
+} from "../src/write-tracker.js";
+import { fixtureGit } from "./support.js";
+
+const temps: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  temps.push(dir);
+  return dir;
+}
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const MIB = 1024 * 1024;
+const POSIX = process.platform !== "win32";
+
+/** Manifests before and after `edit`, as a run takes them, and the summary they give. */
+async function changesOf(
+  root: string,
+  edit: () => void,
+  opts: { maxFiles?: number; includePaths?: string[] } = {},
+): Promise<WriteSummary> {
+  const before = await captureFileManifest([root], opts);
+  edit();
+  const after = await captureFileManifest([root], { ...opts, previous: before });
+  return diffFileManifests(before, after, { cwd: root });
+}
+const statusOf = (s: WriteSummary) =>
+  Object.fromEntries(s.changedFiles.map((c) => [c.path, c.status]));
+
+/** Overwrites one byte without changing the size, then restores the old times. */
+function sneakyEdit(file: string, offset: number, restoreTimes: boolean): void {
+  const st = statSync(file);
+  const fd = openSync(file, "r+");
+  writeSync(fd, "Z", offset);
+  closeSync(fd);
+  if (restoreTimes) utimesSync(file, st.atime, st.mtime);
+}
+
+describe("an incomplete scan always says so", () => {
+  it("names the cap in the summary for a plain directory and for a git repository", async () => {
+    const plain = tempDir("agy-gap-cap-");
+    for (const n of ["a", "b", "c"]) writeFileSync(path.join(plain, n), n);
+    const repo = tempDir("agy-gap-cap-git-");
+    fixtureGit(repo, ["init", "-q"]);
+    for (const n of ["a", "b", "c"]) writeFileSync(path.join(repo, n), n);
+    for (const root of [plain, repo]) {
+      const summary = await changesOf(root, () => {}, { maxFiles: 2 });
+      expect(summary.reason, root).toBe("more than 2 files in tracked roots");
+    }
+  });
+
+  it("reports a cap that only the scan after the run reached", async () => {
+    const root = tempDir("agy-gap-after-");
+    writeFileSync(path.join(root, "a"), "a");
+    const summary = await changesOf(
+      root,
+      () => {
+        for (const n of ["b", "c", "d"]) writeFileSync(path.join(root, n), n);
+      },
+      { maxFiles: 2 },
+    );
+    expect(summary.reason).toMatch(/more than 2 files/);
+  });
+
+  it("reports a cap that only the scan before the run reached", async () => {
+    const root = tempDir("agy-gap-before-");
+    for (const n of ["a", "b", "c"]) writeFileSync(path.join(root, n), n);
+    const summary = await changesOf(
+      root,
+      () => {
+        for (const n of ["a", "b"]) rmSync(path.join(root, n));
+      },
+      { maxFiles: 2 },
+    );
+    expect(summary.reason).toMatch(/more than 2 files/);
+  });
+
+  it("does not call an ignored file deleted because the later scan skipped it", async () => {
+    const repo = tempDir("agy-gap-skip-");
+    fixtureGit(repo, ["init", "-q"]);
+    writeFileSync(path.join(repo, ".gitignore"), "out/\n");
+    mkdirSync(path.join(repo, "out"));
+    for (const n of ["kept", "gone"]) writeFileSync(path.join(repo, "out", n), n);
+    const summary = await changesOf(
+      repo,
+      () => {
+        rmSync(path.join(repo, "out", "gone"));
+        for (let i = 0; i < 6; i++) writeFileSync(path.join(repo, "out", `new${i}`), "n");
+      },
+      { maxFiles: 5 },
+    );
+    expect(statusOf(summary)).toEqual({ [path.join("out", "gone")]: "deleted" });
+    expect(summary.reason).toMatch(/gitignored scan skipped/);
+  });
+});
+
+describe("the ten-second limit", () => {
+  it.each(["plain", "git"])(
+    "is named when the scan of a %s directory runs out of time",
+    async (kind) => {
+      const root = tempDir("agy-gap-slow-");
+      if (kind === "git") fixtureGit(root, ["init", "-q"]);
+      writeFileSync(path.join(root, "a.txt"), "a");
+      vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(11_000);
+      const manifest = await captureFileManifest([root]);
+      expect(manifest.incompleteReason).toBe("write-tracking scan exceeded 10s");
+    },
+  );
+
+  it("is named when hashing runs out of time", async () => {
+    const root = tempDir("agy-gap-slow-hash-");
+    writeFileSync(path.join(root, "a.txt"), "a");
+    vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(11_000);
+    const manifest = await captureFileManifest([root]);
+    expect(manifest.incompleteReason).toBe("write-tracking hash exceeded 10s");
+  });
+});
+
+describe("what a scan covers", () => {
+  it.each(["plain", "git"])(
+    "skips a dependency tree at the top of a %s root, but not a nested or explicit one",
+    async (kind) => {
+      const root = tempDir("agy-gap-top-");
+      if (kind === "git") {
+        fixtureGit(root, ["init", "-q"]);
+        writeFileSync(path.join(root, ".gitignore"), "node_modules/\ndist/\n");
+      }
+      const target = tempDir("agy-gap-top-target-");
+      const inTarget = path.join(target, "dist", "b.js");
+      const nested = path.join("pkg", "dist", "a.js");
+      for (const file of [
+        path.join(root, "node_modules", "x.js"),
+        path.join(root, nested),
+        inTarget,
+      ]) {
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, "x");
+      }
+      const manifest = await captureFileManifest([root], { includePaths: [target] });
+      const seen = [...manifest.files.values()].map((f) => f.relPath);
+      expect(seen.filter((p) => p !== ".gitignore").sort()).toEqual([inTarget, nested].sort());
+    },
+  );
+
+  it("counts a file that git lists and the walk finds again once towards the cap", async () => {
+    const root = tempDir("agy-gap-twice-");
+    fixtureGit(root, ["init", "-q"]);
+    for (const n of ["a", "b", "c"]) writeFileSync(path.join(root, n), n);
+    const manifest = await captureFileManifest([root], { maxFiles: 4 });
+    expect(manifest.files.size).toBe(3);
+    expect(manifest.incompleteReason).toBeUndefined();
+  });
+
+  it.runIf(POSIX && process.getuid?.() !== 0)(
+    "records an unreadable file and goes on",
+    async () => {
+      const root = tempDir("agy-gap-unreadable-");
+      writeFileSync(path.join(root, "ok.txt"), "ok");
+      writeFileSync(path.join(root, "small"), "x", { mode: 0o000 });
+      writeFileSync(path.join(root, "large"), "x".repeat(300 * 1024), { mode: 0o000 });
+      const manifest = await captureFileManifest([root]);
+      const hashOf = (n: string) => manifest.files.get(path.join(root, n))?.sha256;
+      expect(hashOf("ok.txt")).toMatch(/^[0-9a-f]{64}$/);
+      expect(hashOf("small")).toMatch(/^unreadable:1:/);
+      expect(hashOf("large")).toMatch(/^unreadable:307200:/);
+    },
+  );
+});
+
+describe("a scan that reached its cap", () => {
+  it("still tracks an explicit directory target", async () => {
+    const root = tempDir("agy-gap-target-");
+    for (const n of ["a", "b", "c", "d"]) writeFileSync(path.join(root, n), n);
+    const outside = tempDir("agy-gap-target-dir-");
+    writeFileSync(path.join(outside, "edited.txt"), "before");
+    const summary = await changesOf(
+      root,
+      () => writeFileSync(path.join(outside, "edited.txt"), "after!"),
+      { maxFiles: 2, includePaths: [outside] },
+    );
+    expect(statusOf(summary)).toEqual({ [path.join(outside, "edited.txt")]: "modified" });
+  });
+
+  it("drops the ignored files it listed so far, so none of them looks added or deleted", async () => {
+    const repo = tempDir("agy-gap-tail-");
+    fixtureGit(repo, ["init", "-q"]);
+    writeFileSync(path.join(repo, ".gitignore"), "out/\n");
+    writeFileSync(path.join(repo, "a-source-file-with-a-long-name.ts"), "x");
+    mkdirSync(path.join(repo, "out"));
+    const outputs = Array.from({ length: 10 }, (_, i) => path.join("out", `f${i}`));
+    for (const rel of outputs) writeFileSync(path.join(repo, rel), "old");
+    const manifest = await captureFileManifest([repo], { maxFiles: 5 });
+    expect([...manifest.files.values()].map((f) => f.relPath).sort()).toEqual([
+      ".gitignore",
+      "a-source-file-with-a-long-name.ts",
+    ]);
+    expect(manifest.gitignoredSkipped).toBe(true);
+    // An explicit target is tracked even when it was in the part that was dropped.
+    const edited = await changesOf(
+      repo,
+      () => outputs.forEach((rel) => writeFileSync(path.join(repo, rel), "newer")),
+      { maxFiles: 5, includePaths: outputs },
+    );
+    expect(statusOf(edited)).toEqual(Object.fromEntries(outputs.map((rel) => [rel, "modified"])));
+    // With room again, the later scan must not list what the first one could not.
+    const cleaned = await changesOf(
+      repo,
+      () => outputs.slice(1).forEach((rel) => rmSync(path.join(repo, rel))),
+      { maxFiles: 5 },
+    );
+    expect(statusOf(cleaned)).toEqual({});
+    expect(cleaned.reason).toMatch(/gitignored scan skipped/);
+  });
+});
+
+describe("edits that a cheap check would miss", () => {
+  it("rehashes a file in a large tree when its size, time or inode differs", async () => {
+    const root = tempDir("agy-gap-rehash-");
+    const at = (n: string) => path.join(root, n);
+    for (let i = 0; i < 1_501; i++) writeFileSync(at(`f${i}`), "same");
+    const keepTimes = (file: string, edit: () => void) => {
+      const st = statSync(file);
+      edit();
+      utimesSync(file, st.atime, st.mtime);
+    };
+    for (const n of ["f1", "f2", "f3"]) utimesSync(at(n), 1_700_000_000, 1_700_000_000);
+    const summary = await changesOf(root, () => {
+      keepTimes(at("f1"), () => writeFileSync(at("f1"), "longer"));
+      writeFileSync(at("f2"), "diff");
+      keepTimes(at("f3"), () => {
+        writeFileSync(at("f3.tmp"), "swap");
+        renameSync(at("f3.tmp"), at("f3"));
+      });
+    });
+    expect(statusOf(summary)).toEqual({ f1: "modified", f2: "modified", f3: "modified" });
+    expect(summary).not.toHaveProperty("truncated");
+  }, 30_000);
+
+  it("sees a same-size edit whose mtime was put back", async () => {
+    const root = tempDir("agy-gap-mtime-");
+    const file = path.join(root, "a.txt");
+    writeFileSync(file, "hello");
+    const summary = await changesOf(root, () => sneakyEdit(file, 0, true));
+    expect(statusOf(summary)).toEqual({ "a.txt": "modified" });
+  });
+
+  it("hashes a large file to its last byte, and still sees an edit past the hash cap", async () => {
+    const root = tempDir("agy-gap-large-");
+    const streamed = path.join(root, "streamed.bin");
+    const huge = path.join(root, "huge.bin");
+    for (const [file, size] of [
+      [streamed, 2 * MIB],
+      [huge, 17 * MIB],
+    ] as const) {
+      writeFileSync(file, "");
+      truncateSync(file, size);
+      utimesSync(file, 1_700_000_000, 1_700_000_000);
+    }
+    const summary = await changesOf(root, () => {
+      sneakyEdit(streamed, 2 * MIB - 1, true);
+      sneakyEdit(huge, 17 * MIB - 1, false);
+    });
+    expect(statusOf(summary)).toEqual({ "huge.bin": "modified", "streamed.bin": "modified" });
+    const hash = summary.changedFiles.find((c) => c.path === "streamed.bin")?.afterHash;
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it.runIf(POSIX)("sees a mode change and a retargeted symlink", async () => {
+    const root = tempDir("agy-gap-mode-");
+    const script = path.join(root, "run.sh");
+    const link = path.join(root, "link");
+    writeFileSync(script, "x", { mode: 0o644 });
+    // Same content behind both targets: only the link itself tells them apart.
+    for (const n of ["target-a", "target-longer"]) writeFileSync(path.join(root, n), "same");
+    symlinkSync("target-a", link);
+    const summary = await changesOf(root, () => {
+      chmodSync(script, 0o755);
+      rmSync(link);
+      symlinkSync("target-longer", link);
+    });
+    expect(statusOf(summary)).toEqual({ link: "modified", "run.sh": "mode_changed" });
+  });
+
+  it("tracks an explicit relative write path even under a skipped directory", async () => {
+    const root = tempDir("agy-gap-include-");
+    const rel = path.join("node_modules", "pkg", "index.js");
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), "before");
+    const summary = await changesOf(root, () => writeFileSync(path.join(root, rel), "after"), {
+      includePaths: [rel],
+    });
+    expect(statusOf(summary)).toEqual({ [rel]: "modified" });
+  });
+});
+
+describe("scope violations", () => {
+  it("allows the target and its children, and names a sibling that only shares its prefix", () => {
+    const base = tempDir("agy-gap-scope-");
+    const at = (p: string) => path.join(base, p);
+    const changed = ["src", "src/a.ts", "docs/b.md", "src-old/a.ts", "other.ts"].map(at);
+    expect(findWriteScopeViolations(changed, ["src", "docs"], base)).toEqual([
+      at("src-old/a.ts"),
+      at("other.ts"),
+    ]);
+    expect(findWriteScopeViolations(changed, [], base)).toEqual([]);
+  });
+
+  it("puts them in the summary of a tracked run", async () => {
+    const root = tempDir("agy-gap-violate-");
+    const summaries: WriteSummary[] = [];
+    const onGitBefore = vi.fn();
+    const finish = await startWriteTracking({
+      runId: "run_gap_scope",
+      roots: [root],
+      cwd: root,
+      backup: false,
+      writePaths: ["ok.txt"],
+      allowedPaths: ["ok.txt"],
+      onGitBefore,
+      onSummary: (s) => summaries.push(s),
+    });
+    writeFileSync(path.join(root, "ok.txt"), "x");
+    writeFileSync(path.join(root, "surprise.txt"), "x");
+    await finish();
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.scopeViolations).toEqual([path.join(root, "surprise.txt")]);
+    expect(onGitBefore).not.toHaveBeenCalled();
+  });
+
+  it("a scoped run reports its own scope only, without its scratch output", async () => {
+    const root = tempDir("agy-gap-scoped-");
+    mkdirSync(path.join(root, "pkg", "tmp"), { recursive: true });
+    const finish = await startWriteTracking({
+      runId: "run_gap_scoped",
+      roots: [root],
+      cwd: root,
+      backup: false,
+      allowedPaths: ["pkg"],
+      writableDirs: [path.join("pkg", "tmp")],
+      scopeOnly: true,
+      onSummary: () => {},
+    });
+    for (const rel of ["pkg/a.ts", "pkg/tmp/noise.log", "other-writer.ts"])
+      writeFileSync(path.join(root, rel), "x");
+    expect(statusOf((await finish())!)).toEqual({ [path.join("pkg", "a.ts")]: "added" });
+  });
+
+  it.each(["plain", "git"])(
+    "leaves scratch output out of a %s root, unless a write path lies there",
+    async (kind) => {
+      const root = tempDir("agy-gap-scratch-");
+      if (kind === "git") fixtureGit(root, ["init", "-q"]);
+      const target = path.join("scratch", "out");
+      for (const dir of [target, "tmp"]) mkdirSync(path.join(root, dir), { recursive: true });
+      const finish = await startWriteTracking({
+        runId: "run_gap_scratch",
+        roots: [root],
+        cwd: root,
+        backup: false,
+        writePaths: [target, "elsewhere.txt"],
+        writableDirs: ["scratch", "tmp"],
+        scopeLabel: "workspace",
+        onSummary: () => {},
+      });
+      writeFileSync(path.join(root, target, "report.md"), "x");
+      writeFileSync(path.join(root, "tmp", "noise.log"), "x");
+      const summary = (await finish())!;
+      expect(statusOf(summary)).toEqual({ [path.join(target, "report.md")]: "added" });
+      expect(summary.scope).toBe("workspace");
+    },
+  );
+});
+
+it("asks a nested root's own repository whether a change is ignored", async () => {
+  const root = tempDir("agy-gap-nested-");
+  const nested = path.join(root, "nested");
+  mkdirSync(nested);
+  for (const dir of [root, nested]) fixtureGit(dir, ["init", "-q"]);
+  // Only the nested repository itself reads this file; the outer one does not.
+  mkdirSync(path.join(nested, ".git", "info"), { recursive: true });
+  writeFileSync(path.join(nested, ".git", "info", "exclude"), "*.log\n");
+  const before = await captureFileManifest([root, nested]);
+  writeFileSync(path.join(nested, "build.log"), "x");
+  const after = await captureFileManifest([root, nested], { previous: before });
+  const summary = await diffFileManifests(before, after, { cwd: root });
+  expect(summary.changedFiles).toMatchObject([
+    { path: path.join("nested", "build.log"), gitignored: true },
+  ]);
+});
+
+describe("pre-run backups", () => {
+  it("hold the content from before the run, and the summary names them", async () => {
+    const root = tempDir("agy-gap-e2e-");
+    const cache = tempDir("agy-gap-e2e-cache-");
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+    fixtureGit(root, ["init", "-q"]);
+    for (const n of ["edited.txt", "same.txt"]) writeFileSync(path.join(root, n), "before");
+    const onGitBefore = vi.fn();
+    const finish = await startWriteTracking({
+      runId: "run_gap_e2e",
+      roots: [root],
+      cwd: root,
+      backup: true,
+      onGitBefore,
+      onSummary: () => {},
+    });
+    writeFileSync(path.join(root, "edited.txt"), "after");
+    const summary = (await finish())!;
+    expect(onGitBefore).toHaveBeenCalledTimes(1);
+    expect(summary.backupDir).toBe(
+      path.join(cacheDir({ XDG_CACHE_HOME: cache }), "backups", "run_gap_e2e"),
+    );
+    const files = path.join(summary.backupDir!, "files");
+    expect(readdirSync(files)).toEqual(["edited.txt"]);
+    expect(readFileSync(path.join(files, "edited.txt"), "utf8")).toBe("before");
+  });
+
+  it("are removed after seven days, finished or not", async () => {
+    const root = tempDir("agy-gap-age-");
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    for (const [name, days, finished] of [
+      ["done-old", 8, true],
+      ["done-recent", 6, true],
+      ["open-old", 8, false],
+      ["open-recent", 6, false],
+    ] as const) {
+      mkdirSync(path.join(root, name));
+      if (finished) writeFileSync(path.join(root, name, "manifest.json"), "{}");
+      const at = new Date(now - days * day);
+      utimesSync(path.join(root, name), at, at);
+    }
+    expect(await pruneBackups(root, { now })).toBe(2);
+    expect(readdirSync(root).sort()).toEqual(["done-recent", "open-recent"]);
+  });
+
+  it("keep an outside file apart from a repository file of the same name", () => {
+    for (const [from, to] of [
+      ["etc/hosts", "etc/hosts"],
+      ["/etc/hosts", "_abs_/etc/hosts"],
+      ["../etc/hosts", "_outside_/etc/hosts"],
+      ["../../etc/hosts", "_outside_/etc/hosts"],
+      ["_abs_/etc/hosts", "_rel_/_abs_/etc/hosts"],
+      ["a/./b//c", "a/b/c"],
+      ["a/../b", "a/_up_/b"],
+    ] as const)
+      expect(safeBackupRelPath(from, path.posix), from).toBe(to);
+    for (const bad of ["", ".", "/", "a\0b"])
+      expect(resolveBackupDest("/backups/files", bad, path.posix), bad).toBeUndefined();
+  });
+
+  it("skips a file over 16 MiB and stops at 50 MiB in total", async () => {
+    const root = tempDir("agy-gap-bytes-");
+    const cache = tempDir("agy-gap-bytes-cache-");
+    for (const [name, size] of [
+      ["a.bin", 15 * MIB],
+      ["b.bin", 15 * MIB],
+      ["c.bin", 15 * MIB],
+      ["d.bin", 15 * MIB],
+      ["huge.bin", 17 * MIB],
+      ["small.txt", 5],
+    ] as const) {
+      writeFileSync(path.join(root, name), "");
+      truncateSync(path.join(root, name), size);
+    }
+    const manifest = await captureFileManifest([root]);
+    const backup = await createPreRunBackup("run_gap_bytes", manifest, { XDG_CACHE_HOME: cache });
+    const copied = [...backup!.copied.keys()];
+    expect(copied).not.toContain("huge.bin");
+    expect(copied).toContain("small.txt");
+    expect(copied.filter((n) => n !== "small.txt")).toHaveLength(3);
+  }, 30_000);
+
+  it.runIf(POSIX)("never copy through a symlink that replaced a file after the scan", async () => {
+    const root = tempDir("agy-gap-swap-");
+    const cache = tempDir("agy-gap-swap-cache-");
+    const secret = path.join(tempDir("agy-gap-swap-out-"), "secret");
+    writeFileSync(secret, "TOKEN");
+    for (const n of ["kept.txt", "swapped.txt", "grown.txt"]) writeFileSync(path.join(root, n), n);
+    const manifest = await captureFileManifest([root]);
+    rmSync(path.join(root, "swapped.txt"));
+    symlinkSync(secret, path.join(root, "swapped.txt"));
+    truncateSync(path.join(root, "grown.txt"), 17 * MIB);
+    const backup = await createPreRunBackup("run_gap_swap", manifest, { XDG_CACHE_HOME: cache });
+    expect([...backup!.copied.keys()]).toEqual(["kept.txt"]);
+  });
+
+  it.runIf(POSIX)("are readable by their owner only", async () => {
+    const root = tempDir("agy-gap-private-");
+    const cache = tempDir("agy-gap-private-cache-");
+    writeFileSync(path.join(root, ".env"), "TOKEN=x", { mode: 0o644 });
+    const old = process.umask(0);
+    try {
+      const manifest = await captureFileManifest([root]);
+      const backup = await createPreRunBackup("run_gap_private", manifest, {
+        XDG_CACHE_HOME: cache,
+      });
+      expect(statSync(backup!.dir).mode & 0o777).toBe(0o700);
+      expect(statSync(backup!.copied.get(".env")!).mode & 0o777).toBe(0o600);
+      const dir = await finalizeBackup(backup, {
+        changedFiles: [{ path: ".env", status: "modified" }],
+        totalChanged: 1,
+      });
+      expect(statSync(path.join(dir!, "manifest.json")).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(old);
+    }
+  });
+
+  it("refuses a run id that would leave the backups directory", async () => {
+    const root = tempDir("agy-gap-id-");
+    const cache = tempDir("agy-gap-id-cache-");
+    const env = { XDG_CACHE_HOME: cache };
+    const manifest = await captureFileManifest([root]);
+    for (const id of ["", ".", "..", "../escape", "a/b", "a\\b"])
+      expect(await createPreRunBackup(id, manifest, env), id).toBeUndefined();
+    expect(existsSync(cacheDir(env)) ? readdirSync(cacheDir(env)) : []).toEqual([]);
+  });
+
+  it("leave nothing behind when the run changed nothing", async () => {
+    const root = tempDir("agy-gap-none-");
+    const cache = tempDir("agy-gap-none-cache-");
+    writeFileSync(path.join(root, "a.txt"), "a");
+    const manifest = await captureFileManifest([root]);
+    const backup = await createPreRunBackup("run_gap_none", manifest, { XDG_CACHE_HOME: cache });
+    expect(await finalizeBackup(backup, { changedFiles: [], totalChanged: 0 })).toBeUndefined();
+    expect(existsSync(backup!.dir)).toBe(false);
+  });
+});
