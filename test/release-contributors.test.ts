@@ -7,9 +7,6 @@ import {
   collectContributors,
   creditPublishedRelease,
   creditReleasePullRequest,
-  enrichChangelogTopSection,
-  enrichPullRequestBody,
-  enrichReleaseNotes,
   extractCoAuthorLogins,
   formatThankYouLine,
   isBotLogin,
@@ -79,63 +76,6 @@ describe("scripts/credit-release-contributors.mjs", () => {
     // Passes the repository's actual commitlint configuration.
     await expect(lintCommitWithCli(commitMsg, REPO_ROOT)).resolves.toBeUndefined();
   }, 20_000);
-
-  it("enriches release notes, PR body, and top CHANGELOG section idempotently", () => {
-    const authors = new Map<string, string[]>([
-      ["290f35c", ["elkaix"]],
-      ["290f35cc1c9483bac195aa58cfcef39fce5ad22c", ["elkaix"]],
-      ["abcdef1", ["alice", "bob"]],
-      ["abcdef1234567890abcdef1234567890abcdef12", ["alice", "bob"]],
-    ]);
-    const notes = [
-      "## [2.4.2](https://github.com/PyModel/antigravity-mcp/compare/v2.4.1...v2.4.2) (2026-12-09)",
-      "",
-      "### Bug Fixes",
-      "",
-      "* fix one ([#112](https://github.com/PyModel/antigravity-mcp/issues/112)) ([290f35c](https://github.com/PyModel/antigravity-mcp/commit/290f35cc1c9483bac195aa58cfcef39fce5ad22c))",
-      "* fix two ([#115](https://github.com/PyModel/antigravity-mcp/issues/115)) ([abcdef1](https://github.com/PyModel/antigravity-mcp/commit/abcdef1234567890abcdef1234567890abcdef12)), closes [#71](https://github.com/PyModel/antigravity-mcp/issues/71)",
-    ].join("\n");
-
-    const enriched = enrichReleaseNotes(notes, authors, ["elkaix", "alice", "bob"]);
-    expect(enriched).toContain(
-      "([290f35c](https://github.com/PyModel/antigravity-mcp/commit/290f35cc1c9483bac195aa58cfcef39fce5ad22c)) by @elkaix",
-    );
-    expect(enriched).toContain(
-      "([abcdef1](https://github.com/PyModel/antigravity-mcp/commit/abcdef1234567890abcdef1234567890abcdef12)) by @alice, @bob, closes [#71]",
-    );
-    expect(enriched).toContain(
-      "### Contributors\n\nThanks to @alice, @bob, and @elkaix for contributing to this release!",
-    );
-    // Idempotent.
-    expect(enrichReleaseNotes(enriched, authors, ["elkaix", "alice", "bob"])).toBe(enriched);
-
-    // PR body keeps release-please `---` delimiters intact.
-    const prBody = [
-      ":robot: I have created a release *beep* *boop*",
-      "---",
-      "",
-      "",
-      notes,
-      "",
-      "---",
-      "This PR was generated with [Release Please](https://github.com/googleapis/release-please).",
-    ].join("\n");
-    const enrichedPr = enrichPullRequestBody(prBody, authors, ["elkaix", "alice", "bob"]);
-    expect(enrichedPr.split("\n").filter((l) => l === "---")).toHaveLength(2);
-    expect(enrichedPr).toContain("### Contributors");
-    expect(enrichPullRequestBody(enrichedPr, authors, ["elkaix", "alice", "bob"])).toBe(enrichedPr);
-
-    // Only top CHANGELOG.md section is touched; older sections remain untouched.
-    const changelog = `# Changelog\n\n${notes}\n\n## [2.4.1](https://github.com/PyModel/antigravity-mcp/compare/v2.4.0...v2.4.1) (2026-12-08)\n\n### Bug Fixes\n\n* older fix ([1111111](https://github.com/PyModel/antigravity-mcp/commit/1111111111111111111111111111111111111111))\n`;
-    const nextChangelog = enrichChangelogTopSection(changelog, "2.4.2", authors, [
-      "elkaix",
-      "alice",
-      "bob",
-    ]);
-    expect(nextChangelog).toContain("### Contributors\n\nThanks to @alice, @bob, and @elkaix");
-    expect(nextChangelog).toContain("* older fix ([1111111]");
-    expect(nextChangelog).not.toContain("1111111111111111111111111111111111111111)) by @");
-  });
 
   it("updates release PR body, CHANGELOG.md, and single release commit via GitHub API", async () => {
     const calls: Array<{ method: string; url: string; body?: unknown }> = [];
@@ -243,6 +183,7 @@ describe("scripts/credit-release-contributors.mjs", () => {
       repo: "PyModel/antigravity-mcp",
       prNumber: 120,
       client: { token: "test-token", fetchFn },
+      maintainers: ["elkaix"],
     });
 
     expect(res).toEqual({
@@ -254,25 +195,21 @@ describe("scripts/credit-release-contributors.mjs", () => {
       reporters: ["issue-finder"],
     });
     const prPatch = calls.find((c) => c.method === "PATCH" && c.url.endsWith("/pulls/120"));
-    expect((prPatch?.body as { body: string }).body).toContain("by @crimson-paw9");
-    expect((prPatch?.body as { body: string }).body).toContain(
-      "### New Contributors\n\n* @crimson-paw9 made their first contribution in #117",
-    );
-    expect((prPatch?.body as { body: string }).body).toContain(
-      "Thanks to @crimson-paw9 and @doc-helper for contributing to this release!",
-    );
-    expect((prPatch?.body as { body: string }).body).toContain(
-      "Special thanks to @elkaix for reviewing and merging PRs in this release.",
-    );
-    expect((prPatch?.body as { body: string }).body).toContain(
-      "Special thanks to @issue-finder for reporting issues addressed in this release.",
-    );
+    const styled = [
+      "* harden ci runner ([#117](https://github.com/PyModel/antigravity-mcp/pull/117)) by @crimson-paw9",
+      "",
+      "### Thanks",
+      "",
+      "Thanks to @crimson-paw9 and @doc-helper for contributing and @issue-finder for reporting issues.",
+      "",
+      "* @crimson-paw9 made their first contribution in #117",
+    ].join("\n");
+    expect((prPatch?.body as { body: string }).body).toContain(styled);
     const blobPost = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/blobs"));
-    expect((blobPost?.body as { content: string }).content).toContain("by @crimson-paw9");
-    expect((blobPost?.body as { content: string }).content).toContain("### New Contributors");
+    expect((blobPost?.body as { content: string }).content).toContain(styled);
     const commitPost = calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"));
     expect((commitPost?.body as { message: string }).message).toBe(
-      "chore(main): release 2.4.2\n\nThanks to @crimson-paw9, @doc-helper, @elkaix, and @issue-finder for contributing to this\nrelease!",
+      "chore(main): release 2.4.2\n\nThanks to @crimson-paw9, @doc-helper, and @issue-finder for contributing to this release!",
     );
   });
 
@@ -324,7 +261,7 @@ describe("scripts/credit-release-contributors.mjs", () => {
       reporters: [],
     });
     expect(patchedBody).toContain("by @elkaix");
-    expect(patchedBody).toContain("Thanks to @elkaix for contributing to this release!");
+    expect(patchedBody).toContain("### Thanks\n\nThanks to @elkaix for contributing.");
   });
 
   it("falls back to commit-list pagination when Compare API truncates, and throws if still truncated", async () => {

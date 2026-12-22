@@ -2,14 +2,15 @@
 
 Synchronized automatically from [google-antigravity/antigravity-cli](https://github.com/google-antigravity/antigravity-cli) ([official CHANGELOG.md](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)) by [sync-agy-changelog.mjs](../../scripts/sync-agy-changelog.mjs) and [.github/workflows/sync-agy-upstream.yml](../../.github/workflows/sync-agy-upstream.yml).
 
-- **Latest upstream release:** [`1.6.1`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1) (2026-12-18)
-- **Upstream `CHANGELOG.md` SHA-256:** `31066f1f5f142593`
+- **Latest upstream release:** [`1.6.2`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2) (2026-12-22)
+- **Upstream `CHANGELOG.md` SHA-256:** `ed369bde9e833f5f`
 - **Official repository:** `https://github.com/google-antigravity/antigravity-cli.git`
 
 ## Tracked Official Releases
 
 | Upstream `agy` | Published  | Official Release                                                                            | MCP-Relevant Items |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------- | -----------------: |
+| `1.6.2`        | 2026-12-22 | [Release 1.6.2](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2)   |                 30 |
 | `1.6.1`        | 2026-12-18 | [Release 1.6.1](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1)   |                 20 |
 | `1.6.0`        | 2026-12-17 | [Release 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)   |                 18 |
 | `1.5.32`       | 2026-12-16 | [Release 1.5.32](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.32) |                 19 |
@@ -19,9 +20,41 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 | `1.5.28`       | 2026-12-10 | [Release 1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.28) |                 15 |
 | `1.5.27`       | 2026-12-09 | [Release 1.5.27](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.27) |                  9 |
 | `1.5.26`       | 2026-12-08 | [Release 1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) |                  8 |
-| `1.5.25`       | 2026-12-05 | [Release 1.5.25](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) |                  8 |
 
 ## Recent MCP-Relevant Upstream Changes
+
+### [1.6.2](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2) (2026-12-22)
+
+- Added `/rewind` (and `/undo`) and double-`Esc` rewind to `--remote-agent` sessions, returning a remote conversation to an earlier message and restoring your prompt draft if the rewind fails.
+- Changed the `default` option of `Agent Mode` in `/config` to read `request review`, since `auto` is the actual default mode; saved settings, behavior, and `--mode` values are unchanged.
+- Improved `/projects` to list up to 10 of your most recently and frequently used projects right below the current one, in both local and `--remote-agent` sessions.
+- Improved error messages when a Google Cloud organization policy blocks the requested model or a model requires a paid billing account in a supported region.
+- Improved MCP OAuth security by validating server-supplied metadata URLs and discovery redirects, and added a 20-second timeout so sign-in no longer hangs on unresponsive servers.
+- Fixed follow-up prompts not appearing when a single tool call needs several permissions or MCP elicitations in a row.
+- Fixed permission prompts, previews, and `agy acp` tool notifications showing the original tool call instead of the one that will run when a `PreToolUse` hook rewrites its arguments.
+- Fixed slash commands passed with `-i` / `--prompt-interactive` sometimes running an unrelated skill with a similar name.
+- Fixed print mode (`-p`) hanging when a run ends with an error while a tool step is still marked as running, or when a turn finishes almost immediately.
+- Fixed slash commands in print mode ignoring `--print-timeout` and always stopping after 20 seconds.
+- Fixed the permission-denied hint in print mode suggesting an MCP allow rule that never matches; it now shows the correct `mcp(<server>/<tool>)` format.
+- Fixed the model chosen with `--model` switching back to the one in the `--settings` file after changing any other setting during the session.
+- Fixed `--agent` making `--remote-agent --continue` fail with `Conversation Not Opened`, and creating stray conversations when used with `agy models`, `agy agents`, or `agy usage`.
+- Fixed long or multi-line MCP server errors pushing other servers and actions off-screen in `/mcp`.
+- Fixed `agy mcp` commands rejecting an `mcp_config.json` that contains comments, trailing commas, or a UTF-8 byte order mark. Saving changes through the CLI still rewrites the file without comments.
+- Fixed sessions freezing when an MCP tool call was made while its server was still loading or reconnecting; canceling and timeouts now take effect right away.
+- Fixed MCP elicitation prompts failing with `unexpected end of JSON input` after being approved, and crashes when an MCP server returns malformed responses.
+- Fixed global MCP tools becoming unavailable when many global skills are installed.
+- Fixed global rules files (such as `~/.gemini/config/AGENTS.md`) being loaded twice when they are symlinks to a rule already loaded from the workspace.
+- Fixed `GEMINI.md` and `AGENTS.md` files that the agent saved as conversation artifacts being loaded as rules in that conversation.
+- Fixed a canceled turn continuing to set up customizations and MCP servers, which could make an immediate follow-up message fail.
+- Fixed `agy acp` browser sign-in opening a blank page, and being refused in JetBrains IDEs connected to Google Cloud Workstations.
+- Fixed headless Remote Control startup hanging or switching to print mode when launched with a piped or open non-terminal stdin, such as from a service manager.
+- Fixed switching conversations or accounts in `--remote-agent` sessions while settings are syncing sometimes applying the previous conversation's permission mode to the new one.
+- Fixed `--continue` on Windows resuming an older conversation when the same folder was opened with a different drive-letter case (such as `d:\repo` and `D:\repo`).
+- Fixed stray console windows opening on Windows for update checks, status line commands, local MCP servers, and `!` shell commands, and log messages appearing on top of the CLI interface.
+- Fixed prompts in the `--hub` Web UI failing with `WebSocket connection closed unexpectedly` after the page sat idle or an SSH tunnel dropped.
+- Fixed pending comments on image and PDF regions in the `--hub` Web UI failing to send after a page reload.
+- Fixed Markdown links and media in the `--hub` Web UI failing to load when the file path contains spaces or non-ASCII characters.
+- Fixed first-time sign-in to Google plugins (such as Drive or Gmail) from the `--hub` Web UI skipping Google's account chooser.
 
 ### [1.6.1](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1) (2026-12-18)
 
@@ -177,14 +210,3 @@ Synchronized automatically from [google-antigravity/antigravity-cli](https://git
 - Fixed `/plugin` in `--remote-agent` sessions being hidden when no local marketplace was configured and routing subcommands to local disk; `/plugin` now routes `list` and `disconnect` through remote APIs, refuses local-disk subcommands, lists keyless and configured credential-backed plugins under `Installed` with an inline masked configuration form, and shows sync-latency guidance during browser OAuth sign-in.
 - Fixed `agy acp` persisting client-provided MCP server environment variables, HTTP headers, and tokens into saved conversations and forks, and prevented client MCP server names from colliding with or hiding `mcp_config.json` or plugin servers while preserving enterprise MCP allowlist matching on renamed servers.
 - Fixed `agy acp`'s JSON-RPC reader dropping a final newline-delimited message without a trailing newline at EOF and rejecting case-varied `Content-Length` headers.
-
-### [1.5.25](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.25) (2026-12-05)
-
-- Added an optional `Setup Script` step when creating or editing cloud projects in `/projects` during `--remote-agent` sessions, letting you preview, edit `setup.sh` in your configured editor, or clear the script while keeping existing project settings intact.
-- Added `autoReview` metadata in `agy acp` (advertised via `agentCapabilities._meta.antigravity.autoReview` in `initialize` and attached to `tool_call` notifications and `session/request_permission` requests in `auto` and `accept-edits` modes) so ACP clients can distinguish auto-approved tool calls from escalated ones and inspect the escalation trigger.
-- Improved `agy plugin validate` to check plugin MCP server tool-name prefixes (`mcp_<plugin>_<server>_`) against the 64-character and character-set limits, reporting errors when a prefix prevents tools from loading and warnings when little room remains for tool names.
-- Improved the organization prepaid AI credits exhausted banner in the Remote Control browser view with updated copy (`"Organization prepaid AI credits are empty"`) and a `"Learn more"` link to prepaid credits documentation.
-- Fixed Remote Control sending repeated or spurious `"Agent finished"` push notifications when a conversation ends in an error (such as quota exhaustion), is interrupted, or transitions idle without new progress.
-- Fixed rolling 5-hour usage limit errors being retried as transient errors in the CLI and showing an upgrade prompt instead of `"5-hour usage limit reached"` with a `"Select another model"` action in the Remote Control browser view.
-- Fixed `GEMINI_API_KEY` sessions printing raw API error payloads instead of the server's user-facing message above the appeal link on HTTP 403 terms-of-service responses.
-- Fixed an in-flight background permissions fetch overwriting newly saved global permission rules in `--remote-agent` sessions.

@@ -681,7 +681,7 @@ Delegated work runs through your own `agy` sign-in, so Google's [Antigravity Add
 
 Releases are automated and need no stored registry tokens:
 
-1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/plugin.json`, this README, and the changelog.
+1. Merging conventional commits into `main` lets [release-please](https://github.com/googleapis/release-please) open or update a release PR that bumps `package.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/plugin.json`, this README, and the changelog. A breaking change (`!`) gives a major version, a `feat` a minor version, and one to four `fix` commits a patch. From five fixes on, a release is a minor version ([scripts/release-config.mjs](scripts/release-config.mjs)).
 2. Merging that PR tags `vX.Y.Z` and creates the GitHub release.
 3. The same [Release workflow](.github/workflows/release.yml) then runs the gates and publishes `@pymodel/antigravity-mcp` to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC, with provenance), and `io.github.PyModel/antigravity-mcp` to the [MCP Registry](https://registry.modelcontextprotocol.io) with `mcp-publisher login github-oidc`.
 

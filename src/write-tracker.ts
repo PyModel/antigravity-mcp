@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, type Dirent, type Stats } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots, isEqualOrInside } from "./confine.js";
@@ -18,7 +18,7 @@ import {
   type ControlScan,
   type ControlTarget,
 } from "./git-control.js";
-import { SAFE_GIT, safeGitEnv } from "./git-safe.js";
+import { SAFE_GIT, safeGitEnv, startGit } from "./git-safe.js";
 import { captureGitAfter, captureGitBefore, type GitBeforeSnapshot } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
 import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
@@ -294,6 +294,8 @@ export async function captureFileManifest(
     (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs)),
   );
   const rootControl = Promise.all(activeRoots.map((root) => repoControl(root)));
+  // It is awaited much later; until then an error must not count as unhandled.
+  rootControl.catch(() => {});
   // Phase 1: seed tracked + untracked non-ignored files first inside git repos,
   // and walk non-git roots directly so another root's gitignored overflow never drops them.
   for (const root of activeRoots) {
@@ -316,6 +318,8 @@ export async function captureFileManifest(
         }
         addFile(full);
       }
+    } else if ((await stat(root).catch(() => undefined))?.isFile()) {
+      addFile(root);
     } else {
       await walkDir(root, true);
     }
@@ -385,6 +389,7 @@ export async function captureFileManifest(
     return { targets: scan.targets, ...(await readControl(scan)) };
   };
   const controlScan = scanControl();
+  controlScan.catch(() => {});
 
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
@@ -430,29 +435,28 @@ async function findGitignored(cwd: string, relPaths: string[]): Promise<Set<stri
     .filter((p) => !path.isAbsolute(p))
     .map((p) => p.replaceAll("\\", "/"));
   if (relativeOnly.length === 0) return new Set();
-  const toSet = (raw: string | undefined) =>
+  const toSet = (raw: string) =>
     new Set(
-      (raw ?? "")
+      raw
         .split("\0")
         .filter(Boolean)
         .map((p) => p.replaceAll("\\", "/")),
     );
   return new Promise((resolve) => {
-    const child = exec("git", [...SAFE_GIT, "check-ignore", "--stdin", "-z"], {
-      cwd,
-      env: safeGitEnv(),
-      timeout: 5_000,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
-    child.child.stdin?.on("error", () => {});
-    child.child.stdin?.end(`${relativeOnly.join("\0")}\0`);
-    child.then(
-      ({ stdout }) => resolve(toSet(stdout)),
-      (err: { stdout?: string }) =>
-        // git check-ignore exits 1 when none of the paths are ignored.
-        resolve(toSet(err.stdout)),
+    const child = startGit(
+      [...SAFE_GIT, "check-ignore", "--stdin", "-z"],
+      {
+        cwd,
+        env: safeGitEnv(),
+        timeout: 5_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      },
+      // git check-ignore exits 1 when none of the paths are ignored.
+      (_err, stdout) => resolve(toSet(stdout)),
     );
+    child?.stdin?.on("error", () => {});
+    child?.stdin?.end(`${relativeOnly.join("\0")}\0`);
   });
 }
 

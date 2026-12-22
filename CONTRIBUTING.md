@@ -120,6 +120,7 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 ### Commits & Pull Requests
 
 - Commits and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`), imperative mood, `<= 100` characters (`<= 72` recommended for PR titles). `commitlint` runs on `commit-msg` and CI ([`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+- The commit types set the next version: `!` gives a major version, `feat` a minor version and `fix` a patch. From five fixes on, the release is a minor version (`scripts/release-config.mjs`). Write the PR title for users: it becomes the line in the release notes.
 - Open PRs against `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
 - Link the Linear issue in the PR body using magic keywords (`Closes PYM-123`, `Fixes PYM-123`, or `Refs PYM-123`) so Linear transitions the issue to **In Review** on open and **Done** on squash merge.
 - Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `check:guards`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `test:plugin-launch`, `pr-title`) must pass.

@@ -1,6 +1,6 @@
 import type { AccountQuota } from "../src/account-quota.js";
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { signalAgyProcess } from "../src/agy-process.js";
 import type { Capabilities } from "../src/capabilities.js";
@@ -372,4 +372,30 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
     opts.env ?? {},
   );
   return { cfg, delegator };
+}
+
+/**
+ * Waits for the pid that another process writes to `file`. The file exists a moment before
+ * its content does, and `Number("")` is 0.
+ */
+export async function readPid(file: string, timeoutMs = 5_000): Promise<number> {
+  for (const deadline = Date.now() + timeoutMs; ;) {
+    const pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+    if (Number.isInteger(pid) && pid > 1) return pid;
+    if (Date.now() > deadline) throw new Error(`no pid in ${file} after ${timeoutMs}ms`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * Ends a process, or with `group` a process group, that a test may have left. Pid 0 stands
+ * for the caller's own group: a SIGKILL to it ends the whole test run without a message.
+ */
+export function killLeftover(pid: number | undefined, opts: { group?: boolean } = {}): void {
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(opts.group ? -pid : pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
 }

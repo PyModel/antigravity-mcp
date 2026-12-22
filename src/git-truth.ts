@@ -1,7 +1,13 @@
-import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { NO_SUBMODULE_GIT, SAFE_DIFF, SAFE_GIT, safeContentGit, safeGitEnv } from "./git-safe.js";
+import {
+  NO_SUBMODULE_GIT,
+  SAFE_DIFF,
+  SAFE_GIT,
+  safeContentGit,
+  safeGitEnv,
+  startGit,
+} from "./git-safe.js";
 import type { GitCommitRef, GitTruthSummary } from "./run-store.js";
 
 const GIT_TIMEOUT_MS = 4_000;
@@ -27,8 +33,7 @@ function runGit(
   options: readonly string[] = SAFE_GIT,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(
-      "git",
+    startGit(
       [...options, ...args],
       {
         cwd,
