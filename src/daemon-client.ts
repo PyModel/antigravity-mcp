@@ -24,6 +24,7 @@ import {
   readDaemonMeta,
   readOneNdjsonLine,
   writeNdjsonLine,
+  type DaemonClientEnv,
   type DaemonClientHello,
   type DaemonMeta,
   type DaemonServerReply,
@@ -145,13 +146,25 @@ function connectSocket(socketPath: string, timeoutMs = 2_000): Promise<net.Socke
 async function sendControl(
   meta: DaemonMeta,
   hello: DaemonClientHello,
+  clientEnv: Record<string, string | undefined> = {},
 ): Promise<{ socket: net.Socket; reply: DaemonServerReply; leftover: Buffer }> {
   const socket = await connectSocket(meta.socketPath);
-  try {
-    await writeNdjsonLine(socket, hello);
+  // Between two handshake steps no other listener is there to take a broken pipe.
+  socket.on("error", () => {});
+  const exchange = async (message: DaemonClientHello | DaemonClientEnv) => {
+    await writeNdjsonLine(socket, message);
     const { line, leftover } = await readOneNdjsonLine(socket);
-    const reply = JSON.parse(line) as DaemonServerReply;
-    return { socket, reply, leftover };
+    return { reply: JSON.parse(line) as DaemonServerReply, leftover };
+  };
+  try {
+    let answer = await exchange(hello);
+    if (answer.reply.ok && answer.reply.kind === "send_env") {
+      const env = Object.fromEntries(
+        Object.entries(clientEnv).filter((e): e is [string, string] => e[1] !== undefined),
+      );
+      answer = await exchange({ env });
+    }
+    return { socket, ...answer };
   } catch (err) {
     socket.destroy();
     throw err;
@@ -261,6 +274,33 @@ function spawnDetachedDaemon(
   }
 }
 
+/**
+ * Tells a daemon of the previous protocol that a newer version took over. No client
+ * attaches to it any more, and only an attach says so: an idle one exits at once, a
+ * busy one after its last client and run. Without this it stays for its idle time,
+ * which `AGY_DAEMON_IDLE_SEC=0` makes endless.
+ */
+async function retirePreviousDaemon(
+  cfg: Config,
+  env: Record<string, string | undefined>,
+  client: { entryHash: string; clientCwd: string },
+): Promise<void> {
+  const proto = DAEMON_PROTO_VERSION - 1;
+  const configDigest = daemonConfigDigest(cfg, env, proto);
+  const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
+  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) return;
+  const { socket } = await sendControl(meta, {
+    type: "attach",
+    proto,
+    token: meta.token,
+    version: VERSION,
+    configDigest,
+    clientDepth: 0,
+    ...client,
+  });
+  socket.destroy();
+}
+
 export interface AttachDaemonOptions {
   env?: Record<string, string | undefined>;
   entryPath: string;
@@ -312,16 +352,20 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
     if (!meta || meta.configDigest !== configDigest) return { ok: false };
     if (!isProcessAlive(meta.pid, meta.pidStart)) return { ok: false };
     try {
-      const { socket, reply, leftover } = await sendControl(meta, {
-        type: "attach",
-        proto: DAEMON_PROTO_VERSION,
-        token: meta.token,
-        version: VERSION,
-        entryHash,
-        configDigest,
-        clientCwd,
-        clientDepth,
-      });
+      const { socket, reply, leftover } = await sendControl(
+        meta,
+        {
+          type: "attach",
+          proto: DAEMON_PROTO_VERSION,
+          token: meta.token,
+          version: VERSION,
+          entryHash,
+          configDigest,
+          clientCwd,
+          clientDepth,
+        },
+        opts.env ?? process.env,
+      );
       if (reply.ok && reply.kind === "attached") {
         return {
           ok: true,
@@ -390,6 +434,7 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
     }
 
     spawnDetachedDaemon(entryPath, paths.logFile, env);
+    void retirePreviousDaemon(cfg, env, { entryHash, clientCwd }).catch(() => {});
 
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {

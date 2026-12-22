@@ -343,6 +343,10 @@ After a session's `drain`, `safe_to_update` stays `false` while another attached
 can still start runs. A session that attaches later can start runs too, so restart the
 daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
 
+agy gets the environment variables of the session that asked for the run, not those of
+the daemon. The temp directory is the exception: it is the daemon's. The model list and
+the account quota are read once for the daemon, with its own environment.
+
 ## Authentication and environment settings
 
 There are two separate agents: the host runs its own selected model, and this

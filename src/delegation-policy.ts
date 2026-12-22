@@ -223,7 +223,7 @@ export function writeConfinementPlanFor(
   ];
   const profileTag = profiles.length ? `; profiles: ${profiles.join(",")}` : "";
   const worktreeCarves = resolveLinkedWorktreeCarveOuts(roots);
-  const profileCarves = resolveWriteProfileCarveOuts(profiles);
+  const profileCarves = resolveWriteProfileCarveOuts(profiles, req.client?.env);
   const extraDirs = [...worktreeCarves.dirs, ...profileCarves.dirs];
   const extraFiles = [...worktreeCarves.files, ...profileCarves.files];
   const readonlyDirs = req.referenceDirs?.length ? [...req.referenceDirs] : undefined;
@@ -877,6 +877,7 @@ export function buildRunAgyRequest(params: {
     ...(req.idleTimeoutSec !== undefined ? { idleStallSec: req.idleTimeoutSec } : {}),
     ...(req.signal ? { signal: req.signal } : {}),
     env,
+    ...(req.client?.env ? { baseEnv: req.client.env } : {}),
     onSessionId,
     ...(params.onChildSpawn ? { onSpawn: params.onChildSpawn } : {}),
     ...(params.onUpstreamAlive ? { onUpstreamAlive: params.onUpstreamAlive } : {}),

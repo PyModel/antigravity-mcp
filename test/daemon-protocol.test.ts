@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { normalizeDaemonEnv } from "../src/daemon-client.js";
 import { loadConfig } from "../src/config.js";
 import {
+  clientRunEnv,
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
   daemonPaths,
@@ -30,6 +31,40 @@ describe("daemon-protocol", () => {
 
   afterEach(() => {
     while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+  });
+
+  it("builds a client's run environment from the client alone, except the temp directory", () => {
+    const daemonEnv = { TMPDIR: "/daemon/tmp", SECRET_OF_ANOTHER: "a", SHARED: "daemon" };
+    expect(
+      clientRunEnv({ SHARED: "client", TMPDIR: "/client/tmp", temp: "/t" }, daemonEnv),
+    ).toEqual({ SHARED: "client", TMPDIR: "/daemon/tmp" });
+    expect(clientRunEnv({ A: "1", TMP: "/client/tmp" }, {})).toEqual({ A: "1" });
+    expect(clientRunEnv({}, {})).toEqual({});
+  });
+
+  it("refuses a client environment that is not a map of strings", () => {
+    for (const raw of [undefined, null, "PATH=/bin", ["PATH"], { PATH: 1 }, { PATH: null }]) {
+      expect(clientRunEnv(raw, {})).toBeUndefined();
+    }
+  });
+
+  it("reads two handshake lines in a row, also when they arrive in one chunk", async () => {
+    const server = net.createServer((sock) => {
+      sock.write('{"n":1}\n{"n":2}\nrest');
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as net.AddressInfo;
+    const sock = net.createConnection(port, "127.0.0.1");
+    try {
+      const first = await readOneNdjsonLine(sock, { timeoutMs: 2_000 });
+      sock.unshift(first.leftover);
+      const second = await readOneNdjsonLine(sock, { timeoutMs: 2_000 });
+      expect([first.line, second.line]).toEqual(['{"n":1}', '{"n":2}']);
+      expect(second.leftover.toString()).toBe("rest");
+    } finally {
+      sock.destroy();
+      server.close();
+    }
   });
 
   it("partitions daemonConfigDigest by security/storage settings but excludes per-client depth and daemon mode", () => {
