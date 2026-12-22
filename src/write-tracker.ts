@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants as fsConstants, createReadStream } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots, isEqualOrInside } from "./confine.js";
@@ -18,7 +18,7 @@ import {
   type ControlScan,
   type ControlTarget,
 } from "./git-control.js";
-import { SAFE_GIT, safeGitEnv } from "./git-safe.js";
+import { SAFE_GIT, safeGitEnv, startGit } from "./git-safe.js";
 import { captureGitAfter, captureGitBefore, type GitBeforeSnapshot } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
 import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
@@ -155,6 +155,16 @@ async function listGitNonIgnored(root: string): Promise<string[] | null> {
   }
 }
 
+/** A root that is a file, and what it leads to when it is a link. None for a folder. */
+async function filesOfRoot(root: string): Promise<string[]> {
+  try {
+    if (!(await stat(root)).isFile()) return [];
+    return (await lstat(root)).isSymbolicLink() ? [root, canonical(root)] : [root];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Captures a per-file manifest (including gitignored files like `blackbox/`)
  * with SHA-256 content hashes across all given roots and explicit targets.
@@ -237,6 +247,8 @@ export async function captureFileManifest(
     (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs)),
   );
   const rootControl = Promise.all(activeRoots.map((root) => repoControl(root)));
+  // It is awaited much later; until then an error must not count as unhandled.
+  rootControl.catch(() => {});
   // Phase 1: seed tracked + untracked non-ignored files first inside git repos,
   // and walk non-git roots directly so another root's gitignored overflow never drops them.
   for (const root of activeRoots) {
@@ -260,7 +272,12 @@ export async function captureFileManifest(
         addFile(full);
       }
     } else {
-      await walkDir(root, true);
+      const own = await filesOfRoot(root);
+      for (const file of own.filter((f) => !matchesAnyDir(f, excluded))) {
+        if (toProcess.length < maxFiles) addFile(file);
+        else incompleteReason = `more than ${maxFiles} files in tracked roots`;
+      }
+      if (own.length === 0) await walkDir(root, true);
     }
   }
   const phase1Count = toProcess.length;
@@ -326,6 +343,7 @@ export async function captureFileManifest(
     return { targets: scan.targets, ...(await readControl(scan)) };
   };
   const controlScan = scanControl();
+  controlScan.catch(() => {});
 
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
@@ -393,29 +411,28 @@ async function findGitignored(cwd: string, relPaths: string[]): Promise<Set<stri
     .filter((p) => !path.isAbsolute(p))
     .map((p) => p.replaceAll("\\", "/"));
   if (relativeOnly.length === 0) return new Set();
-  const toSet = (raw: string | undefined) =>
+  const toSet = (raw: string) =>
     new Set(
-      (raw ?? "")
+      raw
         .split("\0")
         .filter(Boolean)
         .map((p) => p.replaceAll("\\", "/")),
     );
   return new Promise((resolve) => {
-    const child = exec("git", [...SAFE_GIT, "check-ignore", "--stdin", "-z"], {
-      cwd,
-      env: safeGitEnv(),
-      timeout: 5_000,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
-    child.child.stdin?.on("error", () => {});
-    child.child.stdin?.end(`${relativeOnly.join("\0")}\0`);
-    child.then(
-      ({ stdout }) => resolve(toSet(stdout)),
-      (err: { stdout?: string }) =>
-        // git check-ignore exits 1 when none of the paths are ignored.
-        resolve(toSet(err.stdout)),
+    const child = startGit(
+      [...SAFE_GIT, "check-ignore", "--stdin", "-z"],
+      {
+        cwd,
+        env: safeGitEnv(),
+        timeout: 5_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      },
+      // git check-ignore exits 1 when none of the paths are ignored.
+      (_err, stdout) => resolve(toSet(stdout)),
     );
+    child?.stdin?.on("error", () => {});
+    child?.stdin?.end(`${relativeOnly.join("\0")}\0`);
   });
 }
 

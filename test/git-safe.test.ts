@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -20,8 +21,11 @@ import { controlLock, gitConfigState, lockGitControl, repoControl } from "../src
 import { withoutRepositoryFilters } from "../src/git-safe.js";
 import { captureGitAfter, captureGitBefore } from "../src/git-truth.js";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
+import { createToolHandler } from "../src/server-handlers.js";
 import type { GitTruthSummary } from "../src/run-store.js";
 import { snapshotTree } from "../src/worktree.js";
+import { MAX_GIT_PROBES, resolveWriteLockKeys } from "../src/write-lock.js";
+import { captureFileManifest, diffFileManifests } from "../src/write-tracker.js";
 import { addSubmodule, git, gitEnv, repo, scratch, useGitScratch, watch } from "./git-scratch.js";
 import {
   fakeAgy,
@@ -210,6 +214,127 @@ describe("the bridge's own git commands", () => {
     expect((await watch(clone, () => {})).treeChanged).toBe(false);
     const planted = await watch(clone, () => writeFileSync(path.join(clone, "lib", "x"), "x"));
     expect(planted.treeChanged).toBe(true);
+  });
+});
+
+describe("a workspace root that is a file, where git cannot start", () => {
+  const twoRoots = () => {
+    const cwd = scratch();
+    const note = path.join(scratch(), "note.md");
+    writeFileSync(note, "before");
+    return { cwd, note };
+  };
+
+  it("does not end the server, and the run reports a change of that file", async () => {
+    const { cwd, note } = twoRoots();
+    const agy = fakeAgy(() => {
+      writeFileSync(note, "after");
+      return { answer: "ok" };
+    });
+    const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+    try {
+      const run = createToolHandler(toolNamed("delegate"), cfg, delegator);
+      const { content } = await run({ prompt: "x", cwd, dirs: [note], write: true });
+      expect(content).toMatchObject([{ text: expect.stringContaining(`M ${note}`) }]);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it("counts towards the limit, and stays out of a report about scratch output", async () => {
+    const { cwd, note } = twoRoots();
+    writeFileSync(path.join(cwd, "a"), "");
+    const limited = await captureFileManifest([cwd, note], { maxFiles: 1 });
+    expect([...limited.files.keys()].filter((file) => file === note)).toEqual([]);
+    expect(limited.incompleteReason).toBe("more than 1 files in tracked roots");
+    const scratchOnly = await captureFileManifest([cwd, note], {
+      excludeDirs: [path.dirname(note)],
+    });
+    expect(scratchOnly.files.has(note)).toBe(false);
+    expect(scratchOnly.incompleteReason).toBeUndefined();
+  });
+
+  it("leaves git's part of a report out", async () => {
+    const { cwd, note } = twoRoots();
+    expect(await captureGitBefore(note)).toBeUndefined();
+    expect(await repoControl(note)).toEqual({ targets: [] });
+    const before = await captureFileManifest([cwd]);
+    writeFileSync(path.join(cwd, "new"), "");
+    const after = await captureFileManifest([cwd], { previous: before });
+    const { changedFiles } = await diffFileManifests(before, after, { cwd: note });
+    expect(changedFiles).toMatchObject([{ path: "new", status: "added" }]);
+  });
+
+  it.runIf(process.platform !== "win32")("is followed when it is a link", async () => {
+    const { cwd, note } = twoRoots();
+    const link = path.join(scratch(), "link");
+    symlinkSync(note, link);
+    const before = await captureFileManifest([cwd, link]);
+    writeFileSync(link, "after");
+    const after = await captureFileManifest([cwd, link], { previous: before });
+    const { changedFiles } = await diffFileManifests(before, after, { cwd });
+    expect(changedFiles).toMatchObject([{ path: realpathSync(note), status: "modified" }]);
+  });
+
+  it("does not turn off the check of a read-only run", async () => {
+    const { cwd, note } = twoRoots();
+    const readOnlyRun = async (target?: string) => {
+      const agy = fakeAgy(() => {
+        if (target) writeFileSync(target, "written by the run");
+        return { answer: "ok" };
+      });
+      const { delegator } = makeDelegator({ spawn: agy.spawn, snapshot: snapshotTree });
+      try {
+        const request = { tool: toolNamed("delegate"), args: { prompt: "x" }, timeoutSec: 30 };
+        return (await delegator.run({ ...request, cwd, dirs: [note] })).wroteInReadOnlyMode;
+      } finally {
+        delegator.shutdown();
+      }
+    };
+    expect(await readOnlyRun()).toBe(false);
+    expect(await readOnlyRun(path.join(cwd, "new"))).toBe(true);
+    expect(await readOnlyRun(note)).toBe(true);
+  });
+
+  it("is named in the error when it is the working directory", async () => {
+    const { note } = twoRoots();
+    const { cfg, delegator } = makeDelegator({ cfg: { ...testConfig, agyPath: process.execPath } });
+    try {
+      const run = createToolHandler(toolNamed("delegate"), cfg, delegator);
+      const { content } = await run({ prompt: "x", cwd: note });
+      expect(content).toMatchObject([
+        { text: expect.stringContaining(`"${note}" is not a directory`) },
+      ]);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it("is its own write lock when it took the place of a folder before git started", async () => {
+    // The last one waits for a free place, so it is a file when its turn comes.
+    const dirs = Array.from({ length: MAX_GIT_PROBES + 1 }, () => realpathSync(scratch()));
+    const keys = resolveWriteLockKeys(dirs, undefined, undefined, "repo");
+    for (const dir of dirs) {
+      rmSync(dir, { recursive: true });
+      writeFileSync(dir, "");
+    }
+    expect(await keys).toEqual([...dirs].sort());
+  });
+
+  it("reports a folder that the run turned into a file", async () => {
+    const cwd = scratch();
+    const extra = path.join(scratch(), "extra");
+    mkdirSync(extra);
+    writeFileSync(path.join(extra, "a"), "");
+    const before = await captureFileManifest([cwd, extra]);
+    rmSync(extra, { recursive: true });
+    writeFileSync(extra, "");
+    const after = await captureFileManifest([cwd, extra], { previous: before });
+    const { changedFiles } = await diffFileManifests(before, after, { cwd });
+    expect(changedFiles.map((f) => `${f.status} ${f.path}`)).toEqual([
+      `added ${extra}`,
+      `deleted ${path.join(extra, "a")}`,
+    ]);
   });
 });
 
