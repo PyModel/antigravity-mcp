@@ -26,10 +26,11 @@ import {
   findWriteScopeViolations,
 } from "../src/write-tracker.js";
 import { snapshotTree, treeChanged } from "../src/worktree.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 25);
+const RUNS = envInt("INV_RUNS", 25);
 const LIMIT = 60_000;
-const SEED = Number(process.env.INV_SEED ?? 20261221);
+const SEED = envInt("INV_SEED", 20261221, Number.MIN_SAFE_INTEGER);
 
 /**
  * Write tracking against an independent model of the tree: after any sequence of

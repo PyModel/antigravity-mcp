@@ -10,8 +10,9 @@ import {
   type RunRecord,
   type RunState,
 } from "../src/run-store.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 120);
+const RUNS = envInt("INV_RUNS", 120);
 
 /**
  * The shared run directory against a reference model of what other processes may

@@ -14,8 +14,9 @@ import {
   resolveRoute,
 } from "../src/routing.js";
 import { testConfig } from "./support.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 150);
+const RUNS = envInt("INV_RUNS", 150);
 
 const scratch = mkdtempSync(path.join(tmpdir(), "inv-cool-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

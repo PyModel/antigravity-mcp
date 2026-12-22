@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 import { SteerBox, type SteerMode } from "../src/steering.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 1_000);
+const RUNS = envInt("INV_RUNS", 1_000);
 
 /**
  * Every accepted steer ends as delivered, dropped or uncertain, exactly once and in

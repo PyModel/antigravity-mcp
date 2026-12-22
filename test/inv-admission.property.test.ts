@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 import { Admission, AbortError, QueueFullError, type Lane } from "../src/concurrency.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 150);
+const RUNS = envInt("INV_RUNS", 150);
 
 /**
  * Admission against a reference model. The model watches only what a caller can

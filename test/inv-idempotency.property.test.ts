@@ -4,8 +4,9 @@ import type { Delegation } from "../src/delegation-types.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { RunManager } from "../src/run-manager.js";
 import { MemoryRunStore } from "../src/run-store.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 300);
+const RUNS = envInt("INV_RUNS", 300);
 
 /**
  * One idempotency key inside one server, against a reference model of the

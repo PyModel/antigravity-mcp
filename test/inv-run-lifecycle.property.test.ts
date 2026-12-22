@@ -4,8 +4,9 @@ import type { Delegation } from "../src/delegation-types.js";
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { RunManager } from "../src/run-manager.js";
 import { isTerminalState, MemoryRunStore, type RunRecord } from "../src/run-store.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 400);
+const RUNS = envInt("INV_RUNS", 400);
 
 /**
  * A run reaches exactly one terminal state and never leaves it, whatever order the

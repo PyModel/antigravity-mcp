@@ -9,8 +9,9 @@ import {
 import { EMPTY_USAGE } from "../src/envelope.js";
 import { AgyFailure } from "../src/failure.js";
 import { UpstreamBreaker, type UpstreamLease } from "../src/upstream-breaker.js";
+import { envInt } from "./property-env.js";
 
-const RUNS = Number(process.env.INV_RUNS ?? 1_000);
+const RUNS = envInt("INV_RUNS", 1_000);
 const opts = { seed: 20261221, numRuns: RUNS };
 
 describe("what may be repeated", () => {
