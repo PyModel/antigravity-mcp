@@ -422,7 +422,7 @@ describe("CI and upstream-sync workflow invariants", () => {
   });
   it("dist/ is built once before the workers start, never from inside a test file", () => {
     const cfg = readFileSync(path.join(REPO_ROOT, "vitest.config.ts"), "utf8");
-    expect(cfg).toContain('globalSetup: ["test/global-build.ts"]');
+    expect(cfg).toMatch(/globalSetup: \[[^\]]*"test\/global-build\.ts"/);
     const testDir = path.join(REPO_ROOT, "test");
     const builders = readdirSync(testDir)
       .filter((f) => f.endsWith(".test.ts"))
