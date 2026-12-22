@@ -95,6 +95,25 @@ function isNewerRecord(a: RunRecord, b: RunRecord): boolean {
 }
 
 /**
+ * The run that carries `rec`'s work now. `follow_up(resume_run_id)` finishes an
+ * interrupted run in a new record that has no key, so the keyed record alone
+ * says "interrupted" about work that is done. A read-only resume of a write, or
+ * one cancelled before it started, does not finish the work and is passed over.
+ */
+function latestResumeOf(rec: RunRecord, findRun: (runId: string) => RunRecord | null): RunRecord {
+  let latest = rec;
+  const seen = new Set([rec.runId]);
+  for (let id = rec.resumedByRunId; id && !seen.has(id);) {
+    seen.add(id);
+    const next = findRun(id);
+    if (!next) break;
+    if (next.lane === rec.lane && isReusableForIdempotency(next)) latest = next;
+    id = next.resumedByRunId;
+  }
+  return latest;
+}
+
+/**
  * Resolves idempotency keys and active-write duplicate fingerprints.
  *
  * Active (`queued`/`running`) and `completed` runs are always reused for the
@@ -102,6 +121,7 @@ function isNewerRecord(a: RunRecord, b: RunRecord): boolean {
  * repeating finished work). When `retryFailed` is true and the latest run for
  * the key ended in `failed`, `timed_out`, or `interrupted`, returns a
  * `next-attempt` marker carrying the incremented attempt number (`AG-26`).
+ * A run that was resumed counts with the state of its last resume.
  */
 export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   idempotencyKey?: string;
@@ -113,6 +133,7 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   live: Iterable<H>;
   unsaved: Iterable<RunRecord>;
   findSaved: (key: string, role: boolean) => RunRecord | null;
+  findRun: (runId: string) => RunRecord | null;
 }): DuplicateCheckResult<H> {
   if (opts.idempotencyKey) {
     const role = opts.fanoutParent === true;
@@ -151,19 +172,18 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
       newestSaved = stored;
     }
     if (newestSaved) {
+      const latest = latestResumeOf(newestSaved, opts.findRun);
       const canStartNextAttempt =
-        opts.retryFailed === true &&
-        isTerminalState(newestSaved.state) &&
-        newestSaved.state !== "completed";
+        opts.retryFailed === true && isTerminalState(latest.state) && latest.state !== "completed";
       if (canStartNextAttempt) {
         return {
           kind: "next-attempt",
           attempt: (newestSaved.attempt ?? 1) + 1,
-          priorRunId: newestSaved.runId,
+          priorRunId: latest.runId,
         };
       }
       assertCompatible(newestSaved);
-      return { kind: "reuse-saved", record: newestSaved };
+      return { kind: "reuse-saved", record: latest };
     }
   }
   if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {

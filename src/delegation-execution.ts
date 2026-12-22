@@ -418,7 +418,8 @@ export async function executeManagedRun(
           if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
           else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
           host.steers.setInterruptHook(ctx.runId, () => {
-            if (turnController.signal.aborted) return false;
+            // Without a session there is nothing to continue: stopping now would lose the run.
+            if (turnController.signal.aborted || !capturedSessionId) return false;
             turnController.abort(STEER_INTERRUPT_REASON);
             return true;
           });
