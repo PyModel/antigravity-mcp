@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -132,12 +132,6 @@ async function openClient(env: Record<string, string>, cwd?: string) {
 
 describe("AG-21 persistent local daemon (end-to-end)", () => {
   const cleanups: Array<() => Promise<void>> = [];
-
-  beforeAll(() => {
-    if (!process.env.AGY_E2E_SKIP_BUILD) {
-      execFileSync("npm", ["run", "build"], { cwd: ROOT, stdio: "inherit" });
-    }
-  }, 60_000);
 
   afterEach(async () => {
     while (cleanups.length) {

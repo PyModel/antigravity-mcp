@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import vitestConfig from "../vitest.config.js";
 import {
   collectDescendants,
   findTaggedPids,
@@ -420,6 +421,25 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(cfg).toContain("GITHUB_ACTIONS");
     expect(cfg).toContain("testTimeout:");
   });
+  it("dist/ is built once before the workers start, never from inside a test file", () => {
+    const { globalSetup, projects = [] } = vitestConfig.test ?? {};
+    expect(globalSetup).not.toContain("test/global-build.ts");
+    const building = projects.flatMap((p) =>
+      typeof p === "object" && "test" in p && p.test?.globalSetup?.includes("test/global-build.ts")
+        ? [p.test.include]
+        : [],
+    );
+    // A unit-only run selects no file here, so it leaves an existing dist/ alone.
+    expect(building).toEqual([["test/e2e-*.test.ts"]]);
+    const testDir = path.join(REPO_ROOT, "test");
+    const builders = readdirSync(testDir)
+      .filter((f) => f.endsWith(".test.ts"))
+      .filter((f) =>
+        /\[\s*"run",\s*"build"\s*\]/.test(readFileSync(path.join(testDir, f), "utf8")),
+      );
+    expect(builders).toEqual([]);
+  });
+
   it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const buildIdx = ci.indexOf("npm run build");
