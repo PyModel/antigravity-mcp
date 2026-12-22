@@ -48,8 +48,9 @@ export function sessionDrainNote(drain?: DrainState): string[] {
   return drain?.sessionOnly
     ? [
         "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
-          "and safe_to_update stays false while another attached session can still start runs; " +
-          "`antigravity-mcp daemon stop --drain` drains them all.",
+          "and safe_to_update stays false while another attached session can still start runs. A session that " +
+          "attaches later can start runs too: restart the daemon with `antigravity-mcp daemon stop --drain`, " +
+          "which drains every session.",
       ]
     : [];
 }

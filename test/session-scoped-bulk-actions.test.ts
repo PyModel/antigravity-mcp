@@ -253,9 +253,13 @@ describe("bulk actions on a bridge that several sessions share", () => {
     expect(textOf(await a.call("agy_status", { detail: "live" }))).not.toContain("SAFE TO UPDATE");
 
     othersAccept = false;
-    expect(structuredOf(await a.call("agy_status", { detail: "live" })).drain).toMatchObject({
-      safeToUpdate: true,
-    });
+    const status = await a.call("agy_status", { detail: "live" });
+    expect(structuredOf(status).drain).toMatchObject({ safeToUpdate: true });
+    // True now, but it cannot promise anything about a session that attaches later.
+    for (const reply of [status, await a.call("cancel_run", { drain: true })]) {
+      expect(textOf(reply)).toContain("SAFE TO UPDATE");
+      expect(textOf(reply)).toMatch(/attaches later.*daemon stop --drain/);
+    }
   });
 
   it("a stopping daemon refuses new runs of every session, and no session can undo it", async () => {

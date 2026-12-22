@@ -340,7 +340,8 @@ session that asked for it: `cancel_run` with `all`, `all_queued` or `drain`, and
 `steer_run` with `all_active`, leave the runs of other sessions alone and say how
 many there are. To act on a run from another or an earlier session, name its `run_id`.
 After a session's `drain`, `safe_to_update` stays `false` while another attached session
-can still start runs; `antigravity-mcp daemon stop --drain` drains them all.
+can still start runs. A session that attaches later can start runs too, so restart the
+daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
 
 ## Authentication and environment settings
 
