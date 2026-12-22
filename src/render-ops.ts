@@ -21,9 +21,12 @@ export function safeField(text: string, max = 300, redactOutput = true): string 
 
 function shortHash(hash: string | undefined): string {
   if (!hash) return "none";
-  return hash.startsWith("meta:") || hash.startsWith("symlink:") || hash.startsWith("unreadable:")
-    ? hash
-    : hash.slice(0, 12);
+  return /^(?:meta|symlink|unreadable|unread):/.test(hash) ? hash : hash.slice(0, 12);
+}
+
+/** How many files changed. A plus sign marks a minimum: the scan could not see everything. */
+export function changedCount(summary: WriteSummary): string {
+  return `${summary.totalChanged}${summary.reason ? "+" : ""}`;
 }
 
 function formatChangedFile(f: ChangedFile): string {
@@ -349,14 +352,14 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           ? "paused while queued - checkpoint file could not be saved"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed; checkpoint file could not be saved`
+              ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed; checkpoint file could not be saved`
               : "paused while running write turn - checkpoint file could not be saved"
             : "paused - checkpoint file could not be saved"
         : c.previousState === "queued"
           ? "paused while queued - checkpoint saved"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `paused while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              ? `paused while running write turn - ${changedCount(c.writeSummary)} file(s) changed`
               : "paused while running write turn - checkpoint saved"
             : "paused cleanly - checkpoint saved";
       const note = `${statusPart}; ${resumeHint}`;
@@ -379,7 +382,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           ? "dequeued before start - zero side effects"
           : c.hadSideEffects
             ? c.writeSummary
-              ? `cancelled while running write turn - ${c.writeSummary.totalChanged} file(s) changed`
+              ? `cancelled while running write turn - ${changedCount(c.writeSummary)} file(s) changed`
               : "cancelled while running write turn - inspect working tree / get_run for partial output & changed files"
             : "cancelled while running";
       lines.push(

@@ -338,9 +338,14 @@ function formatWriteChangesBlock(
   summary: WriteSummary | undefined,
   redactOutput: boolean,
 ): string[] {
-  if (!summary || summary.totalChanged === 0) return [];
+  if (!summary || (summary.totalChanged === 0 && !summary.reason)) return [];
   const scrub = (s: string) => (redactOutput ? redact(s).text : s);
   const lines = [`Files modified before interruption (${summary.totalChanged} total):`];
+  if (summary.reason) {
+    lines.push(
+      `- This list can be incomplete: ${scrub(summary.reason)}. Check the files yourself.`,
+    );
+  }
   for (const f of summary.changedFiles.slice(0, 30)) {
     lines.push(`- [${f.status}] ${scrub(f.path)}`);
   }

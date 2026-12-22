@@ -136,6 +136,15 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   findSaved: (key: string, role: boolean) => RunRecord | null;
   findRun: (runId: string) => RunRecord | null;
 }): DuplicateCheckResult<H> {
+  const refuseSecondWriter = () => {
+    if (opts.lane !== "write" || !opts.fingerprint || opts.allowDuplicate) return;
+    const work = opts.fingerprint.split(":")[0];
+    for (const h of opts.live) {
+      if (!isTerminalState(h.record.state) && h.record.fingerprint?.split(":")[0] === work) {
+        throw new DuplicateRunError(h.record);
+      }
+    }
+  };
   if (opts.idempotencyKey) {
     const role = opts.fanoutParent === true;
     const assertCompatible = (matched: RunRecord) => {
@@ -177,6 +186,7 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
       const canStartNextAttempt =
         opts.retryFailed === true && isTerminalState(latest.state) && latest.state !== "completed";
       if (canStartNextAttempt) {
+        refuseSecondWriter();
         return {
           kind: "next-attempt",
           attempt: (newestSaved.attempt ?? 1) + 1,
@@ -187,15 +197,6 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
       return { kind: "reuse-saved", record: latest };
     }
   }
-  if (opts.lane === "write" && opts.fingerprint && !opts.allowDuplicate) {
-    for (const h of opts.live) {
-      if (
-        !isTerminalState(h.record.state) &&
-        h.record.fingerprint?.split(":")[0] === opts.fingerprint.split(":")[0]
-      ) {
-        throw new DuplicateRunError(h.record);
-      }
-    }
-  }
+  refuseSecondWriter();
   return null;
 }

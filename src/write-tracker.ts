@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, type Stats } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,7 @@ import {
   mergeControl,
   nestedControl,
   readControl,
+  readControlFile,
   repoControl,
   ROUTINE,
   type ControlScan,
@@ -36,6 +37,8 @@ const MAX_REPORTED_CHANGES = 200;
 const DEADLINE_MS = 10_000;
 const IO_CONCURRENCY = 24;
 const REHASH_ALWAYS_LIMIT = 1_500;
+/** How far the times of a file system can be behind the clock (FAT: two seconds). */
+const FILE_TIME_LAG_MS = 2_000;
 
 export interface FileEntry {
   absPath: string;
@@ -43,8 +46,11 @@ export interface FileEntry {
   mode: number;
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
   ino: number;
   sha256: string;
+  /** The scan had no time left to read the file, so `sha256` is no hash of its content. */
+  unread?: true;
   /** For a git control file: equal for two versions that mean the same to git. */
   gitState?: string;
   /** Outside every root and not named by the caller: watched, but never copied to a backup. */
@@ -55,8 +61,8 @@ export interface FileManifest {
   roots: string[];
   files: Map<string, FileEntry>;
   incompleteReason?: string;
-  /** Files the scan listed, but had no time left to hash. */
-  unhashed?: ReadonlySet<string>;
+  /** Set when the scan ended before it had listed every file: the time it started. */
+  partlyListedAt?: number;
   /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
   gitignoredSkipped?: boolean;
   /** Where git's hooks and configuration were read from; the next scan looks there again. */
@@ -124,6 +130,42 @@ async function hashFile(
   }
 }
 
+/** A write, a rename or a chmod moves `ctimeMs`, and `utimes` cannot put it back. */
+type FileStat = Pick<Stats, "mode" | "size" | "mtimeMs" | "ctimeMs" | "ino">;
+
+const untouched = (a: FileStat, b: FileStat): boolean =>
+  a.ino === b.ino &&
+  a.ctimeMs === b.ctimeMs &&
+  a.mtimeMs === b.mtimeMs &&
+  a.size === b.size &&
+  a.mode === b.mode;
+
+/** The entry of a file, with its content hash unless there is no time left for it. */
+async function readEntry(
+  file: Pick<FileEntry, "absPath" | "relPath">,
+  st: Stats,
+  late: boolean,
+): Promise<FileEntry> {
+  const { mode, size, mtimeMs, ctimeMs, ino } = st;
+  const sha256 = late
+    ? `unread:${size}:${ctimeMs}`
+    : st.isSymbolicLink()
+      ? `symlink:${size}:${mode}:${Math.trunc(mtimeMs)}`
+      : await hashFile(file.absPath, size, mode, mtimeMs);
+  const { absPath, relPath } = file;
+  return {
+    absPath,
+    relPath,
+    mode,
+    size,
+    mtimeMs,
+    ctimeMs,
+    ino,
+    sha256,
+    ...(late ? { unread: true } : {}),
+  };
+}
+
 async function runPool<T>(
   items: T[],
   limit: number,
@@ -178,7 +220,8 @@ export async function captureFileManifest(
     ]),
   ];
   const maxFiles = opts.maxFiles ?? MAX_FILES;
-  const deadline = Date.now() + DEADLINE_MS;
+  const startedAt = Date.now();
+  const deadline = startedAt + DEADLINE_MS;
   const files = new Map<string, FileEntry>();
   const primaryRoot = roots[0] ?? process.cwd();
   let incompleteReason: string | undefined;
@@ -331,44 +374,19 @@ export async function captureFileManifest(
   };
   const controlScan = scanControl();
 
-  const unhashed = new Set<string>();
+  const partlyListed = incompleteReason !== undefined;
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
 
-  await runPool(toProcess, IO_CONCURRENCY, async ({ absPath, relPath }) => {
-    if (Date.now() > deadline) {
-      incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS / 1000}s`;
-      unhashed.add(absPath);
-      return;
-    }
+  await runPool(toProcess, IO_CONCURRENCY, async (file) => {
+    const late = Date.now() > deadline;
+    if (late) incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS / 1000}s`;
     try {
-      const st = await lstat(absPath);
+      const st = await lstat(file.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
-      const prev = prevFiles?.get(absPath);
-      let sha256: string;
-      if (
-        skipUnchangedHash &&
-        prev &&
-        prev.size === st.size &&
-        prev.mtimeMs === st.mtimeMs &&
-        prev.mode === st.mode &&
-        prev.ino === st.ino
-      ) {
-        sha256 = prev.sha256;
-      } else if (st.isSymbolicLink()) {
-        sha256 = `symlink:${st.size}:${st.mode}:${Math.trunc(st.mtimeMs)}`;
-      } else {
-        sha256 = await hashFile(absPath, st.size, st.mode, st.mtimeMs);
-      }
-      files.set(absPath, {
-        absPath,
-        relPath,
-        mode: st.mode,
-        size: st.size,
-        mtimeMs: st.mtimeMs,
-        ino: st.ino,
-        sha256,
-      });
+      const prev = skipUnchangedHash ? prevFiles?.get(file.absPath) : undefined;
+      const known = prev && !prev.unread && untouched(prev, st);
+      files.set(file.absPath, known ? prev : await readEntry(file, st, late));
     } catch {
       // Vanished mid-scan; diff will reflect actual after-state.
     }
@@ -387,7 +405,7 @@ export async function captureFileManifest(
     files,
     control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
-    ...(unhashed.size ? { unhashed } : {}),
+    ...(partlyListed ? { partlyListedAt: startedAt } : {}),
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
     ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
@@ -448,14 +466,46 @@ export function findWriteScopeViolations(
   return violations;
 }
 
-/** The entries that are still files on disk, whatever a scan that ended early says. */
-async function stillOnDisk(entries: FileEntry[]): Promise<Map<string, FileEntry>> {
-  const found = new Map<string, FileEntry>();
-  await runPool(entries, IO_CONCURRENCY, async (entry) => {
-    const st = await lstat(entry.absPath).catch(() => undefined);
-    if (st && !st.isDirectory()) found.set(entry.absPath, entry);
+/**
+ * The files after the run, with what the later scan missed because it ran out of time or a
+ * limit cut it off. `unknown` holds the files that could not be looked at.
+ */
+async function completeScan(before: FileManifest, after: FileManifest) {
+  const files = new Map(after.files);
+  const unknown = new Set<string>();
+  const missed = [...before.files.values()].filter((b) => {
+    const a = after.files.get(b.absPath);
+    return !a || (a.unread && !untouched(b, a));
   });
-  return found;
+  const inodes = new Map(
+    missed.length ? [...files.values()].map((f) => [f.absPath.toLowerCase(), f.ino]) : [],
+  );
+  const targets = [...(after.control ?? []), ...(before.control ?? [])];
+  const deadline = Date.now() + DEADLINE_MS;
+  await runPool(missed, IO_CONCURRENCY, async (b) => {
+    const { absPath, relPath } = b;
+    try {
+      const st = await lstat(absPath);
+      if (!st.isFile() && !st.isSymbolicLink()) {
+        files.delete(absPath);
+        return;
+      }
+      // On a disk that ignores case, the old name still finds a file renamed only in case.
+      if (!files.has(absPath) && inodes.get(absPath.toLowerCase()) === st.ino) return;
+      if (b.gitState !== undefined) {
+        const target = targets.find((t) => t.path === absPath && t.kind !== "dir");
+        const read = await readControlFile(target ?? { path: absPath, kind: "file" });
+        if (read) files.set(absPath, { ...b, ...read, gitState: read.state });
+      } else {
+        files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, Date.now() > deadline));
+      }
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") files.delete(absPath);
+      else unknown.add(relPath);
+    }
+  });
+  return { files, unknown };
 }
 
 /** Computes the exact list of added/modified/deleted/mode_changed files with before/after hashes. */
@@ -469,26 +519,25 @@ export async function diffFileManifests(
     allowedWritePaths?: string[];
   },
 ): Promise<WriteSummary> {
-  const allPaths = new Set([...before.files.keys(), ...after.files.keys()]);
+  const { files: afterFiles, unknown } = await completeScan(before, after);
+  const allPaths = new Set([...before.files.keys(), ...afterFiles.keys()]);
   const rawChanges: { absPath: string; entry: ChangedFile }[] = [];
   const isOutside = (file: string) => !before.roots.some((root) => isEqualOrInside(file, root));
-  // No limit cuts off git's own hooks and configuration, so a missing one is always reported.
-  const missed = [...before.files.values()].filter(
-    (f) => !f.gitState && !after.files.has(f.absPath),
-  );
-  const endedEarly = after.gitignoredSkipped || after.incompleteReason !== undefined;
-  const unverified = await stillOnDisk(endedEarly ? missed : []);
+  const listedSince = (before.partlyListedAt ?? 0) - FILE_TIME_LAG_MS;
 
   for (const absPath of [...allPaths].sort()) {
     const b = before.files.get(absPath);
-    const a = after.files.get(absPath);
+    const a = afterFiles.get(absPath);
     // A linked worktree that came or went, as `git worktree add` and `remove` do.
     if ((b ?? a)?.gitState === ROUTINE && !(b && a)) continue;
     // The first scan did not look there, so nothing says that the file is new.
     if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
       continue;
     }
-    if (unverified.has(absPath) || (!b && before.unhashed?.has(absPath))) continue;
+    // Older than a first scan that did not list everything: it was there, and did not change.
+    if (!b && a && a.gitState === undefined && a.ctimeMs < listedSince) continue;
+    if (b && !a && unknown.has(b.relPath)) continue;
+    if (b && a && (b.unread || a.unread) && untouched(b, a)) continue;
     if (!b && a) {
       rawChanges.push({
         absPath,
@@ -578,7 +627,10 @@ export async function diffFileManifests(
     : [];
 
   const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
-  const reason = before.incompleteReason ?? after.incompleteReason;
+  const reason =
+    before.incompleteReason ??
+    after.incompleteReason ??
+    (unknown.size ? `${unknown.size} file(s) could not be checked after the run` : undefined);
   const unscannedDirs = [
     ...new Set([...(before.unscannedDirs ?? []), ...(after.unscannedDirs ?? [])]),
   ];
@@ -593,10 +645,7 @@ export async function diffFileManifests(
     ...(reason ? { reason } : {}),
     ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
-  recordFullChanges(summary, {
-    changes: allEntries,
-    unverified: new Set([...unverified.values()].map((f) => f.relPath)),
-  });
+  recordFullChanges(summary, { changes: allEntries, unverified: unknown });
   return summary;
 }
 

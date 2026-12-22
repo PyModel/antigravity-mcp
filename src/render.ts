@@ -13,7 +13,12 @@ import { truncate } from "./runner-args.js";
 import { clipPartialOutput, MAX_PARTIAL_OUTPUT_CHARS } from "./run-manager.js";
 import { isTerminalState, recordUsageKnown, type RunRecord } from "./run-store.js";
 import { formatAgeSec } from "./render-status.js";
-import { renderSeatbeltDenialLines, renderWriteSummaryLines, safeField } from "./render-ops.js";
+import {
+  changedCount,
+  renderSeatbeltDenialLines,
+  renderWriteSummaryLines,
+  safeField,
+} from "./render-ops.js";
 export { renderStatus } from "./render-status.js";
 export {
   renderBulkResumeResult,
@@ -796,6 +801,7 @@ export function structuredRunSummary(r: RunRecord): Record<string, unknown> {
     ...((r.lastStep ?? r.liveSteps) !== undefined ? { last_step: r.lastStep ?? r.liveSteps } : {}),
     ...(r.lastProgressAt !== undefined ? { last_progress_at: r.lastProgressAt } : {}),
     ...(r.writeSummary ? { changed_files: r.writeSummary.totalChanged } : {}),
+    ...(r.writeSummary?.reason ? { changed_files_incomplete: r.writeSummary.reason } : {}),
     usage_known: recordUsageKnown(r),
     ...(r.failureKind ? { failure_kind: r.failureKind, reason: r.failureKind } : {}),
     ...(r.finishedReason ? { finished_reason: r.finishedReason } : {}),
@@ -874,7 +880,7 @@ export function renderRunAny(
     const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
     const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";
     const cache = u?.cacheReadTokens ? ` cache=${formatTokenCount(u.cacheReadTokens)}` : "";
-    const files = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
+    const files = r.writeSummary ? ` files=${changedCount(r.writeSummary)}` : "";
     lines.push(
       `[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)} [${safeField(r.state, 30, false)}] ${safeField(r.tool, 60, false)} model=${safeField(r.model ?? "pending", 120, redactOut)} ${elapsed}${steps}${tokens}${cache}${files}${blocker}`,
     );
@@ -913,7 +919,7 @@ export function renderRunList(records: RunRecord[], nonce: string): string {
     const elapsed = r.startedAt
       ? `run=${formatAgeSec(r.startedAt, end)} q=${formatAgeSec(r.enqueuedAt, r.startedAt)}`
       : `q=${formatAgeSec(r.enqueuedAt, end)}`;
-    const changes = r.writeSummary ? ` files=${r.writeSummary.totalChanged}` : "";
+    const changes = r.writeSummary ? ` files=${changedCount(r.writeSummary)}` : "";
     const u = r.usage ?? r.liveUsage;
     const steps = !isTerminalState(r.state) && r.liveSteps ? ` steps=${r.liveSteps}` : "";
     const tokens = u?.totalTokens ? ` tokens=${u.totalTokens}${!r.usage ? "~" : ""}` : "";

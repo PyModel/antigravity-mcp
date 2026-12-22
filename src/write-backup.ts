@@ -14,7 +14,7 @@ const DEFAULT_MAX_BACKUPS = 50;
 /** What a `WriteSummary` leaves out: every change, and the files nothing is known about. */
 export interface FullChanges {
   changes: readonly ChangedFile[];
-  /** Relative paths the later scan did not reach: each may have changed too. */
+  /** Relative paths that could not be looked at after the run: each may have changed too. */
   unverified: ReadonlySet<string>;
 }
 
