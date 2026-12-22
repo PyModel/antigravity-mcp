@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import vitestConfig from "../vitest.config.js";
 import {
   collectDescendants,
   findTaggedPids,
@@ -421,8 +422,15 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(cfg).toContain("testTimeout:");
   });
   it("dist/ is built once before the workers start, never from inside a test file", () => {
-    const cfg = readFileSync(path.join(REPO_ROOT, "vitest.config.ts"), "utf8");
-    expect(cfg).toMatch(/globalSetup: \[[^\]]*"test\/global-build\.ts"/);
+    const { globalSetup, projects = [] } = vitestConfig.test ?? {};
+    expect(globalSetup).not.toContain("test/global-build.ts");
+    const building = projects.flatMap((p) =>
+      typeof p === "object" && "test" in p && p.test?.globalSetup?.includes("test/global-build.ts")
+        ? [p.test.include]
+        : [],
+    );
+    // A unit-only run selects no file here, so it leaves an existing dist/ alone.
+    expect(building).toEqual([["test/e2e-*.test.ts"]]);
     const testDir = path.join(REPO_ROOT, "test");
     const builders = readdirSync(testDir)
       .filter((f) => f.endsWith(".test.ts"))

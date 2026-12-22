@@ -59,13 +59,13 @@ Source: [Google Antigravity model availability](https://antigravity.google/docs/
 
 ### Gemini 4 IDs and effort
 
-| Family   | AGY CLI ID pattern         | Listed effort variants in the supplied account snapshot |
-| -------- | -------------------------- | ------------------------------------------------------- |
-| Neon     | `gemini-4-neon-<tier>`     | `low`, `medium`, `high`, `xhigh`                        |
-| Hydrogen | `gemini-4-hydrogen-<tier>` | `low`, `medium`, `high`, `xhigh`                        |
-| Helium   | `gemini-helium-<tier>`     | `low`, `medium`, `high`, `xhigh`                        |
-| Carbon   | `gemini-4-carbon-<tier>`   | `low`, `medium`, `high`                                 |
-| Argon    | `gemini-4-argon-<tier>`    | `low`, `medium`, `high`                                 |
+| Family   | AGY CLI ID pattern         | Listed effort variants in the supplied account snapshot                                          |
+| -------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| Neon     | `gemini-4-neon-<tier>`     | `low`, `medium`, `high`, `xhigh`                                                                 |
+| Hydrogen | `gemini-4-hydrogen-<tier>` | `low`, `medium`, `high`, `xhigh`                                                                 |
+| Helium   | `gemini-helium-<tier>`     | `low`, `medium`, `high`, `xhigh` (from the agy 1.6.1 listing on 2026-12-21, not in the snapshot) |
+| Carbon   | `gemini-4-carbon-<tier>`   | `low`, `medium`, `high`                                                                          |
+| Argon    | `gemini-4-argon-<tier>`    | `low`, `medium`, `high`                                                                          |
 
 This account snapshot is a regression fixture, not a universal entitlement promise. The [headless documentation](https://antigravity.google/docs/cli/headless/) publishes examples; the installed CLI's listing decides which variants can run. No `max` variant was supplied. If an account later lists one, the bridge can resolve it without inventing one today.
 
