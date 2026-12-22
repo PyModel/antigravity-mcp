@@ -177,6 +177,8 @@ describe("the size of the next release", () => {
     const release = (version: string) =>
       writeFileSync(path.join(root, ".release-please-manifest.json"), `{".": "${version}"}`);
     fixtureGit(root, ["init", "-q"]);
+    fixtureGit(root, ["config", "user.name", "Test"]);
+    fixtureGit(root, ["config", "user.email", "test@example.test"]);
     release("1.2.3");
     fixtureGit(root, ["add", "."]);
     fixtureGit(root, ["commit", "-qm", "fix: old"]);
