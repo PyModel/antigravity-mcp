@@ -1,5 +1,6 @@
 import { sessionDrainNote, type DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
+import { emptyStatusText } from "./git-truth.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
 import type { BulkResumeResult } from "./run-resume.js";
@@ -61,7 +62,7 @@ function renderGitTruthLines(git: GitTruthSummary, redactOutput = true): string[
   const commitsTag = commitCount > 0 ? ` | ${commitCount} commit(s)` : "";
   const dirtyTag = git.porcelain?.length
     ? ` | ${git.porcelain.length}${git.porcelainTruncated ? "+" : ""} dirty path(s)`
-    : " | working tree clean";
+    : ` | working tree ${emptyStatusText(git)}`;
   lines.push(`git truth: HEAD ${head}${branch}${commitsTag}${dirtyTag}`);
   if (git.commits?.length) {
     for (const c of git.commits.slice(0, 10)) {

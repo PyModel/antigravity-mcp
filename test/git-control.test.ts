@@ -14,7 +14,16 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "../src/worktree.js";
-import { git, plantHook, repo, scratch, useGitScratch, watch } from "./git-scratch.js";
+import { createPreRunBackup, captureFileManifest } from "../src/write-tracker.js";
+import {
+  addSubmodule,
+  git,
+  plantHook,
+  repo,
+  scratch,
+  useGitScratch,
+  watch,
+} from "./git-scratch.js";
 
 useGitScratch();
 
@@ -169,6 +178,95 @@ describe("a change to what git executes is never reported as a clean run", () =>
       `modified ${path.join(module, "config")}`,
     ]);
     expect(seen.treeChanged).toBe(true);
+  });
+
+  it("covers the submodules of a linked worktree, from there and from the main checkout", async () => {
+    const dir = repo();
+    addSubmodule(dir, "lib");
+    const lane = path.join(path.dirname(dir), "lane");
+    git(dir, "worktree", "add", "-q", lane);
+    git(lane, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+    const module = path.join(dir, ".git", "worktrees", "lane", "modules", "lib");
+    // From a subdirectory, so that only the shared repository can lead there.
+    for (const [i, cwd] of [path.join(lane, "src"), path.join(dir, "src")].entries()) {
+      const seen = await watch(cwd, () => plantHook(module, `hook-${i}`));
+      expect(seen.changed, cwd).toEqual([`added ${path.join(module, "hooks", `hook-${i}`)}`]);
+      expect(seen.treeChanged, cwd).toBe(true);
+    }
+  });
+
+  it("covers a hooks folder that every repository has for itself", async () => {
+    const own = path.join(scratch(), "own");
+    writeFileSync(own, "[core]\n\thooksPath = .git/team-hooks\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", own);
+    const dir = repo();
+    addSubmodule(dir, "lib");
+    const plain = path.join(scratch(), "plain");
+    for (const root of [dir, plain]) {
+      const nested = path.join(root, "vendor");
+      mkdirSync(nested, { recursive: true });
+      git(nested, "init", "-q");
+      const hooks = path.join("vendor", ".git", "team-hooks");
+      mkdirSync(path.join(root, hooks));
+      const seen = await watch(root, () => writeFileSync(path.join(root, hooks, "pre-push"), "x"));
+      expect(seen.changed, root).toEqual([`added ${path.join(hooks, "pre-push")}`]);
+      expect(seen.treeChanged, root).toBe(true);
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "does not vouch for hooks and configuration that it cannot read",
+    async () => {
+      const dir = repo();
+      plantHook(path.join(dir, ".git"));
+      const hooks = path.join(dir, ".git", "hooks");
+      for (const [closed, mode] of [
+        [path.join(hooks, "pre-commit"), 0o755],
+        [hooks, 0o755],
+      ] as const) {
+        chmodSync(closed, 0o000);
+        try {
+          const seen = await watch(dir, () => {});
+          expect(seen.summary.reason, closed).toMatch(/git hooks?.* could not be read/);
+          expect(seen.treeChanged, closed).toBeUndefined();
+        } finally {
+          chmodSync(closed, mode);
+        }
+      }
+      expect((await watch(dir, () => {})).treeChanged).toBe(false);
+    },
+  );
+
+  it("keeps a change in one root when it cannot read another", () => {
+    const tree = (...control: { digest: string; unknown?: string }[]) => ({
+      method: "git" as const,
+      digest: "same",
+      control,
+    });
+    const late = { digest: "?", unknown: "late" };
+    expect(treeChanged(tree(late, { digest: "a" }), tree(late, { digest: "b" }))).toBe(true);
+    expect(treeChanged(tree(late, { digest: "a" }), tree(late, { digest: "a" }))).toBeUndefined();
+    expect(treeChanged(tree({ digest: "a" }), tree({ digest: "a" }))).toBe(false);
+  });
+
+  it("does not copy the user's own configuration into the backup of a run", async () => {
+    const dir = repo();
+    const base = path.dirname(dir);
+    const own = path.join(base, "own");
+    writeFileSync(own, "[user]\n\tsigningKey = secret\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", own);
+    const copied = async (includePaths: string[]) => {
+      const manifest = await captureFileManifest([dir], { includePaths });
+      expect([...manifest.files.keys()]).toContain(own);
+      const env = { XDG_CACHE_HOME: path.join(base, "cache") };
+      const backup = await createPreRunBackup("run_own", manifest, env);
+      return [...backup!.copied.keys()].map((file) => path.resolve(dir, file));
+    };
+    const usual = await copied([]);
+    expect(usual).toContain(path.join(dir, ".git", "config"));
+    expect(usual).not.toContain(own);
+    // A file that the caller asked to write is theirs to get back.
+    expect(await copied([own])).toContain(own);
   });
 
   it("covers an included configuration and the user's own", async () => {
@@ -337,5 +435,23 @@ describe("a change to what git executes is never reported as a clean run", () =>
     const text = renderWriteSummaryLines(summary).join("\n");
     expect(text).toContain("changed files: none");
     expect(text).toContain("not scanned: node_modules, dist");
+  });
+
+  it("does not call a dependency folder unscanned when write_paths names it", async () => {
+    const dir = repo();
+    const base = path.dirname(dir);
+    mkdirSync(path.join(dir, "node_modules"));
+    mkdirSync(path.join(dir, "venv", "lib"), { recursive: true });
+    mkdirSync(path.join(base, "elsewhere"));
+    symlinkSync(path.join(base, "elsewhere"), path.join(dir, "dist"));
+    // Whole, in part, and as a link that the scan does not follow.
+    const includePaths = ["node_modules", path.join("venv", "lib"), "dist"];
+    const { summary, changed } = await watch(
+      dir,
+      () => writeFileSync(path.join(dir, "node_modules", "x.js"), "new"),
+      { includePaths },
+    );
+    expect(changed).toEqual([`added ${path.join("node_modules", "x.js")}`]);
+    expect(summary.unscannedDirs?.sort()).toEqual(["dist", "venv"]);
   });
 });

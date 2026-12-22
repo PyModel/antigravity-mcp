@@ -44,6 +44,8 @@ export interface WriteConfinementSpec {
   allowedFiles: string[];
   /** Read-only reference directories explicitly denied even when under tmpdir or workspace roots (`S6`). */
   readonlyDirs?: string[];
+  /** Paths inside `readonlyDirs` that stay writable. */
+  readonlyExceptions?: string[];
   /** Per-run Seatbelt denial tag emitted via `(with message (param "DENIAL_TAG"))` (`AG-16`). */
   denialTag?: string;
 }
@@ -150,6 +152,7 @@ export function sandboxWriteProfile(shape: {
   allowedDirs: number;
   allowedFiles: number;
   readonlyDirs?: number;
+  readonlyExceptions?: number;
   readonlyAncestors?: number;
   readonlyCarveOuts?: number;
   tagged?: boolean;
@@ -185,6 +188,10 @@ export function sandboxWriteProfile(shape: {
     ...Array.from(
       { length: shape.readonlyDirs ?? 0 },
       (_, i) => `(deny file-write*${tagClause} (subpath (param "READONLY_${i}")))`,
+    ),
+    ...Array.from(
+      { length: shape.readonlyExceptions ?? 0 },
+      (_, i) => `(allow file-write* (subpath (param "RO_EXCEPT_${i}")))`,
     ),
     ...Array.from(
       { length: shape.readonlyAncestors ?? 0 },
@@ -368,6 +375,9 @@ export function sandboxConfinement(
       const allowedDirs = confinedRoots(spec.allowedDirs);
       const allowedFiles = confinedRoots(spec.allowedFiles);
       const readonlyDirs = spec.readonlyDirs?.length ? confinedRoots(spec.readonlyDirs) : [];
+      const readonlyExceptions = readonlyDirs.length
+        ? confinedRoots(spec.readonlyExceptions ?? [])
+        : [];
       const readonlyAncestors = readonlyDirs.length ? rootAncestors(readonlyDirs) : [];
       const readonlyCarves = readonlyDirs.length ? carveOuts(readonlyDirs, stateDirs) : [];
       if (!allowedDirs.length && !allowedFiles.length) {
@@ -383,6 +393,7 @@ export function sandboxConfinement(
         ...allowedDirs.flatMap((p, i) => ["-D", `ALLOW_DIR_${i}=${p}`]),
         ...allowedFiles.flatMap((p, i) => ["-D", `ALLOW_FILE_${i}=${p}`]),
         ...readonlyDirs.flatMap((p, i) => ["-D", `READONLY_${i}=${p}`]),
+        ...readonlyExceptions.flatMap((p, i) => ["-D", `RO_EXCEPT_${i}=${p}`]),
         ...readonlyAncestors.flatMap((p, i) => ["-D", `RO_ANCESTOR_${i}=${p}`]),
         ...readonlyCarves.flatMap((p, i) => ["-D", `RO_CARVE_${i}=${p}`]),
       ];
@@ -396,6 +407,7 @@ export function sandboxConfinement(
         ...(readonlyDirs.length
           ? {
               readonlyDirs: readonlyDirs.length,
+              readonlyExceptions: readonlyExceptions.length,
               readonlyAncestors: readonlyAncestors.length,
               readonlyCarveOuts: readonlyCarves.length,
             }

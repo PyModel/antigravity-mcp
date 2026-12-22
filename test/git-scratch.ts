@@ -58,6 +58,12 @@ export function repo(base = scratch()): string {
   return dir;
 }
 
+/** Adds a new repository to `dir` as the submodule `name`. */
+export function addSubmodule(dir: string, name: string): void {
+  git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", repo(scratch()), name);
+  git(dir, "commit", "-q", "-m", `submodule ${name}`);
+}
+
 export function plantHook(dotGit: string, name = "pre-commit"): void {
   mkdirSync(path.join(dotGit, "hooks"), { recursive: true });
   writeFileSync(path.join(dotGit, "hooks", name), "#!/bin/sh\necho planted\n");

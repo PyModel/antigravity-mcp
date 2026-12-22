@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { lstat } from "node:fs/promises";
+import path from "node:path";
 import { NO_SUBMODULE_GIT, SAFE_DIFF, SAFE_GIT, safeContentGit, safeGitEnv } from "./git-safe.js";
 import type { GitCommitRef, GitTruthSummary } from "./run-store.js";
 
@@ -101,10 +103,11 @@ export async function captureGitAfter(
   const content = await safeContentGit(root);
   const read = (args: string[]) =>
     content ? runGit(root, args, content) : Promise.resolve(undefined);
-  const [afterHead, branch, porcelainRaw] = await Promise.all([
+  const [afterHead, branch, porcelainRaw, submodules] = await Promise.all([
     revParseHead(root),
     currentBranch(root),
     read(["status", "--porcelain=v1", NO_SUBMODULE_GIT]),
+    lstat(path.join(root, ".gitmodules")).catch(() => undefined),
   ]);
 
   let commits: GitCommitRef[] | undefined;
@@ -173,5 +176,12 @@ export async function captureGitAfter(
     ...(porcelain?.length ? { porcelain } : {}),
     ...(porcelainTruncated ? { porcelainTruncated: true } : {}),
     statusAvailable: porcelainRaw !== undefined,
+    ...(submodules ? { submodulesUnchecked: true } : {}),
   };
+}
+
+/** What a status without dirty paths says about the working tree. */
+export function emptyStatusText(git: GitTruthSummary): string {
+  if (git.statusAvailable === false) return "status unavailable";
+  return git.submodulesUnchecked ? "clean (changes inside submodules not checked)" : "clean";
 }

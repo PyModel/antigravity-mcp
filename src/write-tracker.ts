@@ -45,6 +45,8 @@ export interface FileEntry {
   sha256: string;
   /** For a git control file: equal for two versions that mean the same to git. */
   gitState?: string;
+  /** Outside every root and not named by the caller: watched, but never copied to a backup. */
+  watchOnly?: true;
 }
 
 export interface FileManifest {
@@ -286,16 +288,7 @@ export async function captureFileManifest(
     }
   }
 
-  const unscannedDirs: string[] = [];
-  for (const root of activeRoots) {
-    for (const name of TOP_SKIP) {
-      const full = path.join(root, name);
-      if (await lstat(full).catch(() => undefined)) {
-        unscannedDirs.push(toRelativeTrackedPath(primaryRoot, full));
-      }
-    }
-  }
-
+  const walkedTargets: string[] = [];
   for (const rawTarget of opts.includePaths ?? []) {
     // Relative targets are anchored at the primary root, as documented.
     const abs = path.resolve(roots[0] ?? process.cwd(), rawTarget);
@@ -303,6 +296,7 @@ export async function captureFileManifest(
       const st = await lstat(abs);
       if (st.isDirectory()) {
         await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1_000 });
+        if (!incompleteReason) walkedTargets.push(abs);
       } else if (st.isFile() || st.isSymbolicLink()) {
         addFile(abs);
       }
@@ -311,15 +305,24 @@ export async function captureFileManifest(
     }
   }
 
+  const unscannedDirs: string[] = [];
+  for (const full of activeRoots.flatMap((root) => [...TOP_SKIP].map((n) => path.join(root, n)))) {
+    const st = await lstat(full).catch(() => undefined);
+    const walked = st?.isDirectory() && walkedTargets.some((dir) => isEqualOrInside(full, dir));
+    if (st && !walked) unscannedDirs.push(toRelativeTrackedPath(primaryRoot, full));
+  }
+
   // Outside every cap: a planted hook must show however large the tree is. Beside the
   // hashing, so that it does not use up the time the files have.
   const scanControl = async () => {
+    const own = await rootControl;
+    const relativeHooks = own.some((scan) => scan.relativeHooks);
     const nested: ControlScan[] = [];
     await runPool([...new Set(nestedDotGits)], IO_CONCURRENCY, async (dotGit) => {
-      nested.push(await nestedControl(dotGit));
+      nested.push(await nestedControl(dotGit, relativeHooks));
     });
     const earlier = { targets: opts.previous?.control ?? [] };
-    const scan = mergeControl([earlier, ...(await rootControl), ...nested]);
+    const scan = mergeControl([earlier, ...own, ...nested]);
     return { targets: scan.targets, ...(await readControl(scan)) };
   };
   const controlScan = scanControl();
@@ -366,9 +369,11 @@ export async function captureFileManifest(
   });
   const control = await controlScan;
   incompleteReason ??= control.unknown;
-  for (const { path: absPath, state, late: _late, ...file } of control.files) {
+  for (const { path: absPath, state, doubt: _doubt, ...file } of control.files) {
     const relPath = toRelativeTrackedPath(primaryRoot, absPath);
-    files.set(absPath, { absPath, relPath, ...file, gitState: state });
+    const asked = seen.has(absPath) || roots.some((root) => isEqualOrInside(absPath, root));
+    const watchOnly = asked ? {} : { watchOnly: true as const };
+    files.set(absPath, { absPath, relPath, ...file, gitState: state, ...watchOnly });
   }
 
   return {
@@ -832,7 +837,7 @@ export async function createPreRunBackup(
   let bytes = 0;
 
   for (const [absPath, entry] of manifest.files) {
-    if (entry.sha256.startsWith("symlink:")) continue;
+    if (entry.watchOnly || entry.sha256.startsWith("symlink:")) continue;
     if (entry.size > MAX_HASH_BYTES) continue;
     const remaining = MAX_BACKUP_TOTAL_BYTES - bytes;
     if (remaining <= 0) break;

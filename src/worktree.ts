@@ -5,7 +5,7 @@ import { lstat, readdir, readlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
-import { controlDigest, nestedControl, repoControl } from "./git-control.js";
+import { controlDigest, hasRelativeHooks, nestedControl, repoControl } from "./git-control.js";
 import {
   NO_SUBMODULE_GIT,
   SAFE_DIFF,
@@ -32,10 +32,11 @@ export interface TreeSnapshot {
   methods?: string;
   /** Why coverage is incomplete, when it is. */
   reason?: string;
-  /** Digest of git's hooks and configuration, also when the tree itself is uncovered. */
-  control?: string;
-  /** Why `control` proves nothing, when it does not. */
-  controlUnknown?: string;
+  /**
+   * One digest of git's hooks and configuration per root, also when the tree itself is
+   * uncovered. One with `unknown` proves nothing about its own root.
+   */
+  control?: { digest: string; unknown?: string }[];
 }
 
 export interface SnapshotOptions {
@@ -179,7 +180,16 @@ interface Budget {
   seen: number;
   max: number;
   deadline: number;
+  /** See `hasRelativeHooks`; it decides how much a nested repository needs. */
+  relativeHooks: boolean;
 }
+
+const newBudget = async (listing: ReturnType<typeof listGitConfig>): Promise<Budget> => ({
+  seen: 0,
+  max: MAX_ENTRIES,
+  deadline: Date.now() + DEADLINE_MS,
+  relativeHooks: hasRelativeHooks(await listing),
+});
 
 type Stop = "entries" | "deadline" | "unreadable";
 
@@ -221,7 +231,7 @@ async function walk(
     const full = path.join(dir, e.name);
     if (matchesAnyDir(full, excludedDirs)) continue;
     if (ALWAYS_SKIP.has(e.name)) {
-      const control = await controlDigest(await nestedControl(full));
+      const control = await controlDigest(await nestedControl(full, budget.relativeHooks));
       if (control.unknown) return "unreadable";
       hash.update(control.digest).update("\0");
       continue;
@@ -321,7 +331,7 @@ async function hashListed(
       .update("\0");
     if (!rel.endsWith("/")) continue;
     if (isTopLevelSkip(root, rel)) continue;
-    const inner: Budget = { seen: 0, max: IGNORED_DIR_ENTRIES, deadline: budget.deadline };
+    const inner: Budget = { ...budget, seen: 0, max: IGNORED_DIR_ENTRIES };
     const stop = await walk(hash, full, inner, false, excludedDirs);
     budget.seen += inner.seen;
     if (stop === "deadline" || stop === "unreadable") return stop;
@@ -392,6 +402,7 @@ async function hashSubmodules(
   submodules: readonly string[],
   excludedDirs: readonly string[],
   plain: string[],
+  budget: Budget,
   depth: number,
 ): Promise<boolean> {
   if (depth > MAX_SUBMODULE_DEPTH) return false;
@@ -408,7 +419,7 @@ async function hashSubmodules(
     }
     const [tree, control] = await Promise.all([
       gitSnapshot(dir, excludedDirs, undefined, depth),
-      nestedControl(dotGit).then(controlDigest),
+      nestedControl(dotGit, budget.relativeHooks).then(controlDigest),
     ]);
     if (!tree?.digest || control.unknown) return false;
     hash.update(tree.digest).update(control.digest).update("\0");
@@ -423,14 +434,14 @@ async function gitSnapshot(
   depth = 0,
 ): Promise<TreeSnapshot | undefined> {
   try {
-    const budget: Budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
-    const [{ stdout: top }, git] = await Promise.all([
+    const [{ stdout: top }, git, budget] = await Promise.all([
       exec("git", ["rev-parse", "--show-toplevel"], {
         cwd,
         timeout: GIT_TIMEOUT_MS,
         windowsHide: true,
       }),
       safeContentGit(cwd, listing),
+      newBudget(listing),
     ]);
     if (!git) return undefined;
     const root = path.resolve(top.trim());
@@ -521,7 +532,7 @@ async function gitSnapshot(
       }
     }
     const inner = createHash("sha256");
-    if (!(await hashSubmodules(inner, root, submodules, excludedDirs, byMeta, depth + 1))) {
+    if (!(await hashSubmodules(inner, root, submodules, excludedDirs, byMeta, budget, depth + 1))) {
       return undefined;
     }
     byMeta.sort();
@@ -563,9 +574,13 @@ async function gitSnapshot(
   }
 }
 
-async function scanSnapshot(cwd: string, excludedDirs: readonly string[]): Promise<TreeSnapshot> {
+async function scanSnapshot(
+  cwd: string,
+  excludedDirs: readonly string[],
+  listing: ReturnType<typeof listGitConfig>,
+): Promise<TreeSnapshot> {
   const hash = createHash("sha256");
-  const budget: Budget = { seen: 0, max: MAX_ENTRIES, deadline: Date.now() + DEADLINE_MS };
+  const budget = await newBudget(listing);
   const stop = await walk(hash, cwd, budget, true, excludedDirs);
   if (stop) return { method: "none", reason: `${describe(stop)}; not fingerprinted` };
   return { method: "scan", digest: hash.digest("hex") };
@@ -595,31 +610,23 @@ export async function snapshotTree(
     : stateDirs;
   const listing = listGitConfig(cwd);
   const [tree, control] = await Promise.all([
-    gitSnapshot(cwd, excludedDirs, listing).then((snap) => snap ?? scanSnapshot(cwd, excludedDirs)),
+    gitSnapshot(cwd, excludedDirs, listing).then(
+      (snap) => snap ?? scanSnapshot(cwd, excludedDirs, listing),
+    ),
     repoControl(cwd, listing).then(controlDigest),
   ]);
-  return {
-    ...tree,
-    control: control.digest,
-    ...(control.unknown ? { controlUnknown: control.unknown } : {}),
-  };
+  return { ...tree, control: [control] };
 }
 
 export function combineSnapshots(snaps: TreeSnapshot[]): TreeSnapshot {
   if (snaps.length === 1) return snaps[0]!;
-  const control = createHash("sha256");
-  for (const s of snaps) control.update(s.control ?? "").update("\0");
-  const controlUnknown = snaps.find((s) => s.controlUnknown)?.controlUnknown;
-  const combined = {
-    control: control.digest("hex"),
-    ...(controlUnknown ? { controlUnknown } : {}),
-  };
+  const control = snaps.flatMap((s) => s.control ?? []);
   const uncovered = snaps.find((s) => !s.digest);
   if (uncovered) {
     return {
       method: "none",
       ...(uncovered.reason ? { reason: uncovered.reason } : {}),
-      ...combined,
+      control,
     };
   }
   const hash = createHash("sha256");
@@ -628,18 +635,17 @@ export function combineSnapshots(snaps: TreeSnapshot[]): TreeSnapshot {
     method: snaps[0]!.method,
     methods: snaps.map((s) => s.method).join(","),
     digest: hash.digest("hex"),
-    ...combined,
+    control,
   };
 }
 
 export function treeChanged(before: TreeSnapshot, after: TreeSnapshot): boolean | undefined {
-  const unknown = before.controlUnknown ?? after.controlUnknown;
+  const pairs = (before.control ?? []).map((b, i) => [b, after.control?.[i]] as const);
+  const known = pairs.filter(([b, a]) => a && !b.unknown && !a.unknown);
   // First, because a run can break the coverage of the tree with the same change.
-  if (!unknown && before.control && after.control && before.control !== after.control) {
-    return true;
-  }
+  if (known.some(([b, a]) => b.digest !== a!.digest)) return true;
   if (!before.digest || !after.digest) return undefined;
   if ((before.methods ?? before.method) !== (after.methods ?? after.method)) return undefined;
   if (before.digest !== after.digest) return true;
-  return unknown ? undefined : false;
+  return known.length < pairs.length ? undefined : false;
 }

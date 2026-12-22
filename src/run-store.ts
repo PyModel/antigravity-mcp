@@ -59,6 +59,8 @@ export interface GitTruthSummary {
   porcelainTruncated?: boolean;
   /** False when `git status` failed so callers do not confuse an error with a clean tree. */
   statusAvailable?: boolean;
+  /** The repository has submodules, and `porcelain` leaves out what changed inside them. */
+  submodulesUnchecked?: true;
 }
 
 export interface SeatbeltDenial {

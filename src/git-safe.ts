@@ -77,13 +77,16 @@ export function parseConfigEntry(field: string): { key: string; value?: string }
 }
 
 /** Git's effective configuration in `cwd`, includes followed. Listing it runs nothing. */
-export async function listGitConfig(cwd: string): Promise<GitAnswer<GitConfigEntry[]>> {
-  const list = ["config", "--show-origin", "--list", "-z"];
+export async function listGitConfig(
+  cwd: string,
+  options: readonly string[] = [],
+): Promise<GitAnswer<GitConfigEntry[]>> {
+  const list = ["--show-origin", "--list", "-z"];
   let scoped = true;
-  let raw = await askGit(cwd, ["config", "--show-scope", ...list.slice(1)]);
+  let raw = await askGit(cwd, [...options, "config", "--show-scope", ...list]);
   if (raw === "error") {
     scoped = false;
-    raw = await askGit(cwd, list);
+    raw = await askGit(cwd, [...options, "config", ...list]);
   }
   if (raw === "timeout" || raw === "error") return raw;
   const fields = raw.split("\0");
