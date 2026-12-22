@@ -82,9 +82,13 @@ function safeCommonSubpath(
 }
 
 /** Rejects filesystem root and the bare home directory so an env var can never unconfine the host. */
-function safeCarveDir(raw: string | undefined, home: string): string | undefined {
+function safeCarveDir(
+  raw: string | undefined,
+  home: string,
+  baseDir = process.cwd(),
+): string | undefined {
   if (!raw?.trim()) return undefined;
-  const resolved = path.resolve(raw.trim());
+  const resolved = path.resolve(baseDir, raw.trim());
   if (path.dirname(resolved) === resolved) return undefined;
   if (resolved === home || resolved === safeRealpath(home)) return undefined;
   return resolved;
@@ -198,11 +202,15 @@ export function resolveLinkedWorktreeCarveOuts(
   return { dirs: [...dirs], files: [...files] };
 }
 
-/** Resolves opt-in Seatbelt directory and file carve-outs for language build caches and Docker sockets. */
+/**
+ * Resolves opt-in Seatbelt directory and file carve-outs for language build caches and Docker sockets.
+ * `runDir` is where agy runs with `env`: a relative cache path in it starts there.
+ */
 export function resolveWriteProfileCarveOuts(
   profiles: readonly WriteProfile[],
   env: Record<string, string | undefined> = process.env,
   home: string = homedir(),
+  runDir?: string,
 ): SandboxCarveOuts {
   const expanded = new Set<WriteProfile>();
   for (const p of profiles) {
@@ -222,14 +230,14 @@ export function resolveWriteProfileCarveOuts(
   const dirs = new Set<string>();
   const files = new Set<string>();
   const addDir = (p: string | undefined) => {
-    const safe = safeCarveDir(p, home);
+    const safe = safeCarveDir(p, home, runDir);
     if (safe) dirs.add(safe);
   };
 
   if (expanded.has("go")) {
     addDir(env.GOCACHE);
     addDir(env.GOMODCACHE);
-    const gopath = safeCarveDir(env.GOPATH, home);
+    const gopath = safeCarveDir(env.GOPATH, home, runDir);
     if (gopath) addDir(path.join(gopath, "pkg"));
     addDir(path.join(home, "Library", "Caches", "go-build"));
     addDir(path.join(home, ".cache", "go-build"));
@@ -250,7 +258,7 @@ export function resolveWriteProfileCarveOuts(
   }
 
   if (expanded.has("rust")) {
-    const cargoHome = safeCarveDir(env.CARGO_HOME, home) ?? path.join(home, ".cargo");
+    const cargoHome = safeCarveDir(env.CARGO_HOME, home, runDir) ?? path.join(home, ".cargo");
     addDir(path.join(cargoHome, "registry"));
     addDir(path.join(cargoHome, "git"));
     files.add(path.join(cargoHome, ".package-cache"));

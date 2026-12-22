@@ -93,6 +93,10 @@ if (prompt.includes("@@SLEEP")) {
   setTimeout(() => {
     console.log(envelope(`delayed: ${prompt.slice(-60)}`, requested ?? "conv-delay-1"));
   }, ms);
+} else if (prompt.includes("@@ENV:")) {
+  const names = /@@ENV:([\w,]+)/.exec(prompt)[1].split(",");
+  const values = Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]));
+  console.log(envelope("env:" + JSON.stringify(values), requested ?? "conv-env-1"));
 } else if (prompt.includes("@@CWD")) {
   console.log(envelope(`cwd:${process.cwd()}`, requested ?? "conv-cwd-1"));
 } else if (prompt.includes("@@FORK")) {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import { resolve as resolvePath } from "node:path";
@@ -83,7 +84,10 @@ export interface WarmTurnEnvelope extends AgyEnvelope {
 
 export interface SessionSpawnOptions {
   cwd: string;
+  /** Added to the inherited environment. */
   env?: Record<string, string>;
+  /** Inherited in place of this process's environment. */
+  baseEnv?: Readonly<Record<string, string>>;
 }
 
 export type SpawnSession = (
@@ -96,7 +100,7 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
     ...agyProcessOptions,
-    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+    env: { ...(opts.baseEnv ?? process.env), ...opts.env },
   });
   const decoder = new StringDecoder("utf8");
   const errDecoder = new StringDecoder("utf8");
@@ -328,6 +332,14 @@ export interface TurnOptions {
   maxTokens?: number;
   /** Per-request environment overrides (e.g. per-client AGY_DELEGATION_DEPTH in daemon mode). */
   env?: Record<string, string>;
+  /** Inherited in place of this process's environment, fixed for the resident's whole life. */
+  baseEnv?: Readonly<Record<string, string>>;
+}
+
+/** Tells two environments apart without keeping their values in a comparison key. */
+function envDigest(env: Readonly<Record<string, string>>): string {
+  const entries = Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1));
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
 function usageDelta(now: AgyUsage, before: AgyUsage): AgyUsage {
@@ -414,6 +426,7 @@ export class WarmSessions {
       settings: this.cfg.settings ?? null,
       mode,
       depth: opts.env?.AGY_DELEGATION_DEPTH ?? this.deps.env?.AGY_DELEGATION_DEPTH ?? null,
+      baseEnv: opts.baseEnv ? envDigest(opts.baseEnv) : null,
     });
   }
 
@@ -756,6 +769,7 @@ export class WarmSessions {
       proc = spawnFn(command.file, command.args, {
         cwd,
         ...(effectiveEnv ? { env: effectiveEnv } : {}),
+        ...(opts.baseEnv ? { baseEnv: opts.baseEnv } : {}),
       });
     } catch (err) {
       if (logPath) void rm(logPath, { force: true }).catch(() => {});

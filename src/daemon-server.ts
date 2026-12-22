@@ -8,18 +8,21 @@ import {
 } from "@modelcontextprotocol/server/stdio";
 import { loadConfig, type Config } from "./config.js";
 import {
+  clientRunEnv,
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
   daemonPaths,
   ensureSafeOwnerDir,
   entryFileHash,
   isProcessAlive,
+  MAX_CLIENT_ENV_BYTES,
   MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
   verifyDaemonToken,
   writeDaemonMeta,
   writeNdjsonLine,
+  type DaemonClientEnv,
   type DaemonClientHello,
   type DaemonMeta,
   type DaemonRuntimeSummary,
@@ -76,6 +79,12 @@ function isSocketListening(socketPath: string): Promise<boolean> {
     probe.once("error", () => done(false));
   });
 }
+
+const DRAINING_REPLY: DaemonServerReply = {
+  ok: false,
+  code: "draining_closing",
+  message: "Daemon is draining to shut down.",
+};
 
 export async function startDaemonServer(opts: DaemonServerOptions): Promise<RunningDaemon> {
   const env = opts.env ?? process.env;
@@ -189,6 +198,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
     }
   };
 
+  let attaching = 0;
   const server = net.createServer();
   const DRAIN_CLIENT_GRACE_MS = 500;
   let drainGraceTimer: NodeJS.Timeout | undefined;
@@ -319,6 +329,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       return;
     }
     pendingSockets.add(socket);
+    // Between two handshake steps no other listener is there to take a broken pipe.
+    socket.on("error", () => {});
     socket.once("close", () => pendingSockets.delete(socket));
     socket.setNoDelay?.(true);
     void (async () => {
@@ -413,11 +425,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       }
 
       if (stopWhenDrained) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "draining_closing",
-          message: "Daemon is draining to shut down.",
-        });
+        await replyAndEnd(socket, DRAINING_REPLY);
         return;
       }
 
@@ -436,12 +444,49 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
         pendingRestart = true;
       }
 
-      if (clients.size >= MAX_DAEMON_CLIENTS) {
+      if (clients.size + attaching >= MAX_DAEMON_CLIENTS) {
         await replyAndEnd(socket, {
           ok: false,
           code: "busy_limit",
           message: `Daemon client limit reached (${MAX_DAEMON_CLIENTS}).`,
         });
+        return;
+      }
+
+      // Hold the place while the environment is on its way, or a burst passes the limit.
+      attaching++;
+      let holdsPlace = true;
+      const releasePlace = () => {
+        if (holdsPlace) attaching--;
+        holdsPlace = false;
+      };
+      socket.once("close", releasePlace);
+
+      let runEnv: Record<string, string> | undefined;
+      try {
+        if (leftover.length > 0) socket.unshift(leftover);
+        await writeNdjsonLine(socket, { ok: true, kind: "send_env" });
+        const second = await readOneNdjsonLine(socket, { maxBytes: MAX_CLIENT_ENV_BYTES });
+        leftover = second.leftover;
+        runEnv = clientRunEnv((JSON.parse(second.line) as Partial<DaemonClientEnv> | null)?.env);
+      } catch {
+        socket.destroy();
+        return;
+      }
+      // A refused peer can keep its end open, so its place does not wait for the close.
+      if (!runEnv) {
+        releasePlace();
+        await replyAndEnd(socket, {
+          ok: false,
+          code: "bad_request",
+          message: "Malformed client environment.",
+        });
+        return;
+      }
+      // A stop can arrive while the environment is on its way.
+      if (stopWhenDrained) {
+        releasePlace();
+        await replyAndEnd(socket, DRAINING_REPLY);
         return;
       }
 
@@ -484,6 +529,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           : 0;
 
       const client: ClientSession = {
+        env: runEnv,
         othersAccept: () =>
           [...sessions].some((s) => s !== client && s.drainingSince === undefined),
       };
@@ -508,6 +554,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       pendingSockets.delete(socket);
       clients.set(socket, handle);
       sessions.add(client);
+      releasePlace();
       lastBusyAt = Date.now();
       socket.resume();
 
