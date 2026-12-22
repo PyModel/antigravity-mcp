@@ -64,6 +64,7 @@ import {
 import {
   drainingError,
   ModelNotChosenError,
+  type ClientSession,
   type Delegation,
   type DelegationDeps,
   type DelegationRequest,
@@ -94,7 +95,8 @@ export class Delegator {
   private readonly preGates: PreAdmissionGates;
   private readonly reprober: CapabilityReprober;
   private readonly claimingResumes = new Set<string>();
-  private drainingSince: number | undefined;
+  /** Drain of the bridge itself: a direct server's only session, or a daemon that is stopping. */
+  private readonly bridgeDrain: ClientSession = {};
   private drainLocked = false;
   readonly liveRuns: LiveRunTracker;
   readonly runEvents: RunEventHub;
@@ -157,7 +159,7 @@ export class Delegator {
   }
 
   /** Everything the `agy_status` tool reports, including live running/queued details. */
-  status(opts: { includeRecent?: boolean } = {}) {
+  status(opts: { includeRecent?: boolean; client?: ClientSession } = {}) {
     return buildDelegatorStatus({
       ...(opts.includeRecent === false ? { includeRecent: false } : {}),
       cfg: this.cfg,
@@ -171,7 +173,7 @@ export class Delegator {
       warm: this.warm,
       depth: this.depth,
       upstream: this.upstream.state(),
-      drain: this.drainState(),
+      drain: this.drainState(opts.client),
       preGateBlocker: (id) => this.preGates.blockerFor(id),
       preGateWaiting: this.preGates.waitingCount,
     });
@@ -253,6 +255,7 @@ export class Delegator {
     allQueued?: boolean;
     all?: boolean;
     pause?: boolean;
+    client?: ClientSession;
   }): Promise<CancelResult> {
     return this.runs.cancel(opts);
   }
@@ -305,37 +308,50 @@ export class Delegator {
     };
   }
 
-  /** Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`). */
-  setDraining(enabled: boolean, opts?: { lock?: boolean }): DrainState {
+  /**
+   * Enters (`true`) or exits (`false`) drain mode for graceful upgrades (`AG-21`).
+   * With a `client`, only that session's new runs are refused.
+   */
+  setDraining(enabled: boolean, opts?: { lock?: boolean; client?: ClientSession }): DrainState {
+    const scope: ClientSession = opts?.client ?? this.bridgeDrain;
     if (enabled) {
-      this.drainingSince ??= this.deps.now?.() ?? Date.now();
+      scope.drainingSince ??= this.deps.now?.() ?? Date.now();
       if (opts?.lock) this.drainLocked = true;
     } else if (this.drainLocked) {
       throw new InvalidRequestError(
         "Drain mode was initiated by daemon shutdown and cannot be cleared via cancel_run.",
       );
     } else {
-      this.drainingSince = undefined;
+      delete scope.drainingSince;
     }
-    return this.drainState();
+    return this.drainState(opts?.client);
   }
 
-  /** Current drain-mode status, including whether the bridge has 0 active/queued runs. */
-  drainState(): DrainState {
+  /**
+   * Current drain-mode status. The counts are those of the whole bridge, also for
+   * one session's drain: an update restarts the bridge for every session.
+   */
+  drainState(client?: ClientSession): DrainState {
     const active = this.runs.active();
     const inFlight = Math.max(this.admission.inFlight, active.running.length);
     const queued = Math.max(
       this.admission.queued + this.preGates.waitingCount,
       active.queued.length,
     );
-    const draining = this.drainingSince !== undefined;
+    const since = this.bridgeDrain.drainingSince ?? client?.drainingSince;
+    const draining = since !== undefined;
     return {
       draining,
-      ...(this.drainingSince !== undefined ? { since: this.drainingSince } : {}),
+      ...(since !== undefined ? { since } : {}),
       inFlight,
       queued,
       safeToUpdate: draining && inFlight === 0 && queued === 0,
     };
+  }
+
+  private assertNotDraining(client: ClientSession | undefined): void {
+    const state = this.drainState(client);
+    if (state.draining) throw drainingError(state);
   }
 
   /**
@@ -355,24 +371,33 @@ export class Delegator {
     });
   }
 
-  /** Broadcasts a steering message to named `runIds` or every active run owned by this bridge. */
+  /** Broadcasts a steering message to named `runIds` or every active run of `client`. */
   steerRuns(
-    targets: { runIds?: readonly string[]; allActive?: boolean },
+    targets: { runIds?: readonly string[]; allActive?: boolean; client?: ClientSession },
     message: string,
     mode: SteerMode = "append",
     depthOverride?: number,
   ): SteerBroadcastResult {
     assertDepthAllowed(this.effectiveDepth(depthOverride), this.cfg.maxDelegationDepth);
-    const ids = targets.allActive
+    const steerable = targets.allActive
       ? this.runs
           .list({ state: "active", limit: 200 })
           .filter((r) => this.steers.has(r.runId) && !r.fanoutParent && !r.fanout)
           .map((r) => r.runId)
       : (targets.runIds ?? []);
-    return steerRecords(this.steers, this.runs, ids, message, {
-      mode,
-      allowLeadingDash: this.caps.has("--print"),
-    });
+    const { client } = targets;
+    const ids =
+      targets.allActive && client
+        ? steerable.filter((id) => this.runs.liveHandle(id)?.client === client)
+        : steerable;
+    const otherSessions = steerable.length - ids.length;
+    return {
+      ...steerRecords(this.steers, this.runs, ids, message, {
+        mode,
+        allowLeadingDash: this.caps.has("--print"),
+      }),
+      ...(otherSessions ? { otherSessions } : {}),
+    };
   }
 
   /** See {@link QuotaInventory.accountQuota}. */
@@ -572,9 +597,7 @@ export class Delegator {
     }
     const attempt = dup?.kind === "next-attempt" ? dup.attempt : req.idempotencyKey ? 1 : undefined;
     const priorAttemptRunId = dup?.kind === "next-attempt" ? dup.priorRunId : undefined;
-    if (!parent && this.drainingSince !== undefined) {
-      throw drainingError(this.drainState());
-    }
+    if (!parent) this.assertNotDraining(req.client);
 
     // Refuse before a run exists when no pending `after` dependency is waiting first (`S5`).
     const refuseOnWriteConflict = !plan && req.onWriteConflict === "refuse";
@@ -621,6 +644,7 @@ export class Delegator {
           : {}),
         ...(req.title ? { title: req.title } : {}),
         ...(req.resumedFromRunId ? { resumedFromRunId: req.resumedFromRunId } : {}),
+        ...(req.client ? { client: req.client } : {}),
       },
       (ctx) =>
         executeManagedRun(
@@ -747,9 +771,7 @@ export class Delegator {
       liveRuns: this.liveRuns,
       runs: this.runs,
       now: () => this.deps.now?.() ?? Date.now(),
-      assertNotDraining: () => {
-        if (this.drainingSince !== undefined) throw drainingError(this.drainState());
-      },
+      assertNotDraining: () => this.assertNotDraining(req.client),
       dispatchLeg: (legReq) => this.dispatch(legReq, { background: true }),
       maxOutputChars: this.cfg.maxOutputChars,
       redact: this.cfg.redact,

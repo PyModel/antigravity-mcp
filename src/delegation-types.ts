@@ -21,6 +21,16 @@ import type { TreeSnapshot } from "./worktree.js";
 
 export type WriteScope = "unrestricted" | "workspace" | "paths";
 
+/**
+ * One host session, compared by reference. In daemon mode several sessions
+ * share a bridge, and a bulk action in one must not reach another's runs.
+ * Without one (a direct server) every run belongs to the only session.
+ */
+export interface ClientSession {
+  /** Set while this session refuses its own new runs (`cancel_run({ drain: true })`). */
+  drainingSince?: number;
+}
+
 export interface DrainState {
   draining: boolean;
   since?: number;
@@ -129,6 +139,8 @@ export interface DelegationRequest {
   originalBrief?: string;
   /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
   depthOverride?: number;
+  /** The host session that asked for this run. */
+  client?: ClientSession;
 }
 
 export interface ReadOnlyState {

@@ -26,6 +26,7 @@ import {
   type DaemonServerReply,
   type DaemonStatusPayload,
 } from "./daemon-protocol.js";
+import type { ClientSession } from "./delegation-types.js";
 import { SERVER_NAME } from "./identity.js";
 import { currentProcessStartToken } from "./process-identity.js";
 import { PROCESS_BOOT_ID } from "./run-store.js";
@@ -481,12 +482,14 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           ? hello.clientDepth
           : 0;
 
+      const client: ClientSession = {};
       const transport = new StdioServerTransport(socket, socket);
       const handle = serveStdio(
         ({ era }) =>
           runtime.createMcpServer(era, {
             clientCwd,
             clientDepth,
+            client,
             keepAliveOnDisconnect: true,
             isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
             daemonInfo: runtimeSummary,

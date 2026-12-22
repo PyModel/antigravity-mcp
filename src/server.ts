@@ -12,6 +12,7 @@ import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js
 import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import { configDir, FilePreferenceStore, legacyConfigDir } from "./preferences.js";
 import { Delegator } from "./delegation.js";
+import type { ClientSession } from "./delegation-types.js";
 import { FileFaultLog, faultsFile, type FaultLog } from "./fault-log.js";
 import { reapStaleChildren } from "./stale-reaper.js";
 import { removeLogDir, sweepStaleLogs } from "./runner-args.js";
@@ -84,6 +85,7 @@ function makeDefaultCwdResolver(server: McpServer, fallbackCwd?: string): () => 
 export interface McpClientContext {
   clientCwd?: string;
   clientDepth?: number;
+  client?: ClientSession;
   keepAliveOnDisconnect?: boolean;
   isDisconnected?: () => boolean;
   daemonInfo?: () => DaemonRuntimeSummary;
@@ -373,6 +375,7 @@ function createMcpServerWithTools(
     ...(clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {}),
     faultLog: options.faultLog,
     ...(clientCtx?.clientDepth !== undefined ? { clientDepth: clientCtx.clientDepth } : {}),
+    ...(clientCtx?.client ? { client: clientCtx.client } : {}),
     ...(clientCtx?.keepAliveOnDisconnect && clientCtx.isDisconnected
       ? { keepAliveOnDisconnect: clientCtx.isDisconnected }
       : {}),

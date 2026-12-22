@@ -335,6 +335,11 @@ can be fetched later with `get_run` or `list_runs`. Use `antigravity-mcp daemon 
 or `antigravity-mcp daemon stop --drain` to inspect or shut down the daemon, or set
 `AGY_DAEMON=off` to run an isolated per-client stdio process.
 
+Every host session on the daemon sees all runs, but a bulk action stays inside the
+session that asked for it: `cancel_run` with `all`, `all_queued` or `drain`, and
+`steer_run` with `all_active`, leave the runs of other sessions alone and say how
+many there are. To act on a run from another or an earlier session, name its `run_id`.
+
 ## Authentication and environment settings
 
 There are two separate agents: the host runs its own selected model, and this

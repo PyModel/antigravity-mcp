@@ -8,7 +8,7 @@ import {
 import { timeoutFor, type Config } from "./config.js";
 import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import type { Delegator } from "./delegation.js";
-import { ModelNotChosenError } from "./delegation-types.js";
+import { ModelNotChosenError, type ClientSession } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
 import { InvalidRequestError } from "./failure.js";
 import type { FaultLog } from "./fault-log.js";
@@ -152,6 +152,8 @@ export interface ToolHandlerOptions {
   faultLog?: FaultLog;
   /** Per-connection delegation depth reported by a daemon proxy client (`AG-21`). */
   clientDepth?: number;
+  /** The host session behind this connection; absent when the server has only one. */
+  client?: ClientSession;
   /** Returns true when a daemon client disconnected without sending notifications/cancelled (`AG-21`). */
   keepAliveOnDisconnect?: () => boolean;
   /** Live daemon summary surfaced in `agy_status` (`AG-21`). */
@@ -167,6 +169,7 @@ export function createToolHandler(
   const resolveCwd = (cwd: string): string =>
     options.clientCwd && !path.isAbsolute(cwd) ? path.resolve(options.clientCwd, cwd) : cwd;
   const canElicit = options.canElicit ?? (() => false);
+  const clientOpt = options.client ? { client: options.client } : {};
   /** A replayed run that did not succeed answers as an error, like the first reply. */
   const unsuccessful = (rec: RunRecord): boolean =>
     isTerminalState(rec.state) && rec.state !== "completed";
@@ -227,6 +230,7 @@ export function createToolHandler(
             : {}),
           ...(options.faultLog ? { faultLog: options.faultLog } : {}),
           ...(options.daemonInfo ? { daemon: options.daemonInfo() } : {}),
+          ...clientOpt,
         });
       }
       if (tool.kind === "configure") {
@@ -380,6 +384,7 @@ export function createToolHandler(
           {
             ...(parsed.run_ids ? { runIds: parsed.run_ids } : {}),
             ...(parsed.all_active ? { allActive: true } : {}),
+            ...clientOpt,
           },
           parsed.message,
           mode,
@@ -393,7 +398,7 @@ export function createToolHandler(
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
-        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain);
+        if (typeof parsed.drain === "boolean") delegator.setDraining(parsed.drain, clientOpt);
         const wantsCancel = Boolean(parsed.run_id || parsed.all_queued || parsed.all);
         const result = wantsCancel
           ? await delegator.cancelRun({
@@ -401,11 +406,20 @@ export function createToolHandler(
               allQueued: parsed.all_queued,
               all: parsed.all,
               pause: parsed.pause,
+              ...clientOpt,
             })
           : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
-        const drain = typeof parsed.drain === "boolean" ? delegator.drainState() : undefined;
+        const drain =
+          typeof parsed.drain === "boolean" ? delegator.drainState(options.client) : undefined;
         return {
-          content: [{ type: "text", text: renderCancelResult(result, nonce, drain) }],
+          content: [
+            {
+              type: "text",
+              text: renderCancelResult(result, nonce, drain, {
+                sharedBridge: Boolean(options.client),
+              }),
+            },
+          ],
           structuredContent: {
             ...(wantsCancel ? { outcomes: structuredCancelOutcomes(result) } : {}),
             ...(result.paused?.length ? { paused_count: result.paused.length } : {}),
@@ -504,6 +518,7 @@ export function createToolHandler(
           ? { allowDuplicate: routing.allow_duplicate }
           : {}),
         ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
+        ...clientOpt,
         timeoutSec,
         ...(signal ? { signal } : {}),
         ...(progress ? { onProgress: progress.onProgress } : {}),
@@ -568,6 +583,7 @@ export function createToolHandler(
                 : {}),
               ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
               ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
+              ...clientOpt,
             });
             return {
               content: [{ type: "text", text: renderBulkResumeResult(bulk, nonce, cfg.redact) }],
@@ -612,6 +628,7 @@ export function createToolHandler(
               ...(routing.client_ref ? { clientRef: routing.client_ref } : {}),
               ...(routing.title ? { title: routing.title } : {}),
               ...(options.clientDepth !== undefined ? { depthOverride: options.clientDepth } : {}),
+              ...clientOpt,
               ...(options.keepAliveOnDisconnect
                 ? { keepAliveOnDisconnect: options.keepAliveOnDisconnect }
                 : {}),
