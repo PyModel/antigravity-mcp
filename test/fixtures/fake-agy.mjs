@@ -88,7 +88,7 @@ if (prompt.includes("@@SLEEP")) {
   // Runs until the test releases it. A fixed time can end before a slow machine gets there.
   const release = path.join(process.env.FAKE_AGY_PIDS, "release");
   writeFileSync(path.join(process.env.FAKE_AGY_PIDS, String(process.pid)), "");
-  setTimeout(() => process.exit(1), 20_000).unref();
+  setTimeout(() => process.exit(1), 60_000).unref();
   const poll = setInterval(() => {
     if (!existsSync(release)) return;
     clearInterval(poll);

@@ -566,8 +566,20 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 25_000);
 
-  it("supports daemon CLI start/status/stop and auto-exits after AGY_DAEMON_IDLE_SEC", async () => {
+  it("exits by itself after AGY_DAEMON_IDLE_SEC without clients and runs", async () => {
     const s = makeSandbox({ AGY_DAEMON_IDLE_SEC: "1" });
+    cleanups.push(s.cleanup);
+    const out = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
+      env: s.env,
+      encoding: "utf8",
+    });
+    const pid = Number(/daemon: running \(pid (\d+)/.exec(out)?.[1]);
+    expect(pid).toBeGreaterThan(1);
+    expect(await until(() => !alive(pid), 8_000)).toBe(true);
+  }, 25_000);
+
+  it("supports daemon CLI start, status and stop", async () => {
+    const s = makeSandbox();
     cleanups.push(s.cleanup);
 
     const startOut = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
@@ -584,21 +596,12 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const st = await queryDaemonStatus(s.env);
     expect(st).not.toBeNull();
-    const firstPid = st!.pid;
-
-    // Wait for 1s idle auto-shutdown with zero clients and zero runs.
-    expect(await until(() => !alive(firstPid), 8_000)).toBe(true);
-
-    // Restart and test explicit `daemon stop --force`.
-    execFileSync(process.execPath, [SERVER, "daemon", "start"], { env: s.env });
-    const st2 = await queryDaemonStatus(s.env);
-    expect(st2).not.toBeNull();
     const stopOut = execFileSync(process.execPath, [SERVER, "daemon", "stop", "--force"], {
       env: s.env,
       encoding: "utf8",
     });
     expect(stopOut).toMatch(/Stopped daemon pid/);
-    expect(await until(() => !alive(st2!.pid), 5_000)).toBe(true);
+    expect(await until(() => !alive(st!.pid), 5_000)).toBe(true);
   }, 25_000);
 
   it("drains active runs cleanly on `daemon stop --drain` before exiting", async () => {
@@ -637,13 +640,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(unlockRes.isError).toBe(true);
     expect(textOf(unlockRes)).toContain("cannot be cleared");
 
-    // The active run must still complete, and the daemon must exit cleanly once idle.
-    s.release();
-    const doneRes = await c.client.callTool({
+    // The active run must still complete, and the daemon must exit cleanly once idle. Ask for
+    // the result first: the daemon leaves soon after its last run.
+    const done = c.client.callTool({
       name: "get_run",
       arguments: { run_id: runId!, wait_sec: 10 },
     });
-    expect(textOf(doneRes)).toContain("drain-finish");
+    s.release();
+    expect(textOf(await done)).toContain("drain-finish");
     await c.close();
     expect(await until(() => !alive(daemonPid), 5_000)).toBe(true);
   }, 25_000);
