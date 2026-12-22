@@ -192,6 +192,7 @@ export class RunManager {
       live: this.live.values(),
       unsaved: this.unsavedFallback.values(),
       findSaved: (key, role) => this.store.findByIdempotencyKey(key, role),
+      findRun: (runId) => this.get(runId),
     });
   }
 

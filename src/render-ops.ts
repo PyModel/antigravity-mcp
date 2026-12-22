@@ -205,8 +205,12 @@ export function renderSteerResult(
       rec.deadline !== undefined
         ? ` Execution deadline: ${new Date(rec.deadline).toISOString()}.`
         : "";
+    const notInterrupted =
+      mode === "interrupt"
+        ? "the active turn was not interrupted, because it has no session to continue yet or is already stopping; "
+        : "";
     return (
-      `${head}\n[${SERVER_NAME} ${nonce}] queued as steer #${res.position}: it is sent when the ` +
+      `${head}\n[${SERVER_NAME} ${nonce}] ${notInterrupted}queued as steer #${res.position}: it is sent when the ` +
       `run's current turn ends, as the next turn of the same conversation.${deadline} ` +
       `get_run shows whether it was delivered.`
     );
@@ -250,7 +254,9 @@ export function renderSteerBroadcast(res: SteerBroadcastResult, nonce: string): 
         ? "queued prompt replaced in place"
         : r.interrupted
           ? `interrupting active turn (steer #${r.position})`
-          : `queued as steer #${r.position}`
+          : r.mode === "interrupt" && r.state === "running"
+            ? `not interrupted yet, queued as steer #${r.position} for the end of the turn`
+            : `queued as steer #${r.position}`
       : `rejected: ${safeField(r.reason ?? "unknown", 240)}`;
     lines.push(`[${SERVER_NAME} ${nonce}]   ${safeField(r.runId, 80, false)}${state}: ${detail}`);
   }
