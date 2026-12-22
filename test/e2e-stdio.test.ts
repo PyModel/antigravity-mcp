@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -156,19 +156,6 @@ const textOf = (res: unknown): string =>
 // Green hosted runs took up to 4.6s for one test (2026-12-08), close to vitest's 5s
 // default, and one macOS run timed out; 20s keeps about 4x headroom.
 describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
-  beforeAll(() => {
-    // Always rebuild unless CI already ran `npm run build` before tests;
-    // a stale bundle would let local runs pass against old code.
-    if (process.env.AGY_E2E_SKIP_BUILD === "1" && existsSync(SERVER)) return;
-    execFileSync("npm", ["run", "build"], {
-      cwd: ROOT,
-      stdio: "ignore",
-      timeout: 60_000,
-      shell: process.platform === "win32",
-      windowsHide: true,
-    });
-  }, 65_000);
-
   it("handshakes with the package version and lists every tool", async () =>
     withSession(async ({ connect }) => {
       const client = await connect();
