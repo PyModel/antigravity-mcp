@@ -1,4 +1,9 @@
-import { execFile } from "node:child_process";
+import {
+  execFile,
+  type ChildProcess,
+  type ExecFileException,
+  type ExecFileOptionsWithStringEncoding,
+} from "node:child_process";
 
 /**
  * The bridge's own git commands. They run outside the sandbox, often in a repository
@@ -52,10 +57,26 @@ export interface GitConfigEntry {
 /** `timeout` says nothing about the repository; `error` is git's own, repeatable answer. */
 export type GitAnswer<T> = T | "timeout" | "error";
 
+/**
+ * Starts git, and gives every failure to `done`. Node throws for some of them, such as a
+ * `cwd` that is a file, and a throw in a promise nobody awaits yet ends the whole server.
+ */
+export function startGit(
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding,
+  done: (err: ExecFileException | null, stdout: string) => void,
+): ChildProcess | undefined {
+  try {
+    return execFile("git", args, options, done);
+  } catch (err) {
+    done(err as ExecFileException, "");
+    return undefined;
+  }
+}
+
 export function askGit(cwd: string, args: string[], input?: Buffer): Promise<GitAnswer<string>> {
   return new Promise((resolve) => {
-    const child = execFile(
-      "git",
+    const child = startGit(
       args,
       {
         cwd,
@@ -66,8 +87,8 @@ export function askGit(cwd: string, args: string[], input?: Buffer): Promise<Git
       },
       (err, stdout) => resolve(!err ? stdout : err.killed ? "timeout" : "error"),
     );
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(input);
+    child?.stdin?.on("error", () => {});
+    child?.stdin?.end(input);
   });
 }
 
