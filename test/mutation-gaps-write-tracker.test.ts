@@ -177,6 +177,8 @@ describe("a file that a scan did not reach", () => {
   const fill = (prefix: string) => {
     const root = tempDir(prefix);
     for (const n of NAMES) writeFileSync(path.join(root, n), n, { mode: 0o644 });
+    // A whole second, so that `edit` can put exactly this time back.
+    utimesSync(path.join(root, "edited"), 1_700_000_000, 1_700_000_000);
     return root;
   };
   /** The same size and time as before, so only the change time of the file tells. */
@@ -233,20 +235,61 @@ describe("a file that a scan did not reach", () => {
     expect(summary.reason).toBe("write-tracking hash exceeded 10s");
   });
 
-  it("is not called added because only the earlier scan reached the file limit", async () => {
-    const root = fill("agy-gap-limit-");
+  it("is reported with a moved folder, and out of scope, when the earlier scan was cut off", async () => {
+    const root = tempDir("agy-gap-moved-");
     fixtureGit(root, ["init", "-q"]);
-    const opts = { maxFiles: 2 };
+    mkdirSync(path.join(root, "old"));
+    for (const n of ["a", "b"]) writeFileSync(path.join(root, "old", n), n);
+    writeFileSync(path.join(root, ".gitignore"), "cache\n");
+    mkdirSync(path.join(root, "cache"));
+    for (const n of ["x", "y", "z"]) writeFileSync(path.join(root, "cache", n), n);
+    const opts = { maxFiles: 4 };
     const before = await captureFileManifest([root], opts);
-    rmSync(path.join(root, "chmod"));
+    renameSync(path.join(root, "old"), path.join(root, "new"));
     const after = await captureFileManifest([root], { ...opts, previous: before });
-    // "gone" moved up into the limit. As if the first scan had begun long after it was written:
-    before.partlyListedAt! += 60_000;
+    const summary = await diffFileManifests(before, after, {
+      cwd: root,
+      allowedWritePaths: [path.join(root, "old")],
+    });
+    const moved = ["a", "b"].map((n) => path.join("new", n));
+    expect(statusOf(summary)).toEqual({
+      ...Object.fromEntries(moved.map((n) => [n, "added"])),
+      [path.join("old", "a")]: "deleted",
+      [path.join("old", "b")]: "deleted",
+    });
+    expect(summary.scopeViolations).toEqual(moved.map((n) => path.join(root, n)));
+  });
+
+  it("is hashed again above the limit for reused hashes when the earlier scan did not read it", async () => {
+    const root = tempDir("agy-gap-many-");
+    for (let i = 0; i < 1_501; i++) writeFileSync(path.join(root, `f${i}`), "x");
+    const clock = runOutOfTimeAfter(0);
+    const before = await captureFileManifest([root]);
+    clock.mockRestore();
+    writeFileSync(path.join(root, "f7"), "changed");
+    const after = await captureFileManifest([root], { previous: before });
+    expect([...after.files.values()].filter((f) => f.unread)).toEqual([]);
     const summary = await diffFileManifests(before, after, { cwd: root });
-    expect(statusOf(summary)).toEqual({ chmod: "deleted" });
-    before.partlyListedAt! -= 120_000;
-    const newer = await diffFileManifests(before, after, { cwd: root });
-    expect(statusOf(newer)).toEqual({ chmod: "deleted", gone: "added" });
+    expect(statusOf(summary)).toEqual({ f7: "modified" });
+  });
+
+  it("is reported without a hash, or counted as unchecked, when time runs out again", async () => {
+    const root = fill("agy-gap-late-twice-");
+    const before = await captureFileManifest([root]);
+    edit(root);
+    const late = runOutOfTimeAfter(0, 2);
+    const after = await captureFileManifest([root], { previous: before });
+    late.mockRestore();
+    const changesAt = async (now: number) => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now).mockReturnValueOnce(0);
+      const summary = await diffFileManifests(before, after, { cwd: root });
+      clock.mockRestore();
+      return summary;
+    };
+    const unread = (await changesAt(11_000)).changedFiles.find((c) => c.path === "edited");
+    expect(unread?.afterHash).toMatch(/^unread:/);
+    const { reason } = await changesAt(16_000);
+    expect(reason).toMatch(/^write-tracking hash exceeded 10s; \d file\(s\) could not be checked/);
   });
 
   it("is not called deleted because a full hooks folder pushed it past the limit", async () => {
@@ -255,22 +298,47 @@ describe("a file that a scan did not reach", () => {
     const hooks = path.join(root, ".git", "hooks");
     rmSync(hooks, { recursive: true, force: true });
     mkdirSync(hooks);
-    for (let i = 0; i < 1_000; i++) writeFileSync(path.join(hooks, `m${1_000 + i}`), "x");
-    const summary = await changesOf(root, () => writeFileSync(path.join(hooks, "aaa"), "y"));
-    expect(statusOf(summary)).toEqual({ [path.join(".git", "hooks", "aaa")]: "added" });
+    for (let i = 0; i < 999; i++) writeFileSync(path.join(hooks, `m${1_000 + i}`), "x");
+    // Git runs what a link leads to, so that is what a scan looks at.
+    if (POSIX) symlinkSync("m1000", path.join(hooks, "z-link"));
+    else writeFileSync(path.join(hooks, "z-link"), "x");
+    const hook = (name: string) => path.join(".git", "hooks", name);
+    const added = await changesOf(root, () => writeFileSync(path.join(hooks, "aaa"), "y"));
+    expect(statusOf(added)).toEqual({ [hook("aaa")]: "added" });
   });
 
-  it.each([undefined, 1])(
-    "is called deleted after a rename that only changes its case (limit %s)",
-    async (maxFiles) => {
-      const root = tempDir("agy-gap-case-");
-      writeFileSync(path.join(root, "Foo.ts"), "x");
-      const summary = await changesOf(
-        root,
-        () => renameSync(path.join(root, "Foo.ts"), path.join(root, "foo.ts")),
-        { maxFiles },
-      );
-      expect(statusOf(summary)).toEqual({ "Foo.ts": "deleted", "foo.ts": "added" });
+  it.each([
+    ["its case", "Foo.ts", "foo.ts"],
+    ["the form of its accents", "caf\u00e9", "cafe\u0301"],
+    ["the case of its folder", path.join("Dir", "f"), path.join("dir", "f")],
+  ])("is called deleted after a rename that only changes %s", async (_what, from, to) => {
+    const root = tempDir("agy-gap-spelling-");
+    mkdirSync(path.dirname(path.join(root, from)), { recursive: true });
+    writeFileSync(path.join(root, from), "x");
+    const [old, renamed] = [from, to].map((n) => path.join(root, n.split(path.sep)[0]!));
+    const summary = await changesOf(root, () => renameSync(old!, renamed!));
+    expect(statusOf(summary)).toEqual({ [from]: "deleted", [to]: "added" });
+  });
+
+  it.runIf(POSIX).each(["link", "file"])(
+    "is called deleted, and keeps its backup, when a %s takes the place of its folder",
+    async (kind) => {
+      vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-swapped-cache-"));
+      const root = tempDir("agy-gap-swapped-");
+      const elsewhere = path.join(tempDir("agy-gap-elsewhere-"), "dir");
+      const dir = path.join(root, "dir");
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, "file"), "content");
+      const before = await captureFileManifest([root]);
+      const backup = await createPreRunBackup("run_swapped", before);
+      renameSync(dir, elsewhere);
+      if (kind === "link") symlinkSync(elsewhere, dir);
+      else writeFileSync(dir, "x");
+      const after = await captureFileManifest([root], { previous: before });
+      const summary = await diffFileManifests(before, after, { cwd: root });
+      expect(statusOf(summary)).toEqual({ dir: "added", [path.join("dir", "file")]: "deleted" });
+      const saved = await finalizeBackup(backup, summary);
+      expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
     },
   );
 
@@ -289,7 +357,9 @@ describe("a file that a scan did not reach", () => {
         const after = await captureFileManifest([root], { previous: before });
         const summary = await diffFileManifests(before, after, { cwd: root });
         expect(summary.totalChanged).toBe(0);
-        expect(summary.reason).toBe("1 file(s) could not be checked after the run");
+        expect(summary.reason).toBe(
+          "1 file(s) could not be checked after the run; 1 folder(s) could not be listed after the run",
+        );
         const saved = await finalizeBackup(backup, summary);
         expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
       } finally {

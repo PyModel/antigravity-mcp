@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, type Stats } from "node:fs";
+import { createReadStream, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -37,8 +37,8 @@ const MAX_REPORTED_CHANGES = 200;
 const DEADLINE_MS = 10_000;
 const IO_CONCURRENCY = 24;
 const REHASH_ALWAYS_LIMIT = 1_500;
-/** How far the times of a file system can be behind the clock (FAT: two seconds). */
-const FILE_TIME_LAG_MS = 2_000;
+/** After its time for hashing, a scan may still take this long to look at the other files. */
+const STAT_GRACE_MS = 5_000;
 
 export interface FileEntry {
   absPath: string;
@@ -61,8 +61,8 @@ export interface FileManifest {
   roots: string[];
   files: Map<string, FileEntry>;
   incompleteReason?: string;
-  /** Set when the scan ended before it had listed every file: the time it started. */
-  partlyListedAt?: number;
+  /** Folders that are there, but could not be listed. */
+  unlistedDirs?: ReadonlySet<string>;
   /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
   gitignoredSkipped?: boolean;
   /** Where git's hooks and configuration were read from; the next scan looks there again. */
@@ -130,7 +130,10 @@ async function hashFile(
   }
 }
 
-/** A write, a rename or a chmod moves `ctimeMs`, and `utimes` cannot put it back. */
+/**
+ * A write, a rename or a chmod moves `ctimeMs`. Unlike `mtimeMs`, a program cannot put it
+ * back, except on file systems that do not keep one, such as FAT.
+ */
 type FileStat = Pick<Stats, "mode" | "size" | "mtimeMs" | "ctimeMs" | "ino">;
 
 const untouched = (a: FileStat, b: FileStat): boolean =>
@@ -165,6 +168,10 @@ async function readEntry(
     ...(late ? { unread: true } : {}),
   };
 }
+
+/** True when an error says that there is no such file, and not only that it cannot be read. */
+const isGone = (err: unknown): boolean =>
+  ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
 
 async function runPool<T>(
   items: T[],
@@ -220,8 +227,7 @@ export async function captureFileManifest(
     ]),
   ];
   const maxFiles = opts.maxFiles ?? MAX_FILES;
-  const startedAt = Date.now();
-  const deadline = startedAt + DEADLINE_MS;
+  const deadline = Date.now() + DEADLINE_MS;
   const files = new Map<string, FileEntry>();
   const primaryRoot = roots[0] ?? process.cwd();
   let incompleteReason: string | undefined;
@@ -231,6 +237,7 @@ export async function captureFileManifest(
   const toProcess: { absPath: string; relPath: string }[] = [];
   const seen = new Set<string>();
   const nestedDotGits: string[] = [];
+  const unlistedDirs = new Set<string>();
 
   const addFile = (absPath: string) => {
     if (seen.has(absPath)) return;
@@ -253,7 +260,8 @@ export async function captureFileManifest(
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      if (!isGone(err)) unlistedDirs.add(dir);
       return;
     }
     for (const entry of entries) {
@@ -374,13 +382,14 @@ export async function captureFileManifest(
   };
   const controlScan = scanControl();
 
-  const partlyListed = incompleteReason !== undefined;
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
 
   await runPool(toProcess, IO_CONCURRENCY, async (file) => {
-    const late = Date.now() > deadline;
+    const now = Date.now();
+    const late = now > deadline;
     if (late) incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS / 1000}s`;
+    if (now > deadline + STAT_GRACE_MS) return;
     try {
       const st = await lstat(file.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
@@ -405,7 +414,7 @@ export async function captureFileManifest(
     files,
     control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
-    ...(partlyListed ? { partlyListedAt: startedAt } : {}),
+    ...(unlistedDirs.size ? { unlistedDirs } : {}),
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
     ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
@@ -467,6 +476,33 @@ export function findWriteScopeViolations(
 }
 
 /**
+ * Looks up a path the way a scan finds it: folder by folder, by its exact name, and never
+ * through a link. `lstat` alone also finds a file by another spelling of its name on some
+ * disks, and by a link that took the place of its folder.
+ */
+function treeLookup(roots: readonly string[]) {
+  const listings = new Map<string, Promise<Map<string, Dirent> | undefined>>();
+  const read = async (dir: string) => {
+    const anchored = roots.includes(dir) || !roots.some((root) => isEqualOrInside(dir, root));
+    if (!anchored && !(await entryAt(dir))?.isDirectory()) return undefined;
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      return new Map(entries.map((entry) => [entry.name, entry]));
+    } catch (err) {
+      if (isGone(err)) return undefined;
+      throw err;
+    }
+  };
+  const entryAt = async (file: string): Promise<Dirent | undefined> => {
+    const dir = path.dirname(file);
+    let listing = listings.get(dir);
+    if (!listing) listings.set(dir, (listing = read(dir)));
+    return (await listing)?.get(path.basename(file));
+  };
+  return entryAt;
+}
+
+/**
  * The files after the run, with what the later scan missed because it ran out of time or a
  * limit cut it off. `unknown` holds the files that could not be looked at.
  */
@@ -477,35 +513,43 @@ async function completeScan(before: FileManifest, after: FileManifest) {
     const a = after.files.get(b.absPath);
     return !a || (a.unread && !untouched(b, a));
   });
-  const inodes = new Map(
-    missed.length ? [...files.values()].map((f) => [f.absPath.toLowerCase(), f.ino]) : [],
-  );
-  const targets = [...(after.control ?? []), ...(before.control ?? [])];
+  const entryAt = treeLookup(before.roots);
   const deadline = Date.now() + DEADLINE_MS;
   await runPool(missed, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
+    const now = Date.now();
+    if (now > deadline + STAT_GRACE_MS) {
+      // One that the scan listed has moved its change time, so it is reported as it is.
+      if (!files.has(absPath)) unknown.add(relPath);
+      return;
+    }
+    files.delete(absPath);
     try {
-      const st = await lstat(absPath);
-      if (!st.isFile() && !st.isSymbolicLink()) {
-        files.delete(absPath);
+      const entry = await entryAt(absPath);
+      if (!entry?.isFile() && !entry?.isSymbolicLink()) return;
+      if (b.gitState !== undefined) {
+        const read = await readControlFile({ path: absPath, kind: "file" });
+        if (read) files.set(absPath, { ...b, ...read, gitState: read.state });
         return;
       }
-      // On a disk that ignores case, the old name still finds a file renamed only in case.
-      if (!files.has(absPath) && inodes.get(absPath.toLowerCase()) === st.ino) return;
-      if (b.gitState !== undefined) {
-        const target = targets.find((t) => t.path === absPath && t.kind !== "dir");
-        const read = await readControlFile(target ?? { path: absPath, kind: "file" });
-        if (read) files.set(absPath, { ...b, ...read, gitState: read.state });
-      } else {
-        files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, Date.now() > deadline));
-      }
+      const st = await lstat(absPath);
+      files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, now > deadline));
     } catch (err) {
-      const { code } = err as NodeJS.ErrnoException;
-      if (code === "ENOENT" || code === "ENOTDIR") files.delete(absPath);
-      else unknown.add(relPath);
+      if (!isGone(err)) unknown.add(relPath);
     }
   });
   return { files, unknown };
+}
+
+/** Why a report can miss a change, or name one that was none. */
+function doubtAbout(before: FileManifest, after: FileManifest, unknown: number) {
+  const locked = [...(after.unlistedDirs ?? [])].filter((dir) => !before.unlistedDirs?.has(dir));
+  const reasons = [
+    before.incompleteReason ?? after.incompleteReason,
+    unknown && `${unknown} file(s) could not be checked after the run`,
+    locked.length && `${locked.length} folder(s) could not be listed after the run`,
+  ];
+  return reasons.filter(Boolean).join("; ") || undefined;
 }
 
 /** Computes the exact list of added/modified/deleted/mode_changed files with before/after hashes. */
@@ -523,7 +567,6 @@ export async function diffFileManifests(
   const allPaths = new Set([...before.files.keys(), ...afterFiles.keys()]);
   const rawChanges: { absPath: string; entry: ChangedFile }[] = [];
   const isOutside = (file: string) => !before.roots.some((root) => isEqualOrInside(file, root));
-  const listedSince = (before.partlyListedAt ?? 0) - FILE_TIME_LAG_MS;
 
   for (const absPath of [...allPaths].sort()) {
     const b = before.files.get(absPath);
@@ -534,8 +577,6 @@ export async function diffFileManifests(
     if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
       continue;
     }
-    // Older than a first scan that did not list everything: it was there, and did not change.
-    if (!b && a && a.gitState === undefined && a.ctimeMs < listedSince) continue;
     if (b && !a && unknown.has(b.relPath)) continue;
     if (b && a && (b.unread || a.unread) && untouched(b, a)) continue;
     if (!b && a) {
@@ -627,10 +668,7 @@ export async function diffFileManifests(
     : [];
 
   const truncated = rawChanges.length > MAX_REPORTED_CHANGES;
-  const reason =
-    before.incompleteReason ??
-    after.incompleteReason ??
-    (unknown.size ? `${unknown.size} file(s) could not be checked after the run` : undefined);
+  const reason = doubtAbout(before, after, unknown.size);
   const unscannedDirs = [
     ...new Set([...(before.unscannedDirs ?? []), ...(after.unscannedDirs ?? [])]),
   ];
