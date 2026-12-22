@@ -161,7 +161,7 @@ describe("the size of the next release", () => {
     "feat!: drop Node 20",
     "fix(api)!: rename a field",
     "fix: rename a field\n\nBREAKING CHANGE: the old name is gone",
-    "chore: pick a version\n\nRelease-As: 3.1.0",
+    "fix: rename a field\n\nBREAKING-CHANGE:\nthe old name is gone",
   ])("stays with the normal rules after %j", (message) => {
     expect(chooseReleaseConfig([...fixes(LARGE_FIX_SET), message])).toBe(DEFAULT_CONFIG);
   });
@@ -196,6 +196,11 @@ describe("the size of the next release", () => {
     expect(job).toContain("fetch-depth: 0");
     expect(job).toContain("run: node scripts/release-config.mjs");
     expect(job).toContain("config-file: ${{ steps.size.outputs.config }}");
+    // The second run needs the same version of the action, and the heading of the changelog.
+    const pins = [...job.matchAll(/release-please-action@(\S+)/g)].map((m) => m[1]);
+    expect(pins).toEqual([pins[0], pins[0]]);
+    const heading = /contains\(steps\.release\.outputs\.pr, '(.+)'\)/.exec(job)?.[1];
+    expect(readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8")).toContain(`\n${heading}\n`);
     const printed = execFileSync(process.execPath, ["scripts/release-config.mjs"], {
       cwd: ROOT,
       encoding: "utf8",

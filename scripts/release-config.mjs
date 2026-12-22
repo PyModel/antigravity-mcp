@@ -6,7 +6,8 @@
  * minor version and `fix` a patch. Many fixes change a lot for users, but would still
  * be a patch, so from `LARGE_FIX_SET` fixes on the config that always gives a minor
  * version applies. That config would also turn a major version into a minor one, so a
- * breaking change or a `Release-As` footer always keeps the normal config.
+ * breaking change keeps the normal config. This script knows the usual forms of one; for
+ * the others, release.yml looks at the notes that release-please wrote.
  *
  * The action reads the config from the repository and ignores a version strategy given
  * by the workflow, which is why there are two files.
@@ -22,14 +23,14 @@ export const MINOR_CONFIG = "release-please-config.minor.json";
 export const LARGE_FIX_SET = 5;
 
 const SUBJECT_RE = /^(\w+)(?:\([^)]*\))?(!)?: /;
-const DECIDED_RE = /^(?:BREAKING[ -]CHANGE|Release-As): /im;
+const BREAKING_RE = /^BREAKING[ -]CHANGE\b/m;
 
 /** @param messages full commit messages since the last release */
 export function chooseReleaseConfig(messages) {
   let fixes = 0;
   for (const message of messages) {
     const [, type, breaking] = SUBJECT_RE.exec(message) ?? [];
-    if (breaking || DECIDED_RE.test(message)) return DEFAULT_CONFIG;
+    if (breaking || BREAKING_RE.test(message)) return DEFAULT_CONFIG;
     if (type?.toLowerCase() === "fix") fixes++;
   }
   return fixes >= LARGE_FIX_SET ? MINOR_CONFIG : DEFAULT_CONFIG;

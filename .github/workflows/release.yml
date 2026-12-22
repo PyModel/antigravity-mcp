@@ -30,7 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # The size of a release depends on every commit since the last tag.
+          # The size of a release depends on every commit since the last tag, up to the tip
+          # that release-please reads. The commit of a repeated run can be older.
+          ref: main
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -69,6 +71,17 @@ jobs:
         with:
           token: ${{ steps.bot_token.outputs.token || secrets.GITHUB_TOKEN }}
           config-file: ${{ steps.size.outputs.config }}
+          manifest-file: .release-please-manifest.json
+      # release-please knows more forms of a breaking change than the step above, such as an
+      # override in the text of a merged pull request. Its own notes decide.
+      - name: Give a breaking change its major version
+        if: >-
+          steps.size.outputs.config != 'release-please-config.json' &&
+          contains(steps.release.outputs.pr, '### ⚠ BREAKING CHANGES')
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          token: ${{ steps.bot_token.outputs.token || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
       - name: Style the release PR, commit, and notes, and thank contributors
         if: steps.release.outputs.prs_created == 'true' || steps.release.outputs.release_created == 'true'
