@@ -41,6 +41,16 @@ export interface DrainState {
   safeToUpdate: boolean;
 }
 
+/** What "safe to update" does not promise while only the asking session drains. */
+export function sessionDrainNote(drain?: DrainState): string[] {
+  return drain?.sessionOnly
+    ? [
+        "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
+          "and other sessions can still start runs; `antigravity-mcp daemon stop --drain` drains them all.",
+      ]
+    : [];
+}
+
 /** Builds a `not_started` failure when the bridge is draining for upgrade/restart (`AG-21`). */
 export function drainingError(state: DrainState): AgyFailure {
   const remaining = `${state.inFlight} running, ${state.queued} queued`;

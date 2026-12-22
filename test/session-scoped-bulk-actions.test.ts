@@ -222,6 +222,10 @@ describe("bulk actions on a bridge that several sessions share", () => {
     const other = await b.start("b goes on");
     await until(other, "running");
 
+    for (const detail of ["live", "full"])
+      expect(textOf(await a.call("agy_status", { detail }))).toContain(
+        "other sessions can still start runs",
+      );
     const drainOf = async (s: typeof a) =>
       structuredOf(await s.call("agy_status", { detail: "live" })).drain;
     // Exactly the fields of the published output schema.
@@ -249,6 +253,9 @@ describe("bulk actions on a bridge that several sessions share", () => {
       const drained = textOf(await s.call("cancel_run", { drain: true }));
       expect(drained).toContain("drain mode: ON");
       expect(drained).not.toContain("this session only");
+      expect(textOf(await s.call("agy_status", { detail: "full" }))).not.toContain(
+        "this session only",
+      );
       expect(textOf(await s.call("delegate", { prompt: "new", cwd: "/tmp" }))).toContain(
         "Bridge is draining",
       );

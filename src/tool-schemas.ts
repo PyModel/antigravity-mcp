@@ -143,8 +143,13 @@ export const CANCEL_RUN_SCHEMA = z
     all_queued: z
       .boolean()
       .optional()
-      .describe("Dequeue every waiting run without interrupting currently running runs."),
-    all: z.boolean().optional().describe("Cancel or pause every queued and currently running run."),
+      .describe(
+        "Dequeue every waiting run of this session without interrupting currently running runs.",
+      ),
+    all: z
+      .boolean()
+      .optional()
+      .describe("Cancel or pause every queued and currently running run of this session."),
     pause: z
       .boolean()
       .optional()
@@ -155,7 +160,7 @@ export const CANCEL_RUN_SCHEMA = z
       .boolean()
       .optional()
       .describe(
-        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0.",
+        "Enter (`true`) or exit (`false`) drain mode for upgrades/restarts: refuses new dispatches of this session cleanly while letting running and already-queued runs finish (combine with `all_queued: true` to dequeue waiting runs too). Reports `safe_to_update` once active and queued counts hit 0; on a shared daemon, other sessions can still start runs after that.",
       ),
   })
   .refine(
@@ -181,7 +186,7 @@ export const STEER_RUN_SCHEMA = z
       .boolean()
       .optional()
       .describe(
-        "When true, broadcast the steering message to every queued or running non-fanout run owned by this bridge.",
+        "When true, broadcast the steering message to every queued or running non-fanout run of this session. Name a run of another session by its `run_id`.",
       ),
     mode: z
       .enum(["append", "replace", "interrupt"])

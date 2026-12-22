@@ -1,4 +1,4 @@
-import type { DrainState } from "./delegation-types.js";
+import { sessionDrainNote, type DrainState } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { SERVER_NAME } from "./identity.js";
 import type { CancelResult } from "./run-manager.js";
@@ -310,12 +310,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
           : `drain mode: ON - refusing new dispatches; waiting for ${drain.inFlight} in-flight, ${drain.queued} queued run(s) before safe_to_update`
         : `drain mode: OFF - accepting new dispatches (${drain.inFlight} in-flight, ${drain.queued} queued)`,
     );
-    if (drain.sessionOnly) {
-      lines.push(
-        "this drain stops new runs of this session only. The counts include every session on the shared daemon, " +
-          "and other sessions can still start runs; `antigravity-mcp daemon stop --drain` drains them all.",
-      );
-    }
+    lines.push(...sessionDrainNote(drain));
   }
   for (const c of res.pending ?? [])
     lines.push(`stop pending: ${c.runId} is ${c.state}. Check get_run before retrying.`);

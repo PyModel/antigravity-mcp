@@ -4,7 +4,7 @@ import type { AccountQuota } from "./account-quota.js";
 import { formatQueueBlocker } from "./concurrency.js";
 import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
 import type { Delegator, DelegatorStatus } from "./delegation.js";
-import type { ClientSession } from "./delegation-types.js";
+import { sessionDrainNote, type ClientSession } from "./delegation-types.js";
 import { redactDeep } from "./egress.js";
 import { classifyMessage } from "./failure.js";
 import type { FaultEntry, FaultLog } from "./fault-log.js";
@@ -169,6 +169,7 @@ export function renderLiveStatus(
           status.drain.safeToUpdate
             ? "drain mode: ON - SAFE TO UPDATE (0 in flight, 0 queued)"
             : `drain mode: ON - waiting for ${status.drain.inFlight} in flight, ${status.drain.queued} queued`,
+          ...sessionDrainNote(status.drain),
         ]
       : []),
     ...(loginLine ? [loginLine] : []),
