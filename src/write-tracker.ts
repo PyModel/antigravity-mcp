@@ -437,7 +437,8 @@ export async function captureFileManifest(
       }
       const prev = skipUnchangedHash ? prevFiles?.get(file.absPath) : undefined;
       const place = leadsTo.get(file.absPath);
-      const known = prev && !prev.unread && place === undefined && untouched(prev, st);
+      const isLink = place !== undefined || opts.previous?.leadsTo?.has(file.absPath);
+      const known = prev && !prev.unread && !isLink && untouched(prev, st);
       files.set(file.absPath, known ? prev : await readEntry(file, st, late, place));
     } catch {
       // Vanished mid-scan; diff will reflect actual after-state.
@@ -612,7 +613,8 @@ async function completeScan(before: FileManifest, after: FileManifest) {
         return;
       }
       const place = after.leadsTo?.get(absPath);
-      const same = place === undefined && untouched(b, st);
+      const isLink = place !== undefined || before.leadsTo?.has(absPath);
+      const same = !isLink && untouched(b, st);
       files.set(absPath, same ? b : await readEntry(b, st, now > deadline, place));
     } catch (err) {
       if (isGone(err)) return;

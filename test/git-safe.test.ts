@@ -366,6 +366,58 @@ describe("a workspace root that is a file, where git cannot start", () => {
     },
   );
 
+  it.runIf(process.platform !== "win32").each([
+    ["in the workspace", 0],
+    ["outside of it", 0],
+    ["in a workspace with too many files to hash again", 1_501],
+  ])("is reported when it is %s and an untouched link leads elsewhere", async (where, files) => {
+    const { cwd } = twoRoots();
+    for (let i = 0; i < files; i++) writeFileSync(path.join(cwd, `f${i}`), "");
+    const dir = scratch();
+    for (const version of ["v1", "v2"]) {
+      mkdirSync(path.join(dir, version));
+      writeFileSync(path.join(dir, version, "file"), version);
+    }
+    const current = path.join(dir, "current");
+    const base = where === "outside of it" ? scratch() : cwd;
+    const [root, back] = ["root", "back"].map((n) => path.join(base, n));
+    symlinkSync("v1", current);
+    symlinkSync(path.join(current, "file"), root!);
+    // This one leads to v1 wherever `current` leads.
+    symlinkSync(`${current}/../v1/file`, back!);
+    const roots = [cwd, root!, back!];
+    const before = await captureFileManifest(roots);
+    const changes = async () => {
+      const after = await captureFileManifest(roots, { previous: before });
+      const { changedFiles } = await diffFileManifests(before, after, { cwd });
+      return changedFiles.map((f) => `${f.status} ${path.resolve(cwd, f.path)}`).sort();
+    };
+    expect(await changes()).toEqual([]);
+    for (const target of ["v2", "current"]) {
+      rmSync(current);
+      symlinkSync(target, current);
+      const lost = target === "current" ? [`modified ${back}`] : [];
+      expect(await changes(), target).toEqual([...lost, `modified ${root}`]);
+    }
+  });
+
+  it.runIf(process.platform !== "win32")("adds no doubt about a new file it leads to", async () => {
+    const { cwd } = twoRoots();
+    const root = path.join(cwd, "root");
+    writeFileSync(root, "");
+    const before = await captureFileManifest([cwd, root]);
+    rmSync(root);
+    writeFileSync(path.join(cwd, "new"), "");
+    symlinkSync("new", root);
+    const after = await captureFileManifest([cwd, root], { previous: before });
+    const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+    expect(changedFiles.map((f) => `${f.status} ${f.path}`)).toEqual([
+      "added new",
+      "modified root",
+    ]);
+    expect(reason).toBeUndefined();
+  });
+
   it.runIf(process.platform !== "win32")(
     "is not reported when it leads to scratch output, or when its folder leads nowhere",
     async () => {
