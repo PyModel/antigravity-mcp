@@ -14,10 +14,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import * as fc from "fast-check";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   captureFileManifest,
   createPreRunBackup,
@@ -95,7 +95,13 @@ function temp(): string {
   temps.push(dir);
   return dir;
 }
+// The model knows only the fixture's .gitignore, so a personal ignore rule must not apply.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_GLOBAL", devNull);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+});
 afterAll(() => {
+  vi.unstubAllEnvs();
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });
 });
 
