@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -120,6 +121,8 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
           .map(Number)
           .filter((p) => Number.isFinite(p))
       : [];
+  /** Lets every run with `@@HOLD` in its prompt finish. */
+  const release = () => writeFileSync(path.join(pids, "release"), "");
   const cleanup = async () => {
     await stopDaemon("force", env, work).catch(() => {});
     await stopDaemon("force", env).catch(() => {});
@@ -132,7 +135,7 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
     }
     rmSync(dir, { recursive: true, force: true });
   };
-  return { dir, work, tmp, env, agyPids, cleanup };
+  return { dir, work, tmp, env, agyPids, release, cleanup };
 }
 
 async function openClient(env: Record<string, string>, cwd?: string) {
@@ -180,7 +183,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     // 1. Background run
     const bgRes = await c1.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:700 bg-survive", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD bg-survive", cwd: s.work, background: true },
     });
     const bgText = textOf(bgRes);
     const bgRunId = /\brun:\s*(\S+)/.exec(bgText)?.[1];
@@ -190,7 +193,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     const syncPromise = c1.client
       .callTool({
         name: "delegate",
-        arguments: { prompt: "@@DELAY:900 sync-survive", cwd: s.work },
+        arguments: { prompt: "@@HOLD sync-survive", cwd: s.work },
       })
       .catch(() => null);
 
@@ -208,13 +211,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         arguments: { detail: "live" },
       })) as { structuredContent?: { daemon?: { pid: number } } };
       expect(st2.structuredContent?.daemon?.pid).toBe(daemonPid);
+      s.release();
 
       // Fetch the background run to completion.
       const bgDone = await c2.client.callTool({
         name: "get_run",
         arguments: { run_id: bgRunId!, wait_sec: 10 },
       });
-      expect(textOf(bgDone)).toContain("delayed:");
+      expect(textOf(bgDone)).toContain("held:");
       expect(textOf(bgDone)).toContain("bg-survive");
 
       // Find and fetch the surviving sync run via list_runs + get_run.
@@ -231,7 +235,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         name: "get_run",
         arguments: { run_id: syncRunId!, wait_sec: 10 },
       });
-      expect(textOf(syncDone)).toContain("delayed:");
+      expect(textOf(syncDone)).toContain("held:");
       expect(textOf(syncDone)).toContain("sync-survive");
     } finally {
       await c2.close();
@@ -611,7 +615,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const bgRes = await c.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:800 drain-finish", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD drain-finish", cwd: s.work, background: true },
     });
     const runId = /\brun:\s*(\S+)/.exec(textOf(bgRes))?.[1];
     expect(runId).toBeTruthy();
@@ -634,6 +638,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(textOf(unlockRes)).toContain("cannot be cleared");
 
     // The active run must still complete, and the daemon must exit cleanly once idle.
+    s.release();
     const doneRes = await c.client.callTool({
       name: "get_run",
       arguments: { run_id: runId!, wait_sec: 10 },
