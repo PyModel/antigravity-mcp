@@ -61,9 +61,12 @@ const DEADLINE_MS = 10_000;
 const GIT_TIMEOUT_MS = DEADLINE_MS;
 const MAX_SUBMODULE_DEPTH = 10;
 
-/** True when an error says that there is no such file, and not only that it cannot be read. */
+/**
+ * True when an error says that there is no such file, and not only that it cannot be read.
+ * Links that only lead to each other (`ELOOP`) lead to no file either.
+ */
 export const isGone = (err: unknown): boolean =>
-  ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
+  ["ENOENT", "ENOTDIR", "ELOOP"].includes((err as NodeJS.ErrnoException).code ?? "");
 
 function normalizeDirPath(p: string, isWin: boolean): string {
   const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;

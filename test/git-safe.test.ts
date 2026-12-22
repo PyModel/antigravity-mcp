@@ -10,6 +10,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -344,7 +345,52 @@ describe("a workspace root that is a file, where git cannot start", () => {
       expect(await changes()).toEqual([[`deleted ${at("v1", "file")}`], undefined]);
       const empty = await captureFileManifest([cwd, root]);
       writeFileSync(at("v1", "file"), "new");
-      expect(await changes(empty)).toEqual([[`added ${at("v1", "file")}`], unseen]);
+      expect(await changes(empty)).toEqual([[`added ${at("v1", "file")}`], undefined]);
+      // A file that the first scan did look at is no doubt, whatever its folder is called.
+      writeFileSync(path.join(cwd, "file"), "");
+      point("nowhere");
+      const away = await captureFileManifest([cwd, root]);
+      point(cwd);
+      expect(await changes(away)).toEqual([["modified root"], undefined]);
+      const other = path.join(scratch(), "cwd");
+      symlinkSync(cwd, other);
+      const linked = [other, path.join(other, "root")];
+      point("nowhere");
+      const from = await captureFileManifest(linked);
+      point(cwd);
+      const after = await captureFileManifest(linked, { previous: from });
+      const summary = await diffFileManifests(from, after, { cwd: other });
+      expect(summary.changedFiles).toMatchObject([{ path: "root", status: "modified" }]);
+      expect(summary.changedFiles[0]!.afterHash).not.toBe(summary.changedFiles[0]!.beforeHash);
+      expect(summary.reason).toBeUndefined();
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "is not reported when it leads to scratch output, or when its folder leads nowhere",
+    async () => {
+      const { cwd } = twoRoots();
+      const output = path.join(scratch(), "output");
+      const root = path.join(cwd, "root");
+      symlinkSync(output, root);
+      const opts = { excludeDirs: [path.dirname(output)] };
+      const changes = async (act: () => void, roots: string[]) => {
+        const before = await captureFileManifest(roots, opts);
+        act();
+        const after = await captureFileManifest(roots, { ...opts, previous: before });
+        const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+        return [changedFiles.map((f) => `${f.status} ${f.path}`), reason];
+      };
+      expect(await changes(() => writeFileSync(output, "x"), [cwd, root])).toEqual([[], undefined]);
+      const file = path.join(cwd, "dir", "file");
+      mkdirSync(path.dirname(file));
+      writeFileSync(file, "");
+      const loop = () => {
+        rmSync(path.dirname(file), { recursive: true });
+        symlinkSync("dir", path.dirname(file));
+      };
+      const lost = ["added dir", `deleted ${path.join("dir", "file")}`];
+      expect(await changes(loop, [cwd, file])).toEqual([lost, undefined]);
     },
   );
 
@@ -401,6 +447,30 @@ describe("a workspace root that is a file, where git cannot start", () => {
     expect(treeChanged(locked, missing)).toBeUndefined();
     expect(treeChanged(seen, tooLarge)).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "counts as seen when it could not be read, but not below a locked folder",
+    async () => {
+      const parent = scratch();
+      const [dir, missing] = ["dir", "missing"].map((n) => path.join(parent, n));
+      mkdirSync(dir!, { mode: 0o000 });
+      const [unread, absent] = [await snapshotTree(dir!), await snapshotTree(missing!)];
+      expect([unread, absent]).toMatchObject([
+        { method: "none", exists: true },
+        { method: "none", exists: false },
+      ]);
+      chmodSync(parent, 0o000);
+      try {
+        const locked = await snapshotTree(missing!);
+        expect(locked.exists).toBeUndefined();
+        expect(treeChanged(absent, locked)).toBeUndefined();
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+      rmdirSync(dir!);
+      expect(treeChanged(unread, await snapshotTree(dir!))).toBe(true);
+    },
+  );
 
   it.each([
     ["the working directory is a file", process.execPath],
