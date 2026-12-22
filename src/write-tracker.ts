@@ -21,7 +21,7 @@ import {
 import { SAFE_GIT, safeGitEnv, startGit } from "./git-safe.js";
 import { captureGitAfter, captureGitBefore, type GitBeforeSnapshot } from "./git-truth.js";
 import type { ChangedFile, WriteSummary } from "./run-store.js";
-import { ALWAYS_SKIP, matchesAnyDir, TOP_SKIP } from "./worktree.js";
+import { ALWAYS_SKIP, isGone, matchesAnyDir, TOP_SKIP } from "./worktree.js";
 import {
   createPreRunBackup,
   finalizeBackup,
@@ -59,6 +59,8 @@ export interface FileEntry {
 
 export interface FileManifest {
   roots: string[];
+  /** When the scan began. */
+  startedAt?: number;
   /** Those of `roots` that were read as such: none of them for a scan of `includePaths` only. */
   scannedRoots?: readonly string[];
   files: Map<string, FileEntry>;
@@ -178,10 +180,6 @@ async function readEntry(
   };
 }
 
-/** True when an error says that there is no such file, and not only that it cannot be read. */
-const isGone = (err: unknown): boolean =>
-  ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
-
 async function runPool<T>(
   items: T[],
   limit: number,
@@ -217,11 +215,18 @@ async function listGitNonIgnored(root: string): Promise<string[] | null> {
   }
 }
 
-/** A root that is a file, and what it leads to when it is a link. None for a folder. */
-async function filesOfRoot(root: string): Promise<string[]> {
+/**
+ * A root that is a file, and what it leads to when it is a link. None for a folder. When the
+ * link led elsewhere before the run, its new target is no new file unless the run wrote it.
+ */
+async function filesOfRoot(root: string, previous?: FileManifest): Promise<string[]> {
   try {
-    if (!(await stat(root)).isFile()) return [];
-    return (await lstat(root)).isSymbolicLink() ? [root, canonical(root)] : [root];
+    const st = await stat(root);
+    if (!st.isFile()) return [];
+    if (!(await lstat(root)).isSymbolicLink()) return [root];
+    const target = canonical(root);
+    const isOld = Math.trunc(st.ctimeMs) <= (previous?.startedAt ?? -Infinity);
+    return isOld && !previous?.files.has(target) ? [root] : [root, target];
   } catch {
     return [];
   }
@@ -246,7 +251,8 @@ export async function captureFileManifest(
     ]),
   ];
   const maxFiles = opts.maxFiles ?? MAX_FILES;
-  const deadline = Date.now() + DEADLINE_MS;
+  const startedAt = Date.now();
+  const deadline = startedAt + DEADLINE_MS;
   const files = new Map<string, FileEntry>();
   const primaryRoot = roots[0] ?? process.cwd();
   let incompleteReason: string | undefined;
@@ -338,7 +344,7 @@ export async function captureFileManifest(
         addFile(full);
       }
     } else {
-      const own = await filesOfRoot(root);
+      const own = await filesOfRoot(root, opts.previous);
       for (const file of own.filter((f) => !matchesAnyDir(f, excluded))) {
         if (toProcess.length < maxFiles) addFile(file);
         else incompleteReason = `more than ${maxFiles} files in tracked roots`;
@@ -423,7 +429,7 @@ export async function captureFileManifest(
     try {
       const st = await lstat(file.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
-      if (!late && !onTree.has(file.absPath)) {
+      if (!onTree.has(file.absPath)) {
         const entry = await entryAt(file.absPath).catch(() => undefined);
         if (entry) onTree.add(file.absPath);
       }
@@ -445,6 +451,7 @@ export async function captureFileManifest(
 
   return {
     roots,
+    startedAt,
     files,
     control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
@@ -556,7 +563,7 @@ async function completeScan(before: FileManifest, after: FileManifest) {
   const unknown = new Set<string>();
   // Only a file that was found by its own name must still have it.
   const needsName = ({ absPath, gitState }: FileEntry) =>
-    gitState !== undefined || Boolean(before.onTree?.has(absPath) && !before.named?.has(absPath));
+    gitState !== undefined || Boolean(before.onTree?.has(absPath));
   const second: FileEntry[] = [];
   for (const b of before.files.values()) {
     const a = after.files.get(b.absPath);
@@ -564,10 +571,12 @@ async function completeScan(before: FileManifest, after: FileManifest) {
     if (!a || lostName || (a.unread && !untouched(b, a))) second.push(b);
   }
   const controlDirs = second.filter((b) => b.gitState).map((b) => path.dirname(b.absPath));
-  const entryAt = treeLookup(
-    [...(before.scannedRoots ?? before.roots), ...controlDirs],
-    before.named,
-  );
+  const roots = before.scannedRoots ?? before.roots;
+  const inTree = treeLookup([...roots, ...controlDirs], before.named);
+  // A file that the caller gave is read wherever its folder leads.
+  const given = new Set([...roots, ...(before.named ?? [])]);
+  const inFolder = treeLookup([...given].map((file) => path.dirname(file)));
+  const entryAt = (file: string) => (given.has(file) ? inFolder(file) : inTree(file));
   const deadline = Date.now() + DEADLINE_MS;
   await runPool(second, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
@@ -750,6 +759,9 @@ export async function diffFileManifests(
   return summary;
 }
 
+/** Reports what the run wrote. For one that `neverRan` it only removes the backup. */
+export type CollectWrites = (run?: { neverRan: boolean }) => Promise<WriteSummary | undefined>;
+
 /** Captures pre-run manifest, git truth (`HEAD`/branch), and optional backup; returns post-run collector (`AG-23`). */
 export async function startWriteTracking(opts: {
   runId: string;
@@ -768,7 +780,7 @@ export async function startWriteTracking(opts: {
   scopeOnly?: boolean;
   onGitBefore?: (before: GitBeforeSnapshot) => void;
   onSummary: (summary: WriteSummary) => void;
-}): Promise<() => Promise<WriteSummary | undefined>> {
+}): Promise<CollectWrites> {
   const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
   const excludeScratch = (opts.writableDirs ?? [])
     .map((dir) => path.resolve(opts.cwd, dir))
@@ -795,7 +807,11 @@ export async function startWriteTracking(opts: {
   const backupHandle: BackupHandle | undefined = opts.backup
     ? await createPreRunBackup(opts.runId, beforeManifest)
     : undefined;
-  return async () => {
+  return async (run) => {
+    if (run?.neverRan) {
+      await finalizeBackup(backupHandle, { changedFiles: [], totalChanged: 0 });
+      return undefined;
+    }
     const [afterManifest, gitTruth] = await Promise.all([
       captureFileManifest(opts.roots, {
         ...manifestOpts,

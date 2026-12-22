@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readlink } from "node:fs/promises";
+import { lstat, readdir, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
@@ -28,8 +28,10 @@ export interface TreeSnapshot {
   digest?: string;
   /** How the snapshot was taken, for the message the caller sees. */
   method: "git" | "scan" | "none";
-  /** The method of every root, when several were combined. */
-  methods?: string;
+  /** The snapshot of every root, when several were combined. */
+  roots?: readonly TreeSnapshot[];
+  /** There is nothing at this path. */
+  gone?: true;
   /** Why coverage is incomplete, when it is. */
   reason?: string;
   /**
@@ -58,6 +60,10 @@ const IGNORED_DIR_ENTRIES = 1_000;
 const DEADLINE_MS = 10_000;
 const GIT_TIMEOUT_MS = DEADLINE_MS;
 const MAX_SUBMODULE_DEPTH = 10;
+
+/** True when an error says that there is no such file, and not only that it cannot be read. */
+export const isGone = (err: unknown): boolean =>
+  ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
 
 function normalizeDirPath(p: string, isWin: boolean): string {
   const s = isWin ? p.replaceAll("/", "\\").toLowerCase() : p;
@@ -580,9 +586,10 @@ async function scanSnapshot(
   listing: ReturnType<typeof listGitConfig>,
 ): Promise<TreeSnapshot> {
   const hash = createHash("sha256");
-  const file = await lstat(cwd).catch(() => undefined);
-  if (file?.isFile()) {
-    const { mode, size, mtimeMs } = file;
+  const root = await stat(cwd).catch((err: unknown) => (isGone(err) ? "gone" : undefined));
+  if (root === "gone") return { method: "none", gone: true, reason: "the workspace is not there" };
+  if (root?.isFile()) {
+    const { mode, size, mtimeMs } = root;
     if (!matchesAnyDir(cwd, excludedDirs)) hash.update(`${mode}:${size}:${mtimeMs}`);
     return { method: "scan", digest: hash.digest("hex") };
   }
@@ -626,23 +633,17 @@ export async function snapshotTree(
 
 export function combineSnapshots(snaps: TreeSnapshot[]): TreeSnapshot {
   if (snaps.length === 1) return snaps[0]!;
-  const control = snaps.flatMap((s) => s.control ?? []);
-  const uncovered = snaps.find((s) => !s.digest);
-  if (uncovered) {
-    return {
-      method: "none",
-      ...(uncovered.reason ? { reason: uncovered.reason } : {}),
-      control,
-    };
-  }
-  const hash = createHash("sha256");
-  for (const s of snaps) hash.update(s.method).update(":").update(s.digest!).update("\0");
   return {
-    method: snaps[0]!.method,
-    methods: snaps.map((s) => s.method).join(","),
-    digest: hash.digest("hex"),
-    control,
+    method: (snaps.find((s) => !s.digest) ?? snaps[0]!).method,
+    roots: snaps,
+    control: snaps.flatMap((s) => s.control ?? []),
   };
+}
+
+function rootChanged(before: TreeSnapshot, after: TreeSnapshot | undefined): boolean | undefined {
+  if (after && before.gone !== after.gone) return true;
+  if (!before.digest || !after?.digest || before.method !== after.method) return undefined;
+  return before.digest !== after.digest;
 }
 
 export function treeChanged(before: TreeSnapshot, after: TreeSnapshot): boolean | undefined {
@@ -650,8 +651,9 @@ export function treeChanged(before: TreeSnapshot, after: TreeSnapshot): boolean 
   const known = pairs.filter(([b, a]) => a && !b.unknown && !a.unknown);
   // First, because a run can break the coverage of the tree with the same change.
   if (known.some(([b, a]) => b.digest !== a!.digest)) return true;
-  if (!before.digest || !after.digest) return undefined;
-  if ((before.methods ?? before.method) !== (after.methods ?? after.method)) return undefined;
-  if (before.digest !== after.digest) return true;
-  return known.length < pairs.length ? undefined : false;
+  // A root that nobody could look at must not hide the change of another one.
+  const later = after.roots ?? [after];
+  const roots = (before.roots ?? [before]).map((root, i) => rootChanged(root, later[i]));
+  if (roots.includes(true)) return true;
+  return roots.includes(undefined) || known.length < pairs.length ? undefined : false;
 }

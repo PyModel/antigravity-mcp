@@ -367,16 +367,16 @@ describe("a file that a scan did not reach", () => {
     },
   );
 
-  it.runIf(POSIX).each(["root", "named folder", "named file"])(
+  it.runIf(POSIX).each(["root", "file root", "named folder", "named file"])(
     "is not called deleted when a link takes the place of its folder, if a %s still leads there",
     async (kind) => {
       const root = tempDir("agy-gap-reached-");
       const parent = path.join(root, "parent");
       const dir = kind === "root" ? parent : path.join(parent, "dir");
       mkdirSync(dir, { recursive: true });
-      const roots = kind === "root" ? [root, dir] : [root];
       const files = ["edited", "same"].map((n) => path.join(dir, n));
-      const named = { root: [], "named folder": [dir], "named file": files }[kind]!;
+      const roots = [root, ...({ root: [dir], "file root": files }[kind] ?? [])];
+      const named = { "named folder": [dir], "named file": files }[kind] ?? [];
       for (const file of files) writeFileSync(file, "before");
       const opts = { includePaths: named };
       const before = await captureFileManifest(roots, opts);
@@ -391,6 +391,47 @@ describe("a file that a scan did not reach", () => {
       });
     },
   );
+
+  it.each(["file root", "named file"])(
+    "is called deleted when only the case of its name changes, also for a %s",
+    async (kind) => {
+      const root = tempDir("agy-gap-given-");
+      const file = path.join(root, "Foo.ts");
+      writeFileSync(file, "x");
+      const roots = kind === "file root" ? [root, file] : [root];
+      const opts = kind === "file root" ? {} : { includePaths: [file] };
+      const before = await captureFileManifest(roots, opts);
+      renameSync(file, path.join(root, "foo.ts"));
+      const after = await captureFileManifest(roots, { ...opts, previous: before });
+      expect(statusOf(await diffFileManifests(before, after, { cwd: root }))).toEqual({
+        "Foo.ts": "deleted",
+        "foo.ts": "added",
+      });
+    },
+  );
+
+  it.runIf(POSIX)("is called deleted below a new link, also when no scan read it", async () => {
+    vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-late-link-cache-"));
+    const root = tempDir("agy-gap-late-link-");
+    const dir = path.join(root, "dir");
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "file"), "content");
+    fixtureGit(root, ["init", "-q"]);
+    fixtureGit(root, ["add", "."]);
+    // Git lists the file, and then no time is left to walk the folder or to read the file.
+    const clock = runOutOfTimeAfter(1, 0);
+    const before = await captureFileManifest([root]);
+    clock.mockRestore();
+    const backup = await createPreRunBackup("run_late_link", before);
+    const elsewhere = path.join(tempDir("agy-gap-late-link-to-"), "dir");
+    renameSync(dir, elsewhere);
+    symlinkSync(elsewhere, dir);
+    const after = await captureFileManifest([root], { previous: before });
+    const summary = await diffFileManifests(before, after, { cwd: root });
+    expect(statusOf(summary)[path.join("dir", "file")]).toBe("deleted");
+    const saved = await finalizeBackup(backup, summary);
+    expect(readFileSync(path.join(saved!, "files", "dir", "file"), "utf8")).toBe("content");
+  });
 
   it.runIf(POSIX).each([
     ["link", "plain"],

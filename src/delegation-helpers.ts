@@ -7,7 +7,7 @@ import {
 } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { writeScrubbedOutputFile, type FrozenFileScope } from "./file-io.js";
-import type { SeatbeltDenial, WriteSummary } from "./run-store.js";
+import type { SeatbeltDenial } from "./run-store.js";
 import {
   mergeSeatbeltDenials,
   pollSeatbeltDenials,
@@ -16,6 +16,7 @@ import {
   type SeatbeltLogStream,
 } from "./sandbox-denials.js";
 import { treeChanged, type TreeSnapshot } from "./worktree.js";
+import type { CollectWrites } from "./write-tracker.js";
 
 export interface OutputFileMeta {
   outputPath?: string;
@@ -128,7 +129,7 @@ export async function finalizeFailedDelegation(params: {
   collectSeatbeltDenials: (settleMs?: number) => Promise<SeatbeltDenial[] | undefined>;
   /** Stops the run's live Seatbelt log stream when nothing will be collected. */
   releaseSeatbeltStream?: () => void;
-  collectWriteSummary: (() => Promise<WriteSummary | undefined>) | undefined;
+  collectWriteSummary: CollectWrites | undefined;
   outputTarget: string | undefined;
   writeOutputFile: (text: string, endedEarly?: string) => OutputFileMeta;
   acceptedTurns: readonly string[];
@@ -173,8 +174,9 @@ export async function finalizeFailedDelegation(params: {
   const seatbeltDenials = neverStarted
     ? undefined
     : await params.collectSeatbeltDenials(aborted ? 0 : FAILED_RUN_DENIAL_SETTLE_MS);
-  if (params.collectWriteSummary && !neverStarted) {
-    const writeSummary = await params.collectWriteSummary();
+  // An earlier attempt of a run that never started may have had a process: its backup stays.
+  if (params.collectWriteSummary && !(neverStarted && childSpawned)) {
+    const writeSummary = await params.collectWriteSummary({ neverRan: neverStarted });
     if (writeSummary) {
       if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
       if (err instanceof Error) Object.assign(err, { writeSummary });

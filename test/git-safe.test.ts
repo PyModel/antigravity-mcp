@@ -17,13 +17,14 @@ import {
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { SANDBOX_EXEC, sandboxConfinement, type WriteConfinementSpec } from "../src/confine.js";
+import { cacheDir } from "../src/cooldown-store.js";
 import { controlLock, gitConfigState, lockGitControl, repoControl } from "../src/git-control.js";
 import { withoutRepositoryFilters } from "../src/git-safe.js";
 import { captureGitAfter, captureGitBefore } from "../src/git-truth.js";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
 import { createToolHandler } from "../src/server-handlers.js";
 import type { GitTruthSummary } from "../src/run-store.js";
-import { snapshotTree } from "../src/worktree.js";
+import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { MAX_GIT_PROBES, resolveWriteLockKeys } from "../src/write-lock.js";
 import { captureFileManifest, diffFileManifests } from "../src/write-tracker.js";
 import { addSubmodule, git, gitEnv, repo, scratch, useGitScratch, watch } from "./git-scratch.js";
@@ -276,24 +277,88 @@ describe("a workspace root that is a file, where git cannot start", () => {
     expect(changedFiles).toMatchObject([{ path: realpathSync(note), status: "modified" }]);
   });
 
+  it.runIf(process.platform !== "win32").each(["link", "file"])(
+    "names the new target of a %s only if the run wrote it",
+    async (kind) => {
+      const { cwd, note } = twoRoots();
+      const [old, fresh] = ["old", "fresh"].map((n) => path.join(scratch(), n));
+      writeFileSync(old!, "was there before");
+      const root = path.join(scratch(), "root");
+      if (kind === "link") symlinkSync(note, root);
+      else writeFileSync(root, "");
+      const before = await captureFileManifest([cwd, root]);
+      const pointAt = async (target: string) => {
+        rmSync(root);
+        symlinkSync(target, root);
+        const after = await captureFileManifest([cwd, root], { previous: before });
+        const { changedFiles } = await diffFileManifests(before, after, { cwd });
+        return changedFiles.map((f) => `${f.status} ${f.path}`).sort();
+      };
+      expect(await pointAt(old!)).toEqual([`modified ${root}`]);
+      writeFileSync(fresh!, "");
+      expect(await pointAt(fresh!)).toEqual([`added ${fresh}`, `modified ${root}`]);
+    },
+  );
+
   it("does not turn off the check of a read-only run", async () => {
     const { cwd, note } = twoRoots();
-    const readOnlyRun = async (target?: string) => {
+    const readOnlyRun = async (act: () => void, dirs = [note]) => {
       const agy = fakeAgy(() => {
-        if (target) writeFileSync(target, "written by the run");
+        act();
         return { answer: "ok" };
       });
       const { delegator } = makeDelegator({ spawn: agy.spawn, snapshot: snapshotTree });
       try {
         const request = { tool: toolNamed("delegate"), args: { prompt: "x" }, timeoutSec: 30 };
-        return (await delegator.run({ ...request, cwd, dirs: [note] })).wroteInReadOnlyMode;
+        return (await delegator.run({ ...request, cwd, dirs })).wroteInReadOnlyMode;
       } finally {
         delegator.shutdown();
       }
     };
-    expect(await readOnlyRun()).toBe(false);
-    expect(await readOnlyRun(path.join(cwd, "new"))).toBe(true);
-    expect(await readOnlyRun(note)).toBe(true);
+    const write = (file: string) => () => writeFileSync(file, "written by the run");
+    expect(await readOnlyRun(() => {})).toBe(false);
+    expect(await readOnlyRun(write(path.join(cwd, "new")))).toBe(true);
+    expect(await readOnlyRun(write(note))).toBe(true);
+    expect(await readOnlyRun(() => rmSync(note))).toBe(true);
+    // Nothing is known about a root that is not there, but `cwd` is still looked at.
+    expect(await readOnlyRun(() => {})).toBeUndefined();
+    expect(await readOnlyRun(write(path.join(cwd, "newer")))).toBe(true);
+    expect(await readOnlyRun(write(note))).toBe(true);
+    const folder = scratch();
+    expect(await readOnlyRun(() => rmSync(folder, { recursive: true }), [folder])).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "counts as changed for a read-only run when only its link is left",
+    async () => {
+      const { note } = twoRoots();
+      const link = path.join(scratch(), "link");
+      symlinkSync(note, link);
+      const before = await snapshotTree(link);
+      rmSync(note);
+      expect(treeChanged(before, await snapshotTree(link))).toBe(true);
+    },
+  );
+
+  it.each([
+    ["the working directory is a file", process.execPath],
+    ["agy is missing", path.join("no", "such", "agy")],
+  ])("leaves no backup behind when %s, so the run never starts", async (_why, agyPath) => {
+    const { cwd, note } = twoRoots();
+    const cache = scratch();
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+    writeFileSync(path.join(cwd, "kept"), "content");
+    const { delegator } = makeDelegator({ cfg: { ...testConfig, agyPath } });
+    try {
+      const request = { tool: toolNamed("delegate"), args: { prompt: "x" }, timeoutSec: 30 };
+      const at = agyPath === process.execPath ? note : cwd;
+      await expect(
+        delegator.run({ ...request, cwd: at, write: true, backup: true }),
+      ).rejects.toMatchObject({ finishedReason: "not_started" });
+    } finally {
+      delegator.shutdown();
+    }
+    expect(readdirSync(path.join(cacheDir(), "backups"))).toEqual([]);
   });
 
   it("is named in the error when it is the working directory", async () => {
