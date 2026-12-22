@@ -571,6 +571,18 @@ All optional, via environment variables:
 > run goes ahead as `watched, not enforced`; `AGY_WRITE_CONFINEMENT=require` refuses it instead.
 > Every write run reports changed files with SHA-256 before/after hashes (including gitignored
 > files) plus optional pre-run `backup: true`.
+> That report also covers git hooks and git
+> configuration, and names the dependency and build folders it did not scan. Write confinement
+> refuses writes to the hooks and the configuration of the workspace's repository and its
+> submodules. In such a run `git config`, `git remote add` and `git submodule update --init` fail,
+> and a new branch gets no upstream, even when git says that it set one. To allow them, name the
+> configuration file and the same path with `.lock` in `write_paths`, with the other paths the run
+> needs: `.git/config` and `.git/config.lock`, or in a linked worktree or a submodule the path that
+> `git rev-parse --git-path config` prints. A named hook stays writable, the other hooks do not.
+> With more than 100 submodules one lock covers their whole `modules` folder, so a commit in a
+> submodule fails too. The scope line of the report says when hooks and configuration could be
+> locked only in part; `AGY_WRITE_CONFINEMENT=require` refuses such a run. A backup leaves out git
+> configuration and hooks outside the workspace, unless `write_paths` names them.
 > The sandbox is probed asynchronously at startup; where it cannot run — Linux, or a bridge that is itself sandboxed — read-only runs are watched
 > instead (`read-only: watched, not enforced`), and `AGY_READ_ONLY_ENFORCEMENT=require` or `strict`
 > refuses them outright. `agy_status` reports which applies.
@@ -586,7 +598,9 @@ All optional, via environment variables:
 > covers `cwd` and every directory the call hands agy. In
 > a git repository it covers HEAD, the content and mode of every tracked change, the content of
 > every untracked file, and the mode, size and mtime of every ignored entry, ignored directories
-> walked the same way. A dependency or build tree at the repository top (`node_modules`, `.venv`,
+> walked the same way. In `.git` it covers what decides which code your next git command runs: the
+> hooks (also those of `core.hooksPath`) and the configuration, except branch tracking entries. A
+> dependency or build tree at the repository top (`node_modules`, `.venv`,
 > `venv`, `__pycache__`, `.next`, `dist`) counts as one entry — so a `.env` or `build/out.js` written
 > in plan mode is seen, while a rewrite deep inside `node_modules` is not. Outside git it compares
 > path, type, size, mode and mtime. Both are bounded to 20,000 entries and 10s. Measured on an Apple

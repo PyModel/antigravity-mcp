@@ -14,6 +14,7 @@ import { renameAtomicSync } from "./cooldown-store.js";
 import type { WriteScope } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import type { FailureKind } from "./failure.js";
+import { emptyStatusText } from "./git-truth.js";
 import type { GitTruthSummary, RunRecord, WriteSummary } from "./run-store.js";
 import { isValidRunId } from "./run-store.js";
 import { assertPromptIsSendable, MAX_PROMPT_BYTES } from "./runner-args.js";
@@ -327,10 +328,8 @@ function formatGitTruthBlock(git: GitTruthSummary | undefined, redactOutput: boo
     for (const l of git.porcelain.slice(0, 25)) {
       lines.push(`  ${scrub(l)}`);
     }
-  } else if (git.statusAvailable === false) {
-    lines.push("- Working tree: status unavailable");
   } else {
-    lines.push("- Working tree: clean");
+    lines.push(`- Working tree: ${emptyStatusText(git)}`);
   }
   return lines;
 }

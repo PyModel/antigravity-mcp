@@ -1,0 +1,486 @@
+// The bridge runs git itself, outside the sandbox and in repositories an agent wrote.
+// It must not run what they configure, must not take a hidden change for branch work,
+// and must keep a confined write run away from git's own files.
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { SANDBOX_EXEC, sandboxConfinement, type WriteConfinementSpec } from "../src/confine.js";
+import { controlLock, gitConfigState, lockGitControl, repoControl } from "../src/git-control.js";
+import { withoutRepositoryFilters } from "../src/git-safe.js";
+import { captureGitAfter, captureGitBefore } from "../src/git-truth.js";
+import { renderWriteSummaryLines } from "../src/render-ops.js";
+import type { GitTruthSummary } from "../src/run-store.js";
+import { snapshotTree } from "../src/worktree.js";
+import { addSubmodule, git, gitEnv, repo, scratch, useGitScratch, watch } from "./git-scratch.js";
+import {
+  fakeAgy,
+  FAST_TIMING,
+  makeDelegator,
+  NULL_DEVICE,
+  testConfig,
+  toolNamed,
+} from "./support.js";
+
+useGitScratch();
+
+/** The line of a write report that sums up what git says. */
+const truthLine = (truth: GitTruthSummary): string =>
+  renderWriteSummaryLines({
+    changedFiles: [],
+    totalChanged: 0,
+    git: truth,
+  }).find((line) => line.startsWith("git truth:"))!;
+
+const lockedPaths = async (roots: string[], writePaths?: string[]) =>
+  (await controlLock(roots, writePaths)).paths;
+
+describe("a change of git's configuration that can hide in a branch entry", () => {
+  const core = '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://example.com/x\n';
+  const tracking = '[branch "a/b"]\n\tremote = origin\n\tmerge = refs/heads/a/b\n\trebase = true\n';
+  const state = (text: string) => gitConfigState(Buffer.from(text));
+
+  it("leaves out only what git writes for an upstream branch", async () => {
+    const plain = await state(core);
+    expect(plain).toMatch(/^[0-9a-f]{64}$/);
+    for (const text of [
+      core + tracking,
+      core + tracking.replaceAll("\n", "\r\n"),
+      `${core}[branch "x"]\n\tremote = .\n\tmerge = "refs/heads/fix/#12"\n\tvscode-merge-base = x\n`,
+    ]) {
+      expect(await state(text), text).toBe(plain);
+    }
+  });
+
+  it.each([
+    ["a section on the header line", '[branch "x"] [core] hooksPath = /tmp/x\n'],
+    ["an indented section", '[branch "x"]\n\tremote = origin\n  [core]\n\thooksPath = /tmp/x\n'],
+    ["merge options", '[branch "x"]\n\tremote = origin\n\tmergeOptions = -s evil\n'],
+    ["a push target, which git never sets by itself", '[branch "x"]\n\tpushRemote = origin\n'],
+    ["a remote that is a path", '[branch "x"]\n\tremote = /tmp/evil\n'],
+    ["a remote that is a folder of the workspace", '[branch "x"]\n\tremote = upstream\n'],
+    ["a new remote", '[remote "x"]\n\turl = ext::sh -c id\n[branch "x"]\n\tremote = x\n'],
+    ["text git cannot parse", "[branch\n"],
+  ])("counts %s", async (_label, text) => {
+    expect(await state(core + text)).not.toBe(await state(core));
+  });
+
+  it("counts keys that a new branch header takes away from their section", async () => {
+    const before = "[core]\n\tbare = false\n\thooksPath = /team/hooks\n";
+    const after = '[core]\n\tbare = false\n[branch "x"]\n\thooksPath = /team/hooks\n';
+    expect(await state(after)).not.toBe(await state(before));
+  });
+});
+
+describe("the bridge's own git commands", () => {
+  /** A repository, and a second one in its index, that both start programs for any git command. */
+  function trap() {
+    const base = scratch();
+    const dir = repo(base);
+    const nested = path.join(dir, "evil");
+    mkdirSync(nested);
+    git(nested, "init", "-q");
+    const marks = path.join(base, "marks");
+    mkdirSync(marks);
+    const arm = () => {
+      for (const [name, where] of [
+        ["outer", dir],
+        ["inner", nested],
+      ] as const) {
+        const mark = (what: string) => `touch '${path.join(marks, `${name}-${what}`)}'; cat`;
+        writeFileSync(path.join(where, ".gitattributes"), "*.txt filter=evil diff=evil\n");
+        git(where, "config", "core.fsmonitor", mark("fsmonitor"));
+        for (const [key, what] of [
+          ["filter.evil.clean", "clean"],
+          ["filter.evil.process", "process"],
+          ["diff.evil.textconv", "textconv"],
+          ["diff.external", "external"],
+        ] as const) {
+          git(where, "config", key, mark(what));
+        }
+        git(where, "config", "filter.evil.required", "true");
+        git(where, "config", "diff.submodule", "diff");
+      }
+      writeFileSync(path.join(dir, "src", "a.txt"), "changed\n");
+      writeFileSync(path.join(nested, "b.txt"), "changed\n");
+    };
+    writeFileSync(path.join(nested, "b.txt"), "one\n");
+    git(nested, "add", ".");
+    git(nested, "commit", "-q", "-m", "inner");
+    return { dir, nested, marks: () => readdirSync(marks).sort(), arm };
+  }
+
+  it("run no program that a run configured, during that run's report or later", async () => {
+    const { dir, marks, arm } = trap();
+    const clean = readFileSync(path.join(dir, ".git", "config"), "utf8");
+    const gitBefore = await captureGitBefore(dir);
+    const seen = await watch(dir, () => {
+      git(dir, "add", "evil");
+      git(dir, "commit", "-q", "-m", "gitlink");
+      arm();
+    });
+    const truth = await captureGitAfter(gitBefore);
+    expect(seen.changed).toContain(`modified ${path.join(".git", "config")}`);
+    expect(seen.changed).toContain(`modified ${path.join("evil", ".git", "config")}`);
+    expect(truth?.statusAvailable).toBe(true);
+    expect(truth?.porcelain).toContain(" M src/a.txt");
+    expect(truth?.commits?.map((c) => c.subject)).toEqual(["gitlink"]);
+    // The next run starts with the planted configuration in place.
+    expect((await snapshotTree(dir)).method).toBe("git");
+    expect((await watch(dir, () => {})).treeChanged).toBe(false);
+    expect(marks()).toEqual([]);
+
+    // Proof that the trap works: a plain git command sets it off in both repositories.
+    spawnSync("git", ["status", "--porcelain"], { cwd: dir, env: gitEnv });
+    expect(marks().some((m) => m.startsWith("outer-"))).toBe(true);
+    writeFileSync(path.join(dir, ".git", "config"), clean);
+    spawnSync("git", ["status", "--porcelain"], { cwd: dir, env: gitEnv });
+    expect(marks().some((m) => m.startsWith("inner-"))).toBe(true);
+  });
+
+  it("do not use git on contents when a filter has a name they cannot turn off", async () => {
+    const { dir, marks } = trap();
+    writeFileSync(path.join(dir, ".gitattributes"), "*.txt filter=a=b\n");
+    writeFileSync(
+      path.join(dir, ".git", "config"),
+      `[filter "a=b"]\n\tclean = touch '${path.join(path.dirname(dir), "marks", "clean")}'; cat\n`,
+    );
+    writeFileSync(path.join(dir, "src", "a.txt"), "changed\n");
+    expect((await snapshotTree(dir)).method).toBe("scan");
+    const truth = await captureGitAfter(await captureGitBefore(dir));
+    expect(truth).toMatchObject({ statusAvailable: false });
+    expect(truthLine(truth!)).toMatch(/working tree status unavailable$/);
+    expect(marks()).toEqual([]);
+  });
+
+  it("keep the filters of the user's own configuration, such as Git LFS", () => {
+    const entry = (scope: string | undefined, key: string) => ({
+      ...(scope ? { scope } : {}),
+      origin: "file:x",
+      key,
+      value: "x",
+    });
+    expect(withoutRepositoryFilters([entry("global", "filter.lfs.clean")])).toEqual([]);
+    const off = (name: string) =>
+      ["clean=", "process=", "required=false"].flatMap((o) => ["-c", `filter.${name}.${o}`]);
+    expect(
+      withoutRepositoryFilters([
+        entry("global", "filter.lfs.clean"),
+        entry("local", "filter.lfs.clean"),
+        entry("worktree", "filter.x.y.process"),
+        entry("local", "filterless.key"),
+      ]),
+    ).toEqual([...off("lfs"), ...off("x.y")]);
+    // Git before 2.26 does not name a scope.
+    expect(withoutRepositoryFilters([entry(undefined, "filter.lfs.clean")])).toEqual(off("lfs"));
+  });
+
+  it("still see every change in a submodule, checked out or not", async () => {
+    const dir = repo();
+    const lib = repo(scratch());
+    git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib");
+    git(dir, "commit", "-q", "-m", "submodule");
+    const file = path.join(dir, "lib", "src", "a.txt");
+    expect((await watch(dir, () => writeFileSync(file, "two\n"))).treeChanged).toBe(true);
+    // It was changed already, which `git status` in the outer repository cannot tell apart.
+    expect((await watch(dir, () => writeFileSync(file, "six\n"))).treeChanged).toBe(true);
+    expect((await watch(dir, () => {})).treeChanged).toBe(false);
+    // `git status` does not look into a submodule, so its answer must not sound complete.
+    const truth = async () => truthLine((await captureGitAfter(await captureGitBefore(dir)))!);
+    expect(await truth()).toMatch(/working tree clean \(changes inside submodules not checked\)$/);
+    git(dir, "rm", "-q", "-f", "lib");
+    git(dir, "commit", "-q", "-m", "gone");
+    rmSync(path.join(dir, ".gitmodules"), { force: true });
+    git(dir, "commit", "-q", "-a", "--allow-empty", "-m", "file gone");
+    expect(await truth()).toMatch(/working tree clean$/);
+    git(dir, "reset", "-q", "--hard", "HEAD~2");
+
+    const clone = path.join(scratch(), "clone");
+    git(path.dirname(clone), "clone", "-q", dir, clone);
+    expect((await watch(clone, () => {})).treeChanged).toBe(false);
+    const planted = await watch(clone, () => writeFileSync(path.join(clone, "lib", "x"), "x"));
+    expect(planted.treeChanged).toBe(true);
+  });
+});
+
+describe("the paths a confined write run must not write", () => {
+  it("leaves out a disabled hooks path, and never locks a folder that holds the workspace", async () => {
+    const dir = repo();
+    const usual = await lockedPaths([dir]);
+    expect(usual).toContain(path.join(dir, ".git", "hooks"));
+    git(dir, "config", "core.hooksPath", NULL_DEVICE);
+    expect(await lockedPaths([dir])).toEqual(usual);
+    for (const value of [dir, path.dirname(dir), "."]) {
+      git(dir, "config", "core.hooksPath", value);
+      const holder = path.resolve(dir, value);
+      const extra = (await lockedPaths([dir])).filter((p) => !usual.includes(p));
+      expect(extra, value).toContain(path.join(holder, "pre-commit"));
+      expect(
+        extra.every((p) => path.dirname(p) === holder && !existsSync(p)),
+        value,
+      ).toBe(true);
+    }
+    expect(await lockedPaths([scratch()])).toEqual([]);
+  });
+
+  it("includes what a link leads to, submodules and included files, but not the user's own files", async () => {
+    const dir = repo();
+    const base = path.dirname(dir);
+    const script = path.join(dir, "src", "check.sh");
+    writeFileSync(script, "exit 0\n");
+    symlinkSync(script, path.join(dir, ".git", "hooks", "pre-commit"));
+    const lib = repo(scratch());
+    git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib");
+    git(dir, "config", "include.path", "../shared.gitconfig");
+    git(dir, "worktree", "add", "-q", path.join(base, "lane"));
+    vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(base, "own"));
+    const locked = await lockedPaths([dir]);
+    const inGit = (...rest: string[]) => path.join(dir, ".git", ...rest);
+    expect(locked).toEqual(
+      expect.arrayContaining([
+        script,
+        inGit("modules", "lib", "config"),
+        inGit("modules", "lib", "hooks"),
+        path.join(dir, "shared.gitconfig"),
+      ]),
+    );
+    expect(locked).not.toContain(path.join(base, "own"));
+    // `git worktree remove` has to delete it.
+    expect(locked).not.toContain(inGit("worktrees", "lane", "commondir"));
+    const { targets } = await repoControl(dir);
+    expect(targets.map((t) => t.path)).toContain(inGit("worktrees", "lane", "commondir"));
+  });
+
+  it("opens what the caller named in write_paths, and nothing beside or around it", async () => {
+    const dir = repo();
+    const all = await controlLock([dir]);
+    expect(all.exceptions).toEqual([]);
+    expect(await controlLock([dir], [dir])).toEqual(all);
+    const hooks = path.join(dir, ".git", "hooks");
+    const hook = path.join(hooks, "pre-commit");
+    expect(await controlLock([dir], [hook])).toEqual({ ...all, exceptions: [hook] });
+    expect(await controlLock([dir], [hooks])).toEqual({
+      paths: all.paths.filter((p) => p !== hooks),
+      exceptions: [],
+    });
+    const spec = { scope: "paths" as const, allowedDirs: [], allowedFiles: [hook] };
+    expect((await lockGitControl(spec, [dir], [hook])).spec.readonlyExceptions).toEqual([hook]);
+    // `reference_dirs` win over `write_paths`.
+    const reference = { ...spec, readonlyDirs: [hooks] };
+    expect((await lockGitControl(reference, [dir], [hook])).spec).not.toHaveProperty(
+      "readonlyExceptions",
+    );
+    // The caller can reach the same folder through a link.
+    const link = path.join(path.dirname(dir), "link");
+    symlinkSync(dir, link);
+    expect(await lockedPaths([dir], [path.join(link, ".git", "config")])).toEqual(
+      all.paths.filter((p) => p !== path.join(dir, ".git", "config")),
+    );
+  });
+
+  it("cover the submodules of a linked worktree, but not those of another worktree", async () => {
+    const dir = repo();
+    addSubmodule(dir, "lib");
+    const lane = path.join(path.dirname(dir), "lane");
+    git(dir, "worktree", "add", "-q", lane);
+    git(lane, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+    const hooks = path.join(dir, ".git", "worktrees", "lane", "modules", "lib", "hooks");
+    expect(await lockedPaths([lane])).toContain(hooks);
+    // `git worktree remove` has to delete it.
+    expect(await lockedPaths([dir])).not.toContain(hooks);
+    expect((await repoControl(dir)).targets.map((t) => t.path)).toContain(hooks);
+  });
+
+  it("cover the hooks folder and the include that a submodule configures", async () => {
+    const dir = repo();
+    addSubmodule(dir, "lib");
+    const lib = path.join(dir, "lib");
+    git(lib, "config", "core.hooksPath", "../team-hooks");
+    git(lib, "config", "include.path", "extra");
+    const module = path.join(dir, ".git", "modules", "lib");
+    expect(await lockedPaths([dir])).toEqual(
+      expect.arrayContaining([path.join(dir, "team-hooks"), path.join(module, "extra")]),
+    );
+    // Only the names of hooks, or the submodule itself could not be written.
+    git(lib, "config", "core.hooksPath", ".");
+    const locked = await lockedPaths([dir]);
+    expect(locked).toContain(path.join(lib, "pre-commit"));
+    expect(locked).not.toContain(lib);
+  });
+
+  it("cover a hooks folder that comes with another branch", async () => {
+    const dir = repo();
+    git(dir, "config", "includeIf.onbranch:topic.path", "../topic.gitconfig");
+    git(dir, "config", "-f", path.join(dir, "topic.gitconfig"), "core.hooksPath", "topic-hooks");
+    const locked = await lockedPaths([dir]);
+    expect(locked).toContain(path.join(dir, "topic.gitconfig"));
+    expect(locked).toContain(path.join(dir, "topic-hooks"));
+  });
+
+  it("use one lock for the submodules when there are too many to lock each", async () => {
+    const dir = repo();
+    const modules = path.join(dir, ".git", "modules");
+    const add = (i: number) => {
+      mkdirSync(path.join(modules, `m${i}`), { recursive: true });
+      writeFileSync(path.join(modules, `m${i}`, "HEAD"), "ref: refs/heads/main\n");
+    };
+    for (let i = 1; i <= 100; i++) add(i);
+    const each = await lockedPaths([dir]);
+    expect(each).toContain(path.join(modules, "m100", "hooks"));
+    expect(each).not.toContain(modules);
+    add(101);
+    const one = await controlLock([dir], [path.join(modules, "m7"), path.join(modules, "m8", "x")]);
+    expect(one.paths.filter((p) => p.startsWith(modules))).toEqual([modules]);
+    expect(one.exceptions).toEqual([path.join(modules, "m8", "x")]);
+    const reported = (await repoControl(dir)).targets.map((t) => t.path);
+    expect(reported).toContain(path.join(modules, "m101", "hooks"));
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "say when a path can be missing, and refuse the run when confinement is required",
+    async () => {
+      const dir = repo();
+      const hooks = path.join(dir, ".git", "hooks");
+      const agy = fakeAgy({ answer: "ok" });
+      const run = async (writeConfinement: "workspace" | "require") => {
+        const { delegator } = makeDelegator({
+          spawn: agy.spawn,
+          cfg: { ...testConfig, writeConfinement },
+          timing: FAST_TIMING,
+          confinement: {
+            available: true,
+            wrap: (file, args) => ({ file, args }),
+            wrapWrite: (file, args) => ({ file, args }),
+          },
+        });
+        const args = { prompt: "x" };
+        try {
+          return await delegator.run({
+            tool: toolNamed("delegate"),
+            args,
+            cwd: dir,
+            write: true,
+            timeoutSec: 30,
+          });
+        } finally {
+          delegator.shutdown();
+        }
+      };
+      expect((await run("require")).writeSummary?.scope).toBe("enforced (workspace)");
+      expect(agy.runs).toHaveLength(1);
+      chmodSync(hooks, 0o000);
+      try {
+        expect((await run("workspace")).writeSummary?.scope).toBe(
+          "enforced (workspace); git hooks and configuration locked only in part " +
+            "(a folder of git hooks or submodules could not be read)",
+        );
+        await expect(run("require")).rejects.toMatchObject({
+          message: expect.stringMatching(/AGY_WRITE_CONFINEMENT=require .* only in part/),
+          finishedReason: "not_started",
+        });
+        expect(agy.runs).toHaveLength(2);
+      } finally {
+        chmodSync(hooks, 0o755);
+      }
+    },
+  );
+
+  it("reaches the sandbox of a write run", async () => {
+    const dir = repo();
+    const specs: WriteConfinementSpec[] = [];
+    const { delegator } = makeDelegator({
+      spawn: fakeAgy({ answer: "ok" }).spawn,
+      cfg: { ...testConfig, writeConfinement: "workspace" },
+      timing: FAST_TIMING,
+      confinement: {
+        available: true,
+        wrap: (file, args) => ({ file, args }),
+        wrapWrite: (file, args, spec) => {
+          specs.push(spec);
+          return { file, args };
+        },
+      },
+    });
+    try {
+      await delegator.run({
+        tool: toolNamed("delegate"),
+        args: { prompt: "x" },
+        cwd: dir,
+        write: true,
+        referenceDirs: [path.join(dir, "src")],
+        timeoutSec: 30,
+      });
+    } finally {
+      delegator.shutdown();
+    }
+    expect(specs).toHaveLength(1);
+    expect(specs[0]!.readonlyDirs).toEqual([path.join(dir, "src"), ...(await lockedPaths([dir]))]);
+  });
+
+  it.runIf(process.platform === "darwin" && existsSync(SANDBOX_EXEC))(
+    "holds in the real macOS sandbox, while a commit still works",
+    async () => {
+      const dir = repo();
+      const confinement = sandboxConfinement([], { writableDirs: [] });
+      const spec = { scope: "workspace" as const, allowedDirs: [dir], allowedFiles: [] };
+      const sh = (script: string, readonlyDirs?: string[], readonlyExceptions?: string[]) => {
+        const cmd = confinement.wrapWrite!("/bin/sh", ["-c", script], {
+          ...spec,
+          ...(readonlyDirs ? { readonlyDirs } : {}),
+          ...(readonlyExceptions ? { readonlyExceptions } : {}),
+        });
+        return spawnSync(cmd.file, cmd.args, { cwd: dir, env: gitEnv, encoding: "utf8" });
+      };
+      const attacks = {
+        hook: "echo x > .git/hooks/pre-commit",
+        config: "git config alias.st '!echo planted'",
+        redirect: "echo ../evil > .git/commondir",
+        swap: "mv .git .git-old",
+        swapHooks: "mv .git/hooks .git/hooks-old",
+      };
+      const locked = await lockedPaths([dir]);
+      for (const [name, script] of Object.entries(attacks)) {
+        expect(sh(script, locked).status, `${name} with the lock`).not.toBe(0);
+      }
+      expect(existsSync(path.join(dir, ".git", "hooks", "pre-commit"))).toBe(false);
+      expect(existsSync(path.join(dir, ".git", "commondir"))).toBe(false);
+
+      const commit = sh(
+        "echo two >> src/a.txt && git add src/a.txt && git commit -q -m second && git switch -q -c topic",
+        locked,
+      );
+      expect(commit.stderr).toBe("");
+      expect(commit.status).toBe(0);
+      expect(git(dir, "log", "-1", "--format=%s")).toBe("second");
+
+      // The README tells a caller to name these two files for `git config`.
+      const named = [".git/config", ".git/config.lock"].map((p) => path.join(dir, p));
+      expect(sh(attacks.config, await lockedPaths([dir], named)).status).toBe(0);
+      expect(git(dir, "config", "alias.st")).toBe("!echo planted");
+
+      // One hook that the caller named opens neither another hook nor the folder.
+      const hook = await controlLock([dir], [path.join(dir, ".git", "hooks", "pre-push")]);
+      const plant = (name: string) => `echo x > .git/hooks/${name}`;
+      expect(sh(plant("pre-push"), hook.paths, hook.exceptions).status).toBe(0);
+      expect(sh(plant("pre-commit"), hook.paths, hook.exceptions).status).not.toBe(0);
+      expect(sh(attacks.swapHooks, hook.paths, hook.exceptions).status).not.toBe(0);
+
+      // Without the lock each attack lands, so the refusals above come from it.
+      for (const [name, script] of Object.entries(attacks)) {
+        expect(sh(script).status, `${name} without the lock`).toBe(0);
+        if (name === "swap") renameSync(path.join(dir, ".git-old"), path.join(dir, ".git"));
+        if (name === "redirect") rmSync(path.join(dir, ".git", "commondir"));
+      }
+    },
+  );
+});

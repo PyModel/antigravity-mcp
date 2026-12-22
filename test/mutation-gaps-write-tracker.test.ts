@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheDir } from "../src/cooldown-store.js";
 import type { WriteSummary } from "../src/run-store.js";
 import {
@@ -35,7 +35,7 @@ import {
   safeBackupRelPath,
   startWriteTracking,
 } from "../src/write-tracker.js";
-import { fixtureGit } from "./support.js";
+import { fixtureGit, NULL_DEVICE } from "./support.js";
 
 const temps: string[] = [];
 function tempDir(prefix: string): string {
@@ -43,6 +43,11 @@ function tempDir(prefix: string): string {
   temps.push(dir);
   return dir;
 }
+beforeEach(() => {
+  // A hooks directory from the host's own git settings would join the manifest.
+  vi.stubEnv("GIT_CONFIG_GLOBAL", NULL_DEVICE);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+});
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -51,6 +56,10 @@ afterEach(() => {
 
 const MIB = 1024 * 1024;
 const POSIX = process.platform !== "win32";
+
+/** Git's hooks and configuration, the user's own included, are always tracked; these tests are about the rest. */
+const outsideGitDir = (relPath: string) =>
+  relPath !== NULL_DEVICE && relPath.split(path.sep)[0] !== ".git";
 
 /** Manifests before and after `edit`, as a run takes them, and the summary they give. */
 async function changesOf(
@@ -176,7 +185,7 @@ describe("what a scan covers", () => {
         writeFileSync(file, "x");
       }
       const manifest = await captureFileManifest([root], { includePaths: [target] });
-      const seen = [...manifest.files.values()].map((f) => f.relPath);
+      const seen = [...manifest.files.values()].map((f) => f.relPath).filter(outsideGitDir);
       expect(seen.filter((p) => p !== ".gitignore").sort()).toEqual([inTarget, nested].sort());
     },
   );
@@ -186,7 +195,9 @@ describe("what a scan covers", () => {
     fixtureGit(root, ["init", "-q"]);
     for (const n of ["a", "b", "c"]) writeFileSync(path.join(root, n), n);
     const manifest = await captureFileManifest([root], { maxFiles: 4 });
-    expect(manifest.files.size).toBe(3);
+    expect([...manifest.files.values()].map((f) => f.relPath).filter(outsideGitDir)).toHaveLength(
+      3,
+    );
     expect(manifest.incompleteReason).toBeUndefined();
   });
 
@@ -229,10 +240,8 @@ describe("a scan that reached its cap", () => {
     const outputs = Array.from({ length: 10 }, (_, i) => path.join("out", `f${i}`));
     for (const rel of outputs) writeFileSync(path.join(repo, rel), "old");
     const manifest = await captureFileManifest([repo], { maxFiles: 5 });
-    expect([...manifest.files.values()].map((f) => f.relPath).sort()).toEqual([
-      ".gitignore",
-      "a-source-file-with-a-long-name.ts",
-    ]);
+    const listed = [...manifest.files.values()].map((f) => f.relPath).filter(outsideGitDir);
+    expect(listed.sort()).toEqual([".gitignore", "a-source-file-with-a-long-name.ts"]);
     expect(manifest.gitignoredSkipped).toBe(true);
     // An explicit target is tracked even when it was in the part that was dropped.
     const edited = await changesOf(
@@ -450,7 +459,7 @@ describe("pre-run backups", () => {
       path.join(cacheDir({ XDG_CACHE_HOME: cache }), "backups", "run_gap_e2e"),
     );
     const files = path.join(summary.backupDir!, "files");
-    expect(readdirSync(files)).toEqual(["edited.txt"]);
+    expect(readdirSync(files).filter(outsideGitDir)).toEqual(["edited.txt"]);
     expect(readFileSync(path.join(files, "edited.txt"), "utf8")).toBe("before");
   });
 

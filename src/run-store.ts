@@ -59,6 +59,8 @@ export interface GitTruthSummary {
   porcelainTruncated?: boolean;
   /** False when `git status` failed so callers do not confuse an error with a clean tree. */
   statusAvailable?: boolean;
+  /** The repository has submodules, and `porcelain` leaves out what changed inside them. */
+  submodulesUnchecked?: true;
 }
 
 export interface SeatbeltDenial {
@@ -76,6 +78,8 @@ export interface WriteSummary {
   scope?: string;
   scopeViolations?: string[];
   reason?: string;
+  /** Dependency and build folders that were there but not scanned. */
+  unscannedDirs?: string[];
   /** Git truth captured before/after the write run when `cwd` is in a git repo (`AG-23`). */
   git?: GitTruthSummary;
   /** Seatbelt write denials captured from macOS Unified Logging during this confined run (`AG-16`). */

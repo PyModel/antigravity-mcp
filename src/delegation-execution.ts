@@ -37,7 +37,8 @@ import {
 } from "./delegation-types.js";
 import { redact } from "./egress.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
-import { AgyFailure, type FailureKind } from "./failure.js";
+import { AgyFailure, markNotStarted, type FailureKind } from "./failure.js";
+import { lockGitControl } from "./git-control.js";
 import { completedFromDelegation, completedFromError, type LiveRunTracker } from "./live-runs.js";
 import type { Effort } from "./models.js";
 import { QuotaError } from "./quota.js";
@@ -304,6 +305,18 @@ export async function executeManagedRun(
           host.liveRuns.update(ctx.runId, { state: "running", stepType: "starting" });
         }
         const beforeSnap = plan ? await fingerprintTree() : { method: "none" as const };
+        // An allowed workspace holds its own `.git`: keep the run out of what git executes.
+        const lock =
+          writePlan.spec && (await lockGitControl(writePlan.spec, roots, req.writePaths));
+        if (lock?.unknown && host.cfg.writeConfinement === "require") {
+          throw markNotStarted(
+            new AgyFailure(
+              "agy_error",
+              "Refusing write run: AGY_WRITE_CONFINEMENT=require but git hooks and configuration " +
+                `can be locked only in part (${lock.unknown}).`,
+            ),
+          );
+        }
         const collectWriteSummary = plan
           ? undefined
           : await startWriteTracking({
@@ -313,7 +326,9 @@ export async function executeManagedRun(
               writePaths: req.writePaths,
               writableDirs: req.writableDirs,
               backup: req.backup ?? host.cfg.writeBackup,
-              scopeLabel: writePlan.label,
+              scopeLabel: lock?.unknown
+                ? `${writePlan.label}; git hooks and configuration locked only in part (${lock.unknown})`
+                : writePlan.label,
               allowedPaths: writePlan.allowedPaths,
               scopeOnly: writePlan.spec?.scope === "paths",
               onGitBefore: (before) => ctx.onGitBefore(before),
@@ -332,8 +347,10 @@ export async function executeManagedRun(
           : undefined;
         const denialTag =
           writePlan.spec || readOnly?.enforced ? makeDenialTag(ctx.runId) : undefined;
-        const writeConfinementSpec =
-          writePlan.spec && denialTag ? { ...writePlan.spec, denialTag } : writePlan.spec;
+        const writeConfinementSpec = lock && {
+          ...lock.spec,
+          ...(denialTag ? { denialTag } : {}),
+        };
         const seatbelt = seatbeltDenialCollector(
           host.deps,
           denialTag,
