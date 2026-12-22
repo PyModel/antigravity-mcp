@@ -155,6 +155,16 @@ async function listGitNonIgnored(root: string): Promise<string[] | null> {
   }
 }
 
+/** A root that is a file, and what it leads to when it is a link. None for a folder. */
+async function filesOfRoot(root: string): Promise<string[]> {
+  try {
+    if (!(await stat(root)).isFile()) return [];
+    return (await lstat(root)).isSymbolicLink() ? [root, canonical(root)] : [root];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Captures a per-file manifest (including gitignored files like `blackbox/`)
  * with SHA-256 content hashes across all given roots and explicit targets.
@@ -261,12 +271,13 @@ export async function captureFileManifest(
         }
         addFile(full);
       }
-    } else if ((await stat(root).catch(() => undefined))?.isFile()) {
-      if (matchesAnyDir(root, excluded)) continue;
-      if (toProcess.length < maxFiles) addFile(root);
-      else incompleteReason = `more than ${maxFiles} files in tracked roots`;
     } else {
-      await walkDir(root, true);
+      const own = await filesOfRoot(root);
+      for (const file of own.filter((f) => !matchesAnyDir(f, excluded))) {
+        if (toProcess.length < maxFiles) addFile(file);
+        else incompleteReason = `more than ${maxFiles} files in tracked roots`;
+      }
+      if (own.length === 0) await walkDir(root, true);
     }
   }
   const phase1Count = toProcess.length;

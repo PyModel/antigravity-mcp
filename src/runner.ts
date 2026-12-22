@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { agyProcessOptions, signalAgyProcess } from "./agy-process.js";
 import type { Confinement, ReadOnlyWrapOptions, WriteConfinementSpec } from "./confine.js";
 import { rm, stat } from "node:fs/promises";
@@ -181,11 +181,23 @@ const MAX_STDERR_BYTES = 1024 * 1024;
 const MAX_TRAILING_LOG_CHARS = 1024 * 1024;
 
 const spawnDetached: SpawnAgy = (file, args, opts) => {
-  const child = spawn(file, args, {
-    cwd: opts.cwd,
-    ...agyProcessOptions,
-    env: { ...(opts.baseEnv ?? process.env), ...opts.env },
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(file, args, {
+      cwd: opts.cwd,
+      ...agyProcessOptions,
+      env: { ...(opts.baseEnv ?? process.env), ...opts.env },
+    });
+  } catch (err) {
+    // Node throws, and emits no "error", when `cwd` is a file.
+    const error = err as NodeJS.ErrnoException;
+    return {
+      stdout: () => "",
+      stderr: () => "",
+      wait: async () => ({ code: null, error }),
+      kill: () => true,
+    };
+  }
   child.stdin?.on("error", () => {});
   child.stdin?.end();
 
