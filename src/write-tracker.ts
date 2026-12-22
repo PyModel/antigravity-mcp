@@ -262,7 +262,9 @@ export async function captureFileManifest(
         addFile(full);
       }
     } else if ((await stat(root).catch(() => undefined))?.isFile()) {
-      addFile(root);
+      if (matchesAnyDir(root, excluded)) continue;
+      if (toProcess.length < maxFiles) addFile(root);
+      else incompleteReason = `more than ${maxFiles} files in tracked roots`;
     } else {
       await walkDir(root, true);
     }

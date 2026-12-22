@@ -239,6 +239,19 @@ describe("a workspace root that is a file, where git cannot start", () => {
     }
   });
 
+  it("counts towards the limit, and stays out of a report about scratch output", async () => {
+    const { cwd, note } = twoRoots();
+    writeFileSync(path.join(cwd, "a"), "");
+    const limited = await captureFileManifest([cwd, note], { maxFiles: 1 });
+    expect([...limited.files.keys()].filter((file) => file === note)).toEqual([]);
+    expect(limited.incompleteReason).toBe("more than 1 files in tracked roots");
+    const scratchOnly = await captureFileManifest([cwd, note], {
+      excludeDirs: [path.dirname(note)],
+    });
+    expect(scratchOnly.files.has(note)).toBe(false);
+    expect(scratchOnly.incompleteReason).toBeUndefined();
+  });
+
   it("leaves git's part of a report out", async () => {
     const { cwd, note } = twoRoots();
     expect(await captureGitBefore(note)).toBeUndefined();
