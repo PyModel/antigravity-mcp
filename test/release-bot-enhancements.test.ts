@@ -2,11 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { lintCommitWithCli } from "./support.js";
-import {
-  buildReleaseCommitMessage,
-  enrichReleaseNotes,
-  formatNewContributorsSection,
-} from "../scripts/credit-release-contributors.mjs";
+import { buildReleaseCommitMessage } from "../scripts/credit-release-contributors.mjs";
 import {
   buildReleaseComment,
   hasReleaseMarker,
@@ -40,52 +36,8 @@ describe("release bot enhancements: new contributors, reviewers, reporters, and 
     expect(parseClosingIssueNumbers(body, "PyModel/antigravity-mcp")).toEqual([12, 34, 56, 78]);
   });
 
-  it("renders New Contributors, reviewers, and reporters idempotently and passes commitlint", async () => {
-    expect(
-      formatNewContributorsSection([
-        { login: "bob", prNumber: null },
-        { login: "alice", prNumber: 115 },
-        { login: "alice", prNumber: 118 },
-        { login: "github-actions[bot]", prNumber: 114 },
-      ]),
-    ).toBe(
-      [
-        "### New Contributors",
-        "",
-        "* @alice made their first contribution in #115",
-        "* @bob made their first contribution",
-      ].join("\n"),
-    );
-
-    const authors = new Map<string, string[]>([
-      ["aaaaaaa", ["alice"]],
-      ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ["alice"]],
-    ]);
-    const notes = [
-      "## [2.6.0](https://github.com/PyModel/antigravity-mcp/compare/v2.5.0...v2.6.0) (2026-12-10)",
-      "",
-      "### Features",
-      "",
-      "* add feature ([#115](https://github.com/PyModel/antigravity-mcp/issues/115)) ([aaaaaaa](https://github.com/PyModel/antigravity-mcp/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))",
-    ].join("\n");
-    const extras = {
-      newContributors: [{ login: "alice", prNumber: 115 }],
-      reviewers: ["elkaix"],
-      reporters: ["bug-reporter"],
-    };
-    const once = enrichReleaseNotes(notes, authors, ["alice"], extras);
-    expect(once).toContain(
-      "### New Contributors\n\n* @alice made their first contribution in #115",
-    );
-    expect(once).toContain("Thanks to @alice for contributing to this release!");
-    expect(once).toContain(
-      "Special thanks to @elkaix for reviewing and merging PRs in this release.",
-    );
-    expect(once).toContain(
-      "Special thanks to @bug-reporter for reporting issues addressed in this release.",
-    );
-    expect(enrichReleaseNotes(once, authors, ["alice"], extras)).toBe(once);
-
+  it("credits authors, reviewers, and reporters in the release commit and passes commitlint", async () => {
+    const extras = { reviewers: ["elkaix"], reporters: ["bug-reporter"] };
     const commitMsg = buildReleaseCommitMessage("chore(main): release 2.6.0", ["alice"], extras);
     expect(commitMsg).toContain("@alice");
     expect(commitMsg).toContain("@bug-reporter");

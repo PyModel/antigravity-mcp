@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Credits human contributors in Release Please pull requests, release commits,
- * `CHANGELOG.md`, and published GitHub Releases.
+ * Gives Release Please pull requests, release commits, `CHANGELOG.md`, and published
+ * GitHub Releases the project's style, and credits people from outside the project.
  *
- * Adds:
- *   1. Per-commit `@login` attribution next to commit links in release notes.
- *   2. A `### New Contributors` callout for first-time contributors.
- *   3. A `### Contributors` thank-you section covering code contributors,
- *      reviewers/maintainers, and linked issue reporters.
- *   4. A wrapped thank-you paragraph in the release PR commit message body.
+ *   1. One short line per change, with `@login` when someone from outside wrote it.
+ *   2. One `### Thanks` section for outside contributors, reviewers and issue reporters.
+ *   3. A wrapped thank-you paragraph in the release PR commit message body.
+ *
+ * `scripts/release-notes-style.mjs` holds the style. `MAINTAINERS` (comma list) names the
+ * logins that are not thanked.
  *
  * Runs with Node built-ins only (`fetch`), safe to invoke from `release.yml`
  * without `npm ci`.
@@ -25,6 +25,7 @@ import {
   parseClosingIssueNumbers,
   parsePrNumberFromSubject,
 } from "./release-contributors-github.mjs";
+import { mentionList, outsideLogins, styleReleaseNotes } from "./release-notes-style.mjs";
 
 export { dedupeLogins, isBotLogin };
 
@@ -33,8 +34,6 @@ const COMMIT_LIST_PAGES_CAP = 20;
 const FALLBACK_COMMIT_FETCH_CAP = 50;
 const COMMIT_BODY_MAX_LINE = 90;
 const NOTES_DELIMITER = "---";
-const NEW_CONTRIBUTORS_HEADING = "### New Contributors";
-const CONTRIBUTORS_HEADING = "### Contributors";
 const THANKS_PREFIX = "Thanks to ";
 
 const GITHUB_NOREPLY_RE =
@@ -42,7 +41,8 @@ const GITHUB_NOREPLY_RE =
 const CO_AUTHOR_RE = /^Co-authored-by:\s*(.+?)\s*<([^>]+)>\s*$/gim;
 const COMMIT_LINK_RE = /(\(\[[0-9a-f]{7,40}\]\([^)]+\/commit\/([0-9a-f]{7,40})\)\))/gi;
 const COMPARE_URL_RE = /\/compare\/([^\s)]+?)\.\.\.([^\s)]+)/;
-const RELEASE_SUBJECT_RE = /^chore(?:\([^)]*\))?:\s*release\b/i;
+/** `chore(release): v2.14.0`, and `chore(main): release 2.13.0` up to that version. */
+const RELEASE_SUBJECT_RE = /^chore(?:\(release\):\s*v\d|(?:\([^)]*\))?:\s*release\b)/i;
 
 /** Extracts verified human GitHub logins from `Co-authored-by:` noreply trailers. */
 export function extractCoAuthorLogins(message) {
@@ -58,45 +58,11 @@ export function extractCoAuthorLogins(message) {
   return dedupeLogins(logins);
 }
 
-function formatMentionList(logins) {
-  const list = dedupeLogins(logins, { sort: true }).map((u) => `@${u}`);
-  if (list.length === 0) return "";
-  if (list.length === 1) return list[0];
-  if (list.length === 2) return `${list[0]} and ${list[1]}`;
-  return `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
-}
-
 /** Formats the thank-you sentence for one or more contributors. */
 export function formatThankYouLine(contributors) {
-  const mentions = formatMentionList(contributors);
+  const mentions = mentionList(contributors);
   if (!mentions) return "";
   return `${THANKS_PREFIX}${mentions} for contributing to this release!`;
-}
-
-/** Formats a `### New Contributors` markdown block for first-time contributors. */
-export function formatNewContributorsSection(newContributors) {
-  if (!Array.isArray(newContributors) || newContributors.length === 0) return "";
-  const seen = new Map();
-  for (const entry of newContributors) {
-    if (!entry?.login || isBotLogin(entry.login)) continue;
-    const key = entry.login.toLowerCase();
-    if (!seen.has(key)) {
-      seen.set(key, {
-        login: entry.login.trim().replace(/^@/, ""),
-        prNumber: typeof entry.prNumber === "number" && entry.prNumber > 0 ? entry.prNumber : null,
-      });
-    }
-  }
-  if (seen.size === 0) return "";
-  const sorted = [...seen.values()].sort((a, b) =>
-    a.login.toLowerCase().localeCompare(b.login.toLowerCase()),
-  );
-  const bullets = sorted.map((item) =>
-    item.prNumber
-      ? `* @${item.login} made their first contribution in #${item.prNumber}`
-      : `* @${item.login} made their first contribution`,
-  );
-  return `${NEW_CONTRIBUTORS_HEADING}\n\n${bullets.join("\n")}`;
 }
 
 /** Wraps plain text lines to stay under commitlint's 100-char body-max-line-length rule. */
@@ -135,70 +101,7 @@ export function extractReferencedCommitShas(text) {
   return [...shas];
 }
 
-function lookupCommitAuthors(commitAuthorsBySha, sha) {
-  const lower = sha.toLowerCase();
-  return commitAuthorsBySha.get(lower) ?? commitAuthorsBySha.get(lower.slice(0, 7)) ?? [];
-}
-
-function buildContributorsSection(contributors, extras = {}) {
-  const lines = [];
-  const mainLine = formatThankYouLine(contributors);
-  if (mainLine) lines.push(mainLine);
-
-  const reviewerMentions = formatMentionList(extras.reviewers ?? []);
-  if (reviewerMentions) {
-    lines.push(
-      `Special thanks to ${reviewerMentions} for reviewing and merging PRs in this release.`,
-    );
-  }
-  const reporterMentions = formatMentionList(extras.reporters ?? []);
-  if (reporterMentions) {
-    lines.push(
-      `Special thanks to ${reporterMentions} for reporting issues addressed in this release.`,
-    );
-  }
-  if (lines.length === 0) return "";
-  return `${CONTRIBUTORS_HEADING}\n\n${lines.join("\n")}`;
-}
-
-/**
- * Adds per-commit `by @user` mentions, optional `### New Contributors`, and a
- * `### Contributors` thank-you section. Strictly idempotent across repeated runs.
- */
-export function enrichReleaseNotes(notes, commitAuthorsBySha, contributors, extras = {}) {
-  const normalized = String(notes ?? "")
-    .replace(/\r\n/g, "\n")
-    .trim();
-  if (!normalized) return normalized;
-
-  const annotatedLines = normalized.split("\n").map((line) => {
-    if (!/^\s*[*-]\s/.test(line)) return line;
-    return line.replace(COMMIT_LINK_RE, (fullMatch, _group, sha, offset, whole) => {
-      const after = whole.slice(offset + fullMatch.length);
-      if (/^\s+by\s+@/i.test(after)) return fullMatch;
-      const authors = dedupeLogins(lookupCommitAuthors(commitAuthorsBySha, sha));
-      if (authors.length === 0) return fullMatch;
-      return `${fullMatch} by ${authors.map((u) => `@${u}`).join(", ")}`;
-    });
-  });
-
-  let body = annotatedLines.join("\n").trimEnd();
-  // Strip any previously generated sections so updates stay idempotent and ordered.
-  body = body
-    .replace(/\n*### New Contributors\n[\s\S]*?(?=\n##|\n### |\s*$)/, "")
-    .replace(/\n*### Contributors\n[\s\S]*?(?=\n##|\n### |\s*$)/, "")
-    .trimEnd();
-
-  const newSection = formatNewContributorsSection(extras.newContributors ?? []);
-  const contribSection = buildContributorsSection(contributors, extras);
-  const appended = [newSection, contribSection].filter(Boolean);
-  if (appended.length > 0) {
-    body = `${body}\n\n${appended.join("\n\n")}`;
-  }
-  return body.trim();
-}
-
-/** Enriches the notes block inside a release-please PR body while preserving `---` delimiters. */
+/** Styles the notes block of a release-please PR body. release-please needs the `---` lines. */
 export function enrichPullRequestBody(prBody, commitAuthorsBySha, contributors, extras = {}) {
   const raw = String(prBody ?? "").replace(/\r\n/g, "\n");
   const lines = raw.trim().split("\n");
@@ -213,15 +116,16 @@ export function enrichPullRequestBody(prBody, commitAuthorsBySha, contributors, 
     .slice(last + 1)
     .join("\n")
     .trim();
-  const enriched = enrichReleaseNotes(content, commitAuthorsBySha, contributors, extras);
-  return `${header}\n${NOTES_DELIMITER}\n\n\n${enriched}\n\n${NOTES_DELIMITER}\n${footer}`;
+  const styled = styleReleaseNotes(content, commitAuthorsBySha, contributors, extras);
+  // A blank line above `---`: without it Markdown reads the line before as a heading.
+  return [header, NOTES_DELIMITER, styled, NOTES_DELIMITER, footer].join("\n\n").trim();
 }
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Enriches only the matching top version section in `CHANGELOG.md`, leaving older entries intact. */
+/** Styles only the matching top version section in `CHANGELOG.md`, leaving older entries intact. */
 export function enrichChangelogTopSection(
   changelog,
   version,
@@ -241,7 +145,7 @@ export function enrichChangelogTopSection(
   const endIdx = nextMatch ? startIdx + startMatch[0].length + nextMatch.index : text.length;
 
   const section = text.slice(startIdx, endIdx);
-  const enriched = enrichReleaseNotes(section, commitAuthorsBySha, contributors, extras);
+  const enriched = styleReleaseNotes(section, commitAuthorsBySha, contributors, extras);
   const prefix = text.slice(0, startIdx);
   const suffix = text.slice(endIdx);
   return `${prefix}${enriched}${suffix ? `\n${suffix.replace(/^\n*/, "\n")}` : "\n"}`;
@@ -253,9 +157,9 @@ export function buildReleaseCommitMessage(currentMessage, contributors, extras =
     .replace(/\r\n/g, "\n")
     .trim();
   if (!normalized) return normalized;
-  const allCredited = dedupeLogins(
+  const allCredited = outsideLogins(
     [...contributors, ...(extras.reviewers ?? []), ...(extras.reporters ?? [])],
-    { sort: true },
+    extras.maintainers,
   );
   const thankYou = formatThankYouLine(allCredited);
   if (!thankYou) return normalized;
@@ -277,7 +181,7 @@ export function parseVersionFromText(text) {
   if (typeof text !== "string") return null;
   const heading = /^#{2,3}\s+\[?(\d+\.\d+\.\d+(?:-[^\s\]]+)?)\]?/m.exec(text);
   if (heading) return heading[1];
-  const title = /\brelease\s+v?(\d+\.\d+\.\d+(?:-[^\s)]+)?)/i.exec(text);
+  const title = /\brelease(?:\):)?\s+v?(\d+\.\d+\.\d+(?:-[^\s)]+)?)/i.exec(text);
   return title ? title[1] : null;
 }
 
@@ -482,7 +386,7 @@ export async function collectContributors({
 }
 
 /** Updates the Release PR body, `CHANGELOG.md`, and single release commit message on the PR branch. */
-export async function creditReleasePullRequest({ repo, prNumber, client }) {
+export async function creditReleasePullRequest({ repo, prNumber, client, maintainers = [] }) {
   const pr = await githubRequest(client, "GET", `/repos/${repo}/pulls/${prNumber}`);
   const headBranch = pr?.head?.ref;
   const baseBranch = pr?.base?.ref || "main";
@@ -499,23 +403,7 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
       referencedShas,
       client,
     });
-  const extras = { newContributors, reviewers, reporters };
-
-  if (
-    contributors.length === 0 &&
-    reviewers.length === 0 &&
-    reporters.length === 0 &&
-    commitAuthorsBySha.size === 0
-  ) {
-    return {
-      prUpdated: false,
-      commitUpdated: false,
-      contributors: [],
-      newContributors: [],
-      reviewers: [],
-      reporters: [],
-    };
-  }
+  const extras = { newContributors, reviewers, reporters, maintainers };
 
   let prUpdated = false;
   const nextBody = enrichPullRequestBody(currentBody, commitAuthorsBySha, contributors, extras);
@@ -603,8 +491,14 @@ export async function creditReleasePullRequest({ repo, prNumber, client }) {
   return { prUpdated, commitUpdated, contributors, newContributors, reviewers, reporters };
 }
 
-/** Ensures a published GitHub Release body contains per-commit mentions, `New Contributors`, and `Contributors`. */
-export async function creditPublishedRelease({ repo, releaseId, tagName, client }) {
+/** Styles the notes of a published GitHub Release and credits its outside contributors. */
+export async function creditPublishedRelease({
+  repo,
+  releaseId,
+  tagName,
+  client,
+  maintainers = [],
+}) {
   const apiPath = releaseId
     ? `/repos/${repo}/releases/${releaseId}`
     : `/repos/${repo}/releases/tags/${encodeURIComponent(tagName)}`;
@@ -629,24 +523,9 @@ export async function creditPublishedRelease({ repo, releaseId, tagName, client 
       referencedShas: extractReferencedCommitShas(currentBody),
       client,
     });
-  const extras = { newContributors, reviewers, reporters };
+  const extras = { newContributors, reviewers, reporters, maintainers };
 
-  if (
-    contributors.length === 0 &&
-    reviewers.length === 0 &&
-    reporters.length === 0 &&
-    commitAuthorsBySha.size === 0
-  ) {
-    return {
-      releaseUpdated: false,
-      contributors: [],
-      newContributors: [],
-      reviewers: [],
-      reporters: [],
-    };
-  }
-
-  const nextBody = enrichReleaseNotes(currentBody, commitAuthorsBySha, contributors, extras);
+  const nextBody = styleReleaseNotes(currentBody, commitAuthorsBySha, contributors, extras);
   if (nextBody === currentBody.replace(/\r\n/g, "\n").trim()) {
     return { releaseUpdated: false, contributors, newContributors, reviewers, reporters };
   }
@@ -663,11 +542,20 @@ async function main() {
     throw new Error("GITHUB_REPOSITORY and GITHUB_TOKEN are required");
   }
   const client = { apiBase, token };
+  const maintainers = (process.env.MAINTAINERS ?? "")
+    .split(",")
+    .map((login) => login.trim())
+    .filter(Boolean);
 
   if (process.env.PRS_CREATED === "true" && process.env.PR_JSON) {
     const prObj = JSON.parse(process.env.PR_JSON);
     if (typeof prObj?.number === "number" && prObj.number > 0) {
-      const res = await creditReleasePullRequest({ repo, prNumber: prObj.number, client });
+      const res = await creditReleasePullRequest({
+        repo,
+        prNumber: prObj.number,
+        client,
+        maintainers,
+      });
       console.log(
         `Credited release PR #${prObj.number}: prUpdated=${res.prUpdated} commitUpdated=${res.commitUpdated} ` +
           `contributors=${res.contributors.join(",") || "none"} ` +
@@ -682,7 +570,7 @@ async function main() {
     const releaseId = process.env.RELEASE_ID ? Number(process.env.RELEASE_ID) : undefined;
     const tagName = process.env.TAG_NAME || undefined;
     if (releaseId || tagName) {
-      const res = await creditPublishedRelease({ repo, releaseId, tagName, client });
+      const res = await creditPublishedRelease({ repo, releaseId, tagName, client, maintainers });
       console.log(
         `Credited GitHub Release ${tagName ?? releaseId}: releaseUpdated=${res.releaseUpdated} ` +
           `contributors=${res.contributors.join(",") || "none"} ` +
