@@ -59,12 +59,19 @@ export interface FileEntry {
 
 export interface FileManifest {
   roots: string[];
+  /** Those of `roots` that were read as such: none of them for a scan of `includePaths` only. */
+  scannedRoots?: readonly string[];
   files: Map<string, FileEntry>;
   incompleteReason?: string;
   /** Folders that are there, but could not be listed. */
   unlistedDirs?: ReadonlySet<string>;
   /** What `includePaths` named, as it was named: a link or another spelling may lead there. */
   named?: ReadonlySet<string>;
+  /**
+   * Files found by their own name in their own folder. Git and a caller can also name a file
+   * by another spelling, or by a link that leads to it.
+   */
+  onTree?: ReadonlySet<string>;
   /** True when git tracked/untracked files were captured and the extra gitignored walk was skipped on cap. */
   gitignoredSkipped?: boolean;
   /** Where git's hooks and configuration were read from; the next scan looks there again. */
@@ -240,6 +247,7 @@ export async function captureFileManifest(
   const seen = new Set<string>();
   const nestedDotGits: string[] = [];
   const unlistedDirs = new Set<string>();
+  const onTree = new Set<string>();
 
   const addFile = (absPath: string) => {
     if (seen.has(absPath)) return;
@@ -283,6 +291,7 @@ export async function captureFileManifest(
           return;
         }
         addFile(full);
+        onTree.add(full);
       }
     }
   };
@@ -393,6 +402,7 @@ export async function captureFileManifest(
 
   const prevFiles = opts.previous?.files;
   const skipUnchangedHash = Boolean(prevFiles && toProcess.length > REHASH_ALWAYS_LIMIT);
+  const entryAt = treeLookup(activeRoots, named);
 
   await runPool(toProcess, IO_CONCURRENCY, async (file) => {
     const late = Date.now() > deadline;
@@ -400,6 +410,10 @@ export async function captureFileManifest(
     try {
       const st = await lstat(file.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
+      if (!late && !onTree.has(file.absPath)) {
+        const entry = await entryAt(file.absPath).catch(() => undefined);
+        if (entry) onTree.add(file.absPath);
+      }
       const prev = skipUnchangedHash ? prevFiles?.get(file.absPath) : undefined;
       const known = prev && !prev.unread && untouched(prev, st);
       files.set(file.absPath, known ? prev : await readEntry(file, st, late));
@@ -422,7 +436,9 @@ export async function captureFileManifest(
     control: control.targets,
     ...(incompleteReason ? { incompleteReason } : {}),
     ...(unlistedDirs.size ? { unlistedDirs } : {}),
+    scannedRoots: activeRoots,
     ...(named.size ? { named } : {}),
+    onTree,
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
     ...(unscannedDirs.length ? { unscannedDirs } : {}),
   };
@@ -485,17 +501,22 @@ export function findWriteScopeViolations(
 /**
  * Looks up a path the way a scan finds it: folder by folder, by its exact name, and never
  * through a link. `lstat` alone also finds a file by another spelling of its name on some
- * disks, and by a link that took the place of its folder. The lookup starts at `anchors`.
+ * disks, and by a link that took the place of its folder. A root is read wherever it leads,
+ * and a folder that the caller `named` as long as it is one.
  */
-function treeLookup(anchors: readonly string[]) {
+function treeLookup(roots: readonly string[], named: ReadonlySet<string> = new Set()) {
+  const anchors = [...roots, ...named];
   const listings = new Map<string, Promise<Map<string, Dirent> | undefined>>();
   const read = async (dir: string) => {
-    const anchored =
-      anchors.includes(dir) ||
+    const isStart =
+      roots.includes(dir) ||
       dir === path.dirname(dir) ||
       !anchors.some((anchor) => isEqualOrInside(dir, anchor));
-    if (!anchored && !(await entryAt(dir))?.isDirectory()) return undefined;
     try {
+      if (!isStart) {
+        const own = named.has(dir) ? await lstat(dir) : await entryAt(dir);
+        if (!own?.isDirectory()) return undefined;
+      }
       const entries = await readdir(dir, { withFileTypes: true });
       return new Map(entries.map((entry) => [entry.name, entry]));
     } catch (err) {
@@ -514,38 +535,43 @@ function treeLookup(anchors: readonly string[]) {
 
 /**
  * The files after the run, with what the later scan missed because it ran out of time or a
- * limit cut it off. `unknown` holds the files that could not be looked at.
+ * limit cut it off, and without the files that only a link or another spelling still leads
+ * to. `unknown` holds the files that could not be looked at.
  */
 async function completeScan(before: FileManifest, after: FileManifest) {
   const files = new Map(after.files);
   const unknown = new Set<string>();
-  // Git goes on listing the files of a folder after a link took its place, and a path below
-  // it still opens. A link that the first scan saw too is only another way to its files.
-  const isBelowNewLink = (file: string): boolean => {
-    const dir = path.dirname(file);
-    if (dir === file) return false;
-    return (after.files.has(dir) && !before.files.has(dir)) || isBelowNewLink(dir);
-  };
-  const missed: FileEntry[] = [];
+  // Only a file that was found by its own name must still have it.
+  const needsName = ({ absPath, gitState }: FileEntry) =>
+    gitState !== undefined || Boolean(before.onTree?.has(absPath) && !before.named?.has(absPath));
+  const second: FileEntry[] = [];
   for (const b of before.files.values()) {
     const a = after.files.get(b.absPath);
-    if (b.gitState === undefined && isBelowNewLink(b.absPath)) files.delete(b.absPath);
-    else if (!a || (a.unread && !untouched(b, a))) missed.push(b);
+    const lostName = b.gitState === undefined && needsName(b) && !after.onTree?.has(b.absPath);
+    if (!a || lostName || (a.unread && !untouched(b, a))) second.push(b);
   }
-  const controlDirs = missed.filter((b) => b.gitState).map((b) => path.dirname(b.absPath));
-  const entryAt = treeLookup([...before.roots, ...(before.named ?? []), ...controlDirs]);
+  const controlDirs = second.filter((b) => b.gitState).map((b) => path.dirname(b.absPath));
+  const entryAt = treeLookup(
+    [...(before.scannedRoots ?? before.roots), ...controlDirs],
+    before.named,
+  );
   const deadline = Date.now() + DEADLINE_MS;
-  await runPool(missed, IO_CONCURRENCY, async (b) => {
+  await runPool(second, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
+    const a = after.files.get(absPath);
     const now = Date.now();
     if (now > deadline + STAT_GRACE_MS) {
-      // One that the scan listed has moved its change time, so it is reported as it is.
-      if (!files.has(absPath)) unknown.add(relPath);
+      // One that the scan found by its name is reported as it is.
+      if (!a || !after.onTree?.has(absPath)) unknown.add(relPath);
       return;
     }
     files.delete(absPath);
     try {
-      if (!before.named?.has(absPath) && !(await entryAt(absPath))) return;
+      if (needsName(b) && !(await entryAt(absPath))) return;
+      if (a && !a.unread) {
+        files.set(absPath, a);
+        return;
+      }
       const st = await lstat(absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
       if (b.gitState !== undefined) {
@@ -555,7 +581,9 @@ async function completeScan(before: FileManifest, after: FileManifest) {
       }
       files.set(absPath, untouched(b, st) ? b : await readEntry(b, st, now > deadline));
     } catch (err) {
-      if (!isGone(err)) unknown.add(relPath);
+      if (isGone(err)) return;
+      if (a) files.set(absPath, a);
+      unknown.add(relPath);
     }
   });
   return { files, unknown };

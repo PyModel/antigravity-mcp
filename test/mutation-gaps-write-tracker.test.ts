@@ -327,6 +327,71 @@ describe("a file that a scan did not reach", () => {
     expect(statusOf(summary)).toEqual({ [from]: "deleted", [to]: "added" });
   });
 
+  it.each<[what: string, from: string, to?: string]>([
+    ["its case", "Foo.ts", "foo.ts"],
+    ["the form of its accents", "caf\u00e9", "cafe\u0301"],
+    ["the case of its folder", path.join("Dir", "f"), path.join("dir", "f")],
+    ["its case, in a folder that no scan walks", path.join("dist", "f"), path.join("dist", "F")],
+    ...(POSIX ? [["its folder into a link", path.join("ignored", "f")] as [string, string]] : []),
+  ])(
+    "is called deleted wherever the later scan ended, when git tracks it and a run changes %s",
+    async (_what, from, to) => {
+      const root = tempDir("agy-gap-tracked-");
+      const at = (n: string) => path.join(root, n);
+      mkdirSync(path.dirname(at(from)), { recursive: true });
+      writeFileSync(at(from), "x");
+      writeFileSync(at(".gitignore"), "ignored\n");
+      fixtureGit(root, ["init", "-q"]);
+      fixtureGit(root, ["add", "-f", "."]);
+      const before = await captureFileManifest([root]);
+      const folder = path.dirname(from);
+      if (to) {
+        const last = folder === path.dirname(to) ? [from, to] : [folder, path.dirname(to)];
+        renameSync(at(last[0]!), at(last[1]!));
+      } else {
+        const elsewhere = path.join(tempDir("agy-gap-tracked-to-"), "dir");
+        renameSync(at(folder), elsewhere);
+        symlinkSync(elsewhere, at(folder));
+      }
+      for (let calls = 0; calls < 12; calls++) {
+        const clock = runOutOfTimeAfter(calls, 0);
+        const after = await captureFileManifest([root], { previous: before });
+        clock.mockRestore();
+        const changes = statusOf(await diffFileManifests(before, after, { cwd: root }));
+        const { [from]: status, [to ?? folder]: _new, ...others } = changes;
+        expect([status, others], `ended after ${calls} looks at the clock`).toEqual([
+          "deleted",
+          {},
+        ]);
+      }
+    },
+  );
+
+  it.runIf(POSIX).each(["root", "named folder", "named file"])(
+    "is not called deleted when a link takes the place of its folder, if a %s still leads there",
+    async (kind) => {
+      const root = tempDir("agy-gap-reached-");
+      const parent = path.join(root, "parent");
+      const dir = kind === "root" ? parent : path.join(parent, "dir");
+      mkdirSync(dir, { recursive: true });
+      const roots = kind === "root" ? [root, dir] : [root];
+      const files = ["edited", "same"].map((n) => path.join(dir, n));
+      const named = { root: [], "named folder": [dir], "named file": files }[kind]!;
+      for (const file of files) writeFileSync(file, "before");
+      const opts = { includePaths: named };
+      const before = await captureFileManifest(roots, opts);
+      const elsewhere = path.join(tempDir("agy-gap-reached-to-"), "dir");
+      renameSync(parent, elsewhere);
+      symlinkSync(elsewhere, parent);
+      writeFileSync(files[0]!, "changed");
+      const after = await captureFileManifest(roots, { ...opts, previous: before });
+      expect(statusOf(await diffFileManifests(before, after, { cwd: root }))).toEqual({
+        parent: "added",
+        [path.relative(root, files[0]!)]: "modified",
+      });
+    },
+  );
+
   it.runIf(POSIX).each([
     ["link", "plain"],
     ["link", "git"],
@@ -334,6 +399,7 @@ describe("a file that a scan did not reach", () => {
     ["file", "plain"],
     ["file", "git"],
     ["file", "named"],
+    ["link", "scoped"],
   ])(
     "is called deleted, and keeps its backup, when a %s takes the place of its folder (%s root)",
     async (kind, rootKind) => {
@@ -347,13 +413,16 @@ describe("a file that a scan did not reach", () => {
         fixtureGit(root, ["init", "-q"]);
         fixtureGit(root, ["add", "."]);
       }
-      const opts = rootKind === "named" ? { includePaths: [dir] } : {};
-      const before = await captureFileManifest([root], opts);
+      const scoped = rootKind === "scoped";
+      const opts =
+        scoped || rootKind === "named" ? { includePaths: [dir], includeOnly: scoped } : {};
+      const roots = scoped ? [root, dir] : [root];
+      const before = await captureFileManifest(roots, opts);
       const backup = await createPreRunBackup("run_swapped", before);
       renameSync(dir, elsewhere);
       if (kind === "link") symlinkSync(elsewhere, dir);
       else writeFileSync(dir, "x");
-      const after = await captureFileManifest([root], { ...opts, previous: before });
+      const after = await captureFileManifest(roots, { ...opts, previous: before });
       const summary = await diffFileManifests(before, after, { cwd: root });
       expect(statusOf(summary)).toEqual({ dir: "added", [path.join("dir", "file")]: "deleted" });
       const saved = await finalizeBackup(backup, summary);
@@ -415,6 +484,29 @@ describe("a file that a scan did not reach", () => {
       [path.join("src", "f")]: "modified",
     });
   });
+
+  it.runIf(POSIX && process.getuid?.() !== 0)(
+    "is reported when git leads to it, although its folder cannot be listed any more",
+    async () => {
+      const root = tempDir("agy-gap-unlisted-");
+      const file = path.join(root, "dir", "file");
+      mkdirSync(path.dirname(file));
+      writeFileSync(file, "before");
+      fixtureGit(root, ["init", "-q"]);
+      fixtureGit(root, ["add", "."]);
+      const before = await captureFileManifest([root]);
+      writeFileSync(file, "after");
+      chmodSync(path.dirname(file), 0o311);
+      try {
+        const after = await captureFileManifest([root], { previous: before });
+        const summary = await diffFileManifests(before, after, { cwd: root });
+        expect(statusOf(summary)).toEqual({ [path.join("dir", "file")]: "modified" });
+        expect(summary.reason).toMatch(/could not be checked after the run/);
+      } finally {
+        chmodSync(path.dirname(file), 0o755);
+      }
+    },
+  );
 
   it.runIf(POSIX && process.getuid?.() !== 0)(
     "is named in the reason, and keeps its backup, when it cannot be looked at",
