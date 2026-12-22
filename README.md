@@ -44,19 +44,18 @@ Run `/agy` (alias `/antigravity`) inside Claude Code to open the docked live mon
 
 ## Models and plan availability
 
-**For Antigravity access, checked November 21, 2026. Google AI Pro includes some Gemini 4 families; Google AI Ultra includes all four current Gemini 4 families. Carbon is not included with personal Pro.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
+**For Antigravity access, checked December 21, 2026. Every plan includes Gemini Helium and Gemini Hydrogen. Paid Google AI Pro and Google AI Ultra add Neon, Carbon, Orchestrator and Claude.** Availability still depends on account, provider, region, and trial eligibility; run `agy models` or call `agy_status` before selecting a model.
 
-| Model                        | Free / Plus | Paid Pro               | Ultra | Pro trial                           |
-| ---------------------------- | ----------- | ---------------------- | ----- | ----------------------------------- |
-| Gemini 4 Neon                | No          | Yes                    | Yes   | Eligible premium-device trials only |
-| Gemini 4 Carbon              | No          | No                     | Yes   | No                                  |
-| Gemini 4 Argon               | No          | Yes                    | Yes   | Eligible premium-device trials only |
-| Gemini 4 Hydrogen            | No          | Yes                    | Yes   | No                                  |
-| Orchestrator                 | No          | Yes, eligible planners | Yes   | Eligible premium-device trials only |
-| Gemini 3.8 Flash             | Yes         | Yes                    | Yes   | Yes                                 |
-| Claude Sonnet 5.5 / Opus 5.5 | No          | Yes                    | Yes   | No                                  |
+| Model                        | Free / Plus | Paid Pro | Ultra | Pro trial                           |
+| ---------------------------- | ----------- | -------- | ----- | ----------------------------------- |
+| Gemini Neon                  | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Gemini Carbon                | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Gemini Helium                | Yes         | Yes      | Yes   | Yes                                 |
+| Gemini Hydrogen              | Yes         | Yes      | Yes   | Yes                                 |
+| Orchestrator                 | No          | Yes      | Yes   | Eligible premium-device trials only |
+| Claude Sonnet 5.5 / Opus 5.5 | No          | Yes      | Yes   | No                                  |
 
-Source: [Google Antigravity model availability](https://antigravity.google/docs/models). “All four” does not mean every historical or Enterprise-only model. Enterprise/Workspace access follows separate licensing. Older Claude 4.6 and GPT-OSS rows are scheduled for removal on November 30, 2026; the resolver therefore uses live inventory rather than a permanent allowlist.
+Source: [Google Antigravity model availability](https://antigravity.google/docs/models). Google lists Gemini Argon, Gemini 3.8, 3.7 and 3.6 Flash, and Gemini 3.1 Pro for Enterprise only. Enterprise/Workspace access follows separate licensing. The list changes often, so the resolver uses live inventory rather than a permanent allowlist.
 
 ### Gemini 4 IDs and effort
 
@@ -64,6 +63,7 @@ Source: [Google Antigravity model availability](https://antigravity.google/docs/
 | -------- | -------------------------- | ------------------------------------------------------- |
 | Neon     | `gemini-4-neon-<tier>`     | `low`, `medium`, `high`, `xhigh`                        |
 | Hydrogen | `gemini-4-hydrogen-<tier>` | `low`, `medium`, `high`, `xhigh`                        |
+| Helium   | `gemini-helium-<tier>`     | `low`, `medium`, `high`, `xhigh`                        |
 | Carbon   | `gemini-4-carbon-<tier>`   | `low`, `medium`, `high`                                 |
 | Argon    | `gemini-4-argon-<tier>`    | `low`, `medium`, `high`                                 |
 
@@ -75,12 +75,12 @@ Orchestrator uses separate opaque IDs when offered: `gemini-pro-orchestrator-neo
 
 Use these as evaluation candidates, based on [Google's model-selection guide](https://aistudio.google.com/docs/choosing-a-model), rather than measured performance guarantees for this bridge:
 
-| Work                                                    | Candidate to try                                             | When to increase effort or change model                  |
-| ------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------- |
-| Bounded search, extraction, routine implementation      | Hydrogen Medium; Flash when appropriate for the account      | Verification fails or the task requires deeper reasoning |
-| Interactive debugging, architecture, multi-file changes | Neon Medium                                                  | Try High, then XHigh for difficult cases                 |
-| Long-running verification and demanding reviews         | Carbon High on Ultra; Argon High as another available option | Compare accepted-task quality, elapsed time, and usage   |
-| Integrated planner/executor workflow                    | A listed Orchestrator                                        | Evaluate it separately from independent fan-out          |
+| Work                                                    | Candidate to try                      | When to increase effort or change model                  |
+| ------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------- |
+| Bounded search, extraction, routine implementation      | Hydrogen Medium or Helium Medium      | Verification fails or the task requires deeper reasoning |
+| Interactive debugging, architecture, multi-file changes | Neon Medium                           | Try High, then XHigh for difficult cases                 |
+| Long-running verification and demanding reviews         | Carbon High; Argon High on Enterprise | Compare accepted-task quality, elapsed time, and usage   |
+| Integrated planner/executor workflow                    | A listed Orchestrator                 | Evaluate it separately from independent fan-out          |
 
 Built-in tool chains now route **Gemini 4 first** with legacy Gemini 3 Flash/Pro fallbacks, and when `AGY_DEFAULT_MODEL` is unset the bridge automatically picks the best offered model from your live `agy models` listing. Use `set_model` to pin a specific variant. Start with the lowest effort that meets the task's acceptance criteria; higher effort can increase output/thinking usage and latency. API token rates do not translate into a fixed AGY credit charge per task.
 
@@ -415,7 +415,7 @@ Call `set_model` with no arguments to accept the verified default, or specify a 
 { "model": "gemini-4-neon-medium" }
 ```
 
-On an Ultra account that lists Carbon, pin Carbon Medium with:
+On an account that lists Carbon, pin Carbon Medium with:
 
 ```json
 { "model": "gemini-4-carbon-medium" }
@@ -563,10 +563,10 @@ All optional, via environment variables:
 > `AGY_READ_ONLY_SANDBOX` defaults to `false` because `agy`'s own `--sandbox` (`exebox`) collides
 > with macOS `sandbox-exec` and breaks PTY allocation and shell commands; opt in with
 > `AGY_READ_ONLY_SANDBOX=true` or per-call `sandbox: true`. For `write: true` runs, macOS write
-> confinement (`AGY_WRITE_CONFINEMENT=auto`) restricts writes to `cwd` or explicit `write_paths`,
-> and every write run reports changed files with SHA-256 before/after hashes (including gitignored
-> files) plus optional pre-run `backup: true`. The sandbox is probed asynchronously at startup;
-> where it cannot run — Linux, or a bridge that is itself sandboxed — read-only runs are watched
+> confinement is off by default. `AGY_WRITE_CONFINEMENT=workspace` or a per-call `write_scope`
+> restricts writes to `cwd` or explicit `write_paths`. Every write run reports changed files with
+> SHA-256 before/after hashes (including gitignored files) plus optional pre-run `backup: true`.
+> The sandbox is probed asynchronously at startup; where it cannot run — Linux, or a bridge that is itself sandboxed — read-only runs are watched
 > instead (`read-only: watched, not enforced`), and `AGY_READ_ONLY_ENFORCEMENT=require` or `strict`
 > refuses them outright. `agy_status` reports which applies.
 >
