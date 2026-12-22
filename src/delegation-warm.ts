@@ -69,6 +69,7 @@ export async function runWarmAttempt(
       timeoutMs: req.timeoutSec * 1000,
       remainingMs: ctx.remainingMs,
       ...(ctx.env ? { env: ctx.env } : {}),
+      ...(req.client?.env ? { baseEnv: req.client.env } : {}),
       dirs,
       slashCommands: req.slashCommands,
       ...(req.agent ? { agent: req.agent } : {}),

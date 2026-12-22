@@ -31,6 +31,11 @@ export interface ClientSession {
   drainingSince?: number;
   /** True while another attached session still accepts new runs. Set by the shared daemon. */
   othersAccept?: () => boolean;
+  /**
+   * What agy inherits for this session's runs, in place of the bridge's own
+   * environment. It can hold credentials: never store, log or report it.
+   */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface DrainState {

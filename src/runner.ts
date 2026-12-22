@@ -67,6 +67,8 @@ export interface RunRequest {
   signal?: AbortSignal;
   /** Extra environment for the child, e.g. the delegation-depth counter. */
   env?: Record<string, string>;
+  /** What the child inherits in place of this process's environment. */
+  baseEnv?: Readonly<Record<string, string>>;
   /** Deny agy and its children every write beneath these roots. Needs `RunnerDeps.confinement`. */
   confineTo?: string[];
   /** Optional read-only confinement options (e.g. writable scratch carve-outs, mode). */
@@ -140,7 +142,10 @@ export interface AgyProcess {
 
 export interface SpawnOptions {
   cwd: string;
+  /** Added to the inherited environment. */
   env?: Record<string, string>;
+  /** Inherited in place of this process's environment. */
+  baseEnv?: Readonly<Record<string, string>>;
 }
 
 export type SpawnAgy = (file: string, args: string[], opts: SpawnOptions) => AgyProcess;
@@ -179,7 +184,7 @@ const spawnDetached: SpawnAgy = (file, args, opts) => {
   const child = spawn(file, args, {
     cwd: opts.cwd,
     ...agyProcessOptions,
-    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+    env: { ...(opts.baseEnv ?? process.env), ...opts.env },
   });
   child.stdin?.on("error", () => {});
   child.stdin?.end();
@@ -456,6 +461,7 @@ export async function runAgy(
       child = spawnAgy(command.file, command.args, {
         cwd: req.cwd,
         ...(req.env ? { env: req.env } : {}),
+        ...(req.baseEnv ? { baseEnv: req.baseEnv } : {}),
       });
       const proc = child;
       if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {

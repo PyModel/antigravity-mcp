@@ -19,6 +19,8 @@ import {
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
   daemonPaths,
+  ensureSafeOwnerDir,
+  MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
   writeDaemonMeta,
@@ -57,6 +59,29 @@ function textOf(result: { content?: unknown }): string {
       typeof c === "object" && c && "text" in c ? String((c as { text: unknown }).text) : "",
     )
     .join("\n");
+}
+
+/** Takes the first handshake step only. The socket does not close when the daemon ends its side. */
+function rawAttach(s: { env: Record<string, string>; work: string }) {
+  const configDigest = daemonConfigDigest(loadConfig(s.env), s.env);
+  const meta = readDaemonMeta(daemonPaths(configDigest, s.env).metaFile)!;
+  return async () => {
+    const socket = net.createConnection({ path: meta.socketPath, allowHalfOpen: true });
+    socket.on("error", () => {});
+    await writeNdjsonLine(socket, {
+      type: "attach",
+      proto: DAEMON_PROTO_VERSION,
+      token: meta.token,
+      version: meta.version,
+      entryHash: meta.entryHash,
+      configDigest,
+      clientCwd: s.work,
+      clientDepth: 0,
+    });
+    const { line } = await readOneNdjsonLine(socket);
+    const reply = JSON.parse(line) as { kind?: string; code?: string };
+    return { socket, answer: reply.kind ?? reply.code };
+  };
 }
 
 function makeSandbox(extraEnv: Record<string, string> = {}) {
@@ -340,6 +365,59 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 40_000);
 
+  it("gives agy the environment of the session that asked, and writes it nowhere", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    // Larger than the first handshake line may be, as a real environment can be.
+    const bulk = "x".repeat(100_000);
+    const hidden = "value-that-no-file-may-hold";
+    const otherTmp = path.join(s.dir, "tmp2");
+    mkdirSync(otherTmp);
+    const open = (extra: Record<string, string>) =>
+      openClient({ ...s.env, BULK: bulk, HIDDEN: hidden, ...extra }, s.work);
+    const seen = async (c: Awaited<ReturnType<typeof open>>) => {
+      const res = await c.client.callTool({
+        name: "delegate",
+        arguments: { prompt: "@@ENV:PROJECT_VALUE,ONLY_FIRST,TMPDIR,AGY_DELEGATION_DEPTH" },
+      });
+      const found = /env:(\{.*\})/.exec(textOf(res))?.[1];
+      return JSON.parse(found ?? "null") as Record<string, string | null> | null;
+    };
+    const daemonPid = async (c: Awaited<ReturnType<typeof open>>) =>
+      (
+        (await c.client.callTool({ name: "agy_status", arguments: { detail: "live" } })) as {
+          structuredContent?: { daemon?: { pid: number } };
+        }
+      ).structuredContent?.daemon?.pid;
+
+    const first = await open({ PROJECT_VALUE: "first", ONLY_FIRST: "yes" });
+    const second = await open({ PROJECT_VALUE: "second", TMPDIR: otherTmp });
+    const own = { TMPDIR: s.tmp, AGY_DELEGATION_DEPTH: "1" };
+    try {
+      expect(await daemonPid(second)).toBe(await daemonPid(first));
+      expect(await seen(first)).toEqual({ PROJECT_VALUE: "first", ONLY_FIRST: "yes", ...own });
+      expect(await seen(second)).toEqual({ PROJECT_VALUE: "second", ONLY_FIRST: null, ...own });
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+    }
+    // The everyday shape: a changed value and a restarted host, on the same daemon.
+    const later = await open({ PROJECT_VALUE: "changed" });
+    try {
+      expect(await seen(later)).toEqual({ PROJECT_VALUE: "changed", ONLY_FIRST: null, ...own });
+    } finally {
+      await later.close();
+    }
+
+    const files = readdirSync(s.dir, { recursive: true, withFileTypes: true }).filter((e) =>
+      e.isFile(),
+    );
+    expect(files.length).toBeGreaterThan(3);
+    const holders = files
+      .map((e) => path.join(e.parentPath, e.name))
+      .filter((file) => readFileSync(file, "utf8").includes(hidden));
+    expect(holders).toEqual([]);
+  }, 40_000);
+
   it("spawns exactly one daemon under parallel cold-start contention and rejects wrong tokens", async () => {
     const s = makeSandbox();
     cleanups.push(s.cleanup);
@@ -377,6 +455,110 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
       expect(JSON.parse(line)).toMatchObject({ ok: false, code: "bad_token" });
     } finally {
       await Promise.all(clients.map((c) => c.close()));
+    }
+  }, 25_000);
+
+  it("counts clients that still send their environment toward the client limit", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const first = await openClient(s.env, s.work);
+    const attach = rawAttach(s);
+    try {
+      // One place is taken by `first`; no socket below ever gets past the handshake.
+      const burst = await Promise.all(Array.from({ length: MAX_DAEMON_CLIENTS + 5 }, attach));
+      const answers = burst.map((b) => b.answer);
+      expect(answers.filter((a) => a === "send_env")).toHaveLength(MAX_DAEMON_CLIENTS - 1);
+      expect(answers.filter((a) => a === "busy_limit")).toHaveLength(6);
+
+      for (const { socket } of burst) socket.destroy();
+      const free = await until(async () => {
+        const again = await attach();
+        again.socket.destroy();
+        return again.answer === "send_env";
+      }, 5_000);
+      expect(free).toBe(true);
+    } finally {
+      await first.close();
+    }
+  }, 25_000);
+
+  it("gives the place of a refused client back, also when that client stays connected", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const first = await openClient(s.env, s.work);
+    const attach = rawAttach(s);
+    const refused: net.Socket[] = [];
+    try {
+      await Promise.all(
+        Array.from({ length: MAX_DAEMON_CLIENTS - 1 }, async () => {
+          const { socket, answer } = await attach();
+          refused.push(socket);
+          expect(answer).toBe("send_env");
+          await writeNdjsonLine(socket, { env: "not an environment" });
+          const { line } = await readOneNdjsonLine(socket);
+          expect(JSON.parse(line)).toMatchObject({ ok: false, code: "bad_request" });
+        }),
+      );
+      expect(refused.filter((socket) => socket.writable)).toHaveLength(MAX_DAEMON_CLIENTS - 1);
+      const next = await attach();
+      refused.push(next.socket);
+      expect(next.answer).toBe("send_env");
+    } finally {
+      for (const socket of refused) socket.destroy();
+      await first.close();
+    }
+  }, 25_000);
+
+  it("tells a daemon of the previous protocol once that a newer version took over", async () => {
+    const s = makeSandbox();
+    cleanups.push(s.cleanup);
+    const proto = DAEMON_PROTO_VERSION - 1;
+    const configDigest = daemonConfigDigest(loadConfig(s.env), s.env, proto);
+    const paths = daemonPaths(configDigest, s.env);
+    ensureSafeOwnerDir(path.dirname(paths.socketPath));
+    const hellos: Record<string, unknown>[] = [];
+    const old = net.createServer((socket) => {
+      socket.on("error", () => {});
+      void readOneNdjsonLine(socket).then(async ({ line }) => {
+        hellos.push(JSON.parse(line) as Record<string, unknown>);
+        await writeNdjsonLine(socket, { ok: false, code: "version_mismatch_idle", message: "bye" });
+        socket.end();
+      });
+    });
+    await new Promise<void>((r) => old.listen(paths.socketPath, r));
+    const token = "b".repeat(64);
+    writeDaemonMeta(paths.metaFile, {
+      proto: proto as typeof DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      bootId: "old",
+      version: "0.0.1",
+      entryHash: "old",
+      configDigest,
+      socketPath: paths.socketPath,
+      token,
+      startedAt: Date.now(),
+    });
+    try {
+      const attached = await connectOrStartDaemon({ env: s.env, entryPath: SERVER });
+      attached.socket.destroy();
+      expect(attached.pid).not.toBe(process.pid);
+      expect(await until(() => hellos.length > 0, 5_000)).toBe(true);
+      const again = await connectOrStartDaemon({ env: s.env, entryPath: SERVER });
+      again.socket.destroy();
+      expect(hellos).toHaveLength(1);
+      // Never the client's environment: that protocol does not ask for it.
+      expect(hellos[0]).toEqual({
+        type: "attach",
+        proto,
+        token,
+        version: attached.version,
+        entryHash: expect.any(String),
+        configDigest,
+        clientCwd: expect.any(String),
+        clientDepth: 0,
+      });
+    } finally {
+      await new Promise<void>((r) => old.close(() => r()));
     }
   }, 25_000);
 

@@ -123,6 +123,35 @@ describe("AG-15: linked worktree carve-outs and write_profiles", () => {
     expect(keys2).toEqual([wt2]);
   });
 
+  it("resolves a relative cache path of the session where agy runs, not where the bridge does", () => {
+    const { wt1 } = makeMainAndWorktrees();
+    const env = { GOCACHE: "cache", GOPATH: path.join("..", "gopath"), CARGO_HOME: "cargo" };
+    const plan = writeConfinementPlanFor(
+      {
+        tool: toolNamed("delegate"),
+        args: { prompt: "build" },
+        cwd: wt1,
+        write: true,
+        writeScope: "workspace",
+        writeProfiles: ["go", "rust"],
+        timeoutSec: 60,
+        client: { env },
+      },
+      [wt1],
+      testConfig,
+      sandboxConfinement(),
+    );
+    expect(plan.spec?.allowedDirs).toEqual(
+      expect.arrayContaining([
+        path.join(wt1, "cache"),
+        path.join(path.dirname(wt1), "gopath", "pkg"),
+        path.join(wt1, "cargo", "registry"),
+      ]),
+    );
+    const fromBridge = plan.spec?.allowedDirs.filter((d) => d.startsWith(process.cwd() + path.sep));
+    expect(fromBridge).toEqual([]);
+  });
+
   it("parses AGY_WRITE_PROFILES and rejects unknown profile names", () => {
     const cfg = loadConfig({ AGY_WRITE_PROFILES: "go, node, docker" });
     expect(cfg.writeProfiles).toEqual(["go", "node", "docker"]);
