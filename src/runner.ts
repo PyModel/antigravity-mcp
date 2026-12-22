@@ -15,8 +15,8 @@ import {
 } from "./envelope.js";
 import {
   AgyFailure,
-  classifyMessage,
   INTERACTIVE_AUTH_PROMPT_RE,
+  loginSignalOf,
   InvalidRequestError,
   markNotStarted,
   MAX_RAW_OUTPUT_BYTES,
@@ -649,15 +649,19 @@ export async function runAgy(
           // agy can sit on a failed login for minutes before exiting. Under stream-json,
           // an auth error in its startup log followed by no upstream progress for authStallMs
           // fails the run as unauthenticated. Non-stream runs cannot observe step progress,
-          // and any upstream activity permanently disarms the watch.
+          // and any upstream activity permanently disarms the watch. A later successful
+          // login clears the error, so a slow first step is not mistaken for it (#148).
           const watchStream = outputFormat === "stream-json";
-          if (watchStream && !authWatchDisarmed && !authLineSeen && appended) {
-            const matched = appended
-              .split(/\r?\n/)
-              .find((l) => classifyMessage(l) === "unauthenticated");
-            if (matched) {
-              authLineSeen = matched;
-              authLineAt = Date.now();
+          if (watchStream && !authWatchDisarmed && appended) {
+            for (const line of appended.split(/\r?\n/)) {
+              const signal = loginSignalOf(line);
+              if (signal === "ok") {
+                authLineSeen = undefined;
+                authLineAt = undefined;
+              } else if (signal === "failed" && !authLineSeen) {
+                authLineSeen = line;
+                authLineAt = Date.now();
+              }
             }
           }
           if (

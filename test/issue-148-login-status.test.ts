@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountQuota } from "../src/account-quota.js";
 import { Delegator } from "../src/delegation.js";
 import { QuotaInventory } from "../src/delegation-quota.js";
-import { AgyFailure, parseAgyError, recoveryFor } from "../src/failure.js";
+import { AgyFailure, classifyTimedOutCause, parseAgyError, recoveryFor } from "../src/failure.js";
 import { MemoryFaultLog } from "../src/fault-log.js";
 import { AGY_STATUS_OUTPUT_SCHEMA } from "../src/live-runs.js";
 import { ModelRegistry } from "../src/models.js";
@@ -27,6 +27,13 @@ import {
 } from "./support.js";
 
 const liveDelegators: Delegator[] = [];
+
+/** What agy 1.5.30-1.6.1 logs at every start, whether or not the account is signed in. */
+const STARTUP_LOG =
+  "W1221 20:01:02.1 83 cache.go:303] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.\n" +
+  "E1221 20:01:02.2 83 errorreport.go:271] error getting token source: You are not logged into Antigravity.\n";
+const SIGNED_IN_LOG = "I1221 20:01:02.6 1 printmode.go:436] Print mode: silent auth succeeded\n";
+const SIGNED_OUT_LOG = "I1221 20:01:02.6 1 printmode.go:436] Print mode: silent auth failed\n";
 
 const asCall = (r: ToolResponse): CallToolResult => r as CallToolResult;
 const textOf = (r: ToolResponse): string => {
@@ -544,7 +551,7 @@ describe("issue #148: auth-stall scoping, progress disarming, and timing", () =>
       let release!: () => void;
       const hold = new Promise<void>((r) => (release = r));
       const logFile = valueOf(args, "--log-file")!;
-      setTimeout(() => appendFileSync(logFile, "You are not logged into Antigravity.\n"), 5);
+      setTimeout(() => appendFileSync(logFile, STARTUP_LOG + SIGNED_OUT_LOG), 5);
       return {
         stdout: () => out,
         stderr: () => "",
@@ -793,5 +800,101 @@ describe("issue #148: QuotaInventory single-flight, late-response guard, timer h
     );
     expect(text).toContain("the rest fail at once (Check sign-in in the same host.");
     expect(text).not.toContain("(run agy to sign in)");
+  });
+});
+
+describe("issue #148: agy's normal startup log is not a login failure", () => {
+  const timing = { ...FAST_TIMING, pollMs: 10, authStallMs: 40 };
+  const request = { prompt: "q", cwd: "/repo", timeoutSec: 30, onSessionId: () => {} };
+  const event = (value: unknown) => `${JSON.stringify(value)}\n`;
+
+  /** A run whose log is `log` at once and whose answer comes after `answerMs`. */
+  const slowRun = (log: string, answerMs: number) => {
+    let out = event({ event: "init", init: { conversation_id: "conv-slow" } });
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const kills: string[] = [];
+    const spawn: SpawnAgy = (_file, args) => {
+      appendFileSync(valueOf(args, "--log-file")!, log);
+      const timer = setTimeout(() => {
+        out += event({
+          event: "result",
+          result: {
+            conversation_id: "conv-slow",
+            status: "SUCCESS",
+            response: "slow answer",
+            num_turns: 1,
+          },
+        });
+        release();
+      }, answerMs);
+      return {
+        stdout: () => out,
+        stderr: () => "",
+        wait: async () => {
+          await hold;
+          return { code: 0 };
+        },
+        kill: (sig) => {
+          clearTimeout(timer);
+          kills.push(sig);
+          release();
+        },
+      };
+    };
+    return { spawn, kills };
+  };
+
+  it.each([
+    ["the startup lines only", STARTUP_LOG],
+    ["the startup lines and a successful login", STARTUP_LOG + SIGNED_IN_LOG],
+    ["a startup line repeated after the login", STARTUP_LOG + SIGNED_IN_LOG + STARTUP_LOG],
+    ["a rejected token that a login then replaced", "HTTP 401 Unauthorized\n" + SIGNED_IN_LOG],
+  ])("lets a run with a slow first step finish after %s", async (_name, log) => {
+    const agy = slowRun(log, 200);
+    const res = await runAgy(request, testConfig, fullCaps, { spawn: agy.spawn, timing });
+    expect(res.output).toBe("slow answer");
+    expect(agy.kills).toEqual([]);
+  });
+
+  it.each([
+    ["print mode's own verdict", STARTUP_LOG + SIGNED_OUT_LOG, "silent auth failed"],
+    [
+      "a token refused after the login",
+      STARTUP_LOG + SIGNED_IN_LOG + "stream error: HTTP 401 Unauthorized\n",
+      "401 Unauthorized",
+    ],
+  ])("still stops a run early on %s", async (_name, log, shown) => {
+    const agy = slowRun(log, 5_000);
+    const err = await runAgy(request, testConfig, fullCaps, { spawn: agy.spawn, timing }).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ kind: "unauthenticated" });
+    expect((err as AgyFailure).message).toContain(shown);
+  });
+
+  it("reports an idle stall of a signed-in run as a stall", async () => {
+    const agy = slowRun(STARTUP_LOG + SIGNED_IN_LOG, 5_000);
+    const err = await runAgy({ ...request, idleStallSec: 1 }, testConfig, fullCaps, {
+      spawn: agy.spawn,
+      timing: { ...timing, authStallMs: 5_000, idleStallMs: 40 },
+    }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: "agy_error", finishedReason: "idle_stall" });
+  });
+
+  // The cold and the resident path both name a timeout's cause through this function.
+  it("finds no login cause for a timeout in a signed-in log, and keeps the real ones", () => {
+    const causeOf = (trailingLog: string) =>
+      classifyTimedOutCause({ envelope: null, stderr: "", trailingLog })?.kind;
+    expect(causeOf(STARTUP_LOG)).toBeUndefined();
+    expect(causeOf("HTTP 401 Unauthorized\n" + SIGNED_IN_LOG + STARTUP_LOG)).toBeUndefined();
+    expect(causeOf(STARTUP_LOG + SIGNED_OUT_LOG)).toBe("unauthenticated");
+    expect(causeOf(STARTUP_LOG + SIGNED_IN_LOG + "dial tcp: i/o timeout\n")).toBe("network");
+    expect(causeOf(SIGNED_IN_LOG + "HTTP 401 Unauthorized\n")).toBe("unauthenticated");
+  });
+
+  it("still reads the same words outside the log as a login failure", () => {
+    const stderr = "Error: You are not logged into Antigravity.";
+    expect(classifyTimedOutCause({ envelope: null, stderr })?.kind).toBe("unauthenticated");
   });
 });
