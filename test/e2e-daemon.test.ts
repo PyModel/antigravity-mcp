@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -120,6 +121,8 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
           .map(Number)
           .filter((p) => Number.isFinite(p))
       : [];
+  /** Lets every run with `@@HOLD` in its prompt finish. */
+  const release = () => writeFileSync(path.join(pids, "release"), "");
   const cleanup = async () => {
     await stopDaemon("force", env, work).catch(() => {});
     await stopDaemon("force", env).catch(() => {});
@@ -132,7 +135,7 @@ function makeSandbox(extraEnv: Record<string, string> = {}) {
     }
     rmSync(dir, { recursive: true, force: true });
   };
-  return { dir, work, tmp, env, agyPids, cleanup };
+  return { dir, work, tmp, env, agyPids, release, cleanup };
 }
 
 async function openClient(env: Record<string, string>, cwd?: string) {
@@ -180,7 +183,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     // 1. Background run
     const bgRes = await c1.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:700 bg-survive", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD bg-survive", cwd: s.work, background: true },
     });
     const bgText = textOf(bgRes);
     const bgRunId = /\brun:\s*(\S+)/.exec(bgText)?.[1];
@@ -190,7 +193,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     const syncPromise = c1.client
       .callTool({
         name: "delegate",
-        arguments: { prompt: "@@DELAY:900 sync-survive", cwd: s.work },
+        arguments: { prompt: "@@HOLD sync-survive", cwd: s.work },
       })
       .catch(() => null);
 
@@ -208,13 +211,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         arguments: { detail: "live" },
       })) as { structuredContent?: { daemon?: { pid: number } } };
       expect(st2.structuredContent?.daemon?.pid).toBe(daemonPid);
+      s.release();
 
       // Fetch the background run to completion.
       const bgDone = await c2.client.callTool({
         name: "get_run",
         arguments: { run_id: bgRunId!, wait_sec: 10 },
       });
-      expect(textOf(bgDone)).toContain("delayed:");
+      expect(textOf(bgDone)).toContain("held:");
       expect(textOf(bgDone)).toContain("bg-survive");
 
       // Find and fetch the surviving sync run via list_runs + get_run.
@@ -231,7 +235,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
         name: "get_run",
         arguments: { run_id: syncRunId!, wait_sec: 10 },
       });
-      expect(textOf(syncDone)).toContain("delayed:");
+      expect(textOf(syncDone)).toContain("held:");
       expect(textOf(syncDone)).toContain("sync-survive");
     } finally {
       await c2.close();
@@ -562,8 +566,20 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     }
   }, 25_000);
 
-  it("supports daemon CLI start/status/stop and auto-exits after AGY_DAEMON_IDLE_SEC", async () => {
+  it("exits by itself after AGY_DAEMON_IDLE_SEC without clients and runs", async () => {
     const s = makeSandbox({ AGY_DAEMON_IDLE_SEC: "1" });
+    cleanups.push(s.cleanup);
+    const out = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
+      env: s.env,
+      encoding: "utf8",
+    });
+    const pid = Number(/daemon: running \(pid (\d+)/.exec(out)?.[1]);
+    expect(pid).toBeGreaterThan(1);
+    expect(await until(() => !alive(pid), 8_000)).toBe(true);
+  }, 25_000);
+
+  it("supports daemon CLI start, status and stop", async () => {
+    const s = makeSandbox();
     cleanups.push(s.cleanup);
 
     const startOut = execFileSync(process.execPath, [SERVER, "daemon", "start"], {
@@ -580,21 +596,12 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const st = await queryDaemonStatus(s.env);
     expect(st).not.toBeNull();
-    const firstPid = st!.pid;
-
-    // Wait for 1s idle auto-shutdown with zero clients and zero runs.
-    expect(await until(() => !alive(firstPid), 8_000)).toBe(true);
-
-    // Restart and test explicit `daemon stop --force`.
-    execFileSync(process.execPath, [SERVER, "daemon", "start"], { env: s.env });
-    const st2 = await queryDaemonStatus(s.env);
-    expect(st2).not.toBeNull();
     const stopOut = execFileSync(process.execPath, [SERVER, "daemon", "stop", "--force"], {
       env: s.env,
       encoding: "utf8",
     });
     expect(stopOut).toMatch(/Stopped daemon pid/);
-    expect(await until(() => !alive(st2!.pid), 5_000)).toBe(true);
+    expect(await until(() => !alive(st!.pid), 5_000)).toBe(true);
   }, 25_000);
 
   it("drains active runs cleanly on `daemon stop --drain` before exiting", async () => {
@@ -611,7 +618,7 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
 
     const bgRes = await c.client.callTool({
       name: "delegate",
-      arguments: { prompt: "@@DELAY:800 drain-finish", cwd: s.work, background: true },
+      arguments: { prompt: "@@HOLD drain-finish", cwd: s.work, background: true },
     });
     const runId = /\brun:\s*(\S+)/.exec(textOf(bgRes))?.[1];
     expect(runId).toBeTruthy();
@@ -633,12 +640,14 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(unlockRes.isError).toBe(true);
     expect(textOf(unlockRes)).toContain("cannot be cleared");
 
-    // The active run must still complete, and the daemon must exit cleanly once idle.
-    const doneRes = await c.client.callTool({
+    // The active run must still complete, and the daemon must exit cleanly once idle. Ask for
+    // the result first: the daemon leaves soon after its last run.
+    const done = c.client.callTool({
       name: "get_run",
       arguments: { run_id: runId!, wait_sec: 10 },
     });
-    expect(textOf(doneRes)).toContain("drain-finish");
+    s.release();
+    expect(textOf(await done)).toContain("drain-finish");
     await c.close();
     expect(await until(() => !alive(daemonPid), 5_000)).toBe(true);
   }, 25_000);
