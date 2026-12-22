@@ -61,6 +61,8 @@ export interface FileManifest {
   roots: string[];
   /** When the scan began. */
   startedAt?: number;
+  /** The file behind each root that is a link to one. */
+  leadsTo?: ReadonlyMap<string, string>;
   /** Those of `roots` that were read as such: none of them for a scan of `includePaths` only. */
   scannedRoots?: readonly string[];
   files: Map<string, FileEntry>;
@@ -215,16 +217,30 @@ async function listGitNonIgnored(root: string): Promise<string[] | null> {
   }
 }
 
+/** The file behind a root that is a link, however many links lead there. */
+async function fileBehind(root: string): Promise<string | undefined> {
+  try {
+    const isLink = (await lstat(root)).isSymbolicLink();
+    return isLink && (await stat(root)).isFile() ? canonical(root) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * A root that is a file, and what it leads to when it is a link. None for a folder. When the
- * link led elsewhere before the run, its new target is no new file unless the run wrote it.
+ * A root that is a file, and the file behind it when it is a link. None for a folder. A target
+ * that the first scan did not see is no new file, unless its change time says that the run
+ * wrote it. A run starts after that scan, so the same millisecond is still before it.
  */
-async function filesOfRoot(root: string, previous?: FileManifest): Promise<string[]> {
+async function filesOfRoot(
+  root: string,
+  target: string | undefined,
+  previous: FileManifest | undefined,
+): Promise<string[]> {
   try {
     const st = await stat(root);
     if (!st.isFile()) return [];
-    if (!(await lstat(root)).isSymbolicLink()) return [root];
-    const target = canonical(root);
+    if (target === undefined) return [root];
     const isOld = Math.trunc(st.ctimeMs) <= (previous?.startedAt ?? -Infinity);
     return isOld && !previous?.files.has(target) ? [root] : [root, target];
   } catch {
@@ -318,6 +334,11 @@ export async function captureFileManifest(
   const activeRoots = (onlyIncluded ? [] : roots).filter(
     (root) => !confinedRoots([root]).some((p) => matchesAnyDir(p, stateDirs)),
   );
+  const leadsTo = new Map<string, string>();
+  for (const root of activeRoots) {
+    const target = await fileBehind(root);
+    if (target !== undefined) leadsTo.set(root, target);
+  }
   const rootControl = Promise.all(activeRoots.map((root) => repoControl(root)));
   // It is awaited much later; until then an error must not count as unhandled.
   rootControl.catch(() => {});
@@ -344,7 +365,7 @@ export async function captureFileManifest(
         addFile(full);
       }
     } else {
-      const own = await filesOfRoot(root, opts.previous);
+      const own = await filesOfRoot(root, leadsTo.get(root), opts.previous);
       for (const file of own.filter((f) => !matchesAnyDir(f, excluded))) {
         if (toProcess.length < maxFiles) addFile(file);
         else incompleteReason = `more than ${maxFiles} files in tracked roots`;
@@ -457,6 +478,7 @@ export async function captureFileManifest(
     ...(incompleteReason ? { incompleteReason } : {}),
     ...(unlistedDirs.size ? { unlistedDirs } : {}),
     scannedRoots: activeRoots,
+    ...(leadsTo.size ? { leadsTo } : {}),
     ...(named.size ? { named } : {}),
     onTree,
     ...(gitignoredSkipped ? { gitignoredSkipped: true } : {}),
@@ -522,9 +544,14 @@ export function findWriteScopeViolations(
  * Looks up a path the way a scan finds it: folder by folder, by its exact name, and never
  * through a link. `lstat` alone also finds a file by another spelling of its name on some
  * disks, and by a link that took the place of its folder. A root is read wherever it leads,
- * and a folder that the caller `named` as long as it is one.
+ * and a folder that the caller `named` as long as it is one. With `throughLinks`, a folder on
+ * the way may be a link.
  */
-function treeLookup(roots: readonly string[], named: ReadonlySet<string> = new Set()) {
+function treeLookup(
+  roots: readonly string[],
+  named: ReadonlySet<string> = new Set(),
+  throughLinks = false,
+) {
   const anchors = [...roots, ...named];
   const listings = new Map<string, Promise<Map<string, Dirent> | undefined>>();
   const read = async (dir: string) => {
@@ -535,7 +562,8 @@ function treeLookup(roots: readonly string[], named: ReadonlySet<string> = new S
     try {
       if (!isStart) {
         const own = named.has(dir) ? await lstat(dir) : await entryAt(dir);
-        if (!own?.isDirectory()) return undefined;
+        const leadsOn = own?.isDirectory() || (throughLinks && own?.isSymbolicLink());
+        if (!leadsOn) return undefined;
       }
       const entries = await readdir(dir, { withFileTypes: true });
       return new Map(entries.map((entry) => [entry.name, entry]));
@@ -563,7 +591,7 @@ async function completeScan(before: FileManifest, after: FileManifest) {
   const unknown = new Set<string>();
   // Only a file that was found by its own name must still have it.
   const needsName = ({ absPath, gitState }: FileEntry) =>
-    gitState !== undefined || Boolean(before.onTree?.has(absPath));
+    gitState !== undefined || Boolean(before.onTree?.has(absPath) && !before.named?.has(absPath));
   const second: FileEntry[] = [];
   for (const b of before.files.values()) {
     const a = after.files.get(b.absPath);
@@ -573,10 +601,9 @@ async function completeScan(before: FileManifest, after: FileManifest) {
   const controlDirs = second.filter((b) => b.gitState).map((b) => path.dirname(b.absPath));
   const roots = before.scannedRoots ?? before.roots;
   const inTree = treeLookup([...roots, ...controlDirs], before.named);
-  // A file that the caller gave is read wherever its folder leads.
-  const given = new Set([...roots, ...(before.named ?? [])]);
-  const inFolder = treeLookup([...given].map((file) => path.dirname(file)));
-  const entryAt = (file: string) => (given.has(file) ? inFolder(file) : inTree(file));
+  // A root that is a file is read wherever its folder leads, as a root that is a folder is.
+  const asRoot = treeLookup(roots, before.named, true);
+  const entryAt = (file: string) => (roots.includes(file) ? asRoot(file) : inTree(file));
   const deadline = Date.now() + DEADLINE_MS;
   await runPool(second, IO_CONCURRENCY, async (b) => {
     const { absPath, relPath } = b;
@@ -611,8 +638,31 @@ async function completeScan(before: FileManifest, after: FileManifest) {
   return { files, unknown };
 }
 
+/**
+ * True when a root leads to another file than before, also when only a link on the way changed.
+ * A target that came or went at the same place is a change of that file, not of the root.
+ */
+function leadsElsewhere(
+  root: string,
+  before: FileManifest,
+  after: FileManifest,
+  afterFiles: ReadonlyMap<string, FileEntry>,
+): boolean {
+  const was = before.leadsTo?.get(root);
+  const is = after.leadsTo?.get(root);
+  if (was === is) return false;
+  if (was === undefined) return !afterFiles.has(is!);
+  return is !== undefined || afterFiles.has(was);
+}
+
 /** Why a report can miss a change, or name one that was none. */
 function doubtAbout(before: FileManifest, after: FileManifest, unknown: number) {
+  const unseen = [...(after.leadsTo ?? [])].filter(
+    ([root, file]) =>
+      before.leadsTo?.get(root) !== file &&
+      !before.files.has(file) &&
+      !before.roots.some((dir) => isEqualOrInside(file, dir)),
+  );
   const was = before.unlistedDirs ?? new Set<string>();
   const is = after.unlistedDirs ?? new Set<string>();
   const locked = [...new Set([...was, ...is])].filter((dir) => was.has(dir) !== is.has(dir));
@@ -620,6 +670,8 @@ function doubtAbout(before: FileManifest, after: FileManifest, unknown: number) 
     before.incompleteReason ?? after.incompleteReason,
     unknown && `${unknown} file(s) could not be checked after the run`,
     locked.length && `${locked.length} folder(s) could not be listed before or after the run`,
+    unseen.length &&
+      `${unseen.length} root(s) now lead to a file that was not looked at before the run`,
   ];
   return reasons.filter(Boolean).join("; ") || undefined;
 }
@@ -673,7 +725,8 @@ export async function diffFileManifests(
       });
     } else if (b && a) {
       const sameToGit = b.gitState !== undefined && b.gitState === a.gitState;
-      if (b.sha256 !== a.sha256 && !sameToGit) {
+      const differs = b.sha256 !== a.sha256 && !sameToGit;
+      if (differs || leadsElsewhere(absPath, before, after, afterFiles)) {
         rawChanges.push({
           absPath,
           entry: {

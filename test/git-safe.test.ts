@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -19,6 +20,7 @@ import { describe, expect, it, vi } from "vitest";
 import { SANDBOX_EXEC, sandboxConfinement, type WriteConfinementSpec } from "../src/confine.js";
 import { cacheDir } from "../src/cooldown-store.js";
 import { controlLock, gitConfigState, lockGitControl, repoControl } from "../src/git-control.js";
+import { finalizeFailedDelegation } from "../src/delegation-helpers.js";
 import { withoutRepositoryFilters } from "../src/git-safe.js";
 import { captureGitAfter, captureGitBefore } from "../src/git-truth.js";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
@@ -291,12 +293,58 @@ describe("a workspace root that is a file, where git cannot start", () => {
         rmSync(root);
         symlinkSync(target, root);
         const after = await captureFileManifest([cwd, root], { previous: before });
-        const { changedFiles } = await diffFileManifests(before, after, { cwd });
+        const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+        // The report cannot be sure about a file outside the workspace, and says so.
+        expect(reason).toBe("1 root(s) now lead to a file that was not looked at before the run");
         return changedFiles.map((f) => `${f.status} ${f.path}`).sort();
       };
       expect(await pointAt(old!)).toEqual([`modified ${root}`]);
       writeFileSync(fresh!, "");
+      // As `cp -p` does: only the change time tells that the file is new.
+      utimesSync(fresh!, 1_000_000_000, 1_000_000_000);
       expect(await pointAt(fresh!)).toEqual([`added ${fresh}`, `modified ${root}`]);
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "is reported when only a link on the way to its file changes",
+    async () => {
+      const { cwd } = twoRoots();
+      const dir = scratch();
+      const at = (...names: string[]) => path.join(dir, ...names);
+      for (const version of ["v1", "v2"]) {
+        mkdirSync(at(version));
+        writeFileSync(at(version, "file"), version);
+      }
+      const point = (target: string) => {
+        rmSync(at("current"), { force: true });
+        symlinkSync(target, at("current"));
+      };
+      point("v1");
+      const root = path.join(cwd, "root");
+      symlinkSync(at("current", "file"), root);
+      const before = await captureFileManifest([cwd, root]);
+      const changes = async (from = before) => {
+        const after = await captureFileManifest([cwd, root], { previous: from });
+        const { changedFiles, reason } = await diffFileManifests(from, after, { cwd });
+        return [changedFiles.map((f) => `${f.status} ${f.path}`), reason];
+      };
+      expect(await changes()).toEqual([[], undefined]);
+      point("v2");
+      const unseen = "1 root(s) now lead to a file that was not looked at before the run";
+      expect(await changes()).toEqual([["modified root"], unseen]);
+      point("nowhere");
+      expect(await changes()).toEqual([["modified root"], undefined]);
+      const broken = await captureFileManifest([cwd, root]);
+      point("v2");
+      expect(await changes(broken)).toEqual([["modified root"], unseen]);
+      // The file itself came or went, and the root still leads to the same place.
+      point("v1");
+      rmSync(at("v1", "file"));
+      expect(await changes()).toEqual([[`deleted ${at("v1", "file")}`], undefined]);
+      const empty = await captureFileManifest([cwd, root]);
+      writeFileSync(at("v1", "file"), "new");
+      expect(await changes(empty)).toEqual([[`added ${at("v1", "file")}`], unseen]);
     },
   );
 
@@ -340,6 +388,20 @@ describe("a workspace root that is a file, where git cannot start", () => {
     },
   );
 
+  it("counts as changed only if somebody saw it before and after", () => {
+    const seen = { method: "scan" as const, digest: "a" };
+    const tooLarge = { method: "none" as const, exists: true };
+    const missing = { method: "none" as const, exists: false };
+    const locked = { method: "none" as const };
+    expect(treeChanged(seen, missing)).toBe(true);
+    expect(treeChanged(missing, seen)).toBe(true);
+    expect(treeChanged(tooLarge, missing)).toBe(true);
+    expect(treeChanged(missing, missing)).toBeUndefined();
+    expect(treeChanged(missing, locked)).toBeUndefined();
+    expect(treeChanged(locked, missing)).toBeUndefined();
+    expect(treeChanged(seen, tooLarge)).toBeUndefined();
+  });
+
   it.each([
     ["the working directory is a file", process.execPath],
     ["agy is missing", path.join("no", "such", "agy")],
@@ -359,6 +421,32 @@ describe("a workspace root that is a file, where git cannot start", () => {
       delegator.shutdown();
     }
     expect(readdirSync(path.join(cacheDir(), "backups"))).toEqual([]);
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("drops the backup of a failed start only without an earlier process", async (ran, never) => {
+    const collectWriteSummary = vi.fn(async () => undefined);
+    await finalizeFailedDelegation({
+      err: Object.assign(new Error("no agy"), { finishedReason: "not_started" }),
+      turn1Completed: false,
+      childSpawned: ran,
+      aborted: false,
+      plan: false,
+      readOnly: undefined,
+      beforeSnap: { method: "none" },
+      fingerprint: async () => ({ method: "none" }),
+      rollbackSteers: () => {},
+      collectSeatbeltDenials: async () => undefined,
+      collectWriteSummary,
+      outputTarget: undefined,
+      writeOutputFile: () => ({}),
+      acceptedTurns: [],
+      pendingScrubbed: "",
+      lastStreamedText: "",
+    });
+    expect(collectWriteSummary.mock.calls).toEqual([[{ neverRan: never }]]);
   });
 
   it("is named in the error when it is the working directory", async () => {

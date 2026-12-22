@@ -392,23 +392,21 @@ describe("a file that a scan did not reach", () => {
     },
   );
 
-  it.each(["file root", "named file"])(
-    "is called deleted when only the case of its name changes, also for a %s",
-    async (kind) => {
-      const root = tempDir("agy-gap-given-");
-      const file = path.join(root, "Foo.ts");
-      writeFileSync(file, "x");
-      const roots = kind === "file root" ? [root, file] : [root];
-      const opts = kind === "file root" ? {} : { includePaths: [file] };
-      const before = await captureFileManifest(roots, opts);
-      renameSync(file, path.join(root, "foo.ts"));
-      const after = await captureFileManifest(roots, { ...opts, previous: before });
-      expect(statusOf(await diffFileManifests(before, after, { cwd: root }))).toEqual({
-        "Foo.ts": "deleted",
-        "foo.ts": "added",
-      });
-    },
-  );
+  it.each([
+    ["its own", "Foo.ts", "foo.ts"],
+    ["its folder's", path.join("Dir", "f"), path.join("dir", "f")],
+  ])("is called deleted when only the case of %s name changes, also as a root", async (...at) => {
+    const root = tempDir("agy-gap-given-");
+    const [from, to] = [at[1], at[2]].map((n) => path.join(root, n));
+    mkdirSync(path.dirname(from!), { recursive: true });
+    writeFileSync(from!, "x");
+    const before = await captureFileManifest([root, from!]);
+    const [old, renamed] = [at[1], at[2]].map((n) => path.join(root, n.split(path.sep)[0]!));
+    renameSync(old!, renamed!);
+    const after = await captureFileManifest([root, from!], { previous: before });
+    const changes = statusOf(await diffFileManifests(before, after, { cwd: root }));
+    expect(changes).toEqual({ [at[1]]: "deleted", [path.relative(root, to!)]: "added" });
+  });
 
   it.runIf(POSIX)("is called deleted below a new link, also when no scan read it", async () => {
     vi.stubEnv("XDG_CACHE_HOME", tempDir("agy-gap-late-link-cache-"));

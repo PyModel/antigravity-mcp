@@ -174,9 +174,10 @@ export async function finalizeFailedDelegation(params: {
   const seatbeltDenials = neverStarted
     ? undefined
     : await params.collectSeatbeltDenials(aborted ? 0 : FAILED_RUN_DENIAL_SETTLE_MS);
-  // An earlier attempt of a run that never started may have had a process: its backup stays.
-  if (params.collectWriteSummary && !(neverStarted && childSpawned)) {
-    const writeSummary = await params.collectWriteSummary({ neverRan: neverStarted });
+  if (params.collectWriteSummary) {
+    // A process of an earlier attempt may have written, also when the last one never started.
+    const neverRan = neverStarted && !childSpawned;
+    const writeSummary = await params.collectWriteSummary({ neverRan });
     if (writeSummary) {
       if (seatbeltDenials?.length) writeSummary.seatbeltDenials = seatbeltDenials;
       if (err instanceof Error) Object.assign(err, { writeSummary });

@@ -30,8 +30,8 @@ export interface TreeSnapshot {
   method: "git" | "scan" | "none";
   /** The snapshot of every root, when several were combined. */
   roots?: readonly TreeSnapshot[];
-  /** There is nothing at this path. */
-  gone?: true;
+  /** Whether there is anything at this path. Absent when nobody could tell. */
+  exists?: boolean;
   /** Why coverage is incomplete, when it is. */
   reason?: string;
   /**
@@ -587,7 +587,9 @@ async function scanSnapshot(
 ): Promise<TreeSnapshot> {
   const hash = createHash("sha256");
   const root = await stat(cwd).catch((err: unknown) => (isGone(err) ? "gone" : undefined));
-  if (root === "gone") return { method: "none", gone: true, reason: "the workspace is not there" };
+  if (root === "gone") {
+    return { method: "none", exists: false, reason: "the workspace is not there" };
+  }
   if (root?.isFile()) {
     const { mode, size, mtimeMs } = root;
     if (!matchesAnyDir(cwd, excludedDirs)) hash.update(`${mode}:${size}:${mtimeMs}`);
@@ -595,7 +597,10 @@ async function scanSnapshot(
   }
   const budget = await newBudget(listing);
   const stop = await walk(hash, cwd, budget, true, excludedDirs);
-  if (stop) return { method: "none", reason: `${describe(stop)}; not fingerprinted` };
+  if (stop) {
+    const reason = `${describe(stop)}; not fingerprinted`;
+    return { method: "none", reason, ...(root ? { exists: true } : {}) };
+  }
   return { method: "scan", digest: hash.digest("hex") };
 }
 
@@ -641,7 +646,8 @@ export function combineSnapshots(snaps: TreeSnapshot[]): TreeSnapshot {
 }
 
 function rootChanged(before: TreeSnapshot, after: TreeSnapshot | undefined): boolean | undefined {
-  if (after && before.gone !== after.gone) return true;
+  const [was, is] = [before, after].map((s) => s?.exists ?? (s?.digest ? true : undefined));
+  if (was !== undefined && is !== undefined && was !== is) return true;
   if (!before.digest || !after?.digest || before.method !== after.method) return undefined;
   return before.digest !== after.digest;
 }
