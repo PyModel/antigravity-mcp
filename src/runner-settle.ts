@@ -106,7 +106,7 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     const what =
       budgetHit === "cache_read"
         ? `Per-call cached-read budget exceeded (${spent?.cacheReadTokens ?? 0} >= ${req.maxCacheReadTokens} cache read tokens). `
-        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens${split}). The budget counts input and output; raise max_tokens or AGY_MAX_TOKENS_PER_RUN to let the run finish. `;
+        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens${split}). The budget counts input and output; raise max_tokens, or AGY_MAX_TOKENS_PER_RUN when the call sets no max_tokens. `;
     throw Object.assign(
       new AgyFailure(
         "agy_error",
