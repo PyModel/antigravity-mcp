@@ -141,7 +141,7 @@ const commonShape = {
     .min(100)
     .optional()
     .describe(
-      "Per-call token budget ceiling. Stops agy cleanly mid-stream when reached, preserving partial output and session_id.",
+      "Per-call ceiling on ALL tokens agy uses: input (system prompt, tool definitions, files read) plus output, added up over every turn. It is not an answer-length limit: the first turn alone often uses tens of thousands of input tokens, so a value such as 4000 stops the run before it can answer. To get a short answer, ask for one in the prompt. Stops agy cleanly mid-stream when reached, preserving partial output and session_id. Overrides AGY_MAX_TOKENS_PER_RUN.",
     ),
   max_cache_read_tokens: z
     .number()
