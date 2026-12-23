@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.14.1](https://github.com/PyModel/antigravity-mcp/compare/v2.14.0...v2.14.1) (2026-12-23)
+
+### Bug Fixes
+
+* close five rare gaps in change reports and backup cleanup ([#189](https://github.com/PyModel/antigravity-mcp/pull/189))
+* **tools:** correct what the token budget text says ([#193](https://github.com/PyModel/antigravity-mcp/pull/193))
+* **tools:** say that max_tokens counts input tokens too ([#192](https://github.com/PyModel/antigravity-mcp/pull/192))
+
 ## [2.14.0](https://github.com/PyModel/antigravity-mcp/compare/v2.13.0...v2.14.0) (2026-12-22)
 
 ### Bug Fixes

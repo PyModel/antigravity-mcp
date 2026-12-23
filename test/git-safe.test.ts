@@ -10,20 +10,24 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { SANDBOX_EXEC, sandboxConfinement, type WriteConfinementSpec } from "../src/confine.js";
+import { cacheDir } from "../src/cooldown-store.js";
 import { controlLock, gitConfigState, lockGitControl, repoControl } from "../src/git-control.js";
+import { finalizeFailedDelegation } from "../src/delegation-helpers.js";
 import { withoutRepositoryFilters } from "../src/git-safe.js";
 import { captureGitAfter, captureGitBefore } from "../src/git-truth.js";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
 import { createToolHandler } from "../src/server-handlers.js";
 import type { GitTruthSummary } from "../src/run-store.js";
-import { snapshotTree } from "../src/worktree.js";
+import { snapshotTree, treeChanged } from "../src/worktree.js";
 import { MAX_GIT_PROBES, resolveWriteLockKeys } from "../src/write-lock.js";
 import { captureFileManifest, diffFileManifests } from "../src/write-tracker.js";
 import { addSubmodule, git, gitEnv, repo, scratch, useGitScratch, watch } from "./git-scratch.js";
@@ -276,24 +280,295 @@ describe("a workspace root that is a file, where git cannot start", () => {
     expect(changedFiles).toMatchObject([{ path: realpathSync(note), status: "modified" }]);
   });
 
+  it.runIf(process.platform !== "win32").each(["link", "file"])(
+    "names the new target of a %s only if the run wrote it",
+    async (kind) => {
+      const { cwd, note } = twoRoots();
+      const [old, fresh] = ["old", "fresh"].map((n) => path.join(scratch(), n));
+      writeFileSync(old!, "was there before");
+      const root = path.join(scratch(), "root");
+      if (kind === "link") symlinkSync(note, root);
+      else writeFileSync(root, "");
+      const before = await captureFileManifest([cwd, root]);
+      const pointAt = async (target: string) => {
+        rmSync(root);
+        symlinkSync(target, root);
+        const after = await captureFileManifest([cwd, root], { previous: before });
+        const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+        // The report cannot be sure about a file outside the workspace, and says so.
+        expect(reason).toBe("1 root(s) now lead to a file that was not looked at before the run");
+        return changedFiles.map((f) => `${f.status} ${f.path}`).sort();
+      };
+      expect(await pointAt(old!)).toEqual([`modified ${root}`]);
+      writeFileSync(fresh!, "");
+      // As `cp -p` does: only the change time tells that the file is new.
+      utimesSync(fresh!, 1_000_000_000, 1_000_000_000);
+      expect(await pointAt(fresh!)).toEqual([`added ${fresh}`, `modified ${root}`]);
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "is reported when only a link on the way to its file changes",
+    async () => {
+      const { cwd } = twoRoots();
+      const dir = scratch();
+      const at = (...names: string[]) => path.join(dir, ...names);
+      for (const version of ["v1", "v2"]) {
+        mkdirSync(at(version));
+        writeFileSync(at(version, "file"), version);
+      }
+      const point = (target: string) => {
+        rmSync(at("current"), { force: true });
+        symlinkSync(target, at("current"));
+      };
+      point("v1");
+      const root = path.join(cwd, "root");
+      symlinkSync(at("current", "file"), root);
+      const before = await captureFileManifest([cwd, root]);
+      const changes = async (from = before) => {
+        const after = await captureFileManifest([cwd, root], { previous: from });
+        const { changedFiles, reason } = await diffFileManifests(from, after, { cwd });
+        return [changedFiles.map((f) => `${f.status} ${f.path}`), reason];
+      };
+      expect(await changes()).toEqual([[], undefined]);
+      point("v2");
+      const unseen = "1 root(s) now lead to a file that was not looked at before the run";
+      expect(await changes()).toEqual([["modified root"], unseen]);
+      point("nowhere");
+      expect(await changes()).toEqual([["modified root"], undefined]);
+      const broken = await captureFileManifest([cwd, root]);
+      point("v2");
+      expect(await changes(broken)).toEqual([["modified root"], unseen]);
+      // The file itself came or went, and the root still leads to the same place.
+      point("v1");
+      rmSync(at("v1", "file"));
+      expect(await changes()).toEqual([[`deleted ${at("v1", "file")}`], undefined]);
+      const empty = await captureFileManifest([cwd, root]);
+      writeFileSync(at("v1", "file"), "new");
+      expect(await changes(empty)).toEqual([[`added ${at("v1", "file")}`], undefined]);
+      // A file that the first scan did look at is no doubt, whatever its folder is called.
+      writeFileSync(path.join(cwd, "file"), "");
+      point("nowhere");
+      const away = await captureFileManifest([cwd, root]);
+      point(cwd);
+      expect(await changes(away)).toEqual([["modified root"], undefined]);
+      const other = path.join(scratch(), "cwd");
+      symlinkSync(cwd, other);
+      const linked = [other, path.join(other, "root")];
+      point("nowhere");
+      const from = await captureFileManifest(linked);
+      point(cwd);
+      const after = await captureFileManifest(linked, { previous: from });
+      const summary = await diffFileManifests(from, after, { cwd: other });
+      expect(summary.changedFiles).toMatchObject([{ path: "root", status: "modified" }]);
+      expect(summary.changedFiles[0]!.afterHash).not.toBe(summary.changedFiles[0]!.beforeHash);
+      expect(summary.reason).toBeUndefined();
+    },
+  );
+
+  it.runIf(process.platform !== "win32").each([
+    ["in the workspace", 0],
+    ["outside of it", 0],
+    ["in a workspace with too many files to hash again", 1_501],
+  ])("is reported when it is %s and an untouched link leads elsewhere", async (where, files) => {
+    const { cwd } = twoRoots();
+    for (let i = 0; i < files; i++) writeFileSync(path.join(cwd, `f${i}`), "");
+    const dir = scratch();
+    for (const version of ["v1", "v2"]) {
+      mkdirSync(path.join(dir, version));
+      writeFileSync(path.join(dir, version, "file"), version);
+    }
+    const current = path.join(dir, "current");
+    const base = where === "outside of it" ? scratch() : cwd;
+    const [root, back] = ["root", "back"].map((n) => path.join(base, n));
+    symlinkSync("v1", current);
+    symlinkSync(path.join(current, "file"), root!);
+    // This one leads to v1 wherever `current` leads.
+    symlinkSync(`${current}/../v1/file`, back!);
+    const roots = [cwd, root!, back!];
+    const before = await captureFileManifest(roots);
+    const changes = async () => {
+      const after = await captureFileManifest(roots, { previous: before });
+      const { changedFiles } = await diffFileManifests(before, after, { cwd });
+      return changedFiles.map((f) => `${f.status} ${path.resolve(cwd, f.path)}`).sort();
+    };
+    expect(await changes()).toEqual([]);
+    for (const target of ["v2", "current"]) {
+      rmSync(current);
+      symlinkSync(target, current);
+      const lost = target === "current" ? [`modified ${back}`] : [];
+      expect(await changes(), target).toEqual([...lost, `modified ${root}`]);
+    }
+  });
+
+  it.runIf(process.platform !== "win32")("adds no doubt about a new file it leads to", async () => {
+    const { cwd } = twoRoots();
+    const root = path.join(cwd, "root");
+    writeFileSync(root, "");
+    const before = await captureFileManifest([cwd, root]);
+    rmSync(root);
+    writeFileSync(path.join(cwd, "new"), "");
+    symlinkSync("new", root);
+    const after = await captureFileManifest([cwd, root], { previous: before });
+    const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+    expect(changedFiles.map((f) => `${f.status} ${f.path}`)).toEqual([
+      "added new",
+      "modified root",
+    ]);
+    expect(reason).toBeUndefined();
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "is not reported when it leads to scratch output, or when its folder leads nowhere",
+    async () => {
+      const { cwd } = twoRoots();
+      const output = path.join(scratch(), "output");
+      const root = path.join(cwd, "root");
+      symlinkSync(output, root);
+      const opts = { excludeDirs: [path.dirname(output)] };
+      const changes = async (act: () => void, roots: string[]) => {
+        const before = await captureFileManifest(roots, opts);
+        act();
+        const after = await captureFileManifest(roots, { ...opts, previous: before });
+        const { changedFiles, reason } = await diffFileManifests(before, after, { cwd });
+        return [changedFiles.map((f) => `${f.status} ${f.path}`), reason];
+      };
+      expect(await changes(() => writeFileSync(output, "x"), [cwd, root])).toEqual([[], undefined]);
+      const file = path.join(cwd, "dir", "file");
+      mkdirSync(path.dirname(file));
+      writeFileSync(file, "");
+      const loop = () => {
+        rmSync(path.dirname(file), { recursive: true });
+        symlinkSync("dir", path.dirname(file));
+      };
+      const lost = ["added dir", `deleted ${path.join("dir", "file")}`];
+      expect(await changes(loop, [cwd, file])).toEqual([lost, undefined]);
+    },
+  );
+
   it("does not turn off the check of a read-only run", async () => {
     const { cwd, note } = twoRoots();
-    const readOnlyRun = async (target?: string) => {
+    const readOnlyRun = async (act: () => void, dirs = [note]) => {
       const agy = fakeAgy(() => {
-        if (target) writeFileSync(target, "written by the run");
+        act();
         return { answer: "ok" };
       });
       const { delegator } = makeDelegator({ spawn: agy.spawn, snapshot: snapshotTree });
       try {
         const request = { tool: toolNamed("delegate"), args: { prompt: "x" }, timeoutSec: 30 };
-        return (await delegator.run({ ...request, cwd, dirs: [note] })).wroteInReadOnlyMode;
+        return (await delegator.run({ ...request, cwd, dirs })).wroteInReadOnlyMode;
       } finally {
         delegator.shutdown();
       }
     };
-    expect(await readOnlyRun()).toBe(false);
-    expect(await readOnlyRun(path.join(cwd, "new"))).toBe(true);
-    expect(await readOnlyRun(note)).toBe(true);
+    const write = (file: string) => () => writeFileSync(file, "written by the run");
+    expect(await readOnlyRun(() => {})).toBe(false);
+    expect(await readOnlyRun(write(path.join(cwd, "new")))).toBe(true);
+    expect(await readOnlyRun(write(note))).toBe(true);
+    expect(await readOnlyRun(() => rmSync(note))).toBe(true);
+    // Nothing is known about a root that is not there, but `cwd` is still looked at.
+    expect(await readOnlyRun(() => {})).toBeUndefined();
+    expect(await readOnlyRun(write(path.join(cwd, "newer")))).toBe(true);
+    expect(await readOnlyRun(write(note))).toBe(true);
+    const folder = scratch();
+    expect(await readOnlyRun(() => rmSync(folder, { recursive: true }), [folder])).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "counts as changed for a read-only run when only its link is left",
+    async () => {
+      const { note } = twoRoots();
+      const link = path.join(scratch(), "link");
+      symlinkSync(note, link);
+      const before = await snapshotTree(link);
+      rmSync(note);
+      expect(treeChanged(before, await snapshotTree(link))).toBe(true);
+    },
+  );
+
+  it("counts as changed only if somebody saw it before and after", () => {
+    const seen = { method: "scan" as const, digest: "a" };
+    const tooLarge = { method: "none" as const, exists: true };
+    const missing = { method: "none" as const, exists: false };
+    const locked = { method: "none" as const };
+    expect(treeChanged(seen, missing)).toBe(true);
+    expect(treeChanged(missing, seen)).toBe(true);
+    expect(treeChanged(tooLarge, missing)).toBe(true);
+    expect(treeChanged(missing, missing)).toBeUndefined();
+    expect(treeChanged(missing, locked)).toBeUndefined();
+    expect(treeChanged(locked, missing)).toBeUndefined();
+    expect(treeChanged(seen, tooLarge)).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "counts as seen when it could not be read, but not below a locked folder",
+    async () => {
+      const parent = scratch();
+      const [dir, missing] = ["dir", "missing"].map((n) => path.join(parent, n));
+      mkdirSync(dir!, { mode: 0o000 });
+      const [unread, absent] = [await snapshotTree(dir!), await snapshotTree(missing!)];
+      expect([unread, absent]).toMatchObject([
+        { method: "none", exists: true },
+        { method: "none", exists: false },
+      ]);
+      chmodSync(parent, 0o000);
+      try {
+        const locked = await snapshotTree(missing!);
+        expect(locked.exists).toBeUndefined();
+        expect(treeChanged(absent, locked)).toBeUndefined();
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+      rmdirSync(dir!);
+      expect(treeChanged(unread, await snapshotTree(dir!))).toBe(true);
+    },
+  );
+
+  it.each([
+    ["the working directory is a file", process.execPath],
+    ["agy is missing", path.join("no", "such", "agy")],
+  ])("leaves no backup behind when %s, so the run never starts", async (_why, agyPath) => {
+    const { cwd, note } = twoRoots();
+    const cache = scratch();
+    vi.stubEnv("XDG_CACHE_HOME", cache);
+    writeFileSync(path.join(cwd, "kept"), "content");
+    const { delegator } = makeDelegator({ cfg: { ...testConfig, agyPath } });
+    try {
+      const request = { tool: toolNamed("delegate"), args: { prompt: "x" }, timeoutSec: 30 };
+      const at = agyPath === process.execPath ? note : cwd;
+      await expect(
+        delegator.run({ ...request, cwd: at, write: true, backup: true }),
+      ).rejects.toMatchObject({ finishedReason: "not_started" });
+    } finally {
+      delegator.shutdown();
+    }
+    expect(readdirSync(path.join(cacheDir(), "backups"))).toEqual([]);
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("drops the backup of a failed start only without an earlier process", async (ran, never) => {
+    const collectWriteSummary = vi.fn(async () => undefined);
+    await finalizeFailedDelegation({
+      err: Object.assign(new Error("no agy"), { finishedReason: "not_started" }),
+      turn1Completed: false,
+      childSpawned: ran,
+      aborted: false,
+      plan: false,
+      readOnly: undefined,
+      beforeSnap: { method: "none" },
+      fingerprint: async () => ({ method: "none" }),
+      rollbackSteers: () => {},
+      collectSeatbeltDenials: async () => undefined,
+      collectWriteSummary,
+      outputTarget: undefined,
+      writeOutputFile: () => ({}),
+      acceptedTurns: [],
+      pendingScrubbed: "",
+      lastStreamedText: "",
+    });
+    expect(collectWriteSummary.mock.calls).toEqual([[{ neverRan: never }]]);
   });
 
   it("is named in the error when it is the working directory", async () => {

@@ -700,6 +700,8 @@ describe("M14–M18: reviewer separation, follow_up model label, per-call budget
     expect(valueOf(agy.runs[0]!, "--print-timeout")).toBe("120s");
     expect("isError" in res && res.isError).toBe(true);
     expect(text).toContain("Per-call token budget exceeded");
+    // The split shows a caller that its budget went to input, not to a long answer.
+    expect(text).toContain("600 input, 500 output");
     expect(text).toContain("sess-budget");
     expect(text).toContain("working on step 1...");
 
