@@ -41,8 +41,6 @@ function streamWithText(text: string, totalTokens: number): string {
         step_type: "agent_response",
         text_delta: text,
         usage: {
-          input_tokens: 10,
-          output_tokens: 10,
           thinking_tokens: 0,
           cache_read_tokens: 0,
           total_tokens: totalTokens,
@@ -111,7 +109,8 @@ describe("AG-23a: output_path on every terminal state with partial text", () => 
       output_path: "reports/budget.md",
     });
     expect(asCall(res).isError).toBe(true);
-    expect(textOf(res)).toContain("Per-call token budget exceeded");
+    // The stream reports only a total, so the error must not invent "0 input, 0 output".
+    expect(textOf(res)).toContain("Per-call token budget exceeded (5000 >= 1000 tokens).");
     const out = path.join(dir, "reports", "budget.md");
     expect(existsSync(out)).toBe(true);
     const disk = readFileSync(out, "utf8");

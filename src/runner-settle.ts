@@ -98,10 +98,15 @@ export function settleRunResult(input: SettleRunInput): RunResult {
   }
 
   if (tokenBudgetExceeded) {
+    // agy can report a total without its parts; zeros would then be wrong.
+    const split =
+      spent && spent.inputTokens + spent.outputTokens > 0
+        ? `: ${spent.inputTokens} input, ${spent.outputTokens} output`
+        : "";
     const what =
       budgetHit === "cache_read"
         ? `Per-call cached-read budget exceeded (${spent?.cacheReadTokens ?? 0} >= ${req.maxCacheReadTokens} cache read tokens). `
-        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens: ${spent?.inputTokens ?? 0} input, ${spent?.outputTokens ?? 0} output). The budget counts input and output; raise or omit it to let the run finish. `;
+        : `Per-call token budget exceeded (${spent?.totalTokens ?? 0} >= ${req.maxTokens} tokens${split}). The budget counts input and output; raise max_tokens or AGY_MAX_TOKENS_PER_RUN to let the run finish. `;
     throw Object.assign(
       new AgyFailure(
         "agy_error",
