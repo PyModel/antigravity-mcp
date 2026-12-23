@@ -517,20 +517,25 @@ describe("B9: write lock serializes overlapping git subdirs, parent/child dirs, 
     cwd2: string,
     extra1: { dirs?: string[] } = {},
     extra2: { dirs?: string[] } = {},
+    expectConcurrent = false,
   ): Promise<number> {
     let active = 0;
     let peak = 0;
+    let releaseBoth!: () => void;
+    const bothStarted = new Promise<void>((r) => (releaseBoth = r));
     const agy = fakeAgy(() => {
       active++;
       peak = Math.max(peak, active);
+      if (active >= 2) releaseBoth();
       return {
         answer: "ok",
-        hold: new Promise<void>((r) =>
-          setTimeout(() => {
-            active--;
-            r();
-          }, 30),
-        ),
+        // A concurrent run waits for its partner, so a busy host cannot hide the overlap.
+        hold: Promise.race([
+          bothStarted,
+          new Promise<void>((r) => setTimeout(r, expectConcurrent ? 3_000 : 30)),
+        ]).finally(() => {
+          active--;
+        }),
       };
     });
     const { delegator } = makeDelegator({
@@ -582,7 +587,7 @@ describe("B9: write lock serializes overlapping git subdirs, parent/child dirs, 
     const b = tempDir("agy-b9-b-");
     const shared = tempDir("agy-b9-shared-");
     expect(await measurePeakWriteConcurrency(a, b, { dirs: [shared] }, { dirs: [shared] })).toBe(1);
-    expect(await measurePeakWriteConcurrency(a, b)).toBe(2);
+    expect(await measurePeakWriteConcurrency(a, b, {}, {}, true)).toBe(2);
   });
 });
 

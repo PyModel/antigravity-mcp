@@ -73,7 +73,7 @@ async function measurePeakWriteConcurrency(
     peak = Math.max(peak, active);
     if (active >= 2) releaseBoth();
     const hold = opts.expectConcurrent
-      ? Promise.race([bothStarted, new Promise<void>((r) => setTimeout(r, 150))]).finally(() => {
+      ? Promise.race([bothStarted, new Promise<void>((r) => setTimeout(r, 3_000))]).finally(() => {
           active--;
         })
       : new Promise<void>((r) =>
