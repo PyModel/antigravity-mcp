@@ -20,7 +20,7 @@ confirm a claim, ask it as a question. To see the behavior, follow the
 [verify skill](.claude/skills/verify/SKILL.md).
 
 **Skip.** `package-lock.json`, `CHANGELOG.md`, `.release-please-manifest.json`, `docs/upstream/`,
-`docs/audits/`, and everything `scripts/check.sh` decides: formatting, types, file length, links,
-documented settings, manifest versions and action pins.
+`docs/audits/`, and everything `scripts/check.sh` decides: formatting, types, file length,
+relative links, documented settings, manifest versions and action pins.
 
 **Minor comments.** At most five minor or style comments per review. Give the number of the others.

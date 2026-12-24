@@ -16,7 +16,7 @@ root, in one shell.
 npm ci --ignore-scripts
 npm run build
 node dist/index.js --version   # prints the version from package.json
-export WORK="$(mktemp -d)" && mkdir -p "$WORK/project" "$WORK/home"
+export WORK="$(cd "$(mktemp -d)" && pwd -P)" && mkdir -p "$WORK/project" "$WORK/home"
 ```
 
 ## 2. Drive it over stdio
