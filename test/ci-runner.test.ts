@@ -411,13 +411,15 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(builders).toEqual([]);
   });
 
-  it("ci.yml builds before running tests through run-ci-tests.mjs", () => {
+  it("ci.yml runs check.sh, which builds before running tests through run-ci-tests.mjs", () => {
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
-    const buildIdx = ci.indexOf("npm run build");
-    const runTestsIdx = ci.indexOf("scripts/run-ci-tests.mjs");
+    expect(ci).toMatch(/^ +- run: scripts\/check\.sh$/m);
+    const checks = readFileSync(path.join(REPO_ROOT, "scripts/check.sh"), "utf8");
+    const buildIdx = checks.indexOf("check npm run build");
+    const runTestsIdx = checks.indexOf("check node scripts/run-ci-tests.mjs");
     expect(buildIdx).toBeGreaterThan(-1);
     expect(runTestsIdx).toBeGreaterThan(buildIdx);
-    expect(ci).toContain("AGY_E2E_SKIP_BUILD");
+    expect(checks).toContain("export AGY_E2E_SKIP_BUILD=1");
   });
 
   it("sync-agy-upstream.yml formats synced files before checking git status", () => {
