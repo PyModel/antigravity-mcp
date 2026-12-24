@@ -4,7 +4,14 @@ Thanks for helping make `@pymodel/antigravity-mcp` clean, reliable, and safe acr
 
 ## Local Setup & Verification
 
-Use **Node.js 20+** (Node.js 24 recommended to match CI).
+Use **Node.js 24**, as CI does. The published package supports Node.js 20+.
+
+```bash
+scripts/check.sh         # every check that must pass before a PR
+```
+
+It installs missing or outdated dependencies, runs all checks even when one fails, and lists the
+failed ones at the end. CI runs the same script on Ubuntu and macOS. To run one check at a time:
 
 ```bash
 npm ci
@@ -123,7 +130,7 @@ Including the Linear ID in the branch name automatically links the branch in Lin
 - The commit types set the next version: `!` gives a major version, `feat` a minor version and `fix` a patch. From five fixes on, the release is a minor version (`scripts/release-config.mjs`). Write the PR title for users: it becomes the line in the release notes.
 - Open PRs against `main` using `.github/PULL_REQUEST_TEMPLATE.md`.
 - Link the Linear issue in the PR body using magic keywords (`Closes PYM-123`, `Fixes PYM-123`, or `Refs PYM-123`) so Linear transitions the issue to **In Review** on open and **Done** on squash merge.
-- Squash merge is the only enabled merge strategy. All CI checks (`check:lines`, `check:guards`, `format:check`, `typecheck`, `test`, `build`, `check:release`, `test:package`, `test:plugin-launch`, `pr-title`) must pass.
+- Squash merge is the only enabled merge strategy. All CI checks (`scripts/check.sh` on Ubuntu and macOS, the Node 20 and Docker jobs, `pr-title`) must pass.
 - Keep `package.json`, `package-lock.json`, `server.json`, `.claude-plugin/*`, `.codex-plugin/*`, `.agents/plugins/marketplace.json`, `README.md`, and `docs/multi-client-support.md` synchronized when changing versions or public copy (`npm run check:release` and `npm run check:guards`).
 
 ### Release & Upstream Bot CI Setup (Maintainers)
