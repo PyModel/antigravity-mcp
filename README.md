@@ -23,7 +23,7 @@
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
-**Package:** `@pymodel/antigravity-mcp@2.14.1`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
+**Package:** `@pymodel/antigravity-mcp@2.14.2`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
 ## Claude Code plugin & live monitor
 
@@ -261,7 +261,7 @@ antigravity-mcp daemon status           # inspect the persistent local daemon (P
 antigravity-mcp daemon stop --drain     # drain in-flight runs, then stop the local daemon (--force stops immediately)
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.14.1` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.14.2` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp

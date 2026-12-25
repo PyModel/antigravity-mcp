@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.14.2](https://github.com/PyModel/antigravity-mcp/compare/v2.14.1...v2.14.2) (2026-12-25)
+
+### Bug Fixes
+
+* **confine:** keep asking a slow macOS log for write denials ([#201](https://github.com/PyModel/antigravity-mcp/pull/201))
+* **runner:** classify agy print_timeout as timed_out, not network ([#200](https://github.com/PyModel/antigravity-mcp/pull/200))
+
+### CI & Automation
+
+* run every pre-PR check from one script ([#195](https://github.com/PyModel/antigravity-mcp/pull/195))
+
+### Thanks
+
+Thanks to @ilyasallkan for reporting issues.
+
 ## [2.14.1](https://github.com/PyModel/antigravity-mcp/compare/v2.14.0...v2.14.1) (2026-12-23)
 
 ### Bug Fixes
