@@ -214,6 +214,8 @@ export async function finalizeFailedDelegation(params: {
  * Retry budget for the Seatbelt log query after a failed, non-cancelled run. A clean
  * run queries once; a failed run may be failing because of a denial that Unified
  * Logging has not ingested yet, so it re-queries until a denial shows or this passes.
+ * The run keeps its admission slot and write lock meanwhile, so keep this short; the
+ * poll's last query starts after it, which covers a slow log without a longer wait.
  */
 export const FAILED_RUN_DENIAL_SETTLE_MS = 2_000;
 
@@ -221,6 +223,8 @@ export const FAILED_RUN_DENIAL_SETTLE_MS = 2_000;
  * Queries macOS Seatbelt denials for a confined run and records a privacy-safe fault entry (`AG-16`).
  * Reads the run's live `log stream` first and falls back to `log show`; `settleMs > 0`
  * re-queries until a denial appears or the budget passes, `0` queries once. Stops `stream`.
+ * After a failed run, a log that no query could read is recorded as its own fault,
+ * because the denial that explains the failure may be missing.
  */
 export async function collectRunSeatbeltDenials(
   deps: Pick<DelegationDeps, "querySeatbeltDenials" | "spawn" | "faultLog">,
@@ -240,9 +244,27 @@ export async function collectRunSeatbeltDenials(
     if (live.length) return live;
     return logShow ? logShow(tag, startedAt) : [];
   };
-  const polled = await pollSeatbeltDenials(query, denialTag, startedAtMs, { timeoutMs: settleMs });
+  let logUnreadable = false;
+  const polled = await pollSeatbeltDenials(query, denialTag, startedAtMs, {
+    timeoutMs: settleMs,
+  }).catch((): SeatbeltDenial[] => {
+    logUnreadable = true;
+    return [];
+  });
   const denials = mergeSeatbeltDenials(polled, (await stream?.stop()) ?? []);
-  if (!denials.length) return undefined;
+  if (!denials.length) {
+    if (logUnreadable && settleMs > 0) {
+      deps.faultLog?.record({
+        // An existing category: an older bridge drops rows whose category it does not know.
+        category: "degraded_probe",
+        component: "confine",
+        version: BRIDGE_VERSION,
+        code: "seatbelt_log_unreadable",
+        summary: "macOS log could not be read after a failed confined run; a denial may be missing",
+      });
+    }
+    return undefined;
+  }
   const procs = [...new Set(denials.map((d) => d.process))].slice(0, 4).join(",");
   const ops = [...new Set(denials.map((d) => d.operation))].slice(0, 4).join(",");
   deps.faultLog?.record({
