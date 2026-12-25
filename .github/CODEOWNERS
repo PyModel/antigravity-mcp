@@ -1,0 +1,20 @@
+# The files that decide what passes. This blocks a merge only when the rules of the
+# branch require a review from code owners.
+/.github/ @elkaix
+/.claude/ @elkaix
+/.husky/ @elkaix
+/REVIEW.md @elkaix
+/CODING_STANDARDS.md @elkaix
+/scripts/check.sh @elkaix
+/scripts/check-* @elkaix
+/scripts/run-ci-tests.* @elkaix
+/scripts/smoke-* @elkaix
+/scripts/plugin-launch-* @elkaix
+/scripts/test-claude-mod.mjs @elkaix
+/package.json @elkaix
+/tsconfig.json @elkaix
+/vitest.config.ts @elkaix
+/test/global-* @elkaix
+/.commitlintrc.json @elkaix
+/.prettierignore @elkaix
+/.prettierrc.json @elkaix

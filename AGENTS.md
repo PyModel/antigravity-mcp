@@ -11,8 +11,8 @@ Before a file would pass the limit, split it along a real seam (a module, a help
 tests) instead of compressing lines. CI fails on any code file over the limit, tests included
 (`npm run check:lines`).
 
-Contributors modifying this repository: read [CONTRIBUTING.md](CONTRIBUTING.md) for local
-verification commands and security guardrails; code reviews also enforce
+Contributors modifying this repository: run `scripts/check.sh` before a pull request, and read
+[CONTRIBUTING.md](CONTRIBUTING.md) for the security guardrails; code reviews also enforce
 [CODING_STANDARDS.md](CODING_STANDARDS.md).
 
 ## Issues ledger

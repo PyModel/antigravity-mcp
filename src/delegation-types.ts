@@ -90,6 +90,12 @@ export interface DelegationRequest {
   onWriteConflict?: "queue" | "refuse";
   /** Caller-approved writable scratch folders (carved out even under read-only mode). */
   writableDirs?: string[];
+  /**
+   * Internal: this read-only turn follows a confined write turn, so it must run under
+   * strict confinement whatever the policy says, and is refused when it cannot.
+   * `readonlyDirs` stay denied: strict mode alone would allow those under a temp dir.
+   */
+  afterConfinedWrite?: { readonlyDirs: readonly string[] };
   /** Continue this agy conversation instead of routing to a model. */
   conversationId?: string;
   /** Caller-pinned model; skips the tool's chain. */

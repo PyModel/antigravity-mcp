@@ -110,6 +110,7 @@ import {
   STDERR_FLUSH_TIMEOUT_MS,
   applyLaneDials,
   createStderrCapture,
+  finishedReasonOf,
   maxBriefBytesFor,
   parseChangelogVersion,
   parseIdsFromLogText,
@@ -665,8 +666,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs) {
         }
       : null;
     const touched = touchedFilesByRoot(opts.roots);
-    const finishedReason =
-      typeof envelope?.finished_reason === "string" ? envelope.finished_reason : null;
+    const finishedReason = finishedReasonOf(envelope, stderr);
     const deniedActions = Array.isArray(envelope?.denied_actions) ? envelope.denied_actions : [];
     const conversationId =
       typeof envelope?.conversation_id === "string" && envelope.conversation_id

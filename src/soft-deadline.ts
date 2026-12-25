@@ -85,6 +85,30 @@ export function mergeSoftDeadlineWrapUp(
   };
 }
 
+/**
+ * Keeps the timed-out work when its wrap-up turn failed or was refused, adding what
+ * that turn still spent. `reason` is caller-scrubbed: it is shown clipped.
+ */
+export function mergeFailedWrapUp(first: Delegation, err: unknown, reason: string): Delegation {
+  const top = err as InterruptedTurnError | undefined;
+  const inner = top?.cause;
+  const usage = top?.usage ?? inner?.usage;
+  const usageKnown = top?.usageKnown ?? inner?.usageKnown;
+  const numTurns = top?.numTurns ?? inner?.numTurns ?? 0;
+  const attempts = top?.attempts ?? inner?.attempts ?? [];
+  return {
+    ...first,
+    ...(usage ? { usage: addUsage(first.usage, usage) } : {}),
+    usageKnown:
+      first.usageKnown !== false && usageKnown !== false && (usage !== undefined || numTurns === 0),
+    numTurns: first.numTurns + numTurns,
+    ...(attempts.length ? { attempts: [...first.attempts, ...attempts] } : {}),
+    note: [first.note, `Soft-deadline wrap-up failed: ${reason.slice(0, 160)}.`]
+      .filter(Boolean)
+      .join(" "),
+  };
+}
+
 export interface InterruptedTurnError {
   partialOutput?: string;
   conversationId?: string;

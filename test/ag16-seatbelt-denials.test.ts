@@ -39,6 +39,11 @@ const asCall = (r: ToolResponse) => r as CallToolResult;
 const textOf = (r: ToolResponse) =>
   (asCall(r).content ?? []).map((c) => ("text" in c ? c.text : "")).join("\n");
 const SECRET = "ghp_1234567890abcdefghij1234567890";
+/**
+ * The real-log test checks that a denial is captured, not how fast macOS logs it. A loaded
+ * hosted runner can lag for seconds. A denial ends the wait at once.
+ */
+const E2E_SETTLE_MS = 15_000;
 
 function memoryFaultLog(): FaultLog & { entries: FaultEntry[] } {
   const entries: FaultEntry[] = [];
@@ -151,7 +156,7 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
       ["agy_sb_t_1", 500],
       ["agy_sb_t_1", 500],
     ]);
-    expect(sleeps).toEqual([500, 500]);
+    expect(sleeps).toEqual([500, 1_000]);
 
     sleeps.length = 0;
     let emptyCalls = 0;
@@ -163,14 +168,90 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
     await expect(
       pollSeatbeltDenials(never, "agy_sb_t_1", 500, { timeoutMs: 1_200, ...timing }),
     ).resolves.toEqual([]);
-    expect(sleeps).toEqual([500, 500, 200]);
-    expect(emptyCalls).toBe(4);
+    expect(sleeps).toEqual([500, 700]);
+    expect(emptyCalls).toBe(3);
 
     emptyCalls = 0;
     sleeps.length = 0;
     await pollSeatbeltDenials(never, "agy_sb_t_1", 500, { timeoutMs: 0, ...timing });
     expect(emptyCalls).toBe(1);
     expect(sleeps).toEqual([]);
+  });
+
+  it("asks again after the budget when slow or failed queries used it up", async () => {
+    const denial: SeatbeltDenial = {
+      process: "sh",
+      operation: "file-write-create",
+      path: "/tmp/late",
+      count: 1,
+    };
+    let clock = 0;
+    const timing = {
+      now: () => clock,
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+    };
+    // `log show` takes 3 s here, and the log ingests the report after 2.5 s.
+    const starts: number[] = [];
+    const slow = (fails: boolean) => async () => {
+      const askedAt = clock;
+      starts.push(askedAt);
+      clock += 3_000;
+      if (fails) throw new Error("log show timed out");
+      return askedAt >= 2_500 ? [denial] : [];
+    };
+    await expect(
+      pollSeatbeltDenials(slow(false), "agy_sb_t_1", 0, { timeoutMs: 2_000, ...timing }),
+    ).resolves.toEqual([denial]);
+    expect(starts).toEqual([0, 3_000]);
+
+    // An unreadable log is an error, not an empty answer, and the retries still end.
+    clock = 0;
+    starts.length = 0;
+    await expect(
+      pollSeatbeltDenials(slow(true), "agy_sb_t_1", 0, { timeoutMs: 2_000, ...timing }),
+    ).rejects.toThrow("log show timed out");
+    expect(starts).toEqual([0, 3_000]);
+  });
+
+  it("records a fault when a failed run's log cannot be read and the live stream saw nothing", async () => {
+    const denial: SeatbeltDenial = {
+      process: "sh",
+      operation: "file-write-create",
+      path: "/tmp/private-name",
+      count: 1,
+    };
+    const collect = async (streamed: SeatbeltDenial[], settleMs: number) => {
+      const faults = memoryFaultLog();
+      const result = await collectRunSeatbeltDenials(
+        {
+          faultLog: faults,
+          querySeatbeltDenials: async () => {
+            throw new Error("log show failed for /tmp/private-name");
+          },
+        },
+        "agy_sb_t_4",
+        0,
+        settleMs,
+        { ready: async () => {}, denials: () => [], stop: async () => streamed },
+      );
+      return { result, faults: faults.entries };
+    };
+
+    const unread = await collect([], 1);
+    expect(unread.result).toBeUndefined();
+    expect(unread.faults).toMatchObject([
+      { category: "degraded_probe", component: "confine", code: "seatbelt_log_unreadable" },
+    ]);
+    expect(unread.faults[0]!.summary).not.toContain("private-name");
+
+    // A clean run is not missing an explanation.
+    expect((await collect([], 0)).faults).toEqual([]);
+
+    const streamed = await collect([denial], 1);
+    expect(streamed.result).toEqual([denial]);
+    expect(streamed.faults.map((f) => f.category)).toEqual(["sandbox_denied"]);
   });
 
   it("queries once for a clean run and retries a lagging log only when settle time is given", async () => {
@@ -419,13 +500,7 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
         }).toThrow();
 
         const denials =
-          (await collectRunSeatbeltDenials(
-            {},
-            tag,
-            startedAt,
-            FAILED_RUN_DENIAL_SETTLE_MS,
-            runStream,
-          )) ?? [];
+          (await collectRunSeatbeltDenials({}, tag, startedAt, E2E_SETTLE_MS, runStream)) ?? [];
         const isForbidden = (d: SeatbeltDenial) =>
           d.path === forbidden && d.operation.startsWith("file-write");
         if (denials.some(isForbidden)) return;
@@ -433,6 +508,7 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
         const streamOut = await stream.stop();
         const lastQuery = await querySeatbeltLog(tag, startedAt);
         const streamSaw = parseSeatbeltLog(streamOut, tag).some(isForbidden);
+        const logSaw = lastQuery.denials.some(isForbidden);
         // A blocked write prints "Operation not permitted" when the sandbox works;
         // only `sandbox_apply` means the profile itself failed to load.
         const diagnosis = [
@@ -441,9 +517,11 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
               ? "sandbox not applied"
               : streamSaw
                 ? "logged (seen by a raw log stream) but missed by the run's stream and log show"
-                : lastQuery.error
-                  ? "log show failed and log stream saw no tagged denial"
-                  : "not logged (log stream saw no tagged denial)"
+                : logSaw
+                  ? "logged late (log show found it after the collector gave up)"
+                  : lastQuery.error
+                    ? "log show failed and log stream saw no tagged denial"
+                    : "not logged (log stream saw no tagged denial)"
           }`,
           `tag=${tag} forbidden=${forbidden}`,
           `sandbox-exec: ${sandboxFailure}`,
@@ -457,7 +535,7 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
         await runStream?.stop();
       }
     },
-    30_000,
+    45_000,
   );
 
   it.skipIf(process.platform !== "darwin" || !existsSync("/usr/bin/log"))(

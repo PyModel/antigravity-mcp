@@ -9,9 +9,10 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # macOS also runs the plugin launch matrix here, on Node 24 then Node 20, so
-  # a CI run needs one macOS runner instead of three: the plan has few, and
-  # jobs that never get one fail the required gate (see ci-retry.yml).
+  # scripts/check.sh is the list of checks: add a check there, not here.
+  # macOS also runs the plugin launch matrix on Node 20 here, so a CI run needs
+  # one macOS runner instead of two: the plan has few, and jobs that never get
+  # one fail the required gate (see ci-retry.yml).
   suite:
     name: test (${{ matrix.os }})
     strategy:
@@ -25,25 +26,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 24, cache: npm }
       - run: npm ci --ignore-scripts
-      - run: npm run format:check
-        if: matrix.os == 'ubuntu-latest'
-      - run: npm run check:lines
-        if: matrix.os == 'ubuntu-latest'
-      - run: npm run check:guards
-        if: matrix.os == 'ubuntu-latest'
-      - run: node scripts/test-claude-mod.mjs --optional
-        if: matrix.os == 'ubuntu-latest'
-      - run: npm run typecheck
-        if: matrix.os == 'ubuntu-latest'
-      - run: npm run build
-      - name: Run test suite
-        env:
-          AGY_E2E_SKIP_BUILD: "1"
-        run: node scripts/run-ci-tests.mjs --timeout-ms 300000
-      - run: npm run check:release
-      - name: Plugin launch (Node 24)
-        if: matrix.os == 'macos-latest'
-        run: npm run test:plugin-launch -- --skip-unpublished
+      - run: scripts/check.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: matrix.os == 'macos-latest'
         with: { node-version: 20 }

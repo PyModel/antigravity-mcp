@@ -371,7 +371,9 @@ export const TOOLS: ToolDef[] = [
       "code, cross-file reviews and comparisons. The files stay out of your context; only the " +
       "answer comes back. Use this when the material would crowd your context and you need an " +
       "answer about it, not its exact text. Read a file yourself when you will edit it or must " +
-      "quote it: each call is a separate model run that re-reads the files and spends quota.",
+      "quote it: each call is a separate model run that re-reads the files and spends quota. " +
+      "Video (such as .mp4) can stall inside agy, even a short clip: run one video at a time, " +
+      "or pass sampled frames plus the audio track instead.",
     annotations: {
       title: "Analyze Files",
       readOnlyHint: true,

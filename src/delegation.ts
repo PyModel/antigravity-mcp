@@ -54,7 +54,6 @@ import {
   buildDelegatorStatus,
   buildUpdatedPreference,
   computeEffectiveRoutes,
-  dirsForRequest,
   normalizeDelegationRequest,
   prepareDispatchPlan,
   rememberSessionModel,
@@ -70,6 +69,7 @@ import {
   type DelegationRequest,
   type DrainState,
 } from "./delegation-types.js";
+import { dirsForRequest } from "./read-only-policy.js";
 import { UpstreamBreaker } from "./upstream-breaker.js";
 
 export type DelegatorStatus = ReturnType<Delegator["status"]>;

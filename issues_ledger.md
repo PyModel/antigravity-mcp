@@ -154,3 +154,43 @@ higher-level orchestration or host/workflow concerns. The report identified **AR
   (pure-JS PowerShell `Add-Type` wrappers break Constrained Language Mode / AppLocker and add
   multi-second startup overhead per spawn).
 - Evidence: confirmed in code (`skills/antigravity-mcp/scripts/kill-tree.mjs:49-58`, `test/ag11-soft-deadline-interrupt.test.ts`).
+
+### AG-28 The package smoke test writes run records into the caller's run store
+
+- Read at: a525727
+- Where: `scripts/smoke-package.mjs:164-181`, `src/run-store.ts:438`
+- Trigger: `npm run test:package` (also through `scripts/check.sh`) in a shell that exports
+  `AGY_RUN_STORE_DIR`.
+- Seen: the test copies the whole environment and replaces the XDG folders and some `AGY_*` values,
+  but not `AGY_RUN_STORE_DIR`, so the installed server uses the caller's folder.
+- Consequence: two fake completed runs stay in the real run history after the test removes its own
+  temporary folder.
+- Proposed fix: do not copy `AGY_*` variables into the test environment, as `test/e2e-stdio.test.ts`
+  does.
+- Evidence: confirmed. With `AGY_RUN_STORE_DIR` set to an empty folder, the test passes and leaves
+  two `run_*.json` files there.
+
+### AG-29 CONTRIBUTING.md names a live test that does not exist
+
+- Read at: a525727
+- Where: `CONTRIBUTING.md:65`
+- Trigger: a contributor runs the optional check `npx vitest run test/agy.live.test.ts`.
+- Seen: the file is not in the repository. The only live test is `test/e2e-quota.live.test.ts`.
+- Consequence: the documented optional check cannot run.
+- Proposed fix: name the current live test, or remove the line. `check:guards` checks links only, so
+  it does not see a wrong path in a code block.
+- Evidence: confirmed.
+
+### AG-30 Two monitor tests can time out on a busy machine
+
+- Read at: a525727
+- Where: `test-mod/redraw-economy.test.ts`, started by `scripts/test-claude-mod.mjs:89`
+- Trigger: `node scripts/test-claude-mod.mjs` while other builds load the machine.
+- Seen: "a Details refresh keeps the rows it showed while the new record loads" and "a refresh after
+  a failed record load shows no empty RECOVERY heading" stop with `timed out after 5000 ms`. On the
+  same machine the first one also passed in 1.4 s.
+- Consequence: `scripts/check.sh` can fail without a defect in the change. CI does not see it,
+  because the runners have no `claude`.
+- Proposed fix: find what these two tests wait for, and advance the test clock instead of waiting.
+- Evidence: candidate. It failed in one of four runs at a load average above 50. Repeated runs on an
+  idle machine and on a loaded one decide whether load alone causes it.
