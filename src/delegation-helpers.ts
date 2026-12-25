@@ -214,9 +214,10 @@ export async function finalizeFailedDelegation(params: {
  * Retry budget for the Seatbelt log query after a failed, non-cancelled run. A clean
  * run queries once; a failed run may be failing because of a denial that Unified
  * Logging has not ingested yet, so it re-queries until a denial shows or this passes.
- * 2 s was too short: hosted macOS runners ingested reports later than that.
+ * The run keeps its admission slot and write lock meanwhile, so keep this short; the
+ * poll's last query starts after it, which covers a slow log without a longer wait.
  */
-export const FAILED_RUN_DENIAL_SETTLE_MS = 5_000;
+export const FAILED_RUN_DENIAL_SETTLE_MS = 2_000;
 
 /**
  * Queries macOS Seatbelt denials for a confined run and records a privacy-safe fault entry (`AG-16`).
@@ -254,7 +255,8 @@ export async function collectRunSeatbeltDenials(
   if (!denials.length) {
     if (logUnreadable && settleMs > 0) {
       deps.faultLog?.record({
-        category: "sandbox_log_error",
+        // An existing category: an older bridge drops rows whose category it does not know.
+        category: "degraded_probe",
         component: "confine",
         version: BRIDGE_VERSION,
         code: "seatbelt_log_unreadable",

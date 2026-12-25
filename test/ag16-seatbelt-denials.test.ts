@@ -242,7 +242,7 @@ describe("AG-16: Seatbelt denial tagging, parsing, and reporting", () => {
     const unread = await collect([], 1);
     expect(unread.result).toBeUndefined();
     expect(unread.faults).toMatchObject([
-      { category: "sandbox_log_error", component: "confine", code: "seatbelt_log_unreadable" },
+      { category: "degraded_probe", component: "confine", code: "seatbelt_log_unreadable" },
     ]);
     expect(unread.faults[0]!.summary).not.toContain("private-name");
 
