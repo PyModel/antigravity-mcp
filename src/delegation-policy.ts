@@ -10,11 +10,8 @@ import {
 import type { Config } from "./config.js";
 import {
   classifyWriteTargets,
-  rootInsideState,
   writableDirCoversRoot,
   type Confinement,
-  type ConfinementMode,
-  type ReadOnlyWrapOptions,
   type WriteConfinementSpec,
 } from "./confine.js";
 import { assertWithinRoots, redact, redactDeep } from "./egress.js";
@@ -37,6 +34,7 @@ import {
 } from "./models.js";
 import type { ModelPreference, PreferenceStore } from "./preferences.js";
 import type { CooldownRegistry } from "./quota.js";
+import { admitReadOnly, confineTargetsFor, dirsForRequest } from "./read-only-policy.js";
 import {
   defaultEntryForEffort,
   resolveDefaultChoice,
@@ -79,15 +77,6 @@ export interface SetPreferenceOptions {
   toolEfforts?: Record<string, Effort>;
 }
 
-export function dirsForRequest(req: DelegationRequest): string[] {
-  const cwd = path.resolve(req.cwd);
-  // Reference dirs are workspace roots only on read-only runs: a write run reads
-  // them but neither locks nor may write them (`AG-24`).
-  const reference = modeFor(req.tool, req.write) === "plan" ? (req.referenceDirs ?? []) : [];
-  const raw = [...(req.dirs ?? []), ...reference, ...req.tool.extraDirs(req.args, cwd)];
-  return [...new Set(raw.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d))))];
-}
-
 export function normalizeDelegationRequest(req: DelegationRequest): DelegationRequest {
   assertSafePathArg("cwd", req.cwd);
   for (const dir of req.dirs ?? []) assertSafePathArg("dirs entry", dir);
@@ -125,76 +114,6 @@ export function normalizeDelegationRequest(req: DelegationRequest): DelegationRe
     ...(referenceDirs ? { referenceDirs: [...new Set(referenceDirs)] } : {}),
     ...(writableDirs ? { writableDirs: [...new Set(writableDirs)] } : {}),
     ...(writePaths ? { writePaths: [...new Set(writePaths)] } : {}),
-  };
-}
-
-export function readOnlyModeFor(cfg: Config): ConfinementMode {
-  return cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
-}
-
-export function readOnlyStateFor(
-  req: DelegationRequest,
-  cfg: Config,
-  confinement: Confinement | undefined,
-): ReadOnlyState | undefined {
-  if (modeFor(req.tool, req.write) !== "plan") return undefined;
-  if (req.remoteAgent ?? cfg.remoteAgent) {
-    return {
-      enforced: false,
-      reason: "remote-agent runs in a cloud sandbox outside local macOS confinement",
-    };
-  }
-  if (cfg.readOnlyEnforcement === "off") {
-    return { enforced: false, reason: "AGY_READ_ONLY_ENFORCEMENT is off" };
-  }
-  if (!confinement?.available) {
-    return { enforced: false, reason: confinement?.reason ?? "write confinement was not set up" };
-  }
-  if (rootInsideState([req.cwd, ...dirsForRequest(req)])) {
-    return { enforced: false, reason: "a root is inside agy's own state directory" };
-  }
-  return { enforced: true, mode: confinement.mode ?? readOnlyModeFor(cfg) };
-}
-
-/**
- * The read-only state of a run about to start. Throws when the policy demands
- * confinement and this run cannot have it, so no turn starts unconfined.
- */
-export function admitReadOnly(
-  req: DelegationRequest,
-  cfg: Config,
-  confinement: Confinement | undefined,
-): ReadOnlyState | undefined {
-  const readOnly = readOnlyStateFor(req, cfg, confinement);
-  if (
-    readOnly &&
-    !readOnly.enforced &&
-    (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict")
-  ) {
-    throw markNotStarted(
-      new AgyFailure(
-        "agy_error",
-        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
-      ),
-    );
-  }
-  return readOnly;
-}
-
-export function confineTargetsFor(
-  req: DelegationRequest,
-  cfg: Config,
-  confinement: Confinement | undefined,
-): { confineTo?: string[]; confineOpts?: ReadOnlyWrapOptions } {
-  if (!readOnlyStateFor(req, cfg, confinement)?.enforced) return {};
-  return {
-    confineTo: [req.cwd, ...dirsForRequest(req)],
-    confineOpts: {
-      mode: readOnlyModeFor(cfg),
-      ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
-      ...(req.denialTag ? { denialTag: req.denialTag } : {}),
-    },
   };
 }
 

@@ -482,7 +482,7 @@ Preview bulk recovery with `dry_run: true` and either `resume_run_ids` or `resum
 
 **Cold and resident calls have different startup costs.** A cold call starts the AGY CLI and a model conversation. `follow_up` can reuse a resident process when `AGY_WARM_SESSIONS` is enabled. Changing the model, effort, roots, restrictions, or write permission invalidates that resident and continues cold. Both paths use the runtime ceiling and cancellation controls. Inspect partial state before deliberately continuing an interrupted session.
 
-**Print timeouts.** When `agy` reaches its `--print-timeout` and names no other error, the run settles as `timed_out` with `finishedReason: "print_timeout"`, and keeps its partial output and `session_id`. If a soft-deadline wrap-up then runs, the reason is `soft_deadline_wrap_up`. Neither counts as a `network` failure or holds other runs. When `agy` also names an underlying error (network, quota, billing, sign-in), the run fails with that error instead.
+**Print timeouts.** When `agy` reaches its `--print-timeout`, the run settles as `timed_out` with `finishedReason: "print_timeout"`, and keeps its partial output and `session_id`. If a soft-deadline wrap-up then runs, the reason is `soft_deadline_wrap_up`. Neither counts as a `network` failure or holds other runs. When `agy` also names a network, quota, billing or sign-in error, the run fails with that error instead.
 
 **Video input.** A run with raw video (`.mp4`, `.mov`) can stall inside `agy` or the model service, even with a short clip. Run one video at a time, or pass sampled `.jpg` contact sheets plus the `.mp3` audio track. See [When a run misbehaves](skills/antigravity-mcp/references/dispatch-and-poll.md#when-a-run-misbehaves) for how to end a stalled run early.
 

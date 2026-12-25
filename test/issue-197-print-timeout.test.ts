@@ -16,7 +16,12 @@ import { loadConfig } from "../src/config.js";
 import { unavailableConfinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
 import { parseEnvelope } from "../src/envelope.js";
-import { classifyRun, classifyTimedOutCause, parseAgyError } from "../src/failure.js";
+import {
+  classifyRun,
+  classifyTimedOutCause,
+  parseAgyError,
+  reportsPrintTimeout,
+} from "../src/failure.js";
 import { ModelRegistry } from "../src/models.js";
 import { runAgy, type SpawnAgy } from "../src/runner.js";
 import { MemoryRunStore } from "../src/run-store.js";
@@ -305,11 +310,47 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       AGY_1_6_4_PRINT_TIMEOUT_STDERR,
       'AGY_ERROR: {"status":"DEADLINE_EXCEEDED"}',
     ]) {
-      expect(classifyTimedOutCause({ envelope, stderr: `\n${outage}\n${last}` })).toEqual({
+      expect(classifyTimedOutCause({ envelope, stderr: `\n${outage}\n${last}` })).toMatchObject({
         kind: "network",
-        message: "upstream service unavailable",
+        message: expect.stringContaining("upstream service unavailable"),
       });
     }
+    const unknown = 'AGY_ERROR: {"status":"INTERNAL","short_error":"model crashed"}';
+    expect(
+      classifyTimedOutCause({
+        envelope,
+        stderr: `${outage}\n${unknown}\n${AGY_1_6_4_PRINT_TIMEOUT_STDERR}`,
+      })?.kind,
+    ).toBe("network");
+  });
+
+  it("keeps the whole stderr, with its error id, in an upstream failure", () => {
+    const stderr =
+      "error: upstream 503 from the region\n" +
+      'AGY_ERROR: {"status":"UNAVAILABLE","error_id":"e-197","short_error":"service unavailable"}';
+    expect(classifyTimedOutCause({ envelope: null, stderr })).toEqual({
+      kind: "network",
+      message: stderr,
+    });
+  });
+
+  it("does not let a log line outrank agy's own quota diagnostic", () => {
+    expect(
+      classifyTimedOutCause({
+        envelope: null,
+        stderr: 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}',
+        trailingLog: "trajectory not found, creating new",
+      })?.kind,
+    ).toBe("quota");
+  });
+
+  it("reads a print timeout from the envelope's error when it has no finish reason", () => {
+    const envelope = parseEnvelope(
+      JSON.stringify({ status: "ERROR", response: "", error: AGY_1_6_4_PRINT_TIMEOUT_ERROR }),
+    );
+    const stderr = 'AGY_ERROR: {"status":"DEADLINE_EXCEEDED"}';
+    expect(reportsPrintTimeout(envelope, stderr)).toBe(true);
+    expect(classifyTimedOutCause({ envelope, stderr })).toBeNull();
   });
 
   it("settles cold analyze_files agy 1.6.4 print_timeout as timed_out without failureKind, retry, or breaker trip", async () => {
@@ -829,6 +870,12 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       "a quota diagnostic",
       null,
       'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}\n',
+      "agy did not complete successfully",
+    ],
+    [
+      "a plain error line",
+      null,
+      "error: dial tcp 192.0.2.1:443: connection refused\n",
       "agy did not complete successfully",
     ],
   ])(

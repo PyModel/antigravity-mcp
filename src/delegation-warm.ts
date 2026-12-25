@@ -10,10 +10,10 @@ import {
   reportsPrintTimeout,
 } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
+import { confineTargetsFor, dirsForRequest } from "./read-only-policy.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
-import { confineTargetsFor, dirsForRequest } from "./delegation-policy.js";
 import { NotRepeatedError, type Delegation, type DelegationRequest } from "./delegation-types.js";
 
 function continuationOf(

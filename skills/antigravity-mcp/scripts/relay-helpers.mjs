@@ -252,16 +252,20 @@ function deadlineKind(diagnostic) {
 
 /**
  * Why agy ended the turn. The envelope's own `finished_reason` is final. Without one,
- * stderr can show that `--print-timeout` fired, unless agy also names another error:
+ * its error text or stderr can show that `--print-timeout` fired, unless agy names another error:
  * that error is then the cause, and the run must be reported as failed.
  */
 export function finishedReasonOf(envelope, stderr) {
   if (typeof envelope?.finished_reason === "string") return envelope.finished_reason;
   const envError = typeof envelope?.error === "string" ? envelope.error.trim() : "";
   if (envError && !PRINT_TIMEOUT_TEXT_RE.test(envError)) return null;
+  const otherErrorLine = stderr
+    .split(/\r?\n/)
+    .some((line) => /^\s*error:/i.test(line) && !PRINT_TIMEOUT_TEXT_RE.test(line));
   const kinds = agyErrors(stderr).map(deadlineKind);
-  if (kinds.includes("other")) return null;
-  const reported = kinds.includes("own") || /^\[agy\] print timeout after\b/im.test(stderr);
+  if (otherErrorLine || kinds.includes("other")) return null;
+  const reported =
+    envError || kinds.includes("own") || /^\[agy\] print timeout after\b/im.test(stderr);
   return reported ? "print_timeout" : null;
 }
 

@@ -26,7 +26,6 @@ import {
   type OutputFileMeta,
 } from "./delegation-helpers.js";
 import {
-  admitReadOnly,
   finishDelegation,
   startWriteTracking,
   type PreparedDispatch,
@@ -44,6 +43,7 @@ import { lockGitControl } from "./git-control.js";
 import { completedFromDelegation, completedFromError, type LiveRunTracker } from "./live-runs.js";
 import type { Effort } from "./models.js";
 import { QuotaError } from "./quota.js";
+import { admitReadOnly } from "./read-only-policy.js";
 import type { Route } from "./routing.js";
 import type { RunEventHub } from "./run-events.js";
 import type { RunManager } from "./run-manager.js";

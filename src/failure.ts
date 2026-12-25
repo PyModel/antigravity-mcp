@@ -204,33 +204,14 @@ function isPrintTimeoutDetails(details: AgyErrorDetails): boolean {
 
 /**
  * True when agy reports that its own `--print-timeout` ended the turn. A finish
- * reason in the envelope is final; stderr counts only when the envelope has none.
+ * reason in the envelope is final; other text counts only when the envelope has none.
  */
 export function reportsPrintTimeout(envelope: AgyEnvelope | null, stderr: string): boolean {
   if (envelope?.finishedReason) return envelope.finishedReason === "print_timeout";
+  if (PRINT_TIMEOUT_TEXT_RE.test(envelope?.error ?? "")) return true;
   if (PRINT_TIMEOUT_BANNER_RE.test(stderr)) return true;
   const details = parseAgyError(stderr);
   return details !== undefined && isPrintTimeoutDetails(details);
-}
-
-/**
- * The newest `AGY_ERROR` of a timed-out run that is not agy's own print deadline.
- * A `DEADLINE_EXCEEDED` with no explanation is ambiguous: it is the print deadline
- * only when agy reports one and names no other error. A run that the bridge stopped
- * gives no such report, so there it stays an upstream failure.
- */
-function upstreamDetails(
-  envelope: AgyEnvelope | null,
-  stderr: string,
-  upstreamEnvError: string,
-): AgyErrorDetails | undefined {
-  const bareIsLocal = !upstreamEnvError && reportsPrintTimeout(envelope, stderr);
-  for (const details of agyErrors(stderr)) {
-    if (isPrintTimeoutDetails(details)) continue;
-    const bare = isDeadlineDetails(details) && !details.reason && !details.shortError;
-    if (!(bare && bareIsLocal)) return details;
-  }
-  return undefined;
 }
 
 function kindOfDetails(details: AgyErrorDetails | undefined): FailureKind | undefined {
@@ -249,6 +230,26 @@ function kindOfDetails(details: AgyErrorDetails | undefined): FailureKind | unde
     [4, 14, 502, 503, 504].includes(code)
   )
     return "network";
+  return undefined;
+}
+
+/**
+ * The newest upstream failure among a timed-out run's `AGY_ERROR` lines.
+ * A `DEADLINE_EXCEEDED` with no explanation is ambiguous: it is agy's own print
+ * deadline only when agy reports one and names no other error. A run that the
+ * bridge stopped gives no such report, so there it stays an upstream failure.
+ */
+function upstreamKind(
+  envelope: AgyEnvelope | null,
+  stderr: string,
+  upstreamEnvError: string,
+): FailureKind | undefined {
+  const bareIsLocal = !upstreamEnvError && reportsPrintTimeout(envelope, stderr);
+  for (const details of agyErrors(stderr)) {
+    const bare = isDeadlineDetails(details) && !details.reason && !details.shortError;
+    const kind = bare && bareIsLocal ? undefined : kindOfDetails(details);
+    if (kind) return kind;
+  }
   return undefined;
 }
 
@@ -372,8 +373,8 @@ export function classifyTimedOutCause(input: {
   const stderrText = stderr.trim();
   const logText = trailingLog ? withoutSettledLoginLines(trailingLog).trim() : "";
 
-  const causeInText = (kinds: ReadonlySet<FailureKind>) => {
-    for (const text of [envError, stderrText, logText]) {
+  const causeInText = (texts: string[], kinds: ReadonlySet<FailureKind>) => {
+    for (const text of texts) {
       const kind = classifyMessage(text);
       if (!kind || !kinds.has(kind)) continue;
       // The log is long and mostly unrelated: quote only the line that names the cause.
@@ -383,19 +384,14 @@ export function classifyTimedOutCause(input: {
     return null;
   };
 
-  const specific = causeInText(SPECIFIC_KINDS);
+  // The log comes last: a line in it is weaker evidence than agy's own diagnostic.
+  const specific = causeInText([envError, stderrText], SPECIFIC_KINDS);
   if (specific) return specific;
 
   const upstreamEnvError = PRINT_TIMEOUT_TEXT_RE.test(envError) ? "" : envError;
-  const details = upstreamDetails(envelope, stderr, upstreamEnvError);
-  const kind = kindOfDetails(details);
-  if (kind && SPECIFIC_TIMEOUT_CAUSES.has(kind)) {
-    return {
-      kind,
-      message: withGuidance(kind, upstreamEnvError || details?.shortError || stderrText),
-    };
-  }
-  return causeInText(SPECIFIC_TIMEOUT_CAUSES);
+  const kind = upstreamKind(envelope, stderr, upstreamEnvError);
+  if (kind) return { kind, message: withGuidance(kind, upstreamEnvError || stderrText) };
+  return causeInText([envError, stderrText, logText], SPECIFIC_TIMEOUT_CAUSES);
 }
 
 /**
