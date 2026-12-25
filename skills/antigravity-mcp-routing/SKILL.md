@@ -39,6 +39,11 @@ loaded context, work needing tools only you have, or files you will edit or must
 exactly: read those yourself. Each delegation is a separate model run that re-reads the
 material and spends quota, so it pays when the material would otherwise crowd your context.
 
+**Large video files (`.mp4`, `.mov`):** `agy` ingests video upstream and can stall at an
+early step on longer clips or concurrent video calls. Serialize video delegations, pass
+`idle_timeout_sec` to stop stalled runs before `timeout_sec`, or pre-extract sampled `.jpg`
+contact sheets plus `.mp3` audio for reliable `analyze_files` calls.
+
 For the full delegate-and-review workflow - writing a brief agy can execute blind,
 then reviewing its diff and landing it yourself - use the `antigravity-mcp` skill.
 

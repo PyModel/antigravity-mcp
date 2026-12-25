@@ -142,7 +142,14 @@ export interface AgyErrorDetails {
   code?: number | string;
   retryable?: boolean;
   errorId?: string;
+  reason?: string;
+  shortError?: string;
 }
+
+/** Text agy prints for its own `--print-timeout` turn deadline. */
+export const PRINT_TIMEOUT_TEXT_RE = /\bprint timeout after\b/i;
+/** Banner agy writes to stderr when `--print-timeout` interrupts an in-progress turn. */
+export const PRINT_TIMEOUT_BANNER_RE = /^\[agy\] print timeout after\b/im;
 
 export function parseAgyError(stderr: string): AgyErrorDetails | undefined {
   if (!stderr.includes("AGY_ERROR:")) return undefined;
@@ -157,11 +164,16 @@ export function parseAgyError(stderr: string): AgyErrorDetails | undefined {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const o = value as Record<string, unknown>;
       const id = o.error_id ?? o.errorId ?? o.id;
+      const shortError = o.short_error ?? o.shortError;
       return {
         ...(typeof o.status === "string" ? { status: o.status } : {}),
         ...(typeof o.code === "string" || typeof o.code === "number" ? { code: o.code } : {}),
         ...(typeof o.retryable === "boolean" ? { retryable: o.retryable } : {}),
         ...(typeof id === "string" ? { errorId: id } : {}),
+        ...(typeof o.reason === "string" && o.reason.trim() ? { reason: o.reason.trim() } : {}),
+        ...(typeof shortError === "string" && shortError.trim()
+          ? { shortError: shortError.trim() }
+          : {}),
       };
     } catch {
       // Older CLIs and malformed diagnostic lines retain text classification.
@@ -170,8 +182,50 @@ export function parseAgyError(stderr: string): AgyErrorDetails | undefined {
   return undefined;
 }
 
+function isDeadlineDetails(details: AgyErrorDetails | undefined): boolean {
+  if (!details) return false;
+  return details.status === "DEADLINE_EXCEEDED" || Number(details.code) === 4;
+}
+
+/**
+ * True when `AGY_ERROR` describes `agy`'s own `--print-timeout` turn deadline
+ * rather than an upstream RPC or transport failure (issue #197).
+ */
+export function isPrintTimeoutDetails(details: AgyErrorDetails | undefined): boolean {
+  if (!details) return false;
+  if (details.reason?.toLowerCase() === "print_timeout") return true;
+  const deadlineOrGeneric =
+    isDeadlineDetails(details) || (details.status === undefined && details.code === undefined);
+  return Boolean(
+    deadlineOrGeneric && details.shortError && PRINT_TIMEOUT_TEXT_RE.test(details.shortError),
+  );
+}
+
+/**
+ * True when a timed-out run's `AGY_ERROR` only echoes the local `--print-timeout`
+ * deadline and should not be promoted into a `"network"` failure.
+ */
+function isOwnDeadlineInTimedOutRun(
+  details: AgyErrorDetails | undefined,
+  envelope: AgyEnvelope | null,
+  envError: string,
+): boolean {
+  if (!details) return false;
+  if (isPrintTimeoutDetails(details)) return true;
+  if (!isDeadlineDetails(details)) return false;
+  if (details.reason && details.reason.toLowerCase() !== "print_timeout") return false;
+  if (details.shortError && !PRINT_TIMEOUT_TEXT_RE.test(details.shortError)) return false;
+  if (details.retryable === true) {
+    return (
+      envelope?.finishedReason === "print_timeout" &&
+      (!envError || PRINT_TIMEOUT_TEXT_RE.test(envError))
+    );
+  }
+  return true;
+}
+
 function kindOfDetails(details: AgyErrorDetails | undefined): FailureKind | undefined {
-  if (!details) return undefined;
+  if (!details || isPrintTimeoutDetails(details)) return undefined;
   const code = Number(details.code);
   if (details.status === "RESOURCE_EXHAUSTED" || [8, 429].includes(code)) return "quota";
   if (
@@ -233,11 +287,16 @@ function emptyResponseMessage(conversationId: string | undefined, stderr: string
  */
 export function classifyRun(input: ClassifyInput): { kind: FailureKind; message: string } | null {
   const { envelope, exitCode, stderr } = input;
-  const structuredKind = kindOfDetails(parseAgyError(stderr));
+  const details = parseAgyError(stderr);
+  const envError = envelope?.error?.trim() ?? "";
+  const structuredKind =
+    envelope?.finishedReason === "print_timeout" &&
+    isOwnDeadlineInTimedOutRun(details, envelope, envError)
+      ? undefined
+      : kindOfDetails(details);
 
   if (envelope) {
     if (envelope.status !== "SUCCESS" || envelope.finishedReason) {
-      const envError = envelope.error?.trim() ?? "";
       const stderrText = stderr.trim();
       const text =
         envError ||
@@ -305,26 +364,57 @@ export function classifyTimedOutCause(input: {
   trailingLog?: string;
 }): { kind: FailureKind; message: string } | null {
   const { envelope, stderr, trailingLog } = input;
-  const structuredKind = kindOfDetails(parseAgyError(stderr));
+  const details = parseAgyError(stderr);
   const envError = envelope?.error?.trim() ?? "";
+  const structuredKind = isOwnDeadlineInTimedOutRun(details, envelope, envError)
+    ? undefined
+    : kindOfDetails(details);
   const stderrText = stderr.trim();
   const logText = trailingLog ? withoutSettledLoginLines(trailingLog).trim() : "";
-  const candidates = [envError, stderrText, logText].filter(Boolean);
-  for (const text of candidates) {
+  const candidates: Array<{ source: "env" | "stderr" | "log"; text: string }> = [
+    ...(envError ? [{ source: "env" as const, text: envError }] : []),
+    ...(stderrText ? [{ source: "stderr" as const, text: stderrText }] : []),
+    ...(logText ? [{ source: "log" as const, text: logText }] : []),
+  ];
+  const messageFor = (
+    source: "env" | "stderr" | "log",
+    text: string,
+    kind: FailureKind,
+  ): string => {
+    if (source === "log") {
+      return (text.split(/\r?\n/).find((l) => classifyMessage(l) === kind) ?? text).trim();
+    }
+    return text.trim();
+  };
+
+  for (const { source, text } of candidates) {
     const fromText = classifyMessage(text);
-    const kind = fromText && SPECIFIC_KINDS.has(fromText) ? fromText : (structuredKind ?? fromText);
-    if (kind && SPECIFIC_TIMEOUT_CAUSES.has(kind)) {
-      const msg =
-        envError ||
-        stderrText ||
-        text.split(/\r?\n/).find((l) => classifyMessage(l) === kind) ||
-        text;
-      return { kind, message: withGuidance(kind, msg.trim()) };
+    if (fromText && SPECIFIC_KINDS.has(fromText)) {
+      return {
+        kind: fromText,
+        message: withGuidance(fromText, messageFor(source, text, fromText)),
+      };
     }
   }
+
   if (structuredKind && SPECIFIC_TIMEOUT_CAUSES.has(structuredKind)) {
-    const msg = envError || stderrText || `agy timed out after reporting ${structuredKind}.`;
-    return { kind: structuredKind, message: withGuidance(structuredKind, msg) };
+    const substantiveEnvError = envError && !PRINT_TIMEOUT_TEXT_RE.test(envError) ? envError : "";
+    const msg =
+      substantiveEnvError ||
+      details?.shortError ||
+      stderrText ||
+      `agy timed out after reporting ${structuredKind}.`;
+    return { kind: structuredKind, message: withGuidance(structuredKind, msg.trim()) };
+  }
+
+  for (const { source, text } of candidates) {
+    const fromText = classifyMessage(text);
+    if (fromText && SPECIFIC_TIMEOUT_CAUSES.has(fromText)) {
+      return {
+        kind: fromText,
+        message: withGuidance(fromText, messageFor(source, text, fromText)),
+      };
+    }
   }
   return null;
 }

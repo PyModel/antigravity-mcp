@@ -222,6 +222,46 @@ export function parseTerminalEnvelope(stdout) {
 }
 
 /**
+ * Detect `agy --print-timeout` from stderr when stdout omitted the result envelope
+ * or an older CLI omitted `finished_reason`.
+ */
+export function hasPrintTimeoutStderr(stderr) {
+  if (!stderr) return false;
+  if (/^\[agy\] print timeout after\b/im.test(stderr)) return true;
+  if (!stderr.includes("AGY_ERROR:")) return false;
+  for (const line of stderr.split(/\r?\n/).reverse()) {
+    const diagnostic = line.trimStart();
+    if (!diagnostic.startsWith("AGY_ERROR:")) continue;
+    try {
+      const parsed = JSON.parse(diagnostic.slice("AGY_ERROR:".length).trim());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      if (
+        typeof parsed.reason === "string" &&
+        parsed.reason.trim().toLowerCase() === "print_timeout"
+      ) {
+        return true;
+      }
+      const shortError = parsed.short_error ?? parsed.shortError;
+      const deadlineOrGeneric =
+        parsed.status === "DEADLINE_EXCEEDED" ||
+        Number(parsed.code) === 4 ||
+        (parsed.status === undefined && parsed.code === undefined);
+      if (
+        deadlineOrGeneric &&
+        typeof shortError === "string" &&
+        /\bprint timeout after\b/i.test(shortError)
+      ) {
+        return true;
+      }
+      return false;
+    } catch {
+      // Ignore malformed diagnostic lines and inspect earlier ones.
+    }
+  }
+  return false;
+}
+
+/**
  * Byte-capped stderr file writer with backpressure pause/resume and reliable
  * flush so large stderr floods cannot exhaust disk/memory or truncate at exit.
  */

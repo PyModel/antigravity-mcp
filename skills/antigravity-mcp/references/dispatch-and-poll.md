@@ -174,7 +174,13 @@ succeed unchanged (a missing login, install or sandbox needs fixing first).
   inventory and fall back to the next route candidate automatically. For auth errors or writable
   turns that already executed, inspect partial output, the session ID, and possible effects first.
 - **Ceiling fired:** inspect partial output and the working tree before resuming. Use `follow_up`
-  only when a known session ID is available, and verify continuity in its response.
+  only when a known session ID is available, and verify continuity in its response. Clean
+  `print_timeout` runs settle as `timed_out` (not `network`) and do not trip the outage hold.
+- **Video files stalling (`analyze_files` / `delegate`):** raw video ingestion (`.mp4`, `.mov`,
+  etc.) runs inside `agy` and the upstream model service and can stall at an early step on longer
+  clips or parallel video calls. Serialize video runs, set `idle_timeout_sec` (and optional
+  `wrap_up_sec`) so a stalled call pauses early instead of burning `timeout_sec`, or pre-extract
+  sampled `.jpg` contact sheets plus `.mp3` audio before calling `analyze_files`.
 - **Host timeout:** inspect any available partial result, prior session ID, and local or remote
   effects. Correct the host's execution timeout, then choose a continuation or new dispatch based
   on the reconciled state; the timeout alone does not authorize repeating the task.

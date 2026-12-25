@@ -482,6 +482,8 @@ Preview bulk recovery with `dry_run: true` and either `resume_run_ids` or `resum
 
 **Cold and resident calls have different startup costs.** A cold call starts the AGY CLI and a model conversation. `follow_up` can reuse a resident process when `AGY_WARM_SESSIONS` is enabled. Changing the model, effort, roots, restrictions, or write permission invalidates that resident and continues cold. Both paths use the runtime ceiling and cancellation controls. Inspect partial state before deliberately continuing an interrupted session.
 
+**Clean print timeouts vs. video stalls.** When `agy` reaches `--print-timeout` without an underlying transport error, the bridge settles the run as `timed_out` (`finishedReason: "print_timeout"`, preserving partial output and `session_id`) without recording a `network` failure or tripping the shared upstream circuit breaker. Raw video inputs (`.mp4`, `.mov`, etc.) in `analyze_files` or `delegate` are ingested upstream inside `agy` and the model service and can stall at an early step on longer clips or concurrent video calls. To avoid waiting out `timeout_sec`, serialize video delegations, pass `idle_timeout_sec` (or set `AGY_IDLE_STALL_SEC`) and optional `wrap_up_sec`, or pre-extract sampled `.jpg` contact sheets plus `.mp3` audio before calling `analyze_files`.
+
 ## Configuration
 
 All optional, via environment variables:

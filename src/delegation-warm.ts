@@ -5,8 +5,10 @@ import {
   AgyFailure,
   classifyRun,
   classifyTimedOutCause,
+  isPrintTimeoutDetails,
   markNotStarted,
   parseAgyError,
+  PRINT_TIMEOUT_BANNER_RE,
 } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
 import { clipPartialOutput } from "./runner-args.js";
@@ -100,7 +102,13 @@ export async function runWarmAttempt(
     });
     usageRecorded = true;
     const warmStderr = envelope.stderr ?? "";
-    const isPrintTimeout = envelope.finishedReason === "print_timeout";
+    const warmDetails = parseAgyError(warmStderr);
+    const isPrintTimeout =
+      envelope.finishedReason === "print_timeout" ||
+      PRINT_TIMEOUT_BANNER_RE.test(warmStderr) ||
+      isPrintTimeoutDetails(warmDetails);
+    const warmFinishedReason =
+      envelope.finishedReason ?? (isPrintTimeout ? "print_timeout" : undefined);
     const warmText = envelope.response.trim() || envelope.streamedText?.trim() || "";
     const classified = isPrintTimeout
       ? classifyTimedOutCause({
@@ -118,8 +126,8 @@ export async function runWarmAttempt(
         attempts,
         sessionId: sid,
         ...continuationOf(conversationId, envelope.conversationId),
-        timedOut: envelope.finishedReason === "print_timeout",
-        ...(envelope.finishedReason ? { finishedReason: envelope.finishedReason } : {}),
+        timedOut: isPrintTimeout,
+        ...(warmFinishedReason ? { finishedReason: warmFinishedReason } : {}),
         deniedActions: envelope.deniedActions,
         usage: envelope.usage,
         usageKnown: envelope.usageKnown,
@@ -130,7 +138,7 @@ export async function runWarmAttempt(
         warm: true,
       });
     }
-    const details = parseAgyError(warmStderr);
+    const details = warmDetails;
     const quotaInfo =
       classified.kind === "quota"
         ? detectQuota(`${envelope.quotaLog ?? ""}\n${warmStderr}\n${envelope.error ?? ""}`)
@@ -150,7 +158,7 @@ export async function runWarmAttempt(
       ...(classified.kind !== "session_not_found"
         ? { conversationId: envelope.conversationId ?? conversationId }
         : {}),
-      finishedReason: envelope.finishedReason,
+      finishedReason: warmFinishedReason,
       numTurns: envelope.numTurns,
       deniedActions: envelope.deniedActions,
       structuredOutput: envelope.structuredOutput,
@@ -181,6 +189,7 @@ export async function runWarmAttempt(
         ...((err.steps ?? 0) > 0 ? {} : { trailingLog: err.log }),
       });
       if (cause) {
+        const timeoutDetails = err.stderr ? parseAgyError(err.stderr) : undefined;
         const quotaInfo =
           cause.kind === "quota" ? detectQuota(`${err.log ?? ""}\n${err.stderr ?? ""}`) : null;
         const failure = quotaInfo
@@ -188,6 +197,7 @@ export async function runWarmAttempt(
           : new AgyFailure(cause.kind, cause.message, knownModel);
         Object.assign(failure, {
           ...(err.usage ? { usage: err.usage } : {}),
+          ...(timeoutDetails ? { details: timeoutDetails } : {}),
           usageKnown: false,
           ...(err.text ? { partialOutput: clipPartialOutput(err.text, ctx.cfg.redact) } : {}),
           conversationId: err.conversationId ?? conversationId,

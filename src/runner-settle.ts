@@ -5,7 +5,9 @@ import {
   AgyFailure,
   classifyRun,
   classifyTimedOutCause,
+  isPrintTimeoutDetails,
   parseAgyError,
+  PRINT_TIMEOUT_BANNER_RE,
   type OutputLimitError,
 } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
@@ -193,7 +195,11 @@ export function settleRunResult(input: SettleRunInput): RunResult {
   let finishedReason = envelope?.finishedReason;
   if (!finishedReason) {
     if (idleStalled) finishedReason = "idle_stall";
-    else if (/^\[agy\] print timeout after\b/im.test(finished.stderr) || timedOut) {
+    else if (
+      PRINT_TIMEOUT_BANNER_RE.test(finished.stderr) ||
+      isPrintTimeoutDetails(details) ||
+      timedOut
+    ) {
       finishedReason = "print_timeout";
     }
   }
