@@ -151,6 +151,9 @@ const PRINT_TIMEOUT_TEXT_RE = /\bprint timeout after\b/i;
 /** Banner agy writes to stderr when `--print-timeout` interrupts an in-progress turn. */
 const PRINT_TIMEOUT_BANNER_RE = /^\[agy\] print timeout after\b/im;
 
+/** An `error:` line on stderr that is about something other than the print timeout. */
+const OTHER_ERROR_LINE_RE = /^[ \t]*error:(?!.*\bprint timeout after\b)/im;
+
 /** The `AGY_ERROR:` diagnostics on stderr, newest first. */
 function* agyErrors(stderr: string): Generator<AgyErrorDetails> {
   if (!stderr.includes("AGY_ERROR:")) return;
@@ -244,7 +247,8 @@ function upstreamKind(
   stderr: string,
   upstreamEnvError: string,
 ): FailureKind | undefined {
-  const bareIsLocal = !upstreamEnvError && reportsPrintTimeout(envelope, stderr);
+  const bareIsLocal =
+    !upstreamEnvError && !OTHER_ERROR_LINE_RE.test(stderr) && reportsPrintTimeout(envelope, stderr);
   for (const details of agyErrors(stderr)) {
     const bare = isDeadlineDetails(details) && !details.reason && !details.shortError;
     const kind = bare && bareIsLocal ? undefined : kindOfDetails(details);

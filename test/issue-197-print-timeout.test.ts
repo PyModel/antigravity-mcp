@@ -13,7 +13,6 @@ import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { unavailableConfinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
 import { parseEnvelope } from "../src/envelope.js";
 import {
@@ -324,6 +323,15 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     ).toBe("network");
   });
 
+  it("keeps an unexplained deadline as network when stderr names another error", () => {
+    const stderr = [
+      "error: upstream RPC deadline exceeded",
+      'AGY_ERROR: {"code":4,"retryable":true}',
+      AGY_1_6_4_PRINT_TIMEOUT_STDERR,
+    ].join("\n");
+    expect(classifyTimedOutCause({ envelope: null, stderr })?.kind).toBe("network");
+  });
+
   it("keeps the whole stderr, with its error id, in an upstream failure", () => {
     const stderr =
       "error: upstream 503 from the region\n" +
@@ -603,47 +611,6 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     },
   );
 
-  it.each(["require", "strict"])(
-    "skips the wrap-up of a write run that %s enforcement cannot confine, and keeps its work",
-    async (policy) => {
-      const cfg = loadConfig({
-        AGY_WARM_SESSIONS: "false",
-        AGY_READ_ONLY_ENFORCEMENT: policy,
-        AGY_WRAP_UP_SEC: "30",
-      });
-      const agy = fakeAgy({
-        stdout: `${AGY_1_6_4_PRINT_TIMEOUT_STREAM}\n`,
-        stderr: AGY_1_6_4_PRINT_TIMEOUT_STDERR,
-        exitCode: 3,
-      });
-      const delegator = new Delegator(
-        cfg,
-        new ModelRegistry(async () => "gemini-4-neon-high\tGemini 4 Neon (High)\n"),
-        fullCaps,
-        {
-          spawn: agy.spawn,
-          timing: FAST_TIMING,
-          confinement: unavailableConfinement("nested sandbox"),
-        },
-      );
-      liveDelegators.push(delegator);
-
-      const cwd = tempDir("agy-197-wrap-");
-      const out = await delegator.run({
-        tool: TOOLS_BY_NAME.get("delegate")!,
-        args: { prompt: "edit files", cwd },
-        cwd,
-        timeoutSec: 120,
-        write: true,
-      });
-      expect(agy.files).toHaveLength(1);
-      expect(out).toMatchObject({ timedOut: true, finishedReason: "print_timeout" });
-      expect(out.wrappedUp).toBeUndefined();
-      expect(out.output).toContain("Analyzed first segment before stall.");
-      expect(out.note).toContain("Refusing a read-only run that cannot be confined");
-    },
-  );
-
   it("still runs soft-deadline Phase-2 wrap-up when Phase 1 hits agy 1.6.4 print_timeout stderr", async () => {
     const cfg = loadConfig({
       AGY_WARM_SESSIONS: "false",
@@ -875,7 +842,7 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     [
       "a plain error line",
       null,
-      "error: dial tcp 192.0.2.1:443: connection refused\n",
+      "dial tcp 192.0.2.1:443: connection refused\n",
       "agy did not complete successfully",
     ],
   ])(

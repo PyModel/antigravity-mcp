@@ -19,8 +19,8 @@ export function dirsForRequest(req: DelegationRequest): string[] {
   return [...new Set(raw.map((d) => (path.isAbsolute(d) ? d : path.resolve(cwd, d))))];
 }
 
-function readOnlyModeFor(cfg: Config): ConfinementMode {
-  return cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
+function readOnlyModeFor(req: DelegationRequest, cfg: Config): ConfinementMode {
+  return req.requiredConfinement ?? (cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace");
 }
 
 function readOnlyStateFor(
@@ -35,7 +35,7 @@ function readOnlyStateFor(
       reason: "remote-agent runs in a cloud sandbox outside local macOS confinement",
     };
   }
-  if (cfg.readOnlyEnforcement === "off") {
+  if (cfg.readOnlyEnforcement === "off" && !req.requiredConfinement) {
     return { enforced: false, reason: "AGY_READ_ONLY_ENFORCEMENT is off" };
   }
   if (!confinement?.available) {
@@ -44,7 +44,10 @@ function readOnlyStateFor(
   if (rootInsideState([req.cwd, ...dirsForRequest(req)])) {
     return { enforced: false, reason: "a root is inside agy's own state directory" };
   }
-  return { enforced: true, mode: confinement.mode ?? readOnlyModeFor(cfg) };
+  return {
+    enforced: true,
+    mode: readOnlyModeFor(req, cfg),
+  };
 }
 
 /**
@@ -57,16 +60,17 @@ export function admitReadOnly(
   confinement: Confinement | undefined,
 ): ReadOnlyState | undefined {
   const readOnly = readOnlyStateFor(req, cfg, confinement);
-  if (
-    readOnly &&
-    !readOnly.enforced &&
-    (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict")
-  ) {
+  const policy = cfg.readOnlyEnforcement;
+  const required = req.requiredConfinement
+    ? "It follows a confined write turn, so it must be confined too."
+    : policy === "require" || policy === "strict"
+      ? `AGY_READ_ONLY_ENFORCEMENT=${policy} forbids falling back to watching the tree.`
+      : undefined;
+  if (readOnly && !readOnly.enforced && required) {
     throw markNotStarted(
       new AgyFailure(
         "agy_error",
-        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ${required}`,
       ),
     );
   }
@@ -82,7 +86,7 @@ export function confineTargetsFor(
   return {
     confineTo: [req.cwd, ...dirsForRequest(req)],
     confineOpts: {
-      mode: readOnlyModeFor(cfg),
+      mode: readOnlyModeFor(req, cfg),
       ...(req.writableDirs?.length ? { writableDirs: req.writableDirs } : {}),
       ...(req.denialTag ? { denialTag: req.denialTag } : {}),
     },

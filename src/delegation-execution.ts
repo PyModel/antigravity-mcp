@@ -547,7 +547,8 @@ export async function executeManagedRun(
             (maxCacheReadTokens === undefined ||
               (result.usageKnown !== false && result.usage.cacheReadTokens < maxCacheReadTokens))
           ) {
-            const { model: _m, effort: _e, ...wrapBase } = managedReq;
+            // A summary writes nothing, so it does not inherit the scratch carve-outs.
+            const { model: _m, effort: _e, writableDirs: _w, ...wrapBase } = managedReq;
             const wrapTool = makeReadOnlyWrapUpTool(req.tool);
             const wrapBudgetSec = Math.floor(deadline.remainingMs() / 1000);
             priorUsage = result.usage;
@@ -565,6 +566,9 @@ export async function executeManagedRun(
                 ...wrapBase,
                 tool: wrapTool,
                 write: false,
+                // `workspace` mode allows writes outside the roots, which the write
+                // confinement of the work phase did not.
+                ...(writeConfinementSpec ? { requiredConfinement: "strict" as const } : {}),
                 conversationId: result.sessionId,
                 timeoutSec: wrapBudgetSec,
                 ...(maxTokens !== undefined
