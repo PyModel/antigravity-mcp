@@ -16,7 +16,7 @@ import {
 } from "../src/capabilities.js";
 import { loadConfig } from "../src/config.js";
 import { parseEnvelope, parseStreamEvents } from "../src/envelope.js";
-import { classifyRun } from "../src/failure.js";
+import { classifyRun, classifyTimedOutCause, parseAgyError } from "../src/failure.js";
 import { ModelRegistry, parseListing } from "../src/models.js";
 import { detectQuota } from "../src/quota.js";
 import {
@@ -158,6 +158,19 @@ const AGY_1_5_26_USAGE_JSON = JSON.stringify({
 const AGY_1_5_26_STREAM_NOT_FOUND =
   '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"conversation \\"00000000-0000-0000-0000-000000000000\\" not found","finished_reason":"error","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}\n';
 
+/**
+ * Recorded verbatim output from live `agy 1.6.4 --print-timeout 1s --output-format stream-json`
+ * captured on 2026-12-24 (exit code 3).
+ */
+const AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDOUT =
+  '{"event":"result","result":{"conversation_id":"01b8f9f1-7e59-494f-a4e4-879192839872","status":"ERROR","response":"","error":"print timeout after 1s with the turn still in progress; the response is partial","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"print_timeout"}}\n';
+
+const AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR = [
+  "[agy] print timeout after 1s with turn in progress; returning partial output",
+  "error: print timeout after 1s with the turn still in progress; the response is partial",
+  'AGY_ERROR: {"short_error":"print timeout after 1s with the turn still in progress; the response is partial","status":"DEADLINE_EXCEEDED","retryable":false,"reason":"print_timeout"}',
+].join("\n");
+
 describe("recorded agy 1.5.26 CLI contract", () => {
   it("detects version 1.5.26 and every bridge-required flag with zero missing flags", async () => {
     const caps = await probeCapabilities("agy", async (args) =>
@@ -298,5 +311,32 @@ describe("recorded agy 1.5.26 CLI contract", () => {
       "explore",
       "code-reviewer",
     ]);
+  });
+
+  it("classifies recorded agy 1.6.4 print_timeout DEADLINE_EXCEEDED stderr as clean timeout, not network", () => {
+    const { events } = parseStreamEvents(AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDOUT);
+    const resultEvent = events.find((e) => e.kind === "result");
+    expect(resultEvent?.kind).toBe("result");
+    if (resultEvent?.kind !== "result") throw new Error("unreachable");
+    expect(resultEvent.envelope.finishedReason).toBe("print_timeout");
+    expect(parseAgyError(AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR)).toEqual({
+      status: "DEADLINE_EXCEEDED",
+      retryable: false,
+      reason: "print_timeout",
+      shortError: "print timeout after 1s with the turn still in progress; the response is partial",
+    });
+    expect(
+      classifyTimedOutCause({
+        envelope: resultEvent.envelope,
+        stderr: AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR,
+      }),
+    ).toBeNull();
+    expect(
+      classifyRun({
+        envelope: resultEvent.envelope,
+        exitCode: 3,
+        stderr: AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR,
+      })?.kind,
+    ).toBe("agy_error");
   });
 });

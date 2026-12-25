@@ -7,12 +7,13 @@ import {
   classifyTimedOutCause,
   markNotStarted,
   parseAgyError,
+  reportsPrintTimeout,
 } from "./failure.js";
 import { detectQuota, QuotaError } from "./quota.js";
+import { confineTargetsFor, dirsForRequest } from "./read-only-policy.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
 import { WarmSessions, WarmTimeout, WarmUnavailable } from "./warm.js";
-import { confineTargetsFor, dirsForRequest } from "./delegation-policy.js";
 import { NotRepeatedError, type Delegation, type DelegationRequest } from "./delegation-types.js";
 
 function continuationOf(
@@ -100,7 +101,8 @@ export async function runWarmAttempt(
     });
     usageRecorded = true;
     const warmStderr = envelope.stderr ?? "";
-    const isPrintTimeout = envelope.finishedReason === "print_timeout";
+    const isPrintTimeout = reportsPrintTimeout(envelope, warmStderr);
+    const finishedReason = isPrintTimeout ? "print_timeout" : envelope.finishedReason;
     const warmText = envelope.response.trim() || envelope.streamedText?.trim() || "";
     const classified = isPrintTimeout
       ? classifyTimedOutCause({
@@ -118,8 +120,8 @@ export async function runWarmAttempt(
         attempts,
         sessionId: sid,
         ...continuationOf(conversationId, envelope.conversationId),
-        timedOut: envelope.finishedReason === "print_timeout",
-        ...(envelope.finishedReason ? { finishedReason: envelope.finishedReason } : {}),
+        timedOut: isPrintTimeout,
+        ...(finishedReason ? { finishedReason } : {}),
         deniedActions: envelope.deniedActions,
         usage: envelope.usage,
         usageKnown: envelope.usageKnown,
@@ -150,7 +152,7 @@ export async function runWarmAttempt(
       ...(classified.kind !== "session_not_found"
         ? { conversationId: envelope.conversationId ?? conversationId }
         : {}),
-      finishedReason: envelope.finishedReason,
+      finishedReason,
       numTurns: envelope.numTurns,
       deniedActions: envelope.deniedActions,
       structuredOutput: envelope.structuredOutput,
