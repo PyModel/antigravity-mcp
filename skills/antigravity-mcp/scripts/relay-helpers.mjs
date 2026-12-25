@@ -221,7 +221,8 @@ export function parseTerminalEnvelope(stdout) {
   return null;
 }
 
-const PRINT_TIMEOUT_TEXT_RE = /\bprint timeout after\b/i;
+/** A line in which agy reports its own print timeout, not one that only mentions it. */
+const PRINT_TIMEOUT_LINE_RE = /^(?:\[agy\] |error: )?print timeout after\b/i;
 
 /** Whether an `AGY_ERROR:` line can be agy's own print deadline, and says so. */
 function readDeadline(json) {
@@ -242,7 +243,7 @@ function readDeadline(json) {
   const deadline = value.status === "DEADLINE_EXCEEDED" || Number(value.code) === 4;
   const generic = value.status === undefined && value.code === undefined;
   const shortError = String(value.short_error ?? value.shortError ?? "");
-  if ((deadline || generic) && PRINT_TIMEOUT_TEXT_RE.test(shortError)) {
+  if ((deadline || generic) && PRINT_TIMEOUT_LINE_RE.test(shortError.trim())) {
     return { local: true, named: true };
   }
   return { local: deadline && !value.reason && !shortError, named: false };
@@ -256,7 +257,7 @@ function readDeadline(json) {
 export function finishedReasonOf(envelope, stderr) {
   if (typeof envelope?.finished_reason === "string") return envelope.finished_reason;
   const envError = typeof envelope?.error === "string" ? envelope.error.trim() : "";
-  if (envError && !PRINT_TIMEOUT_TEXT_RE.test(envError)) return null;
+  if (envError && !PRINT_TIMEOUT_LINE_RE.test(envError)) return null;
   let named = Boolean(envError);
   for (const line of stderr.split(/\r?\n/)) {
     const text = line.trim();
@@ -265,7 +266,7 @@ export function finishedReasonOf(envelope, stderr) {
       const deadline = readDeadline(text.slice("AGY_ERROR:".length));
       if (!deadline.local) return null;
       named ||= deadline.named;
-    } else if (PRINT_TIMEOUT_TEXT_RE.test(text)) {
+    } else if (PRINT_TIMEOUT_LINE_RE.test(text)) {
       named = true;
     } else {
       return null;

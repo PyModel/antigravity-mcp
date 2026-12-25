@@ -566,9 +566,11 @@ export async function executeManagedRun(
                 ...wrapBase,
                 tool: wrapTool,
                 write: false,
-                // `workspace` mode allows writes outside the roots, which the write
-                // confinement of the work phase did not.
-                ...(writeConfinementSpec ? { requiredConfinement: "strict" as const } : {}),
+                ...(writeConfinementSpec
+                  ? {
+                      afterConfinedWrite: { readonlyDirs: writeConfinementSpec.readonlyDirs ?? [] },
+                    }
+                  : {}),
                 conversationId: result.sessionId,
                 timeoutSec: wrapBudgetSec,
                 ...(maxTokens !== undefined

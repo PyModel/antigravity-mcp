@@ -1,4 +1,3 @@
-import type { ConfinementMode } from "./confine.js";
 import type { CheckpointStore } from "./checkpoint.js";
 import { AgyFailure, markNotStarted } from "./failure.js";
 import type { Capabilities } from "./capabilities.js";
@@ -92,10 +91,11 @@ export interface DelegationRequest {
   /** Caller-approved writable scratch folders (carved out even under read-only mode). */
   writableDirs?: string[];
   /**
-   * Internal: confinement this read-only turn must have whatever the policy says,
-   * because it follows a confined write turn. Refused when it is unavailable.
+   * Internal: this read-only turn follows a confined write turn, so it must run under
+   * strict confinement whatever the policy says, and is refused when it cannot.
+   * `readonlyDirs` stay denied: strict mode alone would allow those under a temp dir.
    */
-  requiredConfinement?: ConfinementMode;
+  afterConfinedWrite?: { readonlyDirs: readonly string[] };
   /** Continue this agy conversation instead of routing to a model. */
   conversationId?: string;
   /** Caller-pinned model; skips the tool's chain. */

@@ -323,9 +323,13 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     ).toBe("network");
   });
 
-  it("keeps an unexplained deadline as network when stderr names another error", () => {
+  it.each([
+    "error: upstream RPC deadline exceeded",
+    "rpc error: code = DeadlineExceeded desc = upstream RPC deadline exceeded",
+    "error: upstream 503, then print timeout after 5m",
+  ])("keeps an unexplained deadline as network when stderr also says: %s", (line) => {
     const stderr = [
-      "error: upstream RPC deadline exceeded",
+      line,
       'AGY_ERROR: {"code":4,"retryable":true}',
       AGY_1_6_4_PRINT_TIMEOUT_STDERR,
     ].join("\n");
@@ -843,6 +847,12 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       "a plain error line",
       null,
       "dial tcp 192.0.2.1:443: connection refused\n",
+      "agy did not complete successfully",
+    ],
+    [
+      "an error that only mentions the print timeout",
+      null,
+      "error: upstream 503, then print timeout after 5m\n",
       "agy did not complete successfully",
     ],
   ])(

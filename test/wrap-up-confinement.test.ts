@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import {
   type Confinement,
 } from "../src/confine.js";
 import type { DelegationRequest } from "../src/delegation-types.js";
-import { fakeAgy, makeDelegator, toolNamed } from "./support.js";
+import { fakeAgy, fixtureGit, makeDelegator, toolNamed } from "./support.js";
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => void> = [];
@@ -113,4 +113,24 @@ describe("soft-deadline wrap-up of a write run", () => {
       expect(wrapUp.some((arg) => /^ROOT_\d+=.*reference$/.test(arg))).toBe(true);
     },
   );
+
+  it("keeps the git hooks that the work phase locked outside the workspace", async () => {
+    // Under the temp dir, which strict mode lets agy write.
+    const repo = realpathSync(tempDir("agy-wrap-repo-"));
+    fixtureGit(repo, ["init", "-q"]);
+    const cwd = path.join(repo, "packages", "app");
+    mkdirSync(cwd, { recursive: true });
+    const { launches } = await timedOutWrite(
+      "auto",
+      sandboxConfinement([tempDir("agy-wrap-state-")]),
+      { cwd, writeScope: "workspace" },
+    );
+
+    const hooks = path.join(repo, ".git", "hooks");
+    const denied = (args: string[], rule: RegExp) =>
+      args.filter((arg) => rule.test(arg)).map((arg) => arg.slice(arg.indexOf("=") + 1));
+    expect(launches).toHaveLength(2);
+    expect(denied(launches[0]!, /^READONLY_\d+=/)).toContain(hooks);
+    expect(denied(launches[1]!, /^ROOT_\d+=/)).toContain(hooks);
+  });
 });
