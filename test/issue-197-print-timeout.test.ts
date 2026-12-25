@@ -13,6 +13,7 @@ import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { unavailableConfinement } from "../src/confine.js";
 import { Delegator } from "../src/delegation.js";
 import { parseEnvelope } from "../src/envelope.js";
 import { classifyRun, classifyTimedOutCause, parseAgyError } from "../src/failure.js";
@@ -34,7 +35,8 @@ import {
 } from "./support.js";
 
 /**
- * Verbatim stderr + stdout shapes captured from live `agy 1.6.4 --print-timeout 1s`.
+ * Adapted from the `agy 1.6.4` recording in `agy-contract.test.ts`: same shapes, with
+ * the issue's 10-minute limit, token counts and a partial answer.
  */
 const AGY_1_6_4_PRINT_TIMEOUT_ERROR =
   "print timeout after 10m0s with the turn still in progress; the response is partial";
@@ -143,16 +145,11 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     expect(
       classifyTimedOutCause({
         envelope: null,
-        stderr: 'AGY_ERROR: {"code":4,"retryable":false}',
+        stderr:
+          "[agy] print timeout after 10m0s with turn in progress; returning partial output\n" +
+          'AGY_ERROR: {"code":4,"retryable":false}',
       }),
     ).toBeNull();
-    expect(
-      classifyRun({
-        envelope: ptEnvelope,
-        exitCode: 3,
-        stderr: 'AGY_ERROR: {"status":"DEADLINE_EXCEEDED","retryable":false}',
-      })?.kind,
-    ).toBe("agy_error");
 
     // Hypothetical future agy marking print_timeout as retryable
     expect(
@@ -278,6 +275,43 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     });
   });
 
+  it.each([{}, { retryable: false }, { retryable: true }])(
+    "keeps an unexplained upstream deadline as network when agy did not report its own (%o)",
+    (extra) => {
+      const stderr = `AGY_ERROR: ${JSON.stringify({ status: "DEADLINE_EXCEEDED", code: 4, ...extra })}`;
+      // The bridge stopped the run, so agy never reported a print timeout.
+      expect(classifyTimedOutCause({ envelope: null, stderr })?.kind).toBe("network");
+      // agy timed out, but its envelope names the upstream call.
+      const envelope = parseEnvelope(
+        JSON.stringify({
+          status: "ERROR",
+          response: "",
+          error: "upstream RPC deadline exceeded",
+          finished_reason: "print_timeout",
+        }),
+      );
+      expect(classifyTimedOutCause({ envelope, stderr })).toEqual({
+        kind: "network",
+        message: "upstream RPC deadline exceeded",
+      });
+    },
+  );
+
+  it("finds an upstream diagnostic that agy wrote before its print-timeout one", () => {
+    const envelope = parseEnvelope(AGY_1_6_4_PRINT_TIMEOUT_STREAM);
+    const outage =
+      'AGY_ERROR: {"status":"UNAVAILABLE","code":503,"short_error":"upstream service unavailable"}';
+    for (const last of [
+      AGY_1_6_4_PRINT_TIMEOUT_STDERR,
+      'AGY_ERROR: {"status":"DEADLINE_EXCEEDED"}',
+    ]) {
+      expect(classifyTimedOutCause({ envelope, stderr: `\n${outage}\n${last}` })).toEqual({
+        kind: "network",
+        message: "upstream service unavailable",
+      });
+    }
+  });
+
   it("settles cold analyze_files agy 1.6.4 print_timeout as timed_out without failureKind, retry, or breaker trip", async () => {
     const dir = tempDir("agy-197-cold-");
     const clip = path.join(dir, "clip.mp4");
@@ -306,6 +340,7 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     expect(txt).toContain("Analyzed first segment before stall.");
     expect(txt).toContain("sess-197-video");
     expect(txt).not.toContain("network");
+    expect(txt).toContain("The input includes video");
 
     const rec = store.list(5)[0]!;
     expect(rec.state).toBe("timed_out");
@@ -313,6 +348,7 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     expect(rec.finishedReason).toBe("print_timeout");
     expect(rec.failureKind).toBeUndefined();
     expect(rec.replayRefused).toBeUndefined();
+    expect(rec.note).toContain("The input includes video");
 
     const recent = delegator.liveRuns.recentRuns(5);
     expect(recent[0]).toMatchObject({
@@ -325,6 +361,12 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     const fetched = textOf(await getRun({ run_id: rec.runId }));
     expect(fetched).toContain("state: timed_out");
     expect(fetched).not.toContain("failure_kind: network");
+
+    const log = path.join(dir, "server.log");
+    writeFileSync(log, "fixture-bytes");
+    const noVideo = await analyze({ files: [log], question: "summarize log", cwd: dir });
+    expect(textOf(noVideo)).toContain("MAXIMUM RUNTIME EXCEEDED");
+    expect(textOf(noVideo)).not.toContain("The input includes video");
   });
 
   it("recognizes AGY_ERROR print_timeout when stdout envelope and banner are missing", async () => {
@@ -344,8 +386,10 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     expect(result.finishedReason).toBe("print_timeout");
   });
 
-  it("keeps idle_stall as idle_stall even if AGY_ERROR print_timeout appears on stderr", async () => {
-    const stalled: SpawnAgy = () => {
+  /** A run that opens a conversation, writes `stderr`, then goes silent. */
+  const stalledSpawn =
+    (stderr: string): SpawnAgy =>
+    () => {
       let resolveWait!: (v: { code: number | null }) => void;
       const waitP = new Promise<{ code: number | null }>((r) => {
         resolveWait = r;
@@ -353,7 +397,7 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       return {
         pid: 42424,
         stdout: () => `${JSON.stringify({ event: "init", conversation_id: "sess-197-idle" })}\n`,
-        stderr: () => AGY_1_6_4_PRINT_TIMEOUT_STDERR,
+        stderr: () => stderr,
         kill: () => {
           resolveWait({ code: 143 });
           return true;
@@ -361,18 +405,57 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
         wait: () => waitP,
       };
     };
+  const IDLE_TIMING = { ...FAST_TIMING, idleStallMs: 25, pollMs: 10 };
 
+  it.each([
+    ["agy's own print timeout", "agy_error", AGY_1_6_4_PRINT_TIMEOUT_STDERR],
+    ["an upstream deadline", "network", 'AGY_ERROR: {"status":"DEADLINE_EXCEEDED","code":4}'],
+  ])("settles an idle stall with %s on stderr as %s", async (_name, kind, stderr) => {
     await expect(
       runAgy(
         { prompt: "analyze video", cwd: process.cwd(), timeoutSec: 60, idleStallSec: 1 },
         testConfig,
         fullCaps,
-        { spawn: stalled, timing: { ...FAST_TIMING, idleStallMs: 25, pollMs: 10 } },
+        { spawn: stalledSpawn(stderr), timing: IDLE_TIMING },
       ),
-    ).rejects.toMatchObject({
-      kind: "agy_error",
-      finishedReason: "idle_stall",
-    });
+    ).rejects.toMatchObject({ kind, finishedReason: "idle_stall" });
+  });
+
+  it("names video as the likely cause of an unexplained idle stall only", async () => {
+    const dir = tempDir("agy-197-stall-");
+    const clip = path.join(dir, "clip.MOV");
+    writeFileSync(clip, "fixture-bytes");
+    const stall = async (stderr: string) => {
+      const store = new MemoryRunStore();
+      const { cfg, delegator } = makeDelegator({
+        spawn: stalledSpawn(stderr),
+        runStore: store,
+        timing: IDLE_TIMING,
+      });
+      liveDelegators.push(delegator);
+      const analyze = createToolHandler(toolNamed("analyze_files"), cfg, delegator);
+      const res = await analyze({
+        files: [clip],
+        question: "summarize clip",
+        cwd: dir,
+        idle_timeout_sec: 10,
+      });
+      return {
+        text: textOf(res),
+        error: store.list(5)[0]!.error,
+        upstream: delegator.status().upstream,
+      };
+    };
+
+    const unexplained = await stall("");
+    expect(unexplained.text).toContain("Run stalled");
+    expect(unexplained.text).toContain("The input includes video");
+    expect(unexplained.error).toContain("The input includes video");
+    expect(unexplained.upstream).toBeUndefined();
+
+    const explained = await stall('AGY_ERROR: {"status":"DEADLINE_EXCEEDED","code":4}');
+    expect(explained.text).not.toContain("The input includes video");
+    expect(explained.upstream).toBeDefined();
   });
 
   it("handles warm print_timeout envelopes (with or without finished_reason) and WarmTimeout with AGY_ERROR stderr", async () => {
@@ -432,6 +515,93 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       expect(delegator.status().upstream, mode).toBeUndefined();
     }
   });
+
+  it.each(["interrupted", "error"])(
+    "does not turn a warm turn that agy ended as %s into a timeout",
+    async (reason) => {
+      let onDataCb: ((chunk: string) => void) | undefined;
+      const { delegator } = makeDelegator({
+        spawnSession: () => ({
+          write: () => {
+            queueMicrotask(() =>
+              onDataCb?.(
+                `${JSON.stringify({
+                  event: "result",
+                  result: {
+                    conversation_id: "sess-197-warm-ended",
+                    status: "ERROR",
+                    response: "partial",
+                    num_turns: 1,
+                    finished_reason: reason,
+                  },
+                })}\n`,
+              ),
+            );
+          },
+          onData: (cb) => {
+            onDataCb = cb;
+          },
+          onExit: () => {},
+          stderr: () => AGY_1_6_4_PRINT_TIMEOUT_STDERR,
+          kill: () => {},
+        }),
+        cfg: { warmSessions: true },
+        timing: { ...FAST_TIMING },
+      });
+      liveDelegators.push(delegator);
+
+      await expect(
+        delegator.run({
+          tool: toolNamed("follow_up"),
+          args: { session_id: "sess-197-warm-ended", question: "continue" },
+          conversationId: "sess-197-warm-ended",
+          cwd: "/repo",
+          timeoutSec: 60,
+        }),
+      ).rejects.toMatchObject({ cause: { kind: "agy_error", finishedReason: reason } });
+    },
+  );
+
+  it.each(["require", "strict"])(
+    "skips the wrap-up of a write run that %s enforcement cannot confine, and keeps its work",
+    async (policy) => {
+      const cfg = loadConfig({
+        AGY_WARM_SESSIONS: "false",
+        AGY_READ_ONLY_ENFORCEMENT: policy,
+        AGY_WRAP_UP_SEC: "30",
+      });
+      const agy = fakeAgy({
+        stdout: `${AGY_1_6_4_PRINT_TIMEOUT_STREAM}\n`,
+        stderr: AGY_1_6_4_PRINT_TIMEOUT_STDERR,
+        exitCode: 3,
+      });
+      const delegator = new Delegator(
+        cfg,
+        new ModelRegistry(async () => "gemini-4-neon-high\tGemini 4 Neon (High)\n"),
+        fullCaps,
+        {
+          spawn: agy.spawn,
+          timing: FAST_TIMING,
+          confinement: unavailableConfinement("nested sandbox"),
+        },
+      );
+      liveDelegators.push(delegator);
+
+      const cwd = tempDir("agy-197-wrap-");
+      const out = await delegator.run({
+        tool: TOOLS_BY_NAME.get("delegate")!,
+        args: { prompt: "edit files", cwd },
+        cwd,
+        timeoutSec: 120,
+        write: true,
+      });
+      expect(agy.files).toHaveLength(1);
+      expect(out).toMatchObject({ timedOut: true, finishedReason: "print_timeout" });
+      expect(out.wrappedUp).toBeUndefined();
+      expect(out.output).toContain("Analyzed first segment before stall.");
+      expect(out.note).toContain("Refusing a read-only run that cannot be confined");
+    },
+  );
 
   it("still runs soft-deadline Phase-2 wrap-up when Phase 1 hits agy 1.6.4 print_timeout stderr", async () => {
     const cfg = loadConfig({
@@ -548,7 +718,8 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
     expect(delegator.status().upstream).toBeUndefined();
   });
 
-  it("standalone relay treats agy 1.6.4 print_timeout (with or without stdout envelope) as exit 124 timeout", async () => {
+  /** A git repo and a fake `agy` that replies with RELAY_STDOUT, RELAY_STDERR and RELAY_EXIT. */
+  const relayRunner = () => {
     const dir = tempDir("agy-197-relay-");
     const repo = path.join(dir, "repo");
     const bin = path.join(dir, "bin");
@@ -612,7 +783,11 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
           });
         },
       );
+    return runRelay;
+  };
 
+  it("standalone relay treats agy 1.6.4 print_timeout (with or without stdout envelope) as exit 124 timeout", async () => {
+    const runRelay = relayRunner();
     const withEnvelope = await runRelay("out-envelope", {
       RELAY_STDOUT: JSON.stringify({
         conversation_id: "sess-197-relay",
@@ -642,4 +817,30 @@ describe("issue #197: print_timeout DEADLINE_EXCEEDED classification", () => {
       finishedReason: "print_timeout",
     });
   });
+
+  it.each([
+    [
+      "a billing error in the envelope",
+      { status: "ERROR", response: "", error: "Organization prepaid wallet is empty" },
+      "",
+      "Organization prepaid wallet is empty",
+    ],
+    [
+      "a quota diagnostic",
+      null,
+      'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","code":429}\n',
+      "agy did not complete successfully",
+    ],
+  ])(
+    "standalone relay reports %s as failed, not as a print timeout",
+    async (_name, envelope, diagnostic, error) => {
+      const { code, result } = await relayRunner()("out", {
+        RELAY_STDOUT: envelope ? JSON.stringify(envelope) : "",
+        RELAY_STDERR: `${diagnostic}${AGY_1_6_4_PRINT_TIMEOUT_STDERR}\n`,
+        RELAY_EXIT: "3",
+      });
+      expect(code).toBe(3);
+      expect(result).toMatchObject({ status: "failed", finishedReason: null, error });
+    },
+  );
 });

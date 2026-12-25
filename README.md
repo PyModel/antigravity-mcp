@@ -482,7 +482,9 @@ Preview bulk recovery with `dry_run: true` and either `resume_run_ids` or `resum
 
 **Cold and resident calls have different startup costs.** A cold call starts the AGY CLI and a model conversation. `follow_up` can reuse a resident process when `AGY_WARM_SESSIONS` is enabled. Changing the model, effort, roots, restrictions, or write permission invalidates that resident and continues cold. Both paths use the runtime ceiling and cancellation controls. Inspect partial state before deliberately continuing an interrupted session.
 
-**Clean print timeouts vs. video stalls.** When `agy` reaches `--print-timeout` without an underlying transport error, the bridge settles the run as `timed_out` (`finishedReason: "print_timeout"`, preserving partial output and `session_id`) without recording a `network` failure or tripping the shared upstream circuit breaker. Raw video inputs (`.mp4`, `.mov`, etc.) in `analyze_files` or `delegate` are ingested upstream inside `agy` and the model service and can stall at an early step on longer clips or concurrent video calls. To avoid waiting out `timeout_sec`, serialize video delegations, pass `idle_timeout_sec` (or set `AGY_IDLE_STALL_SEC`) and optional `wrap_up_sec`, or pre-extract sampled `.jpg` contact sheets plus `.mp3` audio before calling `analyze_files`.
+**Print timeouts.** When `agy` reaches its `--print-timeout` and names no other error, the run settles as `timed_out` with `finishedReason: "print_timeout"`, and keeps its partial output and `session_id`. If a soft-deadline wrap-up then runs, the reason is `soft_deadline_wrap_up`. Neither counts as a `network` failure or holds other runs. When `agy` also names an underlying error (network, quota, billing, sign-in), the run fails with that error instead.
+
+**Video input.** A run with raw video (`.mp4`, `.mov`) can stall inside `agy` or the model service, even with a short clip. Run one video at a time, or pass sampled `.jpg` contact sheets plus the `.mp3` audio track. See [When a run misbehaves](skills/antigravity-mcp/references/dispatch-and-poll.md#when-a-run-misbehaves) for how to end a stalled run early.
 
 ## Configuration
 

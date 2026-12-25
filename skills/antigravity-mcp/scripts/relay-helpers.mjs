@@ -221,44 +221,48 @@ export function parseTerminalEnvelope(stdout) {
   return null;
 }
 
-/**
- * Detect `agy --print-timeout` from stderr when stdout omitted the result envelope
- * or an older CLI omitted `finished_reason`.
- */
-export function hasPrintTimeoutStderr(stderr) {
-  if (!stderr) return false;
-  if (/^\[agy\] print timeout after\b/im.test(stderr)) return true;
-  if (!stderr.includes("AGY_ERROR:")) return false;
-  for (const line of stderr.split(/\r?\n/).reverse()) {
+const PRINT_TIMEOUT_TEXT_RE = /\bprint timeout after\b/i;
+
+/** Every parseable `AGY_ERROR:` diagnostic on stderr. */
+function agyErrors(stderr) {
+  const found = [];
+  for (const line of stderr.split(/\r?\n/)) {
     const diagnostic = line.trimStart();
     if (!diagnostic.startsWith("AGY_ERROR:")) continue;
     try {
-      const parsed = JSON.parse(diagnostic.slice("AGY_ERROR:".length).trim());
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      if (
-        typeof parsed.reason === "string" &&
-        parsed.reason.trim().toLowerCase() === "print_timeout"
-      ) {
-        return true;
-      }
-      const shortError = parsed.short_error ?? parsed.shortError;
-      const deadlineOrGeneric =
-        parsed.status === "DEADLINE_EXCEEDED" ||
-        Number(parsed.code) === 4 ||
-        (parsed.status === undefined && parsed.code === undefined);
-      if (
-        deadlineOrGeneric &&
-        typeof shortError === "string" &&
-        /\bprint timeout after\b/i.test(shortError)
-      ) {
-        return true;
-      }
-      return false;
+      const value = JSON.parse(diagnostic.slice("AGY_ERROR:".length));
+      if (value && typeof value === "object" && !Array.isArray(value)) found.push(value);
     } catch {
-      // Ignore malformed diagnostic lines and inspect earlier ones.
+      /* Skip malformed diagnostic lines. */
     }
   }
-  return false;
+  return found;
+}
+
+/** "own" for agy's own print deadline, "bare" for an unexplained deadline, else "other". */
+function deadlineKind(diagnostic) {
+  const reason = typeof diagnostic.reason === "string" ? diagnostic.reason.trim() : "";
+  const shortError = diagnostic.short_error ?? diagnostic.shortError ?? "";
+  if (reason.toLowerCase() === "print_timeout") return "own";
+  const deadline = diagnostic.status === "DEADLINE_EXCEEDED" || Number(diagnostic.code) === 4;
+  const generic = diagnostic.status === undefined && diagnostic.code === undefined;
+  if ((deadline || generic) && PRINT_TIMEOUT_TEXT_RE.test(shortError)) return "own";
+  return deadline && !reason && !shortError ? "bare" : "other";
+}
+
+/**
+ * Why agy ended the turn. The envelope's own `finished_reason` is final. Without one,
+ * stderr can show that `--print-timeout` fired, unless agy also names another error:
+ * that error is then the cause, and the run must be reported as failed.
+ */
+export function finishedReasonOf(envelope, stderr) {
+  if (typeof envelope?.finished_reason === "string") return envelope.finished_reason;
+  const envError = typeof envelope?.error === "string" ? envelope.error.trim() : "";
+  if (envError && !PRINT_TIMEOUT_TEXT_RE.test(envError)) return null;
+  const kinds = agyErrors(stderr).map(deadlineKind);
+  if (kinds.includes("other")) return null;
+  const reported = kinds.includes("own") || /^\[agy\] print timeout after\b/im.test(stderr);
+  return reported ? "print_timeout" : null;
 }
 
 /**

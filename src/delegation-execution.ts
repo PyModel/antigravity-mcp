@@ -21,10 +21,12 @@ import {
   finalizeFailedDelegation,
   joinSteerTurns,
   seatbeltDenialCollector,
+  videoStallAdvice,
   writeDelegationOutputFile,
   type OutputFileMeta,
 } from "./delegation-helpers.js";
 import {
+  admitReadOnly,
   finishDelegation,
   startWriteTracking,
   type PreparedDispatch,
@@ -51,10 +53,12 @@ import {
   computeSoftDeadlinePlan,
   extractInterruptedTurn,
   makeReadOnlyWrapUpTool,
+  mergeFailedWrapUp,
   mergeSoftDeadlineWrapUp,
   MIN_WRAP_UP_BUDGET_SEC,
   SOFT_DEADLINE_WRAP_UP_PROMPT,
   STEER_INTERRUPT_REASON,
+  type InterruptedTurnError,
 } from "./soft-deadline.js";
 import {
   addUsage,
@@ -546,9 +550,6 @@ export async function executeManagedRun(
             const { model: _m, effort: _e, ...wrapBase } = managedReq;
             const wrapTool = makeReadOnlyWrapUpTool(req.tool);
             const wrapBudgetSec = Math.floor(deadline.remainingMs() / 1000);
-            const wrapEnforced = Boolean(
-              host.deps.confinement?.available && host.cfg.readOnlyEnforcement !== "off",
-            );
             priorUsage = result.usage;
             priorSteps += lastTurnSteps;
             lastTurnSteps = 0;
@@ -560,38 +561,39 @@ export async function executeManagedRun(
             const sealedSteers = host.steers.log(ctx.runId);
             if (sealedSteers) ctx.onSteering(sealedSteers);
             try {
-              const wrap = await host.attemptWithInventoryRefresh(
-                {
-                  ...wrapBase,
-                  tool: wrapTool,
-                  write: false,
-                  conversationId: result.sessionId,
-                  timeoutSec: wrapBudgetSec,
-                  ...(maxTokens !== undefined
-                    ? { maxTokens: maxTokens - result.usage.totalTokens }
-                    : {}),
-                  ...(maxCacheReadTokens !== undefined
-                    ? { maxCacheReadTokens: maxCacheReadTokens - result.usage.cacheReadTokens }
-                    : {}),
+              const wrapReq: DelegationRequest = {
+                ...wrapBase,
+                tool: wrapTool,
+                write: false,
+                conversationId: result.sessionId,
+                timeoutSec: wrapBudgetSec,
+                ...(maxTokens !== undefined
+                  ? { maxTokens: maxTokens - result.usage.totalTokens }
+                  : {}),
+                ...(maxCacheReadTokens !== undefined
+                  ? { maxCacheReadTokens: maxCacheReadTokens - result.usage.cacheReadTokens }
+                  : {}),
+              };
+              // The work phase may have been a write run, admitted without read-only
+              // confinement, so this turn needs its own admission.
+              const wrapReadOnly = admitReadOnly(wrapReq, host.cfg, host.deps.confinement);
+              const wrap = await host.attemptWithInventoryRefresh(wrapReq, {
+                prompt: SOFT_DEADLINE_WRAP_UP_PROMPT,
+                deadline,
+                networkRetry,
+                route: { candidates: [{}] },
+                runId: ctx.runId,
+                onSessionId: (id) => {
+                  if (id === result.sessionId) onSessionId(id);
                 },
-                {
-                  prompt: SOFT_DEADLINE_WRAP_UP_PROMPT,
-                  deadline,
-                  networkRetry,
-                  route: { candidates: [{}] },
-                  runId: ctx.runId,
-                  onSessionId: (id) => {
-                    if (id === result.sessionId) onSessionId(id);
-                  },
-                  readOnlyPlan: true,
-                  readOnlyEnforced: wrapEnforced,
-                  before: beforeSnap,
-                  fingerprint: fingerprintTree,
-                  writeConfinement: undefined,
-                  onChildSpawn: ctx.onChildSpawn,
-                  onScrubbedOutput,
-                },
-              );
+                readOnlyPlan: true,
+                readOnlyEnforced: Boolean(wrapReadOnly?.enforced),
+                before: beforeSnap,
+                fingerprint: fingerprintTree,
+                writeConfinement: undefined,
+                onChildSpawn: ctx.onChildSpawn,
+                onScrubbedOutput,
+              });
               if (wrap.sessionId === result.sessionId) {
                 result = mergeSoftDeadlineWrapUp(result, wrap, host.cfg.maxOutputChars);
                 recordCheckpointTurn("wrap_up", {
@@ -626,44 +628,20 @@ export async function executeManagedRun(
                 };
               }
             } catch (wrapErr) {
-              type WrapErrMeta = {
-                treeKillUnconfirmed?: boolean;
-                usage?: AgyUsage;
-                usageKnown?: boolean;
-                numTurns?: number;
-                attempts?: string[];
-                cause?: WrapErrMeta;
-              };
-              const wErr = wrapErr as WrapErrMeta | undefined;
-              const wCause = (wrapErr instanceof NotRepeatedError ? wrapErr.cause : wErr?.cause) as
-                WrapErrMeta | undefined;
+              const stopped = wrapErr as InterruptedTurnError | undefined;
               if (
                 ctx.signal.aborted ||
-                wErr?.treeKillUnconfirmed ||
-                wErr?.cause?.treeKillUnconfirmed ||
-                wCause?.treeKillUnconfirmed
+                stopped?.treeKillUnconfirmed ||
+                stopped?.cause?.treeKillUnconfirmed
               ) {
                 throw wrapErr;
               }
-              const wrapUsage = wErr?.usage ?? wCause?.usage;
-              const wrapUsageKnown = wErr?.usageKnown ?? wCause?.usageKnown;
-              const wrapTurns = wErr?.numTurns ?? wCause?.numTurns ?? 0;
-              const wrapAttempts = wErr?.attempts ?? wCause?.attempts ?? [];
-              const rawMsg = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
-              const safeMsg = host.cfg.redact ? redact(rawMsg).text : rawMsg;
-              result = {
-                ...result,
-                ...(wrapUsage ? { usage: addUsage(result.usage, wrapUsage) } : {}),
-                usageKnown:
-                  result.usageKnown !== false &&
-                  wrapUsageKnown !== false &&
-                  (wrapUsage !== undefined || wrapTurns === 0),
-                numTurns: result.numTurns + wrapTurns,
-                ...(wrapAttempts.length ? { attempts: [...result.attempts, ...wrapAttempts] } : {}),
-                note: [result.note, `Soft-deadline wrap-up failed: ${safeMsg.slice(0, 160)}.`]
-                  .filter(Boolean)
-                  .join(" "),
-              };
+              const reason = wrapErr instanceof Error ? wrapErr.message : String(wrapErr);
+              result = mergeFailedWrapUp(
+                result,
+                wrapErr,
+                host.cfg.redact ? redact(reason).text : reason,
+              );
             }
           }
           // Steers sent while the turn ran: further turns of the same conversation,
@@ -800,8 +778,12 @@ export async function executeManagedRun(
             result.timedOut ? (result.finishedReason ?? "timed out") : undefined,
           );
         }
+        const timeoutAdvice = result.timedOut ? videoStallAdvice(req) : undefined;
         return {
           ...result,
+          ...(timeoutAdvice
+            ? { note: [result.note, timeoutAdvice].filter(Boolean).join(" ") }
+            : {}),
           runId: ctx.runId,
           durationMs,
           ...(loadedPrompt
@@ -864,6 +846,10 @@ export async function executeManagedRun(
     const errSession =
       errMeta?.cause?.conversationId || errMeta?.conversationId || capturedSessionId;
     const errFinishedReason = errMeta?.cause?.finishedReason ?? errMeta?.finishedReason;
+    if (err instanceof Error && errFinishedReason === "idle_stall" && failureKind === "agy_error") {
+      const advice = videoStallAdvice(req);
+      if (advice) err.message += `\n\n${advice}`;
+    }
     const treeKillUnconfirmed = Boolean(
       errMeta?.treeKillUnconfirmed || errMeta?.cause?.treeKillUnconfirmed,
     );

@@ -372,9 +372,8 @@ export const TOOLS: ToolDef[] = [
       "answer comes back. Use this when the material would crowd your context and you need an " +
       "answer about it, not its exact text. Read a file yourself when you will edit it or must " +
       "quote it: each call is a separate model run that re-reads the files and spends quota. " +
-      "Large video files (such as .mp4) are processed upstream by agy and can stall on long " +
-      "clips or parallel calls; serialize video runs, set idle_timeout_sec, or pass extracted " +
-      "frame images plus audio instead.",
+      "Video (such as .mp4) can stall inside agy, even a short clip: run one video at a time, " +
+      "or pass sampled frames plus the audio track instead.",
     annotations: {
       title: "Analyze Files",
       readOnlyHint: true,

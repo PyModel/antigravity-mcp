@@ -176,11 +176,12 @@ succeed unchanged (a missing login, install or sandbox needs fixing first).
 - **Ceiling fired:** inspect partial output and the working tree before resuming. Use `follow_up`
   only when a known session ID is available, and verify continuity in its response. Clean
   `print_timeout` runs settle as `timed_out` (not `network`) and do not trip the outage hold.
-- **Video files stalling (`analyze_files` / `delegate`):** raw video ingestion (`.mp4`, `.mov`,
-  etc.) runs inside `agy` and the upstream model service and can stall at an early step on longer
-  clips or parallel video calls. Serialize video runs, set `idle_timeout_sec` (and optional
-  `wrap_up_sec`) so a stalled call pauses early instead of burning `timeout_sec`, or pre-extract
-  sampled `.jpg` contact sheets plus `.mp3` audio before calling `analyze_files`.
+- **Video files stalling (`analyze_files` / `delegate`):** a run with raw video (`.mp4`, `.mov`)
+  can stop making progress inside `agy` or the model service, even with a short, small clip. Run
+  one video at a time, or pass sampled `.jpg` contact sheets plus the `.mp3` audio track, which is
+  more reliable. `idle_timeout_sec` below `timeout_sec` ends a stalled run early, but only when
+  stdout, stderr and the log are all silent for that long. Such a run settles as `paused` when it
+  had done some work, else as `failed`; read its state with `get_run` before you resume it.
 - **Host timeout:** inspect any available partial result, prior session ID, and local or remote
   effects. Correct the host's execution timeout, then choose a continuation or new dispatch based
   on the reconciled state; the timeout alone does not authorize repeating the task.

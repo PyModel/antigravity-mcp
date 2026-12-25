@@ -3,6 +3,7 @@ import {
   NotRepeatedError,
   treeMovedWarning,
   type DelegationDeps,
+  type DelegationRequest,
   type ReadOnlyState,
 } from "./delegation-types.js";
 import { redact } from "./egress.js";
@@ -51,6 +52,24 @@ export function writeDelegationOutputFile(
     const rawMsg = err instanceof Error ? err.message : String(err);
     return { outputError: redactOutput ? redact(rawMsg).text : rawMsg };
   }
+}
+
+const VIDEO_FILE_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|mpe?g|3gp)$/i;
+
+/**
+ * The likely cause to name when a run given video files ran out of time or went
+ * silent (issue #197); undefined for a run without video.
+ */
+export function videoStallAdvice(
+  req: Pick<DelegationRequest, "tool" | "args" | "cwd">,
+): string | undefined {
+  if (!req.tool.touchedPaths(req.args, req.cwd).some((file) => VIDEO_FILE_RE.test(file))) {
+    return undefined;
+  }
+  return (
+    "The input includes video, which can stall inside agy or the model service. " +
+    "Run one video at a time, or pass sampled frames (.jpg) plus the audio track (.mp3) instead."
+  );
 }
 
 /** Joins turn outputs with the standard steering boundary separator. */

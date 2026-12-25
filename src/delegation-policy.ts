@@ -156,6 +156,32 @@ export function readOnlyStateFor(
   return { enforced: true, mode: confinement.mode ?? readOnlyModeFor(cfg) };
 }
 
+/**
+ * The read-only state of a run about to start. Throws when the policy demands
+ * confinement and this run cannot have it, so no turn starts unconfined.
+ */
+export function admitReadOnly(
+  req: DelegationRequest,
+  cfg: Config,
+  confinement: Confinement | undefined,
+): ReadOnlyState | undefined {
+  const readOnly = readOnlyStateFor(req, cfg, confinement);
+  if (
+    readOnly &&
+    !readOnly.enforced &&
+    (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict")
+  ) {
+    throw markNotStarted(
+      new AgyFailure(
+        "agy_error",
+        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
+          `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
+      ),
+    );
+  }
+  return readOnly;
+}
+
 export function confineTargetsFor(
   req: DelegationRequest,
   cfg: Config,
@@ -421,20 +447,7 @@ export function prepareDispatchPlan(
     );
   }
 
-  const readOnly = readOnlyStateFor(req, cfg, confinement);
-  if (
-    readOnly &&
-    !readOnly.enforced &&
-    (cfg.readOnlyEnforcement === "require" || cfg.readOnlyEnforcement === "strict")
-  ) {
-    throw markNotStarted(
-      new AgyFailure(
-        "agy_error",
-        `Refusing a read-only run that cannot be confined (${readOnly.reason}). ` +
-          `AGY_READ_ONLY_ENFORCEMENT=${cfg.readOnlyEnforcement} forbids falling back to watching the tree.`,
-      ),
-    );
-  }
+  const readOnly = admitReadOnly(req, cfg, confinement);
   const writePlan = writeConfinementPlanFor(req, roots, cfg, confinement);
 
   const promptRoots = [...new Set([...readRoots, ...(req.referenceDirs ?? [])])];
