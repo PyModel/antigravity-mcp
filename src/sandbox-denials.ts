@@ -117,20 +117,23 @@ export function querySeatbeltLog(
 
 /**
  * Queries macOS Unified Logging for Seatbelt violations tagged with `tag` during the
- * run starting at `startedAtMs`. Fails open to `[]` on non-macOS hosts or log errors.
+ * run starting at `startedAtMs`. Rejects when the log cannot be read, so that an
+ * unreadable log is never taken for a run without denials.
  */
 export async function querySeatbeltDenials(
   tag: string,
   startedAtMs: number,
   now: () => number = Date.now,
 ): Promise<SeatbeltDenial[]> {
-  return (await querySeatbeltLog(tag, startedAtMs, now)).denials;
+  const { denials, error } = await querySeatbeltLog(tag, startedAtMs, now);
+  if (error) throw new Error(error);
+  return denials;
 }
 
 export type SeatbeltDenialQuery = (tag: string, startedAtMs: number) => Promise<SeatbeltDenial[]>;
 
 export interface SeatbeltPollOptions {
-  /** Total retry budget after the first query; `0` means a single query. */
+  /** How long the log may lag: a query starts at or after this; `0` means a single query. */
   timeoutMs: number;
   intervalMs?: number;
   now?: () => number;
@@ -138,12 +141,15 @@ export interface SeatbeltPollOptions {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 500;
+const MAX_POLL_INTERVAL_MS = 2_000;
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Re-runs `query` until it reports a denial or `timeoutMs` passes. Unified Logging can
- * ingest a kernel report after the denied process exits, so one early query can miss it.
- * Returns at the first non-empty answer; only a run with no denials waits the full budget.
+ * Re-runs `query`, with a growing pause, until it reports a denial or `timeoutMs` passes.
+ * Unified Logging can ingest a kernel report after the denied process exits, so one early
+ * query can miss it. A loaded host can also spend the whole budget inside one slow query,
+ * so the last query always starts after the budget, whatever the earlier ones cost.
+ * Returns at the first non-empty answer. Rejects only when no query could read the log.
  */
 export async function pollSeatbeltDenials(
   query: SeatbeltDenialQuery,
@@ -153,14 +159,22 @@ export async function pollSeatbeltDenials(
 ): Promise<SeatbeltDenial[]> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? sleepMs;
-  const interval = Math.max(1, opts.intervalMs ?? DEFAULT_POLL_INTERVAL_MS);
+  let interval = Math.max(1, opts.intervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const deadline = now() + Math.max(0, opts.timeoutMs);
+  let logRead = false;
   for (;;) {
-    const denials = await query(tag, startedAtMs).catch((): SeatbeltDenial[] => []);
-    if (denials.length) return denials;
+    const isLast = now() >= deadline;
+    try {
+      const denials = await query(tag, startedAtMs);
+      if (denials.length) return denials;
+      logRead = true;
+    } catch (err) {
+      if (isLast && !logRead) throw err;
+    }
+    if (isLast) return [];
     const remaining = deadline - now();
-    if (remaining <= 0) return [];
-    await sleep(Math.min(interval, remaining));
+    if (remaining > 0) await sleep(Math.min(interval, remaining));
+    interval = Math.min(interval * 2, MAX_POLL_INTERVAL_MS);
   }
 }
 

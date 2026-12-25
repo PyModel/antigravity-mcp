@@ -15,6 +15,7 @@ export type FaultCategory =
   | "update_check_error"
   | "orphan_reaped"
   | "sandbox_denied"
+  | "sandbox_log_error"
   | "daemon_fallback";
 
 export type FaultComponent =
@@ -64,6 +65,7 @@ const VALID_CATEGORIES = new Set<string>([
   "update_check_error",
   "orphan_reaped",
   "sandbox_denied",
+  "sandbox_log_error",
   "daemon_fallback",
 ]);
 
