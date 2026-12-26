@@ -599,7 +599,8 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
           : acc.output;
         const metadata = {
           ...totals,
-          conversationId: attempt.conversationId ?? acc.sessionId,
+          // The run's own: a failed turn can name another conversation, without this work.
+          conversationId: acc.sessionId,
           partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
           ...(unconfirmed ? { treeKillUnconfirmed: true } : {}),
           ...(unsent ? { finishedReason: "interrupted" } : {}),

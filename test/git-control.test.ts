@@ -466,6 +466,22 @@ describe("a change to what git executes is never reported as a clean run", () =>
     expect((await controlLock([inner])).paths).toContain(path.join(dir, ".git", "hooks"));
   });
 
+  it("knows a bare repository by every HEAD that git takes", async () => {
+    const dir = path.join(scratch(), "bare");
+    git(path.dirname(dir), "init", "-q", "--bare", dir);
+    for (const head of ["ref: refs/heads/none\n", "ABCDEF0123".repeat(4), "abcdef0123".repeat(4)]) {
+      writeFileSync(path.join(dir, "HEAD"), head);
+      expect((await controlLock([dir])).paths, head).toContain(path.join(dir, "hooks"));
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("does not wait for a pipe named HEAD", async () => {
+    const dir = path.join(repo(), "inner");
+    for (const name of ["objects", "refs"]) mkdirSync(path.join(dir, name), { recursive: true });
+    execFileSync("mkfifo", [path.join(dir, "HEAD")]);
+    expect((await controlLock([dir])).paths).toContain(path.join(dir, "..", ".git", "hooks"));
+  });
+
   it.skipIf(process.platform === "win32")(
     "visits a checkout once when links in the index lead back to it",
     async () => {

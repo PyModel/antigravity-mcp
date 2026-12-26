@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readlink, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isEqualOrInside, isStrictlyInside, type WriteConfinementSpec } from "./confine.js";
 import { canonical } from "./egress.js";
+import { nothingThere, readRegular } from "./regular-file.js";
 import { repositoryOf } from "./git-repository.js";
 import {
   askGit,
@@ -25,7 +25,6 @@ import {
  */
 
 const MAX_FILES_PER_DIR = 1_000;
-const MAX_CONTENT_BYTES = 16 * 1024 * 1024;
 const MAX_MODULES = 2_000;
 const MAX_MODULE_DEPTH = 12;
 /**
@@ -76,27 +75,6 @@ class Doubt {
       this.note("git did not answer in time about its hooks and configuration");
     }
     return answer === "timeout" || answer === "error" ? undefined : (answer as T);
-  }
-}
-
-/** What an open or a listing says about a path that holds no file or folder for git either. */
-const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP", "EISDIR"]);
-const nothingThere = (err: unknown): boolean =>
-  NOTHING_THERE.has((err as NodeJS.ErrnoException)?.code ?? "");
-
-/** Reads a regular file. Never blocks: a FIFO in its place must not hang the bridge. */
-async function readRegular(file: string) {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
-  let handle;
-  try {
-    handle = await open(file, flags);
-    const st = await handle.stat();
-    if (!st.isFile()) return undefined;
-    return { st, content: st.size > MAX_CONTENT_BYTES ? undefined : await handle.readFile() };
-  } catch (err) {
-    return nothingThere(err) ? undefined : ("unreadable" as const);
-  } finally {
-    await handle?.close().catch(() => {});
   }
 }
 

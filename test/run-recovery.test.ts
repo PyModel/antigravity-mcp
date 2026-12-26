@@ -409,16 +409,18 @@ describe("observed cancellation", () => {
       symlinkSync(real, link);
       const agy = fakeAgy({ neverExit: true });
       const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
-      const write = (cwd: string) =>
+      const write = (cwd: string, more: Record<string, unknown>) =>
         createToolHandler(
           toolNamed("delegate"),
           cfg,
           delegator,
-        )({ prompt: "write it", write: true, background: true, cwd });
+        )({ prompt: "write it", write: true, background: true, cwd, ...more });
       try {
-        await write(real);
-        const second = JSON.stringify(await write(link));
-        expect(second).toContain("Duplicate write run already");
+        for (const more of [{}, { write_paths: ["a.txt"] }, { output_path: "out.md" }]) {
+          await write(real, more);
+          const second = JSON.stringify(await write(link, more));
+          expect(second, JSON.stringify(more)).toContain("Duplicate write run already");
+        }
       } finally {
         delegator.shutdown();
         rmSync(dir, { recursive: true, force: true });

@@ -1,5 +1,6 @@
-import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { readRegular } from "./regular-file.js";
 
 /** A git directory, and the folder that relative paths in its configuration start from. */
 export interface Repository {
@@ -11,8 +12,9 @@ export interface Repository {
 async function isHead(file: string): Promise<boolean> {
   const link = await readlink(file).catch(() => undefined);
   if (link?.startsWith("refs/")) return true;
-  const text = await readFile(file, "utf8").catch(() => "");
-  return /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(text);
+  const read = await readRegular(file);
+  const text = read === "unreadable" ? undefined : read?.content?.toString("latin1");
+  return /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/.test(text ?? "");
 }
 
 /** Git takes a folder with these three for a repository, whatever its name is. */

@@ -435,7 +435,11 @@ export function prepareDispatchPlan(
     outputPath: outputTarget,
   };
   const fingerprint = computeRunFingerprint({ ...work, request: req });
-  const workId = computeRunFingerprint({ ...work, cwd: canonical(req.cwd) });
+  const workId = computeRunFingerprint({
+    ...work,
+    cwd: canonical(req.cwd),
+    writePaths: req.writePaths?.map((target) => canonical(target)),
+  });
   return {
     plan,
     roots,

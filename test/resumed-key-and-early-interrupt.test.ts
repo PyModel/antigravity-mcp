@@ -284,11 +284,13 @@ describe("steer_run interrupt before agy reports its session id", () => {
     children[1]!.fail("dial tcp 192.0.2.1:443: connection refused\n");
     // The one retry of a network error.
     await expect.poll(() => children.length).toBe(3);
+    children[2]!.emit(init.replace("sess-early", "sess-other"));
     children[2]!.fail("dial tcp 192.0.2.1:443: connection refused\n");
     const done = await call("get_run", { run_id: runId, wait_sec: 10 });
     expect(textOf(done)).not.toContain("state: completed");
     expect(textOf(done)).toContain("connection refused");
     expect(textOf(done)).toContain("sess-early");
+    expect(textOf(done)).not.toContain("sess-other");
     expect((done as CallToolResult).isError).toBe(true);
   });
 
