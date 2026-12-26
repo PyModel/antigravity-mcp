@@ -27,6 +27,8 @@ Choose Gemini 4 Neon or another model in your account's live inventory. The brid
 
 **Package:** `@pymodel/antigravity-mcp@2.14.2`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
+**Before starting an upgraded bridge**, check your cache layout. Use real directories for `antigravity-mcp` and its `cooldowns.d` subdirectory under `XDG_CACHE_HOME` (default `~/.cache`). Normal operation can follow directory links, but downgrade preparation refuses them. See [linked caches and rollback](#linked-caches-and-rollback) before first use.
+
 ## Claude Code plugin & live monitor
 
 Install the native Claude Code plugin to register the `antigravity` MCP server, load both delegation skills, and enable the `/agy` live monitor pane in one step:
@@ -454,12 +456,6 @@ The bridge keeps cooldowns and clear markers in the same cache directory. Upgrad
 
 Keep `XDG_CACHE_HOME` and `AGY_RUN_STORE_DIR` outside the workspaces you delegate. Read-only checks include changes to any monitored file, including the bridge's own records. Storing them inside a watched tree can trigger a warning or stop a later retry.
 
-**Before downgrading to v2.14.2** — That version ignores clear markers. If cleanup stopped after a successful clear, the older bridge can skip a recovered model until the record expires or a successful pinned call removes it.
-
-1. Stop all MCP bridges and daemons sharing this cache. Keep them stopped until the downgrade is complete.
-2. Run `antigravity-mcp prepare-rollback` with the **current** version under the same account and cache settings. For a local build, run `node dist/index.js prepare-rollback`. Repeat for each distinct cache.
-3. Proceed only after the command succeeds. It removes only quota records covered by persisted clears. It preserves fresh observations and legacy writes. On failure, check for running clients, cache permissions and damaged files. Correct the cause and run the command again. Do not delete the cache.
-
 **Safe automatic recovery without blind write replay.** When a failure cannot double-apply a write — either a read-only (`plan`) run whose working tree did not move and produced no partial output, or a zero-turn/zero-token failure before any model turn ran (even on `write: true`) — the bridge automatically fails over across remaining route candidates on quota or `invalid_model` errors and retries transient network errors once (bounded by budget and client cancellation). Once a writable run has executed turns or emitted partial output, or a read-only working tree moved, the bridge refuses automatic replay (`NotRepeatedError`) and preserves partial output, session ID, usage, and diagnostics so the caller can inspect and continue deliberately. Only a warm path known to be unavailable before sending the prompt may fall back to cold execution.
 
 Automatic routes may choose another available, non-cooling model on the next independent request. Switching Gemini families does not guarantee a different quota bucket.
@@ -467,6 +463,18 @@ Automatic routes may choose another available, non-cooling model on the next ind
 `agy_status` and the automatic router also read the account quota `agy usage --json` reports (agy 1.5.22+): the same check as `agy -p "/usage"`, without starting a conversation or spending quota. agy groups models (for example all Gemini models, or Claude and GPT models), and every model in a group shares the group's weekly and five-hour limits. When a group is at 0% (or a 429 / 5-hour / weekly limit error hits a member of an exhausted group), the bridge cools down and skips sibling models in that shared group automatically so later independent calls do not burn more 429s. On an API-key session, which has no account quota, `agy_status` says why instead.
 
 An empty Gemini Enterprise prepaid wallet (`Your organization's prepaid balance is insufficient` / `Organization prepaid AI credits are empty`, agy 1.5.17+ / 1.5.25+) is classified as a billing failure rather than quota: it does not fail over to another model or record a cooldown, because the same wallet pays for every model. `AGY_ON_FAILURE=strict` changes guidance to the calling agent; it does not enable or disable a hidden retry loop.
+
+### Linked caches and rollback
+
+Before downgrading to v2.14.2, reconcile each distinct cooldown cache. That version ignores clear markers. If cleanup stopped after a successful clear, the older bridge can skip a recovered model until the record expires or a successful pinned call removes it.
+
+1. Stop all bridges and daemons that share the cache. Keep them stopped through preparation and downgrade. Use the same operating system account.
+2. Identify the actual `$XDG_CACHE_HOME/antigravity-mcp/cooldowns.d` directory. The default is `~/.cache/antigravity-mcp/cooldowns.d`. Verify ownership and the resolved path. A missing directory needs no cleanup, so a successful command against an empty or different cache proves nothing about the original.
+3. Use the existing cache settings when both directories are real. If either `antigravity-mcp` or `cooldowns.d` is a symbolic link, use one of the following procedures before running the command.
+   - If the verified physical path ends in `/antigravity-mcp/cooldowns.d`, set `XDG_CACHE_HOME` for the command only to the absolute path **before** that suffix. Verify that this path reaches the same records directory without either link. For a records directory at `/data/private/antigravity-mcp/cooldowns.d`, use `XDG_CACHE_HOME=/data/private` in step 4.
+   - For another layout, back up the cache and migrate each linked directory to a private real directory at the original link location. Preserve the target and verify the copy before switching. Include all files, marker directories, ownership and permissions. Ensure every client uses the same migrated data. Keep the original offline. If a link is broken or you cannot verify the data, stop and repair the layout first.
+4. Run `antigravity-mcp prepare-rollback` with the **current** version and the verified settings. For a local build, run `node dist/index.js prepare-rollback`. The command removes only quota records covered by persisted clears. It preserves fresh observations and legacy writes.
+5. Proceed only after success. If preparation fails, check for running clients, cache permissions and damaged files. Correct the cause and run the command again. Do not delete the cache.
 
 ### Recover a run
 
