@@ -1,5 +1,8 @@
 // A finished write must not run again through its idempotency_key, and an
 // interrupt must not end a run that has no session to continue yet.
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Delegator } from "../src/delegation.js";
@@ -144,6 +147,8 @@ describe("retry_failed on a key whose run was resumed", () => {
 
 describe("steer_run interrupt before agy reports its session id", () => {
   const init = `${JSON.stringify({ event: "init", init: { conversation_id: "sess-early" } })}\n`;
+  const step = (text: string) =>
+    `${JSON.stringify({ event: "step_update", step_update: { step_index: 1, step_type: "PLANNER_RESPONSE", state: "ACTIVE", text_delta: text } })}\n`;
   const answer = (response: string) =>
     `${JSON.stringify({
       event: "result",
@@ -239,6 +244,37 @@ describe("steer_run interrupt before agy reports its session id", () => {
     await expect.poll(() => children.length).toBe(2);
     expect(await interrupt("stop that too")).toContain("interrupting active turn");
     expect(children[1]!.kills).toBeGreaterThan(0);
+    // Nothing shows that agy had the first message when it was stopped.
+    await expect.poll(() => children.length).toBe(3);
+    children[2]!.emit(init + answer("stopped"));
+    children[2]!.exit();
+    const done = textOf(await call("get_run", { run_id: runId, wait_sec: 10 }));
+    expect(done).toContain("state: completed");
+    expect(done).toContain("1 delivered");
+    expect(done).toContain("interrupted before agy confirmed the message");
+  });
+
+  it("keeps a rejected answer out of the output file", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "agy-rejected-")));
+    try {
+      const run = { session_id: "sess-early", cwd: dir, output_path: "out.md", write: true };
+      const { children, call, runId } = await start(run);
+      children[0]!.emit(init + step("half of the answer"));
+      await expect
+        .poll(async () => textOf(await call("get_run", { run_id: runId })))
+        .toContain("half of the answer");
+      await call("steer_run", { run_id: runId, message: "change course", mode: "interrupt" });
+      await expect.poll(() => children.length).toBe(2);
+      children[1]!.emit((init + answer("from elsewhere")).replaceAll("sess-early", "sess-other"));
+      children[1]!.exit();
+      const done = await call("get_run", { run_id: runId, wait_sec: 10 });
+      expect((done as CallToolResult).isError).toBe(true);
+      const saved = readFileSync(path.join(dir, "out.md"), "utf8");
+      expect(saved).toContain("half of the answer");
+      expect(saved).not.toContain("from elsewhere");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("does not call a run complete when the turn with the message fails", async () => {
@@ -274,6 +310,12 @@ describe("steer_run interrupt before agy reports its session id", () => {
     expect((done as CallToolResult).isError).toBe(true);
     expect(textOf(done)).toContain("no turn continued it");
     expect(textOf(done)).toContain("token use is unknown");
+    expect(textOf(done)).toContain("untrusted partial output begins");
+    expect((done as CallToolResult).structuredContent).toMatchObject({
+      complete: false,
+      session_id: "sess-early",
+      finished_reason: "steered_interrupt",
+    });
   });
 
   it("does not take the session of a failed attempt for that of its retry", async () => {

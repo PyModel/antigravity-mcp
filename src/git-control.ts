@@ -488,6 +488,8 @@ export interface ControlFile {
   sha256: string;
   /** Equal for two versions that mean the same to git. */
   state: string;
+  /** Says what git copies into a new worktree. In a worktree that was there, it is a change. */
+  copied?: true;
   /** Why `state` can hide a change, or show one that means nothing. */
   doubt?: string;
 }
@@ -512,13 +514,14 @@ export async function readControlFile(target: ControlTarget): Promise<ControlFil
   const st = file?.st ?? link;
   let digest = `unreadable:${st.mode}`;
   let state: string | undefined;
+  let copied: true | undefined;
   let doubt = read === "unreadable" ? UNREADABLE : undefined;
   if (file?.content) {
     digest = sha256(file.content);
     if (target.kind === "config") {
       state = await gitConfigState(file.content);
       if (state === undefined) doubt = "git did not answer in time about a configuration file";
-      else if (target.copyOf && (await isCopy(state, target.copyOf))) state = ROUTINE;
+      else if (target.copyOf && (await isCopy(state, target.copyOf))) copied = true;
     } else if (target.kind === "pointer") {
       const leadsTo = path.resolve(path.dirname(target.path), file.content.toString().trim());
       if (leadsTo === target.expected) state = ROUTINE;
@@ -542,6 +545,7 @@ export async function readControlFile(target: ControlTarget): Promise<ControlFil
     ino,
     sha256: digest,
     state,
+    ...(copied ? { copied } : {}),
     ...(doubt ? { doubt } : {}),
   };
 }
@@ -601,16 +605,25 @@ export async function readControl(scan: ControlScan): Promise<ControlState> {
   return { files, ...(doubt.reason ? { unknown: doubt.reason } : {}) };
 }
 
+export interface ControlDigest {
+  digest: string;
+  unknown?: string;
+  /** Every other worktree, with the state of the configuration that git copied into it. */
+  worktrees: Readonly<Record<string, string>>;
+}
+
 /** One digest over the mode and meaning of every file behind a scan. */
-export async function controlDigest(
-  scan: ControlScan,
-): Promise<{ digest: string; unknown?: string }> {
+export async function controlDigest(scan: ControlScan): Promise<ControlDigest> {
   const { files, unknown } = await readControl(scan);
+  const worktrees: Record<string, string> = {};
   const hash = createHash("sha256");
   for (const file of files.sort((a, b) => (a.path < b.path ? -1 : 1))) {
-    if (file.state !== ROUTINE) hash.update(`${file.path}\0${file.mode}\0${file.state}\0`);
+    const worktree = path.dirname(file.path);
+    if (file.copied) worktrees[worktree] = file.state;
+    else if (file.state === ROUTINE) worktrees[worktree] ??= "";
+    else hash.update(`${file.path}\0${file.mode}\0${file.state}\0`);
   }
-  return { digest: hash.digest("hex"), ...(unknown ? { unknown } : {}) };
+  return { digest: hash.digest("hex"), ...(unknown ? { unknown } : {}), worktrees };
 }
 
 export interface ControlLock {
@@ -632,7 +645,16 @@ async function checkoutControl(
   known: ReadonlySet<string>,
 ): Promise<ControlScan> {
   const doubt = new Doubt();
+  // By real path: links in a hostile index can lead back to the same checkout without end.
+  const visited = new Set<string>();
   const visit = async (top: string, relative: boolean, depth: number): Promise<ControlTarget[]> => {
+    const real = await realpath(top).catch(() => top);
+    if (visited.has(real)) return [];
+    if (visited.size > MAX_CHECKOUT_LOCKS) {
+      doubt.note("too many git submodules");
+      return [];
+    }
+    visited.add(real);
     if (!(await lstat(path.join(top, ".gitmodules")).catch(() => undefined))) return [];
     const modules = await submodulesIn(top);
     if (!modules) doubt.note("git did not list the submodules");

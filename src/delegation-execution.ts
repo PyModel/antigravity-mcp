@@ -671,6 +671,10 @@ export async function executeManagedRun(
                 lastStreamedText = "";
               }
             },
+            onTurnRejected: () => {
+              pendingScrubbed = "";
+              lastStreamedText = "";
+            },
             runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
@@ -678,6 +682,7 @@ export async function executeManagedRun(
               priorSteps += lastTurnSteps;
               lastTurnSteps = 0;
               const turnN = openTurn(sessionId);
+              let heard = false;
               try {
                 return await host.attemptWithInventoryRefresh(
                   {
@@ -698,6 +703,7 @@ export async function executeManagedRun(
                     runId: ctx.runId,
                     // Only the run's own conversation may name the run's session.
                     onSessionId: (id) => {
+                      heard = true;
                       if (id === sessionId) onSessionId(id);
                     },
                     readOnlyPlan: plan,
@@ -716,7 +722,8 @@ export async function executeManagedRun(
                   partialText: lastStreamedText,
                 });
                 if (!extracted.ok) throw turnErr;
-                return finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                const cut = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                return { ...cut, unheard: !heard && !lastTurnSteps && !lastStreamedText };
               } finally {
                 turnN.close();
               }

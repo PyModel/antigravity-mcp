@@ -539,7 +539,7 @@ export class Delegator {
       maxTokens,
       maxCacheReadTokens,
       fingerprint,
-      legacyFingerprint,
+      workId,
     } = prepared;
     const depsList = this.preGates.validateDependencies(req.after, this.runs);
 
@@ -586,7 +586,7 @@ export class Delegator {
       idempotencyKey: req.idempotencyKey,
       retryFailed: req.retryFailed,
       fingerprint,
-      legacyFingerprint,
+      workId,
       lane,
       allowDuplicate: req.allowDuplicate,
     });
@@ -645,6 +645,7 @@ export class Delegator {
         ...(attempt !== undefined ? { attempt } : {}),
         ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
         fingerprint,
+        workId,
         timeoutSec: req.timeoutSec,
         ...(depsList.length ? { after: depsList } : {}),
         maxTokens,

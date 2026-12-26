@@ -318,7 +318,12 @@ export function structuredCancelOutcomes(res: CancelResult) {
   ];
 }
 
-export function renderCancelResult(res: CancelResult, nonce: string, drain?: DrainState): string {
+export function renderCancelResult(
+  res: CancelResult,
+  nonce: string,
+  drain?: DrainState,
+  redactOutput = true,
+): string {
   const lines: string[] = [];
   if (drain) {
     lines.push(
@@ -367,7 +372,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
       );
       if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false, redactOutput)) {
           lines.push(`    ${wsLine}`);
         }
       }
@@ -389,7 +394,7 @@ export function renderCancelResult(res: CancelResult, nonce: string, drain?: Dra
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`,
       );
       if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false, redactOutput)) {
           lines.push(`    ${wsLine}`);
         }
       }

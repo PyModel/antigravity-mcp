@@ -383,13 +383,14 @@ describe("observed cancellation", () => {
   it("refuses a second copy of an active write under a new or absent key", async () => {
     const runs = new RunManager();
     const fingerprint = "work:v2:exec";
-    const h = runs.start({ ...base, idempotencyKey: "first", fingerprint }, ({ signal }) => {
+    const same = { fingerprint, workId: "work" };
+    const h = runs.start({ ...base, idempotencyKey: "first", ...same }, ({ signal }) => {
       return new Promise((_, reject) =>
         signal.addEventListener("abort", () => reject(new Error("stop")), { once: true }),
       );
     });
     try {
-      const again = { lane: "write", fingerprint } as const;
+      const again = { lane: "write", ...same } as const;
       for (const idempotencyKey of ["second", undefined]) {
         expect(() => runs.checkDuplicate({ ...again, idempotencyKey })).toThrow(DuplicateRunError);
         expect(runs.checkDuplicate({ ...again, idempotencyKey, allowDuplicate: true })).toBeNull();
@@ -446,18 +447,35 @@ describe("observed cancellation", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-  it("still knows a saved run by the fingerprint of an earlier release", () => {
-    const store = new MemoryRunStore();
-    store.save(record({ idempotencyKey: "first", fingerprint: "spelled:v2:exec" }));
-    const runs = new RunManager(store);
-    const again = { lane: "write", idempotencyKey: "first", fingerprint: "real:v2:exec" } as const;
-    const legacyFingerprint = "spelled:v2:exec";
-    expect(runs.checkDuplicate({ ...again, legacyFingerprint })?.kind).toBe("reuse-saved");
-    expect(() => runs.checkDuplicate(again)).toThrow(/already bound to run/);
-  });
+  it.skipIf(process.platform === "win32")(
+    "returns the saved answer of a key after the link to its workspace is gone",
+    async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-gone-link-")));
+      const [real, link] = [join(dir, "real"), join(dir, "link")];
+      mkdirSync(real);
+      symlinkSync(real, link);
+      const agy = fakeAgy({ answer: "saved answer" });
+      const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+      const send = () =>
+        createToolHandler(
+          toolNamed("delegate"),
+          cfg,
+          delegator,
+        )({ prompt: "look", idempotency_key: "K1", cwd: link });
+      try {
+        expect(JSON.stringify(await send())).toContain("saved answer");
+        rmSync(link);
+        expect(JSON.stringify(await send())).toContain("saved answer");
+        expect(agy.runs).toHaveLength(1);
+      } finally {
+        delegator.shutdown();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
   it("refuses the next attempt of a failed write while the same work runs under another key", async () => {
     const runs = new RunManager();
-    const work = { ...base, fingerprint: "work:v2:exec" };
+    const work = { ...base, fingerprint: "work:v2:exec", workId: "work" };
     const failed = runs.start({ ...work, idempotencyKey: "first" }, async ({ markRunning }) => {
       markRunning();
       throw new Error("failed");
@@ -466,6 +484,7 @@ describe("observed cancellation", () => {
     const retry = {
       lane: "write",
       fingerprint: work.fingerprint,
+      workId: work.workId,
       idempotencyKey: "first",
       retryFailed: true,
     } as const;

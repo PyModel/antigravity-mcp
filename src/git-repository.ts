@@ -1,4 +1,4 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 /** A git directory, and the folder that relative paths in its configuration start from. */
@@ -7,14 +7,22 @@ export interface Repository {
   top: string;
 }
 
+/** A branch, or a commit. A link leads to a branch, which need not exist yet. */
+async function isHead(file: string): Promise<boolean> {
+  const link = await readlink(file).catch(() => undefined);
+  if (link?.startsWith("refs/")) return true;
+  const text = await readFile(file, "utf8").catch(() => "");
+  return /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(text);
+}
+
 /** Git takes a folder with these three for a repository, whatever its name is. */
 async function isBareRepository(dir: string): Promise<boolean> {
   if (path.basename(dir) === ".git") return false;
-  const parts = ["HEAD", "objects", "refs"].map((name) => stat(path.join(dir, name)));
-  return Promise.all(parts).then(
-    () => true,
-    () => false,
-  );
+  for (const name of ["objects", "refs"]) {
+    const st = await stat(path.join(dir, name)).catch(() => undefined);
+    if (!st?.isDirectory()) return false;
+  }
+  return isHead(path.join(dir, "HEAD"));
 }
 
 async function repositoryAbove(start: string): Promise<Repository | undefined> {

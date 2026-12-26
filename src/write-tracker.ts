@@ -54,6 +54,8 @@ export interface FileEntry {
   unread?: true;
   /** For a git control file: equal for two versions that mean the same to git. */
   gitState?: string;
+  /** See `ControlFile.copied`. */
+  copied?: true;
   /** Outside every root and not named by the caller: watched, but never copied to a backup. */
   watchOnly?: true;
 }
@@ -664,13 +666,18 @@ export async function diffFileManifests(
   const { files: afterFiles, unknown } = await completeScan(before, after);
   const allPaths = new Set([...before.files.keys(), ...afterFiles.keys()]);
   const rawChanges: { absPath: string; entry: ChangedFile }[] = [];
+  const isRoutine = (file: FileEntry) => file.copied || file.gitState === ROUTINE;
+  const cameOrWent = (file: string) => {
+    const pointer = path.join(path.dirname(file), "commondir");
+    return before.files.has(pointer) !== afterFiles.has(pointer);
+  };
   const isOutside = (file: string) => !before.roots.some((root) => isEqualOrInside(file, root));
 
   for (const absPath of [...allPaths].sort()) {
     const b = before.files.get(absPath);
     const a = afterFiles.get(absPath);
     // A linked worktree that came or went, as `git worktree add` and `remove` do.
-    if ((b ?? a)?.gitState === ROUTINE && !(b && a)) continue;
+    if (!(b && a) && isRoutine((b ?? a)!) && cameOrWent(absPath)) continue;
     // The first scan did not look there, so nothing says that the file is new.
     if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
       continue;

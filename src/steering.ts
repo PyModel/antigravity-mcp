@@ -19,7 +19,7 @@ import { applyBriefPrecedence, assertPromptIsSendable, truncate } from "./runner
 import type { AgyUsage } from "./envelope.js";
 import { isZeroTurnFailure, type Delegation } from "./delegation-types.js";
 import { AbortError } from "./concurrency.js";
-import { InvalidRequestError, markNotStarted } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import type { RunManager } from "./run-manager.js";
 import { isTerminalState, type RunRecord } from "./run-store.js";
 
@@ -443,6 +443,8 @@ export interface SteerLoopOptions {
   onSteering: (log: SteerRecord[]) => void;
   /** Called right after a steer turn is accepted and merged (never on dropped/wrong-session turns). */
   onTurnMerged?: (turn: number, next: Delegation) => void;
+  /** The answer of a turn was not taken into the run. */
+  onTurnRejected?: () => void;
   /** Runs one more turn of the same conversation. */
   runTurn: (
     prompt: string,
@@ -454,8 +456,11 @@ export interface SteerLoopOptions {
       /** What the run's earlier turns spent, so live usage can count from it. */
       spent: AgyUsage;
     },
-  ) => Promise<Delegation>;
+  ) => Promise<SteerTurn>;
 }
+
+/** `unheard`: the turn was interrupted before anything showed that agy had the message. */
+export type SteerTurn = Delegation & { unheard?: boolean };
 
 /** Why a pending steer cannot be sent after this turn, or undefined when it can. */
 function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
@@ -509,8 +514,8 @@ export const STEERED_INTERRUPT = "steered_interrupt";
 /** A turn was stopped for a message, and no later turn took the work up again. */
 function cutOff(acc: Delegation): Error {
   const message = "The turn was interrupted for a steering message, and no turn continued it.";
-  return Object.assign(new Error([message, acc.note].filter(Boolean).join(" ")), {
-    model: acc.model,
+  const text = [message, acc.note].filter(Boolean).join(" ");
+  return Object.assign(new AgyFailure("agy_error", text, acc.model), {
     conversationId: acc.sessionId,
     partialOutput: acc.output,
     // Every turn so far is already accepted; there is no text of a further one.
@@ -555,16 +560,21 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     o.box.sending(batch);
     persist();
     let next: Delegation;
+    let unheard: boolean | undefined;
     try {
       if (o.signal.aborted) throw markNotStarted(new AbortError());
-      next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
-        ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
-        ...(o.maxCacheReadTokens !== undefined
-          ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
-          : {}),
-        timeoutSec: Math.floor(o.secondsLeft()),
-        spent: acc.usage,
-      });
+      ({ unheard, ...next } = await o.runTurn(
+        steerPrompt(batch.map((e) => e.text)),
+        acc.sessionId!,
+        {
+          ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
+          ...(o.maxCacheReadTokens !== undefined
+            ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
+            : {}),
+          timeoutSec: Math.floor(o.secondsLeft()),
+          spent: acc.usage,
+        },
+      ));
     } catch (err) {
       const failure = err as (SteerFailure & { cause?: SteerFailure }) | undefined;
       const cause = failure?.cause;
@@ -606,6 +616,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     if (lost) {
       // The turn still ran and spent tokens: count them, keep the first answer.
       lose(batch, lost);
+      o.onTurnRejected?.();
       acc = {
         ...acc,
         usage: addUsage(acc.usage, next.usage),
@@ -614,7 +625,8 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
       };
       break;
     }
-    o.box.delivered(batch, turn);
+    if (unheard) o.box.drop(batch, "interrupted before agy confirmed the message", true);
+    else o.box.delivered(batch, turn);
     persist();
     acc = mergeTurns(acc, next, turn, o.maxOutputChars);
     o.onTurnMerged?.(turn, next);

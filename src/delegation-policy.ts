@@ -345,8 +345,8 @@ export interface PreparedDispatch {
   idleStallSec: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
-  /** What earlier releases saved for the same request: they hashed `cwd` as it was spelled. */
-  legacyFingerprint: string;
+  /** Equal for two requests of the same work, also when they spell the workspace differently. */
+  workId: string;
 }
 
 /** Validates prompt/confinement constraints and derives scheduling metadata for a dispatch. */
@@ -425,19 +425,17 @@ export function prepareDispatchPlan(
   const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
   const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
-  const fingerprintIn = (cwd: string) =>
-    computeRunFingerprint({
-      request: req,
-      tool: req.tool.name,
-      cwd,
-      lane,
-      prompt: rawPrompt,
-      conversationId: req.conversationId,
-      writePaths: req.writePaths,
-      outputPath: outputTarget,
-    });
-  const fingerprint = fingerprintIn(canonical(req.cwd));
-  const legacyFingerprint = fingerprintIn(req.cwd);
+  const work = {
+    tool: req.tool.name,
+    cwd: req.cwd,
+    lane,
+    prompt: rawPrompt,
+    conversationId: req.conversationId,
+    writePaths: req.writePaths,
+    outputPath: outputTarget,
+  };
+  const fingerprint = computeRunFingerprint({ ...work, request: req });
+  const workId = computeRunFingerprint({ ...work, cwd: canonical(req.cwd) });
   return {
     plan,
     roots,
@@ -456,7 +454,7 @@ export function prepareDispatchPlan(
     idleStallSec,
     queueWaitSec,
     fingerprint,
-    legacyFingerprint,
+    workId,
   };
 }
 

@@ -5,7 +5,13 @@ import { lstat, readdir, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { agyStateRoots, confinedRoots } from "./confine.js";
-import { controlDigest, hasRelativeHooks, nestedControl, repoControl } from "./git-control.js";
+import {
+  controlDigest,
+  hasRelativeHooks,
+  nestedControl,
+  repoControl,
+  type ControlDigest,
+} from "./git-control.js";
 import {
   NO_SUBMODULE_GIT,
   SAFE_DIFF,
@@ -17,6 +23,10 @@ import {
 } from "./git-safe.js";
 
 const exec = promisify(execFile);
+
+/** For a repository inside the tree. A new worktree with a copied configuration counts too. */
+const nestedDigest = ({ digest, worktrees }: ControlDigest): string =>
+  [digest, ...Object.entries(worktrees).filter(([, state]) => state)].join("\0");
 
 /**
  * Evidence about whether a run changed the workspace.
@@ -39,7 +49,7 @@ export interface TreeSnapshot {
    * One digest of git's hooks and configuration per root, also when the tree itself is
    * uncovered. One with `unknown` proves nothing about its own root.
    */
-  control?: { digest: string; unknown?: string }[];
+  control?: ControlDigest[];
 }
 
 export interface SnapshotOptions {
@@ -211,7 +221,7 @@ async function walk(
     if (ALWAYS_SKIP.has(e.name)) {
       const control = await controlDigest(await nestedControl(full, budget.relativeHooks));
       if (control.unknown) return "unreadable";
-      hash.update(control.digest).update("\0");
+      hash.update(nestedDigest(control)).update("\0");
       continue;
     }
     kept.push({ full, isDir: e.isDirectory() });
@@ -400,7 +410,7 @@ async function hashSubmodules(
       nestedControl(dotGit, budget.relativeHooks).then(controlDigest),
     ]);
     if (!tree?.digest || control.unknown) return false;
-    hash.update(tree.digest).update(control.digest).update("\0");
+    hash.update(tree.digest).update(nestedDigest(control)).update("\0");
   }
   return true;
 }
@@ -626,11 +636,17 @@ function rootChanged(before: TreeSnapshot, after: TreeSnapshot | undefined): boo
   return before.digest !== after.digest;
 }
 
+/** A worktree that came or went is routine, one that got another configuration is not. */
+const worktreeChanged = (before: ControlDigest, after: ControlDigest): boolean =>
+  Object.entries(before.worktrees).some(
+    ([worktree, state]) => (after.worktrees[worktree] ?? state) !== state,
+  );
+
 export function treeChanged(before: TreeSnapshot, after: TreeSnapshot): boolean | undefined {
   const pairs = (before.control ?? []).map((b, i) => [b, after.control?.[i]] as const);
   const known = pairs.filter(([b, a]) => a && !b.unknown && !a.unknown);
   // First, because a run can break the coverage of the tree with the same change.
-  if (known.some(([b, a]) => b.digest !== a!.digest)) return true;
+  if (known.some(([b, a]) => b.digest !== a!.digest || worktreeChanged(b, a!))) return true;
   // A root that nobody could look at must not hide the change of another one.
   const later = after.roots ?? [after];
   const roots = (before.roots ?? [before]).map((root, i) => rootChanged(root, later[i]));

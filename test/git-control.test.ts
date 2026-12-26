@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -303,7 +304,7 @@ describe("a change to what git executes is never reported as a clean run", () =>
     const tree = (...control: { digest: string; unknown?: string }[]) => ({
       method: "git" as const,
       digest: "same",
-      control,
+      control: control.map((c) => ({ ...c, worktrees: {} })),
     });
     const late = { digest: "?", unknown: "late" };
     expect(treeChanged(tree(late, { digest: "a" }), tree(late, { digest: "b" }))).toBe(true);
@@ -410,19 +411,22 @@ describe("a change to what git executes is never reported as a clean run", () =>
     git(dir, "worktree", "add", "-q", at("lane"));
     git(at("lane"), "config", "--worktree", "alias.own", "status");
     // Git leaves this one out of the copy.
-    git(at("lane"), "config", "--worktree", "core.bare", "true");
-    const add = (name: string) =>
-      git(
-        dir,
-        `--git-dir=${path.join(dir, ".git", "worktrees", "lane")}`,
-        "worktree",
-        "add",
-        "-q",
-        at(name),
-      );
-    const made = await watch(at("lane"), () => void add("next"));
-    expect(made.changed).toEqual([]);
-    expect(made.treeChanged).toBe(false);
+    const common = path.join(dir, ".git");
+    writeFileSync(
+      path.join(common, "config.worktree"),
+      "[core]\n\tbare = true\n[alias]\n\tm = log\n",
+    );
+    const add = (name: string, from = common) =>
+      git(at("lane"), `--git-dir=${from}`, "worktree", "add", "-q", at(name));
+    for (const from of [path.join(common, "worktrees", "lane"), common]) {
+      const name = `from-${path.basename(from)}`;
+      const made = await watch(at("lane"), () => void add(name, from));
+      expect(
+        readFileSync(path.join(common, "worktrees", name, "config.worktree"), "utf8"),
+      ).toContain("alias");
+      expect(made.changed).toEqual([]);
+      expect(made.treeChanged).toBe(false);
+    }
 
     // Two planted files that are equal do not vouch for each other.
     const planted = ["one", "two"].map((name) =>
@@ -436,6 +440,47 @@ describe("a change to what git executes is never reported as a clean run", () =>
     });
     expect(seen.changed.sort()).toEqual(planted.map((file) => `added ${path.relative(dir, file)}`));
   });
+
+  it("reports a copied configuration in a worktree that was already there", async () => {
+    const dir = repo();
+    const lane = path.join(path.dirname(dir), "lane");
+    git(dir, "worktree", "add", "-q", lane);
+    git(dir, "config", "extensions.worktreeConfig", "true");
+    const common = path.join(dir, ".git", "config.worktree");
+    writeFileSync(common, "[alias]\n\tst = !echo own\n");
+    const copy = path.join(".git", "worktrees", "lane", "config.worktree");
+    const seen = await watch(dir, () => copyFileSync(common, path.join(dir, copy)));
+    expect(seen.changed).toEqual([`added ${copy}`]);
+    expect(seen.treeChanged).toBe(true);
+    const gone = await watch(dir, () => rmSync(path.join(dir, copy)));
+    expect(gone.changed).toEqual([`deleted ${copy}`]);
+  });
+
+  it("looks past a folder that only has the file names of a repository", async () => {
+    const dir = repo();
+    const inner = path.join(dir, "inner");
+    for (const name of ["objects", "refs"]) mkdirSync(path.join(inner, name), { recursive: true });
+    writeFileSync(path.join(inner, "HEAD"), "a page title\n");
+    const seen = await watch(inner, () => plantHook(path.join(dir, ".git")));
+    expect(seen.changed).toEqual([`added ${path.join(dir, ".git", "hooks", "pre-commit")}`]);
+    expect((await controlLock([inner])).paths).toContain(path.join(dir, ".git", "hooks"));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "visits a checkout once when links in the index lead back to it",
+    async () => {
+      const dir = repo();
+      const head = git(dir, "rev-parse", "HEAD");
+      writeFileSync(path.join(dir, ".gitmodules"), "");
+      for (const name of ["a", "b", "c", "d", "e"]) {
+        git(dir, "update-index", "--add", "--cacheinfo", `160000,${head},${name}`);
+        symlinkSync(".", path.join(dir, name));
+      }
+      const { paths, unknown } = await controlLock([dir]);
+      expect(unknown).toBeUndefined();
+      expect(paths).toContain(path.join(dir, ".git", "hooks"));
+    },
+  );
 
   it("does not keep an answer that a broken session environment gave", async () => {
     const plain = Buffer.from("[core]\n\tkept = 1\n");
