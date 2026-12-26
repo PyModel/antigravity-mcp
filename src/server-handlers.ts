@@ -14,7 +14,11 @@ import { InvalidRequestError } from "./failure.js";
 import type { FaultLog } from "./fault-log.js";
 import { completedFromRunRecord } from "./live-runs.js";
 import { isTerminalState, type RunRecord } from "./run-store.js";
-import { formatToolFailureResponse, makeFailedToolResult } from "./server-errors.js";
+import {
+  formatToolFailureResponse,
+  makeFailedToolResult,
+  withRecordText,
+} from "./server-errors.js";
 import {
   CANCEL_RUN_SCHEMA,
   STEER_RUN_SCHEMA,
@@ -306,7 +310,7 @@ export function createToolHandler(
               signal: signalOf(ctx),
             });
             const allUnsuccessful = anyRes.items.every((it) => unsuccessful(it.record));
-            return {
+            return withRecordText({
               content: [
                 {
                   type: "text",
@@ -321,7 +325,7 @@ export function createToolHandler(
               ],
               structuredContent: structuredRunAny(anyRes),
               ...(allUnsuccessful ? { isError: true } : {}),
-            };
+            });
           }
           const { record, queuePosition, queueBlocker, unsaved } = await delegator.getRun(
             parsed.run_id!,
@@ -693,7 +697,7 @@ export function createToolHandler(
           const effectiveTimeoutSec =
             (delegation.runId ? delegator.peekRun(delegation.runId)?.timeoutSec : undefined) ??
             timeoutSec;
-          return {
+          return withRecordText({
             content: [
               {
                 type: "text",
@@ -709,7 +713,7 @@ export function createToolHandler(
             ...(structured ? { structuredContent: structured } : {}),
             ...(meta ? { _meta: meta } : {}),
             isError: delegation.timedOut || undefined,
-          };
+          });
         }
         if (tool.kind === "fanout") {
           if (routing.prompt_file || routing.output_path) {
@@ -859,7 +863,7 @@ export function createToolHandler(
           ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId)
           : undefined;
         const meta = record ? buildDelegationPluginMeta(record, cfg.redact) : undefined;
-        return {
+        return withRecordText({
           content: [
             {
               type: "text",
@@ -869,7 +873,7 @@ export function createToolHandler(
           ...(structured ? { structuredContent: structured } : {}),
           ...(meta ? { _meta: meta } : {}),
           isError: delegation.timedOut || undefined,
-        };
+        });
       } finally {
         progress?.stop();
       }

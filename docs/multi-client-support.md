@@ -1,6 +1,7 @@
 # Antigravity MCP: coding-agent setup
 
-Verified against official host docs and local installed CLIs (`agy 1.5.26`, `claude 2.1.339`, `codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) on **2026-12-08**.
+Verified against official host docs and local installed CLIs (`agy 1.5.26`, `claude 2.1.339`, `codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) on **2026-12-08**. OpenCode was checked again with `v2.6.7` on
+**2026-12-26**.
 
 Antigravity MCP is a third-party MCP stdio server that lets coding agents delegate
 work to Google's Antigravity CLI (`agy`). This project is maintained independently;
@@ -224,11 +225,26 @@ The following is the current **native V2** format. Merge it into project
 }
 ```
 
-Run `opencode mcp list` to check the connection. V2 groups entries under
+Run `opencode mcp list` to check the connection. Just after the background server
+starts, V2 can print "No MCP servers configured"; run the command again after a few
+seconds. V2 groups entries under
 `mcp.servers`; a configured server connects unless `disabled` is true. The
 `timeout` object uses **milliseconds** and separates `startup`, `catalog`, and
 `execution`. Defaults are 30 seconds, 30 seconds, and 12 hours respectively. The
-example deliberately bounds execution to 61 minutes.
+example deliberately bounds execution to 61 minutes. Progress does not extend it.
+
+- **Code Mode:** V2 gives the agent MCP tools through its `execute` tool, as
+  `tools.antigravity.delegate({ ... })`. Set `"codemode": false` in the server entry to
+  list them as direct tools, such as `antigravity_delegate`.
+- **Structured replies:** in Code Mode a reply with structured data reaches the agent as that data
+  only. Its `record_text` field holds the full text: the answer or partial answer, warnings and error.
+  A finished JSON answer is in `result`.
+- **Working directory:** keep `pool` off, which is the default for a local server. A shared server
+  runs in one fixed folder, so a call without `cwd` works in that folder and not in your project.
+- **Protocol:** keep the default `protocol: "auto"`. The bridge supports `2026-07-28` and the older
+  handshake.
+- **Rust client:** the `opencode-native` preview includes the same OpenCode server and reads the same
+  configuration, so it needs no other setup.
 
 Supported V1 configuration remains accepted by V2 and is normalized in memory.
 V1 placed entries directly under `mcp` and used `enabled` and a numeric `timeout`.
@@ -499,7 +515,8 @@ Baseline client docs were checked on **2026-11-21**; native plugin manifests,
 - Pi: [MCP servers](https://docs.earendil.com/pi/latest/mcp),
   [CLI commands](https://docs.pi.dev/latest/cli), and
   [0.99.0 release notes, September 29, 2026](https://pi.dev/changelog).
-- OpenCode: [MCP servers](https://opencode.ai/docs/mcp-servers/),
+- OpenCode (`v2.6.7` and `opencode-native 0.1.0-preview.10`, 2026-12-26, with a simulated model and
+  a simulated `agy`): [MCP servers](https://opencode.ai/docs/mcp-servers/),
   [configuration](https://opencode.ai/docs/config/),
   [V1 migration](https://opencode.ai/docs/migrate-v1/), and
   [skills](https://opencode.ai/docs/skills/).
