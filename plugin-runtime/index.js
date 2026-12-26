@@ -869,10 +869,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path31) {
-  if (!path31)
+function getElementAtPath(obj, path32) {
+  if (!path32)
     return obj;
-  return path31.reduce((acc, key) => acc?.[key], obj);
+  return path32.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1212,11 +1212,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path31, issues) {
+function prefixIssues(path32, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path31);
+    iss.path.unshift(path32);
     return iss;
   });
 }
@@ -1678,16 +1678,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path31 = []) => {
+  const processError = (error63, path32 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path31, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path32, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path31, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path31, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
       } else {
-        const fullpath = [...path31, ...issue2.path];
+        const fullpath = [...path32, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1726,17 +1726,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path31 = []) => {
+  const processError = (error63, path32 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path31, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path32, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path31, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path31, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
       } else {
-        const fullpath = [...path31, ...issue2.path];
+        const fullpath = [...path32, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1775,8 +1775,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path31 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path31) {
+  const path32 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path32) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -1910,18 +1910,18 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse4 = _parse(_Err);
+  const parse5 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse4(schema, value, ctx, finalizeParams(fn, _params));
+    return parse5(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var encode = /* @__PURE__ */ _encode($ZodRealError);
 var _decode = (_Err) => {
-  const parse4 = _parse(_Err);
+  const parse5 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse4(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse5(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -3416,7 +3416,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse4 = inst._zod.parse;
+  const parse5 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -3430,7 +3430,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse4(payload, ctx);
+    return parse5(payload, ctx);
   };
 }
 var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
@@ -5146,7 +5146,7 @@ function isRecursive(inst, stack, resolve2) {
     }
     return answer;
   };
-  const merge3 = (answer) => {
+  const merge2 = (answer) => {
     if (answer > result)
       result = answer;
   };
@@ -5155,7 +5155,7 @@ function isRecursive(inst, stack, resolve2) {
   switch (kind) {
     case "object": {
       const raw = rawShape(def);
-      merge3(raw ? shape2(raw, true) : ASSUMED);
+      merge2(raw ? shape2(raw, true) : ASSUMED);
       check2(def.catchall);
       break;
     }
@@ -5205,7 +5205,7 @@ function isRecursive(inst, stack, resolve2) {
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
       const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
-      merge3(inner ? isRecursive(inner, stack, false) : ASSUMED);
+      merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
     // a leaf by choice: `parts` are regex fragments, not data positions
@@ -18914,13 +18914,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path31 = ref.slice(1).split("/").filter(Boolean);
-  if (path31.length === 0) {
+  const path32 = ref.slice(1).split("/").filter(Boolean);
+  if (path32.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path31[0] === defsKey) {
-    const key = path31[1] === void 0 ? void 0 : decodeJSONPointerSegment(path31[1]);
+  if (path32[0] === defsKey) {
+    const key = path32[1] === void 0 ? void 0 : decodeJSONPointerSegment(path32[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -24342,9 +24342,9 @@ var rev2026Codec = {
     });
     const parsed = buildSchemas2026().RequestMetaEnvelopeSchema.safeParse(meta3);
     if (!parsed.success) for (const issue2 of parsed.error.issues) {
-      const path31 = issue2.path.map(String);
-      const key = path31.length > 0 ? path31.join(".") : "_meta";
-      if (path31.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
+      const path32 = issue2.path.map(String);
+      const key = path32.length > 0 ? path32.join(".") : "_meta";
+      if (path32.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
       issues.push({
         key,
         problem: issue2.message
@@ -24594,17 +24594,17 @@ function scanXMcpHeaderDeclarations(inputSchema) {
   const declarations = [];
   const seenLower = /* @__PURE__ */ new Map();
   let numberFault;
-  const visit2 = (node2, path31, reachable) => {
+  const visit2 = (node2, path32, reachable) => {
     if (node2 === null || typeof node2 !== "object") return void 0;
     const schema = node2;
     if (X_MCP_HEADER_KEY in schema) {
-      if (!reachable || path31.length === 0) return `${pathName(path31)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
+      if (!reachable || path32.length === 0) return `${pathName(path32)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
       const raw = schema[X_MCP_HEADER_KEY];
-      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path31)}: x-mcp-header MUST be a non-empty string`;
-      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path31)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
+      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path32)}: x-mcp-header MUST be a non-empty string`;
+      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path32)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
       const type = typeof schema.type === "string" ? schema.type : void 0;
       if (type === void 0 || !PERMITTED_X_MCP_HEADER_TYPES.has(type)) {
-        const fault$1 = `${pathName(path31)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
+        const fault$1 = `${pathName(path32)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
         if (type !== "number") return fault$1;
         numberFault ??= fault$1;
       }
@@ -24613,14 +24613,14 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (prior !== void 0) return `x-mcp-header '${raw}' is not case-insensitively unique (also declared as '${prior}')`;
       seenLower.set(lower, raw);
       declarations.push({
-        path: path31,
+        path: path32,
         headerName: raw,
         type
       });
     }
     const properties = schema.properties;
     if (properties !== null && typeof properties === "object") for (const [key, child] of Object.entries(properties)) {
-      const fault$1 = visit2(child, [...path31, key], reachable);
+      const fault$1 = visit2(child, [...path32, key], reachable);
       if (fault$1 !== void 0) return fault$1;
     }
     for (const k of NON_REACHABLE_SUBSCHEMA_KEYWORDS) {
@@ -24628,7 +24628,7 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (sub === void 0) continue;
       const branches = Array.isArray(sub) ? sub : sub !== null && typeof sub === "object" && OBJECT_VALUED_SUBSCHEMA_KEYWORDS.has(k) ? Object.values(sub) : [sub];
       for (const branch of branches) {
-        const fault$1 = visit2(branch, [...path31, `<${k}>`], false);
+        const fault$1 = visit2(branch, [...path32, `<${k}>`], false);
         if (fault$1 !== void 0) return fault$1;
       }
     }
@@ -24673,8 +24673,8 @@ var OBJECT_VALUED_SUBSCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
   "$defs",
   "definitions"
 ]);
-function pathName(path31) {
-  return path31.length === 0 ? "<root>" : path31.join(".");
+function pathName(path32) {
+  return path32.length === 0 ? "<root>" : path32.join(".");
 }
 var HEADER_MISMATCH_ERROR_CODE = -32020;
 var LADDER_ERROR_HTTP_STATUS = {
@@ -24888,7 +24888,7 @@ var PROPERTY_KEYS_BY_TYPE = {
   array: /* @__PURE__ */ shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
 };
 var SUPPORTED_STRING_FORMATS = /* @__PURE__ */ (() => new Set(StringSchemaSchema.shape.format.unwrap().options))();
-function walkProperty(node2, path31, vendor, unsupported) {
+function walkProperty(node2, path32, vendor, unsupported) {
   if (!isJsonObject(node2)) return node2;
   const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
   if (allowedKeys === void 0) return node2;
@@ -24896,8 +24896,8 @@ function walkProperty(node2, path31, vendor, unsupported) {
   for (const [key, value] of Object.entries(node2)) if (allowedKeys.has(key) || isAnnotationOnlyJsonSchemaKeyword(key)) pruned[key] = value;
   else if (key === "pattern" && node2.type === "string" && typeof node2.format === "string") {
     if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key] = value;
-    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path31}.${key}`);
-  } else unsupported.push(`${path31}.${key}`);
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path32}.${key}`);
+  } else unsupported.push(`${path32}.${key}`);
   return pruned;
 }
 function walkRequestedSchema(converted, vendor) {
@@ -24914,11 +24914,11 @@ function describeUnsupportedProperties(pruned, fallback) {
   const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name]) => `properties.${name}`);
   return offenders.length > 0 ? offenders.join(", ") : fallback;
 }
-function findDroppedConstraintPaths(original, parsed, path31 = "") {
-  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path31}[${index}]`));
+function findDroppedConstraintPaths(original, parsed, path32 = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path32}[${index}]`));
   if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
   return Object.entries(original).flatMap(([key, value]) => {
-    const childPath = path31 ? `${path31}.${key}` : key;
+    const childPath = path32 ? `${path32}.${key}` : key;
     if (!Object.prototype.hasOwnProperty.call(parsed, key)) return isAnnotationOnlyJsonSchemaKeyword(key) ? [] : [childPath];
     return findDroppedConstraintPaths(value, parsed[key], childPath);
   });
@@ -26345,8 +26345,8 @@ var require_content_type = /* @__PURE__ */ __commonJSMin(((exports) => {
   var PARAM_REGEXP = /; *([!#$%&'*+.^_`|~0-9A-Za-z-]+) *= *("(?:[\u000b\u0020\u0021\u0023-\u005b\u005d-\u007e\u0080-\u00ff]|\\[\u000b\u0020-\u00ff])*"|[!#$%&'*+.^_`|~0-9A-Za-z-]+) */g;
   var QESC_REGEXP = /\\([\u000b\u0020-\u00ff])/g;
   var TYPE_REGEXP = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-  exports.parse = parse4;
-  function parse4(string4) {
+  exports.parse = parse5;
+  function parse5(string4) {
     if (!string4) throw new TypeError("argument string is required");
     var header = typeof string4 === "object" ? getcontenttype(string4) : string4;
     if (typeof header !== "string") throw new TypeError("argument string is required to be a string");
@@ -30073,8 +30073,8 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     for (let i = 0; i < str2.length; i++) if (str2[i] === token) ind++;
     return ind;
   }
-  function removeDotSegments(path31) {
-    let input2 = path31;
+  function removeDotSegments(path32) {
+    let input2 = path32;
     const output2 = [];
     let nextSlash = -1;
     let len = 0;
@@ -30141,9 +30141,9 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     return output2.join("");
   }
-  function removeDotSegmentsRelative(path31) {
-    if (path31 === "" || path31[0] === "/") return removeDotSegments(path31);
-    const segments = path31.split("/");
+  function removeDotSegmentsRelative(path32) {
+    if (path32 === "" || path32[0] === "/") return removeDotSegments(path32);
+    const segments = path32.split("/");
     const last = segments.length - 1;
     const output2 = [];
     let trailingDirectory = false;
@@ -30431,8 +30431,8 @@ var require_schemes = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     if (wsComponent.resourceName) {
       const queryIndex = wsComponent.resourceName.indexOf("?");
-      const path31 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-      wsComponent.path = path31 && path31 !== "/" ? path31 : void 0;
+      const path32 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+      wsComponent.path = path32 && path32 !== "/" ? path32 : void 0;
       wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
       wsComponent.resourceName = void 0;
     }
@@ -30548,7 +30548,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
   }
   function normalize(uri, options) {
     if (typeof uri === "string") uri = normalizeString(uri, options);
-    else if (typeof uri === "object") uri = parse4(serialize(uri, options), options);
+    else if (typeof uri === "object") uri = parse5(serialize(uri, options), options);
     return uri;
   }
   function resolve2(baseURI, relativeURI, options) {
@@ -30570,8 +30570,8 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
   function resolveComponent(base, relative, options, skipNormalization) {
     const target = {};
     if (!skipNormalization) {
-      base = parse4(serialize(base, options), options);
-      relative = parse4(serialize(relative, options), options);
+      base = parse5(serialize(base, options), options);
+      relative = parse5(serialize(relative, options), options);
     }
     options = options || {};
     if (!options.tolerant && relative.scheme) {
@@ -30820,7 +30820,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
       malformedScheme
     };
   }
-  function parse4(uri, opts) {
+  function parse5(uri, opts) {
     return parseWithStatus(uri, opts).parsed;
   }
   function normalizeString(uri, opts) {
@@ -30855,7 +30855,7 @@ var require_fast_uri = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     resolveComponent,
     equal,
     serialize,
-    parse: parse4
+    parse: parse5
   };
   module.exports = fastUri;
   module.exports.default = fastUri;
@@ -36848,8 +36848,8 @@ function toError(value) {
 
 // src/cli-update.ts
 import { execFile as execFile3 } from "node:child_process";
-import { randomUUID as randomUUID4 } from "node:crypto";
-import { existsSync as existsSync6 } from "node:fs";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { existsSync as existsSync7 } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -37261,7 +37261,7 @@ import { realpathSync as realpathSync3 } from "node:fs";
 import path3 from "node:path";
 
 // src/failure.ts
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
 // src/confine.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -37740,11 +37740,162 @@ async function probeConfinement(platform = process.platform, run = realRun, mode
   }
 }
 
+// src/cooldown-clears.ts
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync as existsSync4,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmdirSync,
+  rmSync as rmSync2
+} from "node:fs";
+import { join as join2 } from "node:path";
+var modelHash = (model) => createHash("sha256").update(model).digest("hex");
+function cooldownFiles(dir) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return readdirSync(dir);
+    } catch (err) {
+      if (err.code === "ENOENT" && !existsSync4(dir)) return [];
+    }
+  }
+}
+function parse3(name) {
+  const match = /^([a-f0-9]{64})-([ae])-([\d.e+-]+)-([a-f0-9]{32})(?:_([a-f0-9]{32}))?$/.exec(name);
+  if (!match || !Number.isFinite(Number(match[3]))) return;
+  return {
+    name,
+    id: match[4],
+    parent: match[5],
+    hash: match[1],
+    estimatesOnly: match[2] === "e",
+    min: Number(match[3])
+  };
+}
+var ClearSnapshot = class {
+  constructor(names, verified) {
+    this.verified = verified;
+    for (const name of names) {
+      const marker = parse3(name);
+      if (!marker) continue;
+      const group = this.byModel.get(marker.hash);
+      if (group) group.push(marker);
+      else this.byModel.set(marker.hash, [marker]);
+    }
+  }
+  verified;
+  byModel = /* @__PURE__ */ new Map();
+  matching(hash2, until, source) {
+    const ids = [];
+    for (const marker of this.byModel.get(hash2) ?? []) {
+      if (until > marker.min && (!marker.estimatesOnly || source === "estimate"))
+        ids.push(marker.id);
+    }
+    return ids.sort();
+  }
+};
+var CooldownClears = class {
+  constructor(dir) {
+    this.dir = dir;
+  }
+  dir;
+  local = /* @__PURE__ */ new Set();
+  markers() {
+    const names = new Set(this.local);
+    const files = this.dir ? cooldownFiles(this.dir) : [];
+    for (const name of files ?? []) if (name[64] === "-") names.add(name);
+    return { names, verified: files !== void 0 };
+  }
+  snapshot() {
+    const { names, verified } = this.markers();
+    return new ClearSnapshot(names, verified);
+  }
+  observe() {
+    const seen = this.snapshot();
+    return (model, until, source) => {
+      const hash2 = modelHash(model);
+      const ids = seen.matching(hash2, until, source);
+      const current = this.snapshot();
+      if (current.matching(hash2, until, source).some((id) => !ids.includes(id))) return;
+      if (!current.verified) return seen.verified ? "unavailable" : "local";
+      if (seen.verified) return ids;
+    };
+  }
+  publish(name) {
+    if (!this.dir) return false;
+    const marker = join2(this.dir, name);
+    let descriptor;
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 448 });
+      descriptor = openSync(marker, "wx", 384);
+    } catch {
+      try {
+        mkdirSync(marker, { recursive: true, mode: 448 });
+        return true;
+      } catch (err) {
+        return err.code === "EEXIST" && existsSync4(marker);
+      }
+    }
+    try {
+      closeSync(descriptor);
+    } catch {
+    }
+    return true;
+  }
+  clear(models, opts = {}, now = 0) {
+    const min = Math.max(0, opts.minUntilMs ?? 0);
+    if (!Number.isFinite(min)) return;
+    const { names: prior } = this.markers();
+    for (const hash2 of new Set(models.map(modelHash))) {
+      const estimatesOnly = opts.keepModelBackoffs === true;
+      const previous = [];
+      let parent;
+      for (const file2 of prior) {
+        if (!file2.startsWith(hash2)) continue;
+        const old = parse3(file2);
+        if (!old || old.hash !== hash2) continue;
+        previous.push(old);
+        if (old.estimatesOnly === estimatesOnly && old.min < min && (!parent || parent.min < old.min))
+          parent = old;
+      }
+      const scope = estimatesOnly ? "e" : "a";
+      const id = randomUUID().replaceAll("-", "");
+      const name = `${hash2}-${scope}-${min}-${id}${parent ? "_" + parent.id : ""}`;
+      const persisted = this.publish(name);
+      if (!persisted) this.local.add(name);
+      const superseded2 = /* @__PURE__ */ new Set();
+      for (const old of previous) {
+        if (old.parent && old.min <= now && (!this.dir || !this.local.has(old.name)))
+          superseded2.add(old.parent);
+      }
+      for (const old of previous) {
+        if (old.min >= min && (!estimatesOnly || old.estimatesOnly) || superseded2.has(old.id))
+          this.remove(old, persisted);
+      }
+    }
+  }
+  remove(marker, persisted) {
+    this.local.delete(marker.name);
+    if (persisted && this.dir) {
+      try {
+        rmSync2(join2(this.dir, marker.name), { force: true });
+      } catch {
+        try {
+          rmdirSync(join2(this.dir, marker.name));
+        } catch {
+        }
+      }
+    }
+  }
+};
+
 // src/quota.ts
 var DEFAULT_COOLDOWN_SEC = 15 * 60;
 var MIN_COOLDOWN_SEC = 60;
 var QUOTA_RE = /RESOURCE_EXHAUSTED|ResourceExhausted|\b(?:code|status|HTTP)[\s:=]*429\b|\b429 Too Many Requests\b|quota (?:exceeded|reached|exhausted)|\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\s+(?:reached|exceeded|exhausted)\b|\bhit your (?:5-hour|five-hour|weekly) (?:usage )?limit\b/im;
-var RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/i;
+var RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/gi;
 var UNIT_SECONDS = { d: 86400, h: 3600, m: 60, s: 1 };
 function parseResetDuration(text2) {
   const trimmed = text2.trim();
@@ -37770,13 +37921,75 @@ function formatDuration(totalSeconds) {
   if (sec || !out) out += `${sec}s`;
   return out;
 }
-function detectQuota(log) {
-  if (!QUOTA_RE.test(log)) return null;
-  const reset = RESET_RE.exec(log)?.[1];
-  const resetSeconds = reset ? parseResetDuration(reset) : void 0;
-  return { resetText: resetSeconds !== void 0 ? reset : void 0, resetSeconds };
+function latestReset(text2) {
+  let latest;
+  for (const match of text2.matchAll(RESET_RE)) {
+    const resetText = match[1];
+    const resetSeconds = parseResetDuration(resetText);
+    if (resetSeconds !== void 0)
+      latest = { resetText, resetSeconds, end: match.index + match[0].length };
+  }
+  return latest;
 }
-var QuotaError = class extends Error {
+var QuotaResetTimes = class {
+  constructor(now = Date.now) {
+    this.now = now;
+  }
+  now;
+  log;
+  terminal;
+  logExpiry;
+  stderrSnapshot = "";
+  stderrStart = 0;
+  stderrEnds = [];
+  // LogTail delivers complete lines, plus any final fragment at flush.
+  observeLog(appended) {
+    const reset = latestReset(appended);
+    if (!reset) return;
+    this.log = this.now();
+    this.logExpiry = Date.now() + reset.resetSeconds * 1e3;
+  }
+  logResetPast(deadline) {
+    return this.logExpiry !== void 0 && this.logExpiry > deadline;
+  }
+  observeTerminal(at = this.now()) {
+    this.terminal = at;
+  }
+  // Record offsets on growth and parse the bounded snapshot once at settlement.
+  // A rolling stderr tail can change without growing once it reaches its cap.
+  observeStderr(text2, dropped = 0) {
+    if (dropped > this.stderrStart) {
+      this.stderrEnds = this.stderrEnds.filter(({ end }) => end > dropped);
+    } else {
+      if (text2 === this.stderrSnapshot) return;
+      if (text2.length <= this.stderrSnapshot.length) this.stderrEnds = [];
+    }
+    if (text2.length) this.stderrEnds.push({ end: dropped + text2.length, at: this.now() });
+    this.stderrStart = dropped;
+    this.stderrSnapshot = text2;
+  }
+  stderrAt(end) {
+    return this.stderrEnds.find((snapshot) => snapshot.end >= this.stderrStart + end)?.at;
+  }
+};
+function detectQuota(log, stderr = "", terminalError = "", times) {
+  const sources = [
+    [terminalError, "terminal"],
+    [stderr, "stderr"],
+    [log, "log"]
+  ];
+  if (!sources.some(([text2]) => QUOTA_RE.test(text2))) return null;
+  for (const [text2, source] of sources) {
+    const latest = latestReset(text2);
+    if (latest) {
+      const { resetText, resetSeconds, end } = latest;
+      const resetAt = source === "stderr" ? times?.stderrAt(end) : times?.[source];
+      return { resetText, resetSeconds, ...resetAt === void 0 ? {} : { resetAt } };
+    }
+  }
+  return { resetText: void 0, resetSeconds: void 0 };
+}
+var QuotaError = class _QuotaError extends Error {
   constructor(model, info) {
     const who = model ?? "agy's default model";
     const when = info.resetText ? ` Quota resets in ${info.resetText}.` : "";
@@ -37787,10 +38000,12 @@ var QuotaError = class extends Error {
     this.name = "QuotaError";
     this.resetSeconds = info.resetSeconds;
     this.resetText = info.resetText;
+    this.resetAt = info.resetAt;
   }
   model;
   resetSeconds;
   resetText;
+  resetAt;
   /** Tokens the exhausted run still spent, when agy reported them. */
   usage;
   usageKnown;
@@ -37801,19 +38016,52 @@ var QuotaError = class extends Error {
   numTurns;
   deniedActions;
   structuredOutput;
+  /** A stall can trigger shutdown before agy reports its final reset. */
+  withReset(info) {
+    if (info?.resetSeconds === void 0) return this;
+    if (info.resetSeconds === this.resetSeconds && info.resetText === this.resetText && info.resetAt === this.resetAt)
+      return this;
+    const { resetText, resetSeconds, resetAt, ...metadata } = this;
+    return Object.assign(new _QuotaError(this.model, info), metadata);
+  }
 };
 var MemoryCooldownStore = class {
-  entries = {};
-  load() {
-    return { ...this.entries };
+  clears = new CooldownClears();
+  observe() {
+    return this.clears.observe();
+  }
+  estimates = /* @__PURE__ */ new Map();
+  backoffs = /* @__PURE__ */ new Map();
+  load(view) {
+    if (view === "estimate") return Object.fromEntries(this.estimates);
+    if (view === "model_backoff") return Object.fromEntries(this.backoffs);
+    const entries = new Map(this.estimates);
+    for (const [model, until] of this.backoffs) {
+      entries.set(model, Math.max(entries.get(model) ?? 0, until));
+    }
+    return Object.fromEntries(entries);
   }
   save(entries) {
-    this.entries = { ...entries };
+    this.estimates.clear();
+    this.backoffs.clear();
+    for (const [model, until] of Object.entries(entries)) this.estimates.set(model, until);
   }
-  clear(models, opts) {
+  record(model, until, now, source, guard) {
+    if (guard && !guard(model, until, source)) return;
+    for (const records2 of [this.estimates, this.backoffs]) {
+      for (const [key, expiry] of records2) if (expiry <= now) records2.delete(key);
+    }
+    const records = source === "model_backoff" ? this.backoffs : this.estimates;
+    records.set(model, Math.max(records.get(model) ?? 0, until));
+  }
+  clear(models, opts, now) {
+    this.clears.clear(models, opts, now);
     const min = opts?.minUntilMs;
     for (const model of models) {
-      if (min === void 0 || (this.entries[model] ?? 0) > min) delete this.entries[model];
+      if (min === void 0 || (this.estimates.get(model) ?? 0) > min) this.estimates.delete(model);
+      if (!opts?.keepModelBackoffs && (min === void 0 || (this.backoffs.get(model) ?? 0) > min)) {
+        this.backoffs.delete(model);
+      }
     }
   }
 };
@@ -37825,35 +38073,33 @@ var CooldownRegistry = class {
   store;
   now;
   /** Entries that have not yet expired, as model -> epoch ms. */
-  live() {
+  live(view) {
     const t = this.now();
-    return Object.fromEntries(Object.entries(this.store.load()).filter(([, until]) => until > t));
+    return Object.fromEntries(
+      Object.entries(this.store.load(view)).filter(([, until]) => until > t)
+    );
   }
-  set(model, resetSeconds) {
-    const entries = this.live();
+  observe() {
+    return { at: this.now(), guard: this.store.observe() };
+  }
+  resetTimes() {
+    return new QuotaResetTimes(this.now);
+  }
+  set(model, resetSeconds, source = "estimate", observation, defer = false) {
     const t = this.now();
     const duration3 = Number.isFinite(resetSeconds) ? resetSeconds : DEFAULT_COOLDOWN_SEC;
-    entries[model] = Math.max(entries[model] ?? 0, t + Math.max(duration3, MIN_COOLDOWN_SEC) * 1e3);
-    this.store.save(entries, t);
+    const failedAt = observation?.at ?? t;
+    const resetAt = observation?.resetAt ?? failedAt;
+    let until = resetAt + Math.max(duration3, MIN_COOLDOWN_SEC) * 1e3;
+    if (source === "model_backoff") until = Math.max(until, failedAt + MIN_COOLDOWN_SEC * 1e3);
+    if (until > t) {
+      const publish = this.store.record(model, until, t, source, observation?.guard, defer);
+      if (publish) return () => publish(this.now());
+    }
   }
   /** Clears recorded cooldowns for `models` once fresh quota or a live success proves they are ready. */
   clear(models, opts) {
-    if (models.length === 0) return;
-    if (this.store.clear) {
-      this.store.clear(models, opts);
-      return;
-    }
-    const min = opts?.minUntilMs;
-    const remove = new Set(models);
-    const entries = this.live();
-    let changed = false;
-    for (const key of Object.keys(entries)) {
-      if (remove.has(key) && (min === void 0 || (entries[key] ?? 0) > min)) {
-        delete entries[key];
-        changed = true;
-      }
-    }
-    if (changed) this.store.save(entries, this.now());
+    if (models.length) this.store.clear(models, opts, this.now());
   }
   // Own keys only: an inherited name such as "toString" is not a cooldown (QUO-5).
   cooling(model) {
@@ -37864,10 +38110,10 @@ var CooldownRegistry = class {
     const until = Object.hasOwn(live, model) ? live[model] : void 0;
     return formatDuration(until === void 0 ? 0 : (until - this.now()) / 1e3);
   }
-  /** Every active cooldown, for the status tool. */
-  active() {
+  /** Status uses the default view. Reconciliation only considers estimates. */
+  active(view) {
     const t = this.now();
-    return Object.entries(this.live()).map(([model, until]) => ({ model, secondsLeft: Math.round((until - t) / 1e3) })).sort((a, b) => b.secondsLeft - a.secondsLeft);
+    return Object.entries(this.live(view)).map(([model, until]) => ({ model, secondsLeft: Math.round((until - t) / 1e3) })).sort((a, b) => b.secondsLeft - a.secondsLeft);
   }
 };
 
@@ -37998,7 +38244,7 @@ function kindOf(text2, structured) {
   return structured ?? fromText ?? "agy_error";
 }
 function emptyResponseMessage(conversationId, stderr) {
-  const store = join2(
+  const store = join3(
     AGY_STATE_DIR,
     "antigravity-cli",
     "conversations",
@@ -38526,7 +38772,11 @@ var ModelRegistry = class {
     this.freshUntil = 0;
     this.generation++;
   }
-  async available() {
+  /** The last settled listing, even at zero TTL. Invalidation clears it without a new probe. */
+  settledListing() {
+    return this.listing;
+  }
+  async available(options = {}) {
     const now = this.cache.now ?? Date.now;
     if (this.listing && now() < this.freshUntil) return this.listing;
     this.pending ??= this.fetchListing().then(
@@ -38553,6 +38803,7 @@ var ModelRegistry = class {
     const outcome = await pending;
     if (generation !== this.generation) {
       if (!this.pending && this.settledGeneration === this.generation) return this.listing;
+      if (options.restartOnInvalidation === false) return null;
       return this.available();
     }
     if (this.pending === pending) this.pending = null;
@@ -38638,6 +38889,7 @@ var ModelRegistry = class {
 import { randomBytes as randomBytes3 } from "node:crypto";
 
 // src/envelope.ts
+import { isDeepStrictEqual } from "node:util";
 var EMPTY_USAGE = {
   inputTokens: 0,
   outputTokens: 0,
@@ -38765,22 +39017,64 @@ function streamEvent(o) {
   }
   return { kind: "other", event };
 }
-function parseStreamEvents(chunk) {
+var ENVELOPE_KEYS = ["conversation_id", "response", "error", "num_turns", "usage"];
+var isBareEnvelope = (o) => !("event" in o) && ENVELOPE_KEYS.some((key) => key in o);
+function observedSpend(previous, current) {
+  if (previous.totalTokens > current.totalTokens) return previous;
+  return Object.values(current).some(Boolean) ? current : previous;
+}
+function repeatedResult(previous, current) {
+  const output2 = current.response.trim() || !previous.response.trim() ? current : previous;
+  return {
+    ...current,
+    response: output2.response,
+    conversationId: output2.conversationId ?? current.conversationId ?? previous.conversationId,
+    numTurns: Math.max(previous.numTurns, current.numTurns),
+    usage: observedSpend(previous.usage, current.usage),
+    usageKnown: false,
+    deniedActions: current.deniedActions.length ? current.deniedActions : previous.deniedActions,
+    ...current.structuredOutput === void 0 && previous.structuredOutput !== void 0 ? { structuredOutput: previous.structuredOutput } : {}
+  };
+}
+function parseStreamEvents(chunk, eof = false, previous) {
   const lines = chunk.split("\n");
-  const rest = lines.pop() ?? "";
+  const rest = eof ? "" : lines.pop() ?? "";
   const events = [];
-  for (const line of lines) {
+  let malformed = previous?.malformed ?? false;
+  let duplicateResult = previous?.duplicateResult ?? false;
+  let envelope = previous?.envelope ?? null;
+  for (const [index, line] of lines.entries()) {
     const o = decodeObject(line);
-    const ev = o && streamEvent(o);
-    if (ev) events.push(ev);
+    if (!o) {
+      if (line.includes("{") || line.includes('"step_update"') || eof && index === lines.length - 1 && line.trim())
+        malformed = true;
+      continue;
+    }
+    const ev = streamEvent(o);
+    if (ev) {
+      events.push(ev);
+      if (ev.kind === "step" && !ev.stepType) malformed = true;
+    }
+    const result = ev?.kind === "result" ? ev.envelope : isBareEnvelope(o) ? shape(o) : null;
+    if (result && envelope && isDeepStrictEqual(result, envelope)) {
+      malformed = true;
+    } else if (result) {
+      const raw = ev?.kind === "result" ? o.result : o;
+      if (envelope) duplicateResult = true;
+      if (duplicateResult || "usage" in raw && !result.usageKnown || "num_turns" in raw && !result.numTurnsKnown)
+        malformed = true;
+      envelope = envelope ? repeatedResult(envelope, result) : result;
+    } else if (!ev) {
+      malformed = true;
+    }
   }
-  return { events, rest };
+  return { events, rest, malformed, envelope, duplicateResult };
 }
 
 // src/runner-args.ts
-import { lstatSync as lstatSync2, mkdtempSync as mkdtempSync2, readdirSync, rmSync as rmSync2 } from "node:fs";
+import { lstatSync as lstatSync2, mkdtempSync as mkdtempSync2, readdirSync as readdirSync2, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import path4 from "node:path";
 
 // src/identity.ts
@@ -38828,14 +39122,14 @@ function makeLogPath() {
   if (!logDir || !isUsableLogDir(logDir)) {
     logDir = mkdtempSync2(path4.join(tmpdir2(), `${LOG_DIR_PREFIX}${process.pid}-`));
   }
-  return path4.join(logDir, `${randomUUID()}.log`);
+  return path4.join(logDir, `${randomUUID2()}.log`);
 }
 function removeLogDir() {
   const dir = logDir;
   logDir = void 0;
   if (!dir) return;
   try {
-    rmSync2(dir, { recursive: true, force: true });
+    rmSync3(dir, { recursive: true, force: true });
   } catch {
   }
 }
@@ -38852,7 +39146,7 @@ function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
   const uid = getUid();
   let names;
   try {
-    names = readdirSync(dir);
+    names = readdirSync2(dir);
   } catch {
     return;
   }
@@ -38862,7 +39156,7 @@ function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
     const full = path4.join(dir, name);
     try {
       if (lstatSync2(full).uid !== uid) continue;
-      rmSync2(full, { recursive: true, force: true });
+      rmSync3(full, { recursive: true, force: true });
     } catch {
     }
   }
@@ -39737,10 +40031,10 @@ var Admission = class {
 import { randomBytes as randomBytes2 } from "node:crypto";
 import {
   chmodSync,
-  mkdirSync as mkdirSync2,
-  readdirSync as readdirSync3,
+  mkdirSync as mkdirSync3,
+  readdirSync as readdirSync4,
   readFileSync as readFileSync4,
-  rmSync as rmSync4,
+  rmSync as rmSync5,
   statSync as statSync4,
   writeFileSync as writeFileSync2
 } from "node:fs";
@@ -39748,16 +40042,18 @@ import path7 from "node:path";
 
 // src/cooldown-store.ts
 import {
-  existsSync as existsSync4,
-  mkdirSync,
-  readdirSync as readdirSync2,
+  existsSync as existsSync5,
+  lstatSync as lstatSync3,
+  mkdirSync as mkdirSync2,
+  readdirSync as readdirSync3,
   readFileSync as readFileSync2,
   renameSync,
-  rmSync as rmSync3,
+  rmSync as rmSync4,
   statSync as statSync3,
+  unlinkSync,
   writeFileSync
 } from "node:fs";
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID3 } from "node:crypto";
 import { homedir as homedir3 } from "node:os";
 import path6 from "node:path";
 var WIN_RETRYABLE_RENAME_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
@@ -39795,28 +40091,94 @@ function cacheDir(env = process.env) {
 function legacyCacheDir(env = process.env) {
   return path6.join(env.XDG_CACHE_HOME || path6.join(homedir3(), ".cache"), LEGACY_SERVER_NAME);
 }
-function parse3(raw) {
-  const v = JSON.parse(raw);
-  if (typeof v !== "object" || v === null) return {};
-  return Object.fromEntries(
-    Object.entries(v).filter(
+function parse4(raw) {
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { entries: {} };
+  const record2 = value;
+  const entries = Object.fromEntries(
+    Object.entries(record2).filter(
       (e) => typeof e[1] === "number" && Number.isFinite(e[1])
     )
   );
+  const models = Object.keys(entries);
+  const observed = models.length === 1 ? record2[models[0] + ":clears"] : void 0;
+  return Array.isArray(observed) && observed.every((id) => typeof id === "string") ? { entries, observed } : { entries };
 }
-var RECORD_FILE_RE = /^([a-f0-9]{64})\.([\d.e+-]+)\.json$/;
-function parseRecordUntil(file2) {
+var RECORD_FILE_RE = /^([a-f0-9]{64}\.\+?)([\d.e+-]+?)(?:--(\d+))?\.json$/;
+function publicationName(name, clears) {
+  if (!clears.length) return name;
+  const digest = createHash2("sha256").update(clears.join(",")).digest("hex").slice(0, 32);
+  return name.slice(0, -5) + "--" + BigInt("0x" + digest) + ".json";
+}
+function parseRecordName(file2) {
   const match = RECORD_FILE_RE.exec(file2);
-  if (!match) return void 0;
-  const until = Number(match[2]);
-  return Number.isFinite(until) ? until : void 0;
+  if (!match) return;
+  const value = Number(match[2]);
+  const until = Number.isFinite(value) ? value : void 0;
+  const generation = match[3] ? "observed" : file2.slice(65, -5) === String(value) ? "legacy" : "first";
+  return { key: match[1], until, generation };
 }
-function merge2(a, b) {
-  const out = { ...a };
-  for (const [model, until] of Object.entries(b)) {
-    if (until > (out[model] ?? 0)) out[model] = until;
+function recordKey(model, source) {
+  const hash2 = modelHash(model);
+  return source === "model_backoff" ? hash2 + ".+" : hash2 + ".";
+}
+function recordName(model, until, source, clears) {
+  const value = source === "estimate" ? "0" + until : String(until);
+  return publicationName(`${recordKey(model, source)}${value}.json`, clears);
+}
+function recordBody(model, until, clears) {
+  const record2 = { [model]: until };
+  if (clears.length) record2[model + ":clears"] = clears;
+  return JSON.stringify(record2);
+}
+function recordSource(name) {
+  return name[65] === "+" ? "model_backoff" : "estimate";
+}
+function superseded(name, until, observed, snapshot) {
+  return snapshot.matching(name.slice(0, 64), until, recordSource(name)).some((id) => !observed.includes(id));
+}
+function prepareCooldownRollback(dir = cacheDir()) {
+  if (!path6.isAbsolute(dir)) throw new Error("Expected an absolute cache directory.");
+  const records = path6.join(dir, "cooldowns.d");
+  for (const folder of [dir, records]) {
+    const info = lstatSync3(folder, { throwIfNoEntry: false });
+    if (!info) return 0;
+    if (!info.isDirectory()) throw new Error("Expected a cache directory.");
   }
-  return out;
+  const remaining = new Set(readdirSync3(records));
+  const snapshot = new ClearSnapshot(remaining, true);
+  const obsolete = /* @__PURE__ */ new Map();
+  for (const file2 of remaining) {
+    const name = parseRecordName(file2);
+    if (!name || name.generation === "legacy") continue;
+    const { until } = name;
+    const source = recordSource(file2);
+    if (until === void 0) throw new Error("Invalid cooldown expiry.");
+    if (!snapshot.matching(file2.slice(0, 64), until, source).length) continue;
+    const full = path6.join(records, file2);
+    const info = lstatSync3(full);
+    if (!info.isFile() || info.size > 1024 * 1024) throw new Error("Invalid cooldown file.");
+    const raw = readFileSync2(full, "utf8");
+    const { entries, observed = [] } = parse4(raw);
+    const models = Object.keys(entries);
+    const model = models[0];
+    if (!model || models.length !== 1 || // Legacy reads tolerate extra fields. Removal requires our exact format.
+    !observed.every((id) => /^[a-f0-9]{32}$/.test(id)) || raw !== recordBody(model, until, observed) || file2 !== recordName(model, until, source, observed))
+      throw new Error("Inconsistent cooldown file.");
+    if (superseded(file2, until, observed, snapshot)) obsolete.set(file2, info);
+  }
+  for (const [file2, prior] of obsolete) {
+    const full = path6.join(records, file2);
+    const current = lstatSync3(full);
+    if (!current.isFile() || current.ino !== prior.ino || current.dev !== prior.dev || current.size !== prior.size || current.ctimeMs !== prior.ctimeMs || current.mtimeMs !== prior.mtimeMs)
+      throw new Error("Cooldown record changed during rollback.");
+    unlinkSync(full);
+    remaining.delete(file2);
+  }
+  const after = readdirSync3(records);
+  if (after.length !== remaining.size || after.some((file2) => !remaining.has(file2)))
+    throw new Error("Cache changed during rollback.");
+  return obsolete.size;
 }
 var FileCooldownStore = class {
   constructor(dir, legacyDir, renameOpts) {
@@ -39825,173 +40187,233 @@ var FileCooldownStore = class {
     const previousDir = legacyDir ?? (dir === void 0 ? legacyCacheDir() : void 0);
     this.readDirs = [.../* @__PURE__ */ new Set([currentDir, ...previousDir === void 0 ? [] : [previousDir]])];
     this.recordsDir = path6.join(currentDir, "cooldowns.d");
+    this.clears = new CooldownClears(this.recordsDir);
   }
   renameOpts;
   readDirs;
   recordsDir;
-  own = {};
+  clears;
+  // Equal expiries can straddle a peer clear. Keep their guards independent
+  // while disk scans cannot determine which observation is still valid.
+  pending = /* @__PURE__ */ new Set();
+  deferred = /* @__PURE__ */ new Set();
   fileCache = /* @__PURE__ */ new Map();
-  cachedDisk;
   read(file2) {
     try {
-      return parse3(readFileSync2(file2, "utf8"));
+      return parse4(readFileSync2(file2, "utf8")).entries;
     } catch {
       return {};
     }
   }
   readCached(file2) {
-    let st;
     try {
-      st = statSync3(file2);
-    } catch {
-      return { exists: false, changed: this.fileCache.delete(file2) };
-    }
-    const hit = this.fileCache.get(file2);
-    if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs) {
-      return { exists: true, entries: hit.entries, changed: false };
-    }
-    let raw;
-    try {
-      raw = readFileSync2(file2, "utf8");
+      const { ino, size, mtimeMs, ctimeMs } = statSync3(file2);
+      const hit = this.fileCache.get(file2);
+      if (hit && hit.ino === ino && hit.size === size && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs)
+        return hit;
+      const parsed = parse4(readFileSync2(file2, "utf8"));
+      const data = { ino, size, mtimeMs, ctimeMs, ...parsed };
+      this.fileCache.set(file2, data);
+      return data;
     } catch {
       this.fileCache.delete(file2);
-      return { exists: false, changed: true };
+      return void 0;
     }
-    let entries;
-    try {
-      entries = parse3(raw);
-    } catch {
-      entries = {};
-    }
-    this.fileCache.set(file2, {
-      ino: st.ino,
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-      ctimeMs: st.ctimeMs,
-      entries
-    });
-    return { exists: true, entries, changed: true };
   }
   records(dir = this.recordsDir) {
-    try {
-      return readdirSync2(dir).filter((file2) => RECORD_FILE_RE.test(file2));
-    } catch {
-      return [];
-    }
+    return (cooldownFiles(dir) ?? []).filter((file2) => RECORD_FILE_RE.test(file2));
   }
-  fromDisk() {
+  fromDisk(source) {
     const present = /* @__PURE__ */ new Set();
-    const chunks = [];
-    let changed = this.cachedDisk === void 0;
-    for (const dir of this.readDirs) {
-      const snapshot = path6.join(dir, "cooldowns.json");
-      const snapRes = this.readCached(snapshot);
-      if (snapRes.exists) {
-        present.add(snapshot);
-        chunks.push(snapRes.entries);
+    const entries = /* @__PURE__ */ new Map();
+    const include = (data) => {
+      for (const [model, until] of Object.entries(data.entries)) {
+        if (until > (entries.get(model) ?? 0)) entries.set(model, until);
       }
-      if (snapRes.changed) changed = true;
+    };
+    for (const dir of this.readDirs) {
+      const legacy = path6.join(dir, "cooldowns.json");
+      const data = this.readCached(legacy);
+      if (data) {
+        present.add(legacy);
+        if (source !== "model_backoff") include(data);
+      }
       const recordsDir = path6.join(dir, "cooldowns.d");
+      let current;
       for (const file2 of this.records(recordsDir)) {
         const full = path6.join(recordsDir, file2);
-        const recRes = this.readCached(full);
-        if (recRes.exists) {
-          present.add(full);
-          chunks.push(recRes.entries);
+        present.add(full);
+        if (source && recordSource(file2) !== source) continue;
+        const record2 = this.readCached(full);
+        if (!record2) continue;
+        if (recordsDir === this.recordsDir) {
+          const name = parseRecordName(file2);
+          if (name?.until === void 0) continue;
+          if (name.generation !== "legacy") {
+            current ??= this.clears.snapshot();
+            if (!current.verified) continue;
+            const observed = name.generation === "first" ? [] : record2.observed;
+            if (!observed || superseded(file2, name.until, observed, current)) continue;
+          }
         }
-        if (recRes.changed) changed = true;
+        include(record2);
       }
     }
-    for (const cachedPath of this.fileCache.keys()) {
-      if (!present.has(cachedPath)) {
-        this.fileCache.delete(cachedPath);
-        changed = true;
-      }
+    for (const file2 of this.fileCache.keys()) {
+      if (!present.has(file2)) this.fileCache.delete(file2);
     }
-    if (!changed && this.cachedDisk !== void 0) return this.cachedDisk;
-    let entries = {};
-    for (const chunk of chunks) entries = merge2(entries, chunk);
-    this.cachedDisk = entries;
     return entries;
   }
-  load() {
-    return merge2(this.fromDisk(), this.own);
+  observe() {
+    return this.clears.observe();
+  }
+  revalidate(view) {
+    const visible = [];
+    for (const entries of [this.pending, this.deferred]) {
+      for (const entry of entries) {
+        const state = entry.guard(entry.model, entry.until, entry.source);
+        if (state === void 0) entries.delete(entry);
+        else if (state !== "unavailable" || view === "routing" && entry.source === "model_backoff")
+          visible.push(entry);
+      }
+    }
+    return visible;
+  }
+  load(view) {
+    const visible = this.revalidate(view);
+    const source = view === "routing" ? void 0 : view;
+    const entries = this.fromDisk(source);
+    for (const { model, until, source: kind } of visible) {
+      if (source && source !== kind) continue;
+      if (until > (entries.get(model) ?? 0)) entries.set(model, until);
+    }
+    return Object.fromEntries(entries);
+  }
+  record(model, until, now, source, guard = this.observe(), defer = false) {
+    if (defer) {
+      if (!Number.isFinite(until) || until <= now || guard(model, until, source) === void 0)
+        return;
+      const entry = { model, until, source, guard };
+      this.deferred.add(entry);
+      return (at = now) => {
+        if (!this.deferred.delete(entry) || until <= at) return;
+        this.pending.add(entry);
+        this.flush(at);
+      };
+    }
+    this.queue(model, until, source, guard);
+    this.flush(now);
   }
   save(entries, now) {
-    this.own = merge2(this.own, entries);
-    for (const [model, until] of Object.entries(this.own)) {
-      if (!Number.isFinite(until) || until <= now) delete this.own[model];
+    const guard = this.observe();
+    for (const [model, until] of Object.entries(entries))
+      this.queue(model, until, "estimate", guard);
+    this.flush(now);
+  }
+  queue(model, until, source, guard) {
+    if (!Number.isFinite(until) || until <= 0) return;
+    this.pending.add({ model, until, source, guard });
+  }
+  flush(now) {
+    this.revalidate();
+    for (const entry of this.pending) {
+      if (entry.until <= now) this.pending.delete(entry);
     }
     try {
-      mkdirSync(this.recordsDir, { recursive: true, mode: 448 });
+      mkdirSync2(this.recordsDir, { recursive: true, mode: 448 });
     } catch {
       return;
     }
-    for (const [model, until] of Object.entries(this.own)) this.write(model, until);
+    for (const entry of this.pending) {
+      if (this.write(entry)) this.pending.delete(entry);
+    }
     for (const file2 of this.records()) {
       const fullPath = path6.join(this.recordsDir, file2);
-      const parsedUntil = parseRecordUntil(file2);
+      const parsedUntil = parseRecordName(file2)?.until;
       const expired = parsedUntil !== void 0 ? parsedUntil <= now : (() => {
         const stored = Object.values(this.read(fullPath));
         return stored.length > 0 && stored.every((until) => until <= now);
       })();
       if (expired) {
         try {
-          rmSync3(fullPath, { force: true });
+          rmSync4(fullPath, { force: true });
           this.fileCache.delete(fullPath);
-          this.cachedDisk = void 0;
         } catch {
         }
       }
     }
   }
-  clear(models, opts) {
+  clear(models, opts, now) {
     if (models.length === 0) return;
-    const min = opts?.minUntilMs;
-    const hashes = /* @__PURE__ */ new Set();
+    this.clears.clear(models, opts, now);
+    const keys = /* @__PURE__ */ new Set();
     for (const model of models) {
-      if (min === void 0 || (this.own[model] ?? 0) > min) delete this.own[model];
-      hashes.add(createHash("sha256").update(model).digest("hex"));
+      keys.add(recordKey(model, "estimate"));
+      if (!opts?.keepModelBackoffs) keys.add(recordKey(model, "model_backoff"));
     }
-    for (const file2 of this.records()) {
-      const prefix = file2.slice(0, 64);
-      if (!hashes.has(prefix)) continue;
-      const fullPath = path6.join(this.recordsDir, file2);
-      if (min !== void 0) {
-        const parsedUntil = parseRecordUntil(file2);
-        if (parsedUntil !== void 0) {
-          if (!(parsedUntil > min)) continue;
-        } else {
-          const stored = Object.values(this.read(fullPath));
-          if (stored.length > 0 && !stored.some((until) => until > min)) continue;
-        }
+    this.revalidate();
+    const staged = cooldownFiles(this.recordsDir);
+    if (!staged) return;
+    const beforeRename = this.clears.snapshot();
+    if (!beforeRename.verified) return;
+    for (const tmp of staged) {
+      const name = /^(.+\.json)\.\d+\.[0-9a-f-]{36}\.tmp$/.exec(tmp)?.[1];
+      if (name) this.removeCleared(tmp, name, keys, beforeRename, opts?.minUntilMs);
+    }
+    const published = this.records();
+    const afterRename = this.clears.snapshot();
+    if (!afterRename.verified) return;
+    for (const file2 of published)
+      this.removeCleared(file2, file2, keys, afterRename, opts?.minUntilMs);
+  }
+  removeCleared(file2, name, keys, current, min) {
+    const record2 = parseRecordName(name);
+    if (!record2 || !keys.has(record2.key)) return;
+    const fullPath = path6.join(this.recordsDir, file2);
+    const { until } = record2;
+    if (min !== void 0) {
+      if (until !== void 0) {
+        if (!(until > min)) return;
+      } else {
+        const stored = Object.values(this.read(fullPath));
+        if (stored.length > 0 && !stored.some((expiry) => expiry > min)) return;
       }
-      try {
-        rmSync3(fullPath, { force: true });
-        this.fileCache.delete(fullPath);
-        this.cachedDisk = void 0;
-      } catch {
+    }
+    try {
+      if (record2.generation === "observed" && until !== void 0) {
+        const { observed } = parse4(readFileSync2(fullPath, "utf8"));
+        if (!observed || !superseded(name, until, observed, current)) return;
       }
+      rmSync4(fullPath, { force: true });
+      this.fileCache.delete(fullPath);
+    } catch {
     }
   }
-  write(model, until) {
-    const key = createHash("sha256").update(model).digest("hex");
-    const file2 = path6.join(this.recordsDir, `${key}.${until}.json`);
-    if (existsSync4(file2)) return;
-    const tmp = `${file2}.${process.pid}.${randomUUID2()}.tmp`;
+  write({ model, until, source, guard }) {
+    const clears = guard(model, until, source);
+    if (!Array.isArray(clears)) return clears === void 0;
+    const file2 = path6.join(this.recordsDir, recordName(model, until, source, clears));
+    if (existsSync5(file2)) return true;
+    const tmp = `${file2}.${process.pid}.${randomUUID3()}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify({ [model]: until }), {
+      writeFileSync(tmp, recordBody(model, until, clears), {
         encoding: "utf8",
         mode: 384,
         flag: "wx"
       });
+      const current = guard(model, until, source);
+      if (!Array.isArray(current)) {
+        rmSync4(tmp, { force: true });
+        return current === void 0;
+      }
       renameAtomicSync(tmp, file2, this.renameOpts);
-      this.cachedDisk = void 0;
+      return true;
     } catch {
       try {
-        rmSync3(tmp, { force: true });
+        rmSync4(tmp, { force: true });
       } catch {
       }
+      return false;
     }
   }
 };
@@ -40000,18 +40422,19 @@ var FileCooldownStore = class {
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { readFileSync as readFileSync3 } from "node:fs";
 import { win32 as win322 } from "node:path";
-function parseLinuxProcStatStart(stat7) {
-  const closeParen = stat7.lastIndexOf(")");
+function parseLinuxProcStatStart(stat8) {
+  const closeParen = stat8.lastIndexOf(")");
   if (closeParen < 0) return void 0;
-  const rest = stat7.slice(closeParen + 1).trim();
+  const rest = stat8.slice(closeParen + 1).trim();
   if (!rest) return void 0;
   const fields = rest.split(/\s+/);
   const startTicks = fields[19];
   if (!startTicks || !/^\d+$/.test(startTicks)) return void 0;
   return `linux:${startTicks}`;
 }
-function defaultExecPs(pid, env) {
-  const res = spawnSync2("ps", ["-o", "lstart=", "-p", String(pid)], {
+function defaultExecPs(pid, env, requireRunning = false) {
+  const columns = requireRunning ? "state=,lstart=" : "lstart=";
+  const res = spawnSync2("ps", ["-o", columns, "-p", String(pid)], {
     encoding: "utf8",
     timeout: 1500,
     env: { ...env, TZ: "UTC", LC_ALL: "C" }
@@ -40058,8 +40481,10 @@ function readProcessStartToken(pid, deps = {}) {
   const env = deps.env ?? process.env;
   if (platform === "linux") {
     try {
-      const stat7 = (deps.readProcStat ?? ((p) => readFileSync3(`/proc/${p}/stat`, "utf8")))(pid);
-      return parseLinuxProcStatStart(stat7);
+      const stat8 = (deps.readProcStat ?? ((p) => readFileSync3(`/proc/${p}/stat`, "utf8")))(pid);
+      if (deps.requireRunning && /^[ZXx]/.test(stat8.slice(stat8.lastIndexOf(")") + 1).trimStart()))
+        return "gone";
+      return parseLinuxProcStatStart(stat8);
     } catch (err) {
       const code = err.code;
       if (code === "ENOENT" || code === "ESRCH") return "gone";
@@ -40074,9 +40499,15 @@ function readProcessStartToken(pid, deps = {}) {
     if (/cannot find a process/i.test(res2.stderr)) return "gone";
     return void 0;
   }
-  const res = (deps.execPs ?? defaultExecPs)(pid, env);
+  const res = (deps.execPs ?? defaultExecPs)(pid, env, deps.requireRunning);
   if (res.error) return void 0;
-  const out = res.stdout.trim().replace(/\s+/g, " ");
+  let out = res.stdout.trim().replace(/\s+/g, " ");
+  if (deps.requireRunning && res.status === 0) {
+    const space = out.indexOf(" ");
+    if (space < 1) return void 0;
+    if (/^[ZXx]/.test(out)) return "gone";
+    out = out.slice(space + 1);
+  }
   if (res.status === 0 && out) return `posix:${out}`;
   if (res.status !== 0 && !out && !res.stderr.trim()) return "gone";
   return void 0;
@@ -40264,7 +40695,7 @@ var FileRunStore = class {
     const file2 = this.fileFor(record2.runId);
     if (!file2) return false;
     try {
-      mkdirSync2(this.dir, { recursive: true, mode: 448 });
+      mkdirSync3(this.dir, { recursive: true, mode: 448 });
       try {
         chmodSync(this.dir, 448);
       } catch {
@@ -40275,7 +40706,7 @@ var FileRunStore = class {
           writeFileSync2(tmp, JSON.stringify(record2), { encoding: "utf8", mode: 384 });
           renameAtomicSync(tmp, file2, this.renameOpts);
         } catch (err) {
-          rmSync4(tmp, { force: true });
+          rmSync5(tmp, { force: true });
           throw err;
         }
       };
@@ -40373,7 +40804,7 @@ var FileRunStore = class {
   list(limit = 50) {
     let names;
     try {
-      names = readdirSync3(this.dir);
+      names = readdirSync4(this.dir);
     } catch {
       this.cache.clear();
       this.cachedBytes = 0;
@@ -40419,16 +40850,16 @@ var FileRunStore = class {
       if (!unresumedPaused) keptTerminal++;
       if (stamp < cutoff || !unresumedPaused && keptTerminal > this.maxRecords) {
         const file2 = this.fileFor(rec.runId);
-        if (file2) rmSync4(file2, { force: true });
+        if (file2) rmSync5(file2, { force: true });
         try {
-          rmSync4(path7.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
+          rmSync5(path7.join(this.checkpointDir(), `${rec.runId}.json`), { force: true });
         } catch {
         }
       }
     }
     let names;
     try {
-      names = readdirSync3(this.dir);
+      names = readdirSync4(this.dir);
     } catch {
       return;
     }
@@ -40444,7 +40875,7 @@ var FileRunStore = class {
       } catch {
         old = false;
       }
-      if (old) rmSync4(full, { force: true });
+      if (old) rmSync5(full, { force: true });
     }
   }
 };
@@ -40819,6 +41250,23 @@ function notContinued(acc, next) {
   }
   return void 0;
 }
+var STEERED_INTERRUPT = "steered_interrupt";
+function cutOff(acc) {
+  const message = "The turn was interrupted for a steering message, and no turn continued it.";
+  const text2 = [message, acc.note].filter(Boolean).join(" ");
+  return Object.assign(new AgyFailure("agy_error", text2, acc.model), {
+    conversationId: acc.sessionId,
+    partialOutput: acc.output,
+    // Every turn so far is already accepted; there is no text of a further one.
+    steerTurnPartial: "",
+    usage: acc.usage,
+    usageKnown: acc.usageKnown,
+    numTurns: acc.numTurns,
+    attempts: acc.attempts,
+    deniedActions: acc.deniedActions,
+    finishedReason: acc.finishedReason
+  });
+}
 async function continueWithSteers(o) {
   let acc = o.first;
   let turn = 1;
@@ -40843,14 +41291,19 @@ async function continueWithSteers(o) {
     o.box.sending(batch);
     persist();
     let next;
+    let unheard;
     try {
       if (o.signal.aborted) throw markNotStarted(new AbortError());
-      next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId, {
-        ...o.maxTokens !== void 0 ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {},
-        ...o.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens } : {},
-        timeoutSec: Math.floor(o.secondsLeft()),
-        spent: acc.usage
-      });
+      ({ unheard, ...next } = await o.runTurn(
+        steerPrompt(batch.map((e) => e.text)),
+        acc.sessionId,
+        {
+          ...o.maxTokens !== void 0 ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {},
+          ...o.maxCacheReadTokens !== void 0 ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens } : {},
+          timeoutSec: Math.floor(o.secondsLeft()),
+          spent: acc.usage
+        }
+      ));
     } catch (err) {
       const failure2 = err;
       const cause = failure2?.cause;
@@ -40861,11 +41314,12 @@ async function continueWithSteers(o) {
         usage: attempt.usage ? addUsage(acc.usage, attempt.usage) : acc.usage,
         usageKnown: acc.usageKnown !== false && (unsent || attempt.usageKnown === true && !!attempt.usage),
         numTurns: acc.numTurns + (attempt.numTurns ?? 0),
-        attempts: [...acc.attempts, ...attempt.attempts ?? []]
+        attempts: [...acc.attempts, ...attempt.attempts ?? []],
+        deniedActions: [...acc.deniedActions, ...attempt.deniedActions ?? []]
       };
       const reason = o.signal.aborted ? "the run was cancelled during the steering turn" : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
       lose(batch, reason, !unsent);
-      if (o.signal.aborted || unconfirmed) {
+      if (o.signal.aborted || unconfirmed || acc.finishedReason === STEERED_INTERRUPT) {
         const partial2 = attempt.partialOutput ?? "";
         const joined = partial2 ? `${acc.output}
 
@@ -40874,7 +41328,8 @@ async function continueWithSteers(o) {
 ${partial2}` : acc.output;
         const metadata = {
           ...totals,
-          conversationId: attempt.conversationId ?? acc.sessionId,
+          // The run's own: a failed turn can name another conversation, without this work.
+          conversationId: acc.sessionId,
           partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
           ...unconfirmed ? { treeKillUnconfirmed: true } : {},
           ...unsent ? { finishedReason: "interrupted" } : {}
@@ -40890,20 +41345,24 @@ ${partial2}` : acc.output;
     const lost = notContinued(acc, next);
     if (lost) {
       lose(batch, lost);
+      o.onTurnRejected?.();
       acc = {
         ...acc,
         usage: addUsage(acc.usage, next.usage),
         usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
+        deniedActions: [...acc.deniedActions, ...next.deniedActions],
         note: noted(lost)
       };
       break;
     }
-    o.box.delivered(batch, turn);
+    if (unheard) o.box.drop(batch, "interrupted before agy confirmed the message", true);
+    else o.box.delivered(batch, turn);
     persist();
     acc = mergeTurns(acc, next, turn, o.maxOutputChars);
     o.onTurnMerged?.(turn, next);
     turn += 1;
   }
+  if (acc.finishedReason === STEERED_INTERRUPT) throw cutOff(acc);
   const log = o.box.log(o.runId);
   return log ? { ...acc, steering: log } : acc;
 }
@@ -42960,14 +43419,14 @@ function loadConfig(env = process.env) {
 }
 
 // src/update.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import {
   accessSync,
   constants as fsConstants,
-  existsSync as existsSync5,
-  mkdirSync as mkdirSync3,
+  existsSync as existsSync6,
+  mkdirSync as mkdirSync4,
   readFileSync as readFileSync5,
-  rmSync as rmSync5,
+  rmSync as rmSync6,
   statSync as statSync5,
   writeFileSync as writeFileSync3
 } from "node:fs";
@@ -43016,15 +43475,15 @@ function compareSemver(a, b) {
 }
 function detectInstallKind(packageRoot = path10.resolve(path10.dirname(fileURLToPath(import.meta.url)), ".."), env = process.env, opts = {}) {
   const resolved = path10.resolve(packageRoot);
-  if (existsSync5(path10.join(resolved, ".git"))) return "checkout";
-  if ((opts.hasDockerEnv ?? (() => existsSync5("/.dockerenv")))() || Boolean(env.container))
+  if (existsSync6(path10.join(resolved, ".git"))) return "checkout";
+  if ((opts.hasDockerEnv ?? (() => existsSync6("/.dockerenv")))() || Boolean(env.container))
     return "container";
   const normalized = resolved.split(path10.sep).join("/");
   if (normalized.includes("/_npx/")) return "npx";
   const nmIdx = normalized.lastIndexOf("/node_modules/");
   if (nmIdx === -1) return "readonly";
   const parent = resolved.slice(0, nmIdx) || path10.sep;
-  if (existsSync5(path10.join(parent, "package.json"))) return "local";
+  if (existsSync6(path10.join(parent, "package.json"))) return "local";
   const isWritable = opts.isWritable ?? ((dir) => {
     try {
       accessSync(dir, fsConstants.W_OK);
@@ -43114,15 +43573,15 @@ var FileUpdateCache = class {
   }
   save(entry) {
     try {
-      mkdirSync3(path10.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.${randomUUID3()}.tmp`;
+      mkdirSync4(path10.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.${randomUUID4()}.tmp`;
       try {
         writeFileSync3(tmp, JSON.stringify(entry, null, 2), "utf8");
         renameAtomicSync(tmp, this.file, this.renameOpts);
         this.memo = { stat: pickStat(statSync5(this.file)), entry: { ...entry } };
       } catch {
         this.memo = void 0;
-        rmSync5(tmp, { force: true });
+        rmSync6(tmp, { force: true });
       }
     } catch {
       this.memo = void 0;
@@ -43556,7 +44015,7 @@ function resolveExecInvocation(cmd, args, deps = {}) {
     return { file: cmd, args: [...args] };
   }
   const execPath = deps.execPath ?? process.execPath;
-  const exists = deps.exists ?? existsSync6;
+  const exists = deps.exists ?? existsSync7;
   if (path11.win32.basename(cmd).toLowerCase() === "npm.cmd") {
     const npmCli = path11.win32.join(
       path11.win32.dirname(execPath),
@@ -43771,7 +44230,7 @@ async function readLockOwnerFile(ownerFile) {
 async function withUpdateLock(lockDir, fn, opts = {}) {
   const staleLockMs = opts.staleLockMs ?? STALE_LOCK_MS;
   const nowFn = opts.now ?? (() => Date.now());
-  const token = randomUUID4();
+  const token = randomUUID5();
   const ownerName = `owner.${token}`;
   const ownerFile = path11.join(lockDir, ownerName);
   const busy = () => new Error(
@@ -43899,6 +44358,7 @@ function formatCliHelp(version2) {
     `  ${SERVER_NAME}                              Start the MCP stdio server (MCP 2026-07-28 & 2025-11-25)`,
     `  ${SERVER_NAME} daemon <command>             Manage the persistent local daemon (status|start|stop|run)`,
     `  ${SERVER_NAME} update [options]             Check for or install a verified npm update`,
+    `  ${SERVER_NAME} prepare-rollback             Reconcile cleared quota records before downgrade (stop all bridges first)`,
     `  ${SERVER_NAME} --version                    Print the installed version`,
     `  ${SERVER_NAME} --help                       Show this help message`,
     "",
@@ -44186,7 +44646,7 @@ async function runUpdateCli(rawArgs, deps) {
             "scripts",
             "install-skills.mjs"
           );
-          if (existsSync6(globalInstaller)) installer = globalInstaller;
+          if (existsSync7(globalInstaller)) installer = globalInstaller;
         } catch {
         }
         out("Syncing bundled skills (symlinks preserved)...");
@@ -44212,30 +44672,30 @@ async function runUpdateCli(rawArgs, deps) {
 }
 
 // src/daemon-client.ts
-import { spawn as spawn7 } from "node:child_process";
+import { spawn as spawn8 } from "node:child_process";
 import {
-  closeSync as closeSync2,
-  lstatSync as lstatSync6,
-  mkdirSync as mkdirSync9,
-  openSync as openSync2,
+  closeSync as closeSync3,
+  lstatSync as lstatSync7,
+  mkdirSync as mkdirSync10,
+  openSync as openSync3,
   readFileSync as readFileSync12,
-  rmSync as rmSync12,
+  rmSync as rmSync13,
   statSync as statSync11,
   writeFileSync as writeFileSync9
 } from "node:fs";
 import net2 from "node:net";
 import os3 from "node:os";
-import path30 from "node:path";
+import path31 from "node:path";
 
 // src/daemon-protocol.ts
-import { createHash as createHash2, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
-import { chmodSync as chmodSync2, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync7, rmSync as rmSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import { createHash as createHash3, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
+import { chmodSync as chmodSync2, lstatSync as lstatSync4, mkdirSync as mkdirSync6, readFileSync as readFileSync7, rmSync as rmSync8, writeFileSync as writeFileSync5 } from "node:fs";
 import os from "node:os";
 import path13 from "node:path";
 
 // src/preferences.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync6, rmSync as rmSync6, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync6, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { homedir as homedir4 } from "node:os";
 import path12 from "node:path";
 function configDir(env = process.env) {
@@ -44338,14 +44798,14 @@ var FilePreferenceStore = class {
     return legacy.value;
   }
   save(pref) {
-    mkdirSync4(path12.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.${randomUUID5()}.tmp`;
+    mkdirSync5(path12.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.${process.pid}.${randomUUID6()}.tmp`;
     try {
       writeFileSync4(tmp, JSON.stringify(pref ?? {}, null, 2), "utf8");
       renameAtomicSync(tmp, this.file, this.renameOpts);
       this.cached = void 0;
     } catch (err) {
-      rmSync6(tmp, { force: true });
+      rmSync7(tmp, { force: true });
       throw err;
     }
   }
@@ -44396,7 +44856,7 @@ function daemonConfigDigest(cfg, env = process.env, proto = DAEMON_PROTO_VERSION
     pathEnv: env.PATH ?? "",
     agyBin: env.AGY_BIN ?? ""
   });
-  return createHash2("sha256").update(JSON.stringify(canonical2)).digest("hex");
+  return createHash3("sha256").update(JSON.stringify(canonical2)).digest("hex");
 }
 var TEMP_ENV_KEYS = /* @__PURE__ */ new Set(["TMPDIR", "TMP", "TEMP"]);
 function clientRunEnv(raw, daemonEnv = process.env) {
@@ -44412,7 +44872,7 @@ function clientRunEnv(raw, daemonEnv = process.env) {
   ]);
 }
 function entryFileHash(entryPath, version2) {
-  const hash2 = createHash2("sha256").update(version2).update("\0");
+  const hash2 = createHash3("sha256").update(version2).update("\0");
   try {
     hash2.update(readFileSync7(entryPath));
   } catch {
@@ -44428,7 +44888,7 @@ function daemonPaths(configDigest, env = process.env, platform = process.platfor
   const lockDir = path13.join(metaDir, `${key16}.lock`);
   const logFile = path13.join(metaDir, `${key16}.log`);
   if (platform === "win32") {
-    const userTag = createHash2("sha256").update(env.USERNAME ?? env.USER ?? os.userInfo().username ?? "user").digest("hex").slice(0, 8);
+    const userTag = createHash3("sha256").update(env.USERNAME ?? env.USER ?? os.userInfo().username ?? "user").digest("hex").slice(0, 8);
     return {
       key12,
       key16,
@@ -44469,8 +44929,8 @@ function daemonPaths(configDigest, env = process.env, platform = process.platfor
   };
 }
 function ensureSafeOwnerDir(dir) {
-  mkdirSync5(dir, { recursive: true, mode: 448 });
-  const st = lstatSync3(dir);
+  mkdirSync6(dir, { recursive: true, mode: 448 });
+  const st = lstatSync4(dir);
   if (st.isSymbolicLink() || !st.isDirectory()) {
     throw new Error(`Refusing unsafe daemon directory (not a real directory): ${dir}`);
   }
@@ -44499,7 +44959,7 @@ function writeDaemonMeta(metaFile, meta3) {
     writeFileSync5(tmp, JSON.stringify(meta3), { encoding: "utf8", mode: 384 });
     renameAtomicSync(tmp, metaFile);
   } catch (err) {
-    rmSync7(tmp, { force: true });
+    rmSync8(tmp, { force: true });
     throw err;
   }
 }
@@ -44595,12 +45055,12 @@ function writeNdjsonLine(socket, payload) {
 
 // src/daemon-server.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { chmodSync as chmodSync5, rmSync as rmSync11 } from "node:fs";
+import { chmodSync as chmodSync5, rmSync as rmSync12 } from "node:fs";
 import net from "node:net";
 
 // src/server.ts
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // node_modules/@modelcontextprotocol/server/dist/index.mjs
 var DEFAULT_MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
@@ -44740,10 +45200,10 @@ async function probeCapabilities(agyPath, exec3 = realExec(agyPath)) {
 import { randomBytes as randomBytes5 } from "node:crypto";
 import {
   chmodSync as chmodSync3,
-  mkdirSync as mkdirSync6,
-  readdirSync as readdirSync4,
+  mkdirSync as mkdirSync7,
+  readdirSync as readdirSync5,
   readFileSync as readFileSync8,
-  rmSync as rmSync8,
+  rmSync as rmSync9,
   statSync as statSync7,
   writeFileSync as writeFileSync6
 } from "node:fs";
@@ -44754,10 +45214,13 @@ import { lstat } from "node:fs/promises";
 import path14 from "node:path";
 
 // src/git-safe.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
-  execFile as execFile4
+  execFile as execFile4,
+  spawn as spawn4
 } from "node:child_process";
 var CONFIG_TIMEOUT_MS = 1e4;
+var INDEX_TIMEOUT_MS = 1e4;
 var CONFIG_MAX_BUFFER = 16 * 1024 * 1024;
 var SAFE_GIT = [
   "--no-pager",
@@ -44772,9 +45235,12 @@ var SAFE_DIFF = [
   "--submodule=short",
   NO_SUBMODULE_GIT
 ];
+var runEnv = new AsyncLocalStorage();
+var withGitEnv = (env, work) => env ? runEnv.run(env, work) : work();
+var gitEnv = () => runEnv.getStore() ?? process.env;
 function safeGitEnv() {
   return {
-    ...process.env,
+    ...gitEnv(),
     GIT_OPTIONAL_LOCKS: "0",
     GIT_NO_LAZY_FETCH: "1",
     GIT_ALLOW_PROTOCOL: "none"
@@ -44852,6 +45318,35 @@ async function safeContentGit(cwd, listing = listGitConfig(cwd)) {
   if (entries === "timeout" || entries === "error") return void 0;
   const filters = withoutRepositoryFilters(entries);
   return filters && [...SAFE_GIT, ...filters];
+}
+function submodulesIn(root) {
+  return new Promise((resolve2) => {
+    const found = [];
+    let rest = "";
+    const child = spawn4("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
+      cwd: root,
+      env: safeGitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true
+    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), INDEX_TIMEOUT_MS);
+    timer.unref();
+    child.stdout.setEncoding("utf8").on("data", (text2) => {
+      const fields = (rest + text2).split("\0");
+      rest = fields.pop();
+      for (const field of fields) {
+        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("	") + 1));
+      }
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve2(void 0);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve2(code === 0 && signal === null ? found : void 0);
+    });
+  });
 }
 
 // src/git-truth.ts
@@ -45379,7 +45874,7 @@ var FileCheckpointStore = class {
     const file2 = this.fileFor(spec.runId);
     if (!file2) return false;
     try {
-      mkdirSync6(this.dir, { recursive: true, mode: 448 });
+      mkdirSync7(this.dir, { recursive: true, mode: 448 });
       try {
         chmodSync3(this.dir, 448);
       } catch {
@@ -45390,7 +45885,7 @@ var FileCheckpointStore = class {
         renameAtomicSync(tmp, file2);
       } catch (err) {
         try {
-          rmSync8(tmp, { force: true });
+          rmSync9(tmp, { force: true });
         } catch {
         }
         throw err;
@@ -45414,14 +45909,14 @@ var FileCheckpointStore = class {
     const file2 = this.fileFor(runId);
     if (!file2) return;
     try {
-      rmSync8(file2, { force: true });
+      rmSync9(file2, { force: true });
     } catch {
     }
   }
   prune(validRunIds, now = Date.now()) {
     let names;
     try {
-      names = readdirSync4(this.dir);
+      names = readdirSync5(this.dir);
     } catch {
       return;
     }
@@ -45431,7 +45926,7 @@ var FileCheckpointStore = class {
         const runId = name.slice(0, -5);
         if (!validRunIds.has(runId)) {
           try {
-            rmSync8(full, { force: true });
+            rmSync9(full, { force: true });
           } catch {
           }
         }
@@ -45449,7 +45944,7 @@ var FileCheckpointStore = class {
       }
       if (old) {
         try {
-          rmSync8(full, { force: true });
+          rmSync9(full, { force: true });
         } catch {
         }
       }
@@ -45477,7 +45972,7 @@ var MemoryCheckpointStore = class {
 };
 
 // src/write-lock.ts
-import { existsSync as existsSync7, statSync as statSync8 } from "node:fs";
+import { existsSync as existsSync8, statSync as statSync8 } from "node:fs";
 import path16 from "node:path";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2e3;
 var MAX_GIT_PROBES = 8;
@@ -45522,6 +46017,7 @@ function probeToplevel(dir, signal) {
         cwd: dir,
         timeout: GIT_TOPLEVEL_TIMEOUT_MS,
         windowsHide: true,
+        env: safeGitEnv(),
         ...signal ? { signal } : {}
       },
       (err, stdout) => {
@@ -45545,7 +46041,7 @@ function probeToplevel(dir, signal) {
 function nearestExistingDir(target) {
   let cur = target;
   while (cur !== path16.dirname(cur)) {
-    if (existsSync7(cur)) {
+    if (existsSync8(cur)) {
       try {
         return statSync8(cur).isDirectory() ? cur : path16.dirname(cur);
       } catch {
@@ -45788,41 +46284,25 @@ function sleepAbortable(ms, signal) {
 }
 
 // src/worktree.ts
-import { execFile as execFile5, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
+import { execFile as execFile5, spawn as spawn5 } from "node:child_process";
+import { createHash as createHash5 } from "node:crypto";
 import { realpathSync as realpathSync4 } from "node:fs";
-import { lstat as lstat3, readdir as readdir3, readlink as readlink2, stat as stat3 } from "node:fs/promises";
-import path18 from "node:path";
+import { lstat as lstat4, readdir as readdir3, readlink as readlink3, stat as stat4 } from "node:fs/promises";
+import path19 from "node:path";
 import { promisify as promisify2 } from "node:util";
 
 // src/git-control.ts
-import { createHash as createHash3 } from "node:crypto";
-import { constants as fsConstants2 } from "node:fs";
-import { lstat as lstat2, open as open2, readdir as readdir2, readlink, realpath, stat as stat2 } from "node:fs/promises";
+import { createHash as createHash4 } from "node:crypto";
+import { lstat as lstat3, readdir as readdir2, readlink as readlink2, realpath as realpath2, stat as stat3 } from "node:fs/promises";
 import os2 from "node:os";
-import path17 from "node:path";
-var MAX_FILES_PER_DIR = 1e3;
-var MAX_CONTENT_BYTES = 16 * 1024 * 1024;
-var MAX_MODULES = 2e3;
-var MAX_MODULE_DEPTH = 12;
-var MAX_MODULE_LOCKS = 100;
-var CONCURRENCY = 16;
-var UNREADABLE = "a git hook or configuration could not be read";
-var Doubt = class {
-  reason;
-  note = (why) => {
-    this.reason ??= why;
-  };
-  /** An answer of git, or undefined after noting that git was late. */
-  answered(answer) {
-    if (answer === "timeout") {
-      this.note("git did not answer in time about its hooks and configuration");
-    }
-    return answer === "timeout" || answer === "error" ? void 0 : answer;
-  }
-};
+import path18 from "node:path";
+
+// src/regular-file.ts
+import { constants as fsConstants2 } from "node:fs";
+import { open as open2 } from "node:fs/promises";
 var NOTHING_THERE = /* @__PURE__ */ new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP", "EISDIR"]);
 var nothingThere = (err) => NOTHING_THERE.has(err?.code ?? "");
+var MAX_CONTENT_BYTES = 16 * 1024 * 1024;
 async function readRegular(file2) {
   const flags = fsConstants2.O_RDONLY | (fsConstants2.O_NONBLOCK ?? 0);
   let handle;
@@ -45838,6 +46318,65 @@ async function readRegular(file2) {
     });
   }
 }
+
+// src/git-repository.ts
+import { lstat as lstat2, readlink, realpath, stat as stat2 } from "node:fs/promises";
+import path17 from "node:path";
+async function isHead(file2) {
+  const link = await readlink(file2).catch(() => void 0);
+  if (link?.startsWith("refs/")) return true;
+  const read = await readRegular(file2);
+  const text2 = read === "unreadable" ? void 0 : read?.content?.toString("latin1");
+  return /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/.test(text2 ?? "");
+}
+async function isBareRepository(dir) {
+  if (path17.basename(dir) === ".git") return false;
+  for (const name of ["objects", "refs"]) {
+    const st = await stat2(path17.join(dir, name)).catch(() => void 0);
+    if (!st?.isDirectory()) return false;
+  }
+  return isHead(path17.join(dir, "HEAD"));
+}
+async function repositoryAbove(start) {
+  for (let dir = start; ; dir = path17.dirname(dir)) {
+    const candidate = path17.join(dir, ".git");
+    if (await lstat2(candidate).catch(() => void 0)) return { dotGit: candidate, top: dir };
+    if (await isBareRepository(dir)) return { dotGit: dir, top: dir };
+    if (dir === path17.dirname(dir)) return void 0;
+  }
+}
+async function repositoryOf(workspace) {
+  const named = path17.resolve(workspace);
+  const real = await realpath(named).catch(() => named);
+  const found = await repositoryAbove(real);
+  if (!found) return { root: named };
+  if (real === named) return { found, root: named };
+  const spelled = await repositoryAbove(named);
+  const top = spelled && await realpath(spelled.top).catch(() => void 0);
+  return top === found.top ? { found: spelled, root: named } : { found, root: real };
+}
+
+// src/git-control.ts
+var MAX_FILES_PER_DIR = 1e3;
+var MAX_MODULES = 2e3;
+var MAX_MODULE_DEPTH = 12;
+var MAX_MODULE_LOCKS = 100;
+var MAX_CHECKOUT_LOCKS = 700;
+var CONCURRENCY = 16;
+var UNREADABLE = "a git hook or configuration could not be read";
+var Doubt = class {
+  reason;
+  note = (why) => {
+    this.reason ??= why;
+  };
+  /** An answer of git, or undefined after noting that git was late. */
+  answered(answer) {
+    if (answer === "timeout") {
+      this.note("git did not answer in time about its hooks and configuration");
+    }
+    return answer === "timeout" || answer === "error" ? void 0 : answer;
+  }
+};
 async function readText(file2, doubt) {
   const read = await readRegular(file2);
   if (read !== "unreadable") return read?.content?.toString("utf8");
@@ -45873,19 +46412,19 @@ async function moduleGitDirs(dir, doubt, out = [], depth = 0) {
       doubt.note("too many git submodules");
       break;
     }
-    await moduleGitDirs(path17.join(dir, entry.name), doubt, out, depth + 1);
+    await moduleGitDirs(path18.join(dir, entry.name), doubt, out, depth + 1);
   }
   return out;
 }
 var ownTargets = (gitDir, commonDir) => [
-  { path: path17.join(gitDir, "commondir"), kind: "file" },
-  { path: path17.join(gitDir, "config.worktree"), kind: "config" },
-  { path: path17.join(commonDir, "config"), kind: "config" },
-  { path: path17.join(commonDir, "config.worktree"), kind: "config" },
-  { path: path17.join(commonDir, "hooks"), kind: "dir" },
+  { path: path18.join(gitDir, "commondir"), kind: "file" },
+  { path: path18.join(gitDir, "config.worktree"), kind: "config" },
+  { path: path18.join(commonDir, "config"), kind: "config" },
+  { path: path18.join(commonDir, "config.worktree"), kind: "config" },
+  { path: path18.join(commonDir, "hooks"), kind: "dir" },
   // The old way to configure a remote: each file names a URL to talk to.
-  { path: path17.join(commonDir, "remotes"), kind: "dir" },
-  { path: path17.join(commonDir, "branches"), kind: "dir" }
+  { path: path18.join(commonDir, "remotes"), kind: "dir" },
+  { path: path18.join(commonDir, "branches"), kind: "dir" }
 ];
 async function leadsElsewhere(targets) {
   for (const target of targets) {
@@ -45900,22 +46439,22 @@ async function moduleTargets(module, view) {
   const entries = view.doubt.answered(await listGitConfig(module, ["--git-dir=."]));
   if (!entries) return own2;
   const worktree = entries.filter((entry) => entry.key === "core.worktree").at(-1)?.value;
-  const top = worktree ? path17.resolve(module, worktree) : module;
+  const top = worktree ? path18.resolve(module, worktree) : module;
   return [...own2, ...await configuredTargets(entries, module, top, view)];
 }
 async function dotGitTargets(dotGit, view) {
-  const link = await lstat2(dotGit).catch(() => void 0);
+  const link = await lstat3(dotGit).catch(() => void 0);
   if (!link) return [];
   const targets = link.isDirectory() ? [] : [{ path: dotGit, kind: "file" }];
-  const st = await stat2(dotGit).catch(() => void 0);
+  const st = await stat3(dotGit).catch(() => void 0);
   let gitDir = dotGit;
   if (!st?.isDirectory()) {
     const pointer = /^gitdir:\s*(.+)$/m.exec(await readText(dotGit, view.doubt) ?? "")?.[1];
     if (!pointer) return targets;
-    gitDir = path17.resolve(path17.dirname(dotGit), pointer.trim());
+    gitDir = path18.resolve(path18.dirname(dotGit), pointer.trim());
   }
-  const common = (await readText(path17.join(gitDir, "commondir"), view.doubt))?.trim();
-  const commonDir = common ? path17.resolve(gitDir, common) : gitDir;
+  const common = (await readText(path18.join(gitDir, "commondir"), view.doubt))?.trim();
+  const commonDir = common ? path18.resolve(gitDir, common) : gitDir;
   targets.push(...ownTargets(gitDir, commonDir));
   const addModules = async (folder, unlocked) => {
     const modules = await moduleGitDirs(folder, view.doubt);
@@ -45929,37 +46468,37 @@ async function dotGitTargets(dotGit, view) {
     }
   };
   for (const dir of /* @__PURE__ */ new Set([commonDir, gitDir]))
-    await addModules(path17.join(dir, "modules"), false);
-  const worktrees = path17.join(commonDir, "worktrees");
+    await addModules(path18.join(dir, "modules"), false);
+  const worktrees = path18.join(commonDir, "worktrees");
   for (const { name } of await entriesIn(worktrees, view.doubt)) {
-    const admin = path17.join(worktrees, name);
-    const pointer = path17.join(admin, "commondir");
+    const admin = path18.join(worktrees, name);
+    const pointer = path18.join(admin, "commondir");
     targets.push(
       { path: pointer, kind: "pointer", expected: commonDir, unlocked: true },
-      { path: path17.join(admin, "config.worktree"), kind: "config", unlocked: true }
+      {
+        path: path18.join(admin, "config.worktree"),
+        kind: "config",
+        // Never from one that is compared here too: two planted files could vouch for each other.
+        copyOf: [.../* @__PURE__ */ new Set([commonDir, gitDir])].filter((dir) => dir !== admin).map((dir) => path18.join(dir, "config.worktree")),
+        unlocked: true
+      }
     );
-    if (admin !== gitDir) await addModules(path17.join(admin, "modules"), true);
+    if (admin !== gitDir) await addModules(path18.join(admin, "modules"), true);
   }
   return targets;
 }
-async function nearestDotGit(root) {
-  for (let dir = path17.resolve(root); ; dir = path17.dirname(dir)) {
-    const candidate = path17.join(dir, ".git");
-    if (await lstat2(candidate).catch(() => void 0)) return candidate;
-    if (dir === path17.dirname(dir)) return void 0;
-  }
-}
-var expandHome = (value) => value === "~" || value.startsWith("~/") ? path17.join(os2.homedir(), value.slice(1)) : value;
-function userConfigFiles(env = process.env) {
+var expandHome = (value) => value === "~" || value.startsWith("~/") ? path18.join(os2.homedir(), value.slice(1)) : value;
+function userConfigFiles() {
+  const env = gitEnv();
   if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
-  const xdg = env.XDG_CONFIG_HOME || path17.join(os2.homedir(), ".config");
-  return [path17.join(os2.homedir(), ".gitconfig"), path17.join(xdg, "git", "config")];
+  const xdg = env.XDG_CONFIG_HOME || path18.join(os2.homedir(), ".config");
+  return [path18.join(os2.homedir(), ".gitconfig"), path18.join(xdg, "git", "config")];
 }
-var originFile = (entry, base) => entry.origin.startsWith("file:") ? path17.resolve(base, entry.origin.slice("file:".length)) : void 0;
-var includedFile = (value, origin) => path17.resolve(path17.dirname(origin), expandHome(value));
+var originFile = (entry, base) => entry.origin.startsWith("file:") ? path18.resolve(base, entry.origin.slice("file:".length)) : void 0;
+var includedFile = (value, origin) => path18.resolve(path18.dirname(origin), expandHome(value));
 function configTargets(entries, base) {
   const targets = userConfigFiles().map((file2) => ({
-    path: path17.resolve(base, file2),
+    path: path18.resolve(base, file2),
     kind: "file",
     unlocked: true
   }));
@@ -45976,9 +46515,9 @@ function configTargets(entries, base) {
 }
 var HOOK_NAMES = "applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive post-receive post-update reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change".split(" ");
 async function hooksTargets(hooks, workspaces) {
-  const st = await stat2(hooks).catch(() => void 0);
+  const st = await stat3(hooks).catch(() => void 0);
   if (st && !st.isDirectory()) return [];
-  return workspaces.some((dir) => isEqualOrInside(path17.resolve(dir), hooks)) ? HOOK_NAMES.map((name) => ({ path: path17.join(hooks, name), kind: "file" })) : [{ path: hooks, kind: "dir" }];
+  return workspaces.some((dir) => isEqualOrInside(path18.resolve(dir), hooks)) ? HOOK_NAMES.map((name) => ({ path: path18.join(hooks, name), kind: "file" })) : [{ path: hooks, kind: "dir" }];
 }
 function distinct(targets) {
   const byPath = /* @__PURE__ */ new Map();
@@ -45989,10 +46528,10 @@ function distinct(targets) {
 }
 var lastHooksPath = (entries) => entries.filter((entry) => entry.key === "core.hookspath").at(-1)?.value;
 async function hooksFolder(value, top, doubt) {
-  if (!/^(?:~[^/]|%\()/.test(value)) return path17.resolve(top, expandHome(value));
+  if (!/^(?:~[^/]|%\()/.test(value)) return path18.resolve(top, expandHome(value));
   const args = ["-c", `core.hooksPath=${value}`, "rev-parse", "--git-path", "hooks"];
   const answer = doubt.answered(await askGit(top, args));
-  return answer === void 0 ? void 0 : path17.resolve(top, answer.replace(/\r?\n$/, ""));
+  return answer === void 0 ? void 0 : path18.resolve(top, answer.replace(/\r?\n$/, ""));
 }
 async function hooksFolders(entries, base, top, doubt) {
   const values = [lastHooksPath(entries)];
@@ -46020,27 +46559,28 @@ async function configuredTargets(entries, base, top, view) {
 function hasRelativeHooks(listing) {
   if (!Array.isArray(listing)) return false;
   const value = lastHooksPath(listing.filter((entry) => !isRepositoryScope(entry)));
-  return value !== void 0 && !path17.isAbsolute(value) && !/^(?:~|%\()/.test(value);
+  return value !== void 0 && !path18.isAbsolute(value) && !/^(?:~|%\()/.test(value);
 }
-async function repoControl(root, listing) {
-  const dotGit = await nearestDotGit(root);
-  const top = dotGit ? path17.dirname(dotGit) : path17.resolve(root);
+async function repoControl(workspace, listing) {
+  const { found, root } = await repositoryOf(workspace);
+  const top = found?.top ?? root;
   const config2 = await (listing ?? listGitConfig(top));
   const relativeHooks = hasRelativeHooks(config2);
   const shared2 = relativeHooks ? { relativeHooks } : {};
-  if (!dotGit) return { targets: [], ...shared2 };
+  if (!found) return { targets: [], ...shared2 };
   const doubt = new Doubt();
   const view = { root, relativeHooks, doubt };
-  const targets = await dotGitTargets(dotGit, view);
+  const targets = await dotGitTargets(found.dotGit, view);
   targets.push(...await configuredTargets(doubt.answered(config2) ?? [], top, top, view));
   return {
     targets: distinct(targets),
+    top,
     ...doubt.reason ? { unknown: doubt.reason } : {},
     ...shared2
   };
 }
 async function nestedControl(dotGit, relativeHooks = false) {
-  const root = path17.dirname(dotGit);
+  const root = path18.dirname(dotGit);
   if (relativeHooks) return repoControl(root);
   const doubt = new Doubt();
   const targets = await dotGitTargets(dotGit, { root, relativeHooks, doubt });
@@ -46057,7 +46597,7 @@ function mergeControl(scans) {
 var isControlled = (targets, file2) => targets.some(
   (target) => target.path === file2 || target.kind === "dir" && isEqualOrInside(file2, target.path)
 );
-var sha256 = (data) => createHash3("sha256").update(data).digest("hex");
+var sha256 = (data) => createHash4("sha256").update(data).digest("hex");
 function lastingEntries(raw) {
   const fields = raw.split("\0").filter(Boolean);
   const remotes = /* @__PURE__ */ new Set(["."]);
@@ -46074,37 +46614,52 @@ function lastingEntries(raw) {
     return variable === "pushremote" || variable === "mergeoptions";
   });
 }
+var isLeftOut = (entry) => ["core.bare", "core.worktree"].includes(parseConfigEntry(entry).key);
 var configStates = /* @__PURE__ */ new Map();
 var MAX_CONFIG_STATES = 200;
-async function gitConfigState(content) {
+async function gitConfigState(content, asCopied = false) {
   const raw = sha256(content);
-  const known = configStates.get(raw);
+  const key = `${raw}:${asCopied}`;
+  const known = configStates.get(key);
   if (known) return known;
   const args = ["config", "-f", "-", "--no-includes", "--list", "-z"];
   const listed = await askGit(os2.tmpdir(), args, content);
   if (listed === "timeout") return void 0;
-  const state = listed === "error" ? `raw:${raw}` : sha256(lastingEntries(listed).join("\0"));
+  if (listed === "error") return `raw:${raw}`;
+  const entries = lastingEntries(listed).filter((entry) => !(asCopied && isLeftOut(entry)));
+  const state = sha256(entries.join("\0"));
   if (configStates.size >= MAX_CONFIG_STATES) configStates.clear();
-  configStates.set(raw, state);
+  configStates.set(key, state);
   return state;
 }
 var ROUTINE = "routine";
+async function isCopy(state, sources) {
+  for (const source of sources) {
+    const read = await readRegular(source);
+    if (read === "unreadable" || !read?.content) continue;
+    if (state === await gitConfigState(read.content)) return true;
+    if (state === await gitConfigState(read.content, true)) return true;
+  }
+  return false;
+}
 async function readControlFile(target) {
-  const link = await lstat2(target.path).catch(() => void 0);
+  const link = await lstat3(target.path).catch(() => void 0);
   if (!link) return void 0;
   const read = await readRegular(target.path);
   const file2 = read === "unreadable" ? void 0 : read;
   const st = file2?.st ?? link;
   let digest = `unreadable:${st.mode}`;
   let state;
+  let copied;
   let doubt = read === "unreadable" ? UNREADABLE : void 0;
   if (file2?.content) {
     digest = sha256(file2.content);
     if (target.kind === "config") {
       state = await gitConfigState(file2.content);
       if (state === void 0) doubt = "git did not answer in time about a configuration file";
+      else if (target.copyOf && await isCopy(state, target.copyOf)) copied = true;
     } else if (target.kind === "pointer") {
-      const leadsTo = path17.resolve(path17.dirname(target.path), file2.content.toString().trim());
+      const leadsTo = path18.resolve(path18.dirname(target.path), file2.content.toString().trim());
       if (leadsTo === target.expected) state = ROUTINE;
     }
   } else if (file2) {
@@ -46112,7 +46667,7 @@ async function readControlFile(target) {
   }
   state ??= digest;
   if (link.isSymbolicLink()) {
-    const leadsTo = await readlink(target.path).catch(() => "");
+    const leadsTo = await readlink2(target.path).catch(() => "");
     digest = `symlink:${sha256(`${leadsTo}\0${digest}`)}`;
     state = `${leadsTo}\0${state}`;
   }
@@ -46126,6 +46681,7 @@ async function readControlFile(target) {
     ino,
     sha256: digest,
     state,
+    ...copied ? { copied } : {},
     ...doubt ? { doubt } : {}
   };
 }
@@ -46142,7 +46698,7 @@ async function filesIn(dir, doubt) {
     const entries = await entriesIn(current, doubt);
     for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : 1)) {
       if (entry.name.endsWith(".sample")) continue;
-      const entryPath = path17.join(current, entry.name);
+      const entryPath = path18.join(current, entry.name);
       if (entry.isDirectory()) queue.push(entryPath);
       else if (files.length >= MAX_FILES_PER_DIR) return full();
       else files.push(entryPath);
@@ -46150,7 +46706,7 @@ async function filesIn(dir, doubt) {
   }
   return files;
 }
-var isLink = async (file2) => (await lstat2(file2).catch(() => void 0))?.isSymbolicLink() ?? false;
+var isLink = async (file2) => (await lstat3(file2).catch(() => void 0))?.isSymbolicLink() ?? false;
 async function readControl(scan) {
   const doubt = new Doubt();
   if (scan.unknown) doubt.note(scan.unknown);
@@ -46171,14 +46727,58 @@ async function readControl(scan) {
 }
 async function controlDigest(scan) {
   const { files, unknown: unknown2 } = await readControl(scan);
-  const hash2 = createHash3("sha256");
+  const worktrees = {};
+  const hash2 = createHash4("sha256");
   for (const file2 of files.sort((a, b) => a.path < b.path ? -1 : 1)) {
-    if (file2.state !== ROUTINE) hash2.update(`${file2.path}\0${file2.mode}\0${file2.state}\0`);
+    const worktree = path18.dirname(file2.path);
+    if (file2.copied) worktrees[worktree] = file2.state;
+    else if (file2.state === ROUTINE) worktrees[worktree] ??= "";
+    else hash2.update(`${file2.path}\0${file2.mode}\0${file2.state}\0`);
   }
-  return { digest: hash2.digest("hex"), ...unknown2 ? { unknown: unknown2 } : {} };
+  return { digest: hash2.digest("hex"), ...unknown2 ? { unknown: unknown2 } : {}, worktrees };
+}
+async function checkoutControl(workspace, known) {
+  const doubt = new Doubt();
+  const visited = /* @__PURE__ */ new Set();
+  const visit2 = async (top, relative, depth) => {
+    const real = await realpath2(top).catch(() => top);
+    if (visited.has(real)) return [];
+    if (visited.size > MAX_CHECKOUT_LOCKS) {
+      doubt.note("too many git submodules");
+      return [];
+    }
+    visited.add(real);
+    if (!await lstat3(path18.join(top, ".gitmodules")).catch(() => void 0)) return [];
+    const modules = await submodulesIn(top);
+    if (!modules) doubt.note("git did not list the submodules");
+    if (depth > MAX_MODULE_DEPTH) doubt.note("git submodules are nested too deep");
+    if (!modules || depth > MAX_MODULE_DEPTH) return [];
+    if (modules.length > MAX_CHECKOUT_LOCKS) doubt.note("too many git submodules");
+    const found2 = await inBatches(modules.slice(0, MAX_CHECKOUT_LOCKS), async (module) => {
+      const own2 = path18.join(top, module);
+      const dotGit = path18.join(own2, ".git");
+      if (!await lstat3(dotGit).catch(() => void 0)) return [];
+      const scan = await nestedControl(dotGit, relative);
+      if (scan.unknown) doubt.note(scan.unknown);
+      const added = scan.targets.filter((target) => !known.has(target.path));
+      return [...added, ...await visit2(own2, relative, depth + 1)];
+    });
+    return found2.flat();
+  };
+  const { found } = await repositoryOf(workspace);
+  if (!found || found.dotGit === found.top) return { targets: [] };
+  const targets = await visit2(found.top, hasRelativeHooks(await listGitConfig(found.top)), 0);
+  if (targets.length > MAX_CHECKOUT_LOCKS) doubt.note("too many git submodules");
+  return {
+    targets: targets.slice(0, MAX_CHECKOUT_LOCKS),
+    ...doubt.reason ? { unknown: doubt.reason } : {}
+  };
 }
 async function controlLock(roots, writePaths = []) {
-  const scan = mergeControl(await Promise.all(roots.map((root) => repoControl(root))));
+  const repos = await Promise.all(roots.map((root) => repoControl(root)));
+  const known = new Set(repos.flatMap((repo) => repo.targets.map((target) => target.path)));
+  const checkouts = await Promise.all(roots.map((root) => checkoutControl(root, known)));
+  const scan = mergeControl([...repos, ...checkouts]);
   const doubt = new Doubt();
   if (scan.unknown) doubt.note(scan.unknown);
   const locked = /* @__PURE__ */ new Set();
@@ -46191,7 +46791,7 @@ async function controlLock(roots, writePaths = []) {
   }
   for (const link of links) {
     if (!await isLink(link)) continue;
-    const real = await realpath(link).catch(() => void 0);
+    const real = await realpath2(link).catch(() => void 0);
     if (real) locked.add(real);
   }
   const named = writePaths.map((target) => canonical(target));
@@ -46223,6 +46823,7 @@ async function lockGitControl(spec, roots, writePaths) {
 
 // src/worktree.ts
 var exec = promisify2(execFile5);
+var nestedDigest = ({ digest, worktrees }) => [digest, ...Object.entries(worktrees).filter(([, state]) => state)].join("\0");
 var ALWAYS_SKIP = /* @__PURE__ */ new Set([".git"]);
 var TOP_SKIP = /* @__PURE__ */ new Set([
   "node_modules",
@@ -46263,8 +46864,8 @@ function matchesAnyDir(full, dirs, platform = process.platform) {
 }
 function hashGitDigest(cwd, args) {
   return new Promise((resolve2) => {
-    const hash2 = createHash4("sha256");
-    const child = spawn4("git", args, {
+    const hash2 = createHash5("sha256");
+    const child = spawn5("git", args, {
       cwd,
       env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
@@ -46288,7 +46889,7 @@ function gitStdout(cwd, args) {
   return new Promise((resolve2) => {
     const chunks = [];
     let bytes = 0;
-    const child = spawn4("git", args, {
+    const child = spawn5("git", args, {
       cwd,
       env: safeGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
@@ -46308,35 +46909,6 @@ function gitStdout(cwd, args) {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       resolve2(code === 0 && signal === null ? Buffer.concat(chunks).toString("utf8") : void 0);
-    });
-  });
-}
-function submodulesIn(root) {
-  return new Promise((resolve2) => {
-    const found = [];
-    let rest = "";
-    const child = spawn4("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
-      cwd: root,
-      env: safeGitEnv(),
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true
-    });
-    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS2);
-    timer.unref();
-    child.stdout.setEncoding("utf8").on("data", (text2) => {
-      const fields = (rest + text2).split("\0");
-      rest = fields.pop();
-      for (const field of fields) {
-        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("	") + 1));
-      }
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      resolve2(void 0);
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      resolve2(code === 0 && signal === null ? found : void 0);
     });
   });
 }
@@ -46363,12 +46935,12 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
   const kept = [];
   for (const e of entries) {
     if (top && TOP_SKIP.has(e.name)) continue;
-    const full = path18.join(dir, e.name);
+    const full = path19.join(dir, e.name);
     if (matchesAnyDir(full, excludedDirs)) continue;
     if (ALWAYS_SKIP.has(e.name)) {
       const control = await controlDigest(await nestedControl(full, budget.relativeHooks));
       if (control.unknown) return "unreadable";
-      hash2.update(control.digest).update("\0");
+      hash2.update(nestedDigest(control)).update("\0");
       continue;
     }
     kept.push({ full, isDir: e.isDirectory() });
@@ -46380,7 +46952,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
     const batch = kept.slice(start, end);
     const results = await Promise.all(
       batch.map(
-        (item) => lstat3(item.full).then(
+        (item) => lstat4(item.full).then(
           (st) => ({ mode: st.mode, size: st.size, mtimeMs: st.mtimeMs }),
           () => null
         )
@@ -46402,7 +46974,7 @@ async function walk(hash2, dir, budget, top, excludedDirs) {
   }
   return void 0;
 }
-function isTopLevelSkip(root, rel, pathApi = path18) {
+function isTopLevelSkip(root, rel, pathApi = path19) {
   const normalizedRoot = pathApi.resolve(root);
   const full = pathApi.join(normalizedRoot, rel);
   return TOP_SKIP.has(pathApi.basename(full)) && pathApi.dirname(full) === normalizedRoot;
@@ -46410,18 +46982,18 @@ function isTopLevelSkip(root, rel, pathApi = path18) {
 async function hashListed(hash2, root, rels, budget, excludedDirs) {
   const candidates = [];
   for (const rel of rels) {
-    const full = path18.join(root, rel);
+    const full = path19.join(root, rel);
     if (matchesAnyDir(full, excludedDirs)) continue;
     candidates.push({ rel, full });
   }
   const stats = await Promise.all(
     candidates.map(
-      ({ full }) => lstat3(full).then(
+      ({ full }) => lstat4(full).then(
         async (st) => ({
           mode: st.mode,
           size: st.size,
           mtimeMs: st.mtimeMs,
-          target: st.isSymbolicLink() ? await readlink2(full).catch(() => "") : ""
+          target: st.isSymbolicLink() ? await readlink3(full).catch(() => "") : ""
         }),
         () => null
       )
@@ -46444,7 +47016,7 @@ async function hashListed(hash2, root, rels, budget, excludedDirs) {
   }
   return void 0;
 }
-function gitExclusions(root, excludedDirs, pathApi = path18) {
+function gitExclusions(root, excludedDirs, pathApi = path19) {
   const normalizedRoot = pathApi.resolve(root);
   const specs = [];
   const seen = /* @__PURE__ */ new Set();
@@ -46462,8 +47034,8 @@ function gitExclusions(root, excludedDirs, pathApi = path18) {
 }
 function hashContentsDigest(root, files) {
   return new Promise((resolve2) => {
-    const hash2 = createHash4("sha256");
-    const child = spawn4(
+    const hash2 = createHash5("sha256");
+    const child = spawn5(
       "git",
       [...SAFE_GIT, "-c", "core.quotePath=false", "hash-object", "--no-filters", "--stdin-paths"],
       {
@@ -46493,13 +47065,13 @@ function hashContentsDigest(root, files) {
 async function hashSubmodules(hash2, root, submodules, excludedDirs, plain, budget, depth) {
   if (depth > MAX_SUBMODULE_DEPTH) return false;
   for (const rel of submodules) {
-    const dir = path18.join(root, rel);
+    const dir = path19.join(root, rel);
     if (matchesAnyDir(dir, excludedDirs)) continue;
-    const dotGit = path18.join(dir, ".git");
-    const st = await lstat3(dir).catch(() => void 0);
+    const dotGit = path19.join(dir, ".git");
+    const st = await lstat4(dir).catch(() => void 0);
     hash2.update(rel).update("\0");
     if (!st?.isDirectory()) continue;
-    if (!await lstat3(dotGit).catch(() => void 0)) {
+    if (!await lstat4(dotGit).catch(() => void 0)) {
       plain.push(`${rel}/`);
       continue;
     }
@@ -46508,7 +47080,7 @@ async function hashSubmodules(hash2, root, submodules, excludedDirs, plain, budg
       nestedControl(dotGit, budget.relativeHooks).then(controlDigest)
     ]);
     if (!tree?.digest || control.unknown) return false;
-    hash2.update(tree.digest).update(control.digest).update("\0");
+    hash2.update(tree.digest).update(nestedDigest(control)).update("\0");
   }
   return true;
 }
@@ -46517,6 +47089,7 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
     const [{ stdout: top }, git, budget] = await Promise.all([
       exec("git", ["rev-parse", "--show-toplevel"], {
         cwd,
+        env: safeGitEnv(),
         timeout: GIT_TIMEOUT_MS2,
         windowsHide: true
       }),
@@ -46524,13 +47097,14 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
       newBudget(listing)
     ]);
     if (!git) return void 0;
-    const root = path18.resolve(top.trim());
+    const root = path19.resolve(top.trim());
     if (depth > 0 && root !== realpathSync4.native(cwd)) return void 0;
     const skip = gitExclusions(root, excludedDirs);
     const diffTail = ["--binary", ...SAFE_DIFF, "--no-color", ...skip];
     const [head, statusOut, headDiff, submodules] = await Promise.all([
       exec("git", ["rev-parse", "HEAD"], {
         cwd: root,
+        env: safeGitEnv(),
         timeout: GIT_TIMEOUT_MS2,
         windowsHide: true
       }).then((r) => r.stdout).catch(() => ""),
@@ -46548,7 +47122,7 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
       submodulesIn(root)
     ]);
     if (statusOut === void 0 || !submodules) return void 0;
-    const status = createHash4("sha256");
+    const status = createHash5("sha256");
     const untracked = [];
     const ignored = [];
     const fields = statusOut.split("\0");
@@ -46583,7 +47157,7 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
       const batch = candidates.slice(start, start + 32);
       const isRegular = await Promise.all(
         batch.map(
-          (f) => lstat3(path18.join(root, f)).then(
+          (f) => lstat4(path19.join(root, f)).then(
             (st) => st.isFile(),
             () => false
           )
@@ -46594,12 +47168,12 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
         else byMeta.push(batch[i]);
       }
     }
-    const inner = createHash4("sha256");
+    const inner = createHash5("sha256");
     if (!await hashSubmodules(inner, root, submodules, excludedDirs, byMeta, budget, depth + 1)) {
       return void 0;
     }
     byMeta.sort();
-    const metaHash = createHash4("sha256");
+    const metaHash = createHash5("sha256");
     const [diffDigest, contentDigest, metaStop] = await Promise.all([
       head ? Promise.resolve(headDiff) : hashGitDigest(root, [...git, "diff", "--cached", ...diffTail]),
       byContent.length ? hashContentsDigest(root, byContent) : Promise.resolve(""),
@@ -46611,7 +47185,7 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
       })()
     ]);
     if (diffDigest === void 0 || contentDigest === void 0 || metaStop) return void 0;
-    const hash2 = createHash4("sha256");
+    const hash2 = createHash5("sha256");
     hash2.update(head).update("\0").update(diffDigest).update("\0").update(statusDigest).update("\0").update(contentDigest).update("\0").update(metaHash.digest("hex")).update("\0").update(inner.digest("hex"));
     return { method: "git", digest: hash2.digest("hex") };
   } catch {
@@ -46619,8 +47193,8 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
   }
 }
 async function scanSnapshot(cwd, excludedDirs, listing) {
-  const hash2 = createHash4("sha256");
-  const root = await stat3(cwd).catch((err) => isGone(err) ? "gone" : void 0);
+  const hash2 = createHash5("sha256");
+  const root = await stat4(cwd).catch((err) => isGone(err) ? "gone" : void 0);
   if (root === "gone") {
     return { method: "none", exists: false, reason: "the workspace is not there" };
   }
@@ -46638,7 +47212,7 @@ async function scanSnapshot(cwd, excludedDirs, listing) {
   return { method: "scan", digest: hash2.digest("hex") };
 }
 async function snapshotTree(given, opts = {}) {
-  const resolved = path18.resolve(given);
+  const resolved = path19.resolve(given);
   let cwd = resolved;
   try {
     cwd = realpathSync4.native(resolved);
@@ -46672,10 +47246,13 @@ function rootChanged(before, after) {
   if (!before.digest || !after?.digest || before.method !== after.method) return void 0;
   return before.digest !== after.digest;
 }
+var worktreeChanged = (before, after) => Object.entries(before.worktrees).some(
+  ([worktree, state]) => (after.worktrees[worktree] ?? state) !== state
+);
 function treeChanged(before, after) {
   const pairs = (before.control ?? []).map((b, i) => [b, after.control?.[i]]);
   const known = pairs.filter(([b, a]) => a && !b.unknown && !a.unknown);
-  if (known.some(([b, a]) => b.digest !== a.digest)) return true;
+  if (known.some(([b, a]) => b.digest !== a.digest || worktreeChanged(b, a))) return true;
   const later = after.roots ?? [after];
   const roots = (before.roots ?? [before]).map((root, i) => rootChanged(root, later[i]));
   if (roots.includes(true)) return true;
@@ -46805,22 +47382,22 @@ var AttemptBudget = class {
 };
 
 // src/delegation-policy.ts
-import path25 from "node:path";
+import path26 from "node:path";
 
 // src/file-io.ts
-import { createHash as createHash5, randomBytes as randomBytes6 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes6 } from "node:crypto";
 import {
-  closeSync,
+  closeSync as closeSync2,
   constants,
   fstatSync,
-  lstatSync as lstatSync4,
-  mkdirSync as mkdirSync7,
-  openSync,
+  lstatSync as lstatSync5,
+  mkdirSync as mkdirSync8,
+  openSync as openSync2,
   readSync,
-  rmSync as rmSync9,
+  rmSync as rmSync10,
   writeFileSync as writeFileSync7
 } from "node:fs";
-import path19 from "node:path";
+import path20 from "node:path";
 function assertSafePathArg(label, value) {
   if (value.includes("\0")) throw new InvalidRequestError(`${label} must not contain NUL bytes.`);
   if (/^\s*-/.test(value)) {
@@ -46837,8 +47414,8 @@ function assertNonEmptyFilePath(label, value) {
   }
 }
 function withinFrozen(candidate, root) {
-  const rel = path19.relative(root, candidate);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${path19.sep}`) && !path19.isAbsolute(rel);
+  const rel = path20.relative(root, candidate);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${path20.sep}`) && !path20.isAbsolute(rel);
 }
 function freezeFileScope(opts) {
   const cwd = canonical(opts.cwd);
@@ -46867,7 +47444,7 @@ function assertNoSymlinkPath(target, frozenRoots, displayLabel) {
   const matched = frozenRoots.filter((r) => withinFrozen(target, r)).sort((a, b) => b.length - a.length)[0];
   if (!matched) throw new PathNotAllowedError(displayLabel, [...frozenRoots]);
   try {
-    const rootStat = lstatSync4(matched);
+    const rootStat = lstatSync5(matched);
     if (rootStat.isSymbolicLink()) {
       throw new InvalidRequestError(`${displayLabel} root "${matched}" is a symlink.`);
     }
@@ -46889,16 +47466,16 @@ function assertNoSymlinkPath(target, frozenRoots, displayLabel) {
       throw new InvalidRequestError(`Cannot inspect ${displayLabel}: ${err.message}`);
     }
   }
-  const rel = path19.relative(matched, target);
+  const rel = path20.relative(matched, target);
   if (!rel) return;
-  const parts = rel.split(path19.sep).filter(Boolean);
+  const parts = rel.split(path20.sep).filter(Boolean);
   let cur = matched;
   for (let i = 0; i < parts.length; i++) {
-    cur = path19.join(cur, parts[i]);
+    cur = path20.join(cur, parts[i]);
     const isLeaf = i === parts.length - 1;
     let st;
     try {
-      st = lstatSync4(cur);
+      st = lstatSync5(cur);
     } catch (err) {
       if (err.code === "ENOENT") return;
       throw new InvalidRequestError(`Cannot inspect ${displayLabel}: ${err.message}`);
@@ -46927,7 +47504,7 @@ function loadPromptFile(rawPath, scope) {
   const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let fd;
   try {
-    fd = openSync(target, openFlags);
+    fd = openSync2(target, openFlags);
   } catch (err) {
     const code = err.code;
     throw new InvalidRequestError(
@@ -46971,10 +47548,10 @@ function loadPromptFile(rawPath, scope) {
     if (!/\S/.test(text2)) {
       throw new InvalidRequestError(`prompt_file "${rawPath}" is empty.`);
     }
-    const sha2562 = createHash5("sha256").update(buf).digest("hex");
+    const sha2562 = createHash6("sha256").update(buf).digest("hex");
     return { path: target, sha256: sha2562, text: text2 };
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function validateOutputPath(rawPath, scope) {
@@ -46991,8 +47568,8 @@ function writeScrubbedOutputFile(targetPath, opts) {
   const { scope } = opts;
   const label = `output_path "${targetPath}"`;
   const safePath2 = validateOutputPath(targetPath, scope);
-  const dir = path19.dirname(safePath2);
-  mkdirSync7(dir, { recursive: true });
+  const dir = path20.dirname(safePath2);
+  mkdirSync8(dir, { recursive: true });
   const verifiedTarget = canonical(safePath2, scope.cwd);
   assertWithinFrozen(verifiedTarget, scope.allowedRoots, targetPath, true);
   assertWithinFrozen(verifiedTarget, scope.workspaceRoots, targetPath);
@@ -47008,7 +47585,7 @@ function writeScrubbedOutputFile(targetPath, opts) {
     return { path: verifiedTarget, bytes: buf.byteLength };
   } catch (err) {
     try {
-      rmSync9(tmp, { force: true });
+      rmSync10(tmp, { force: true });
     } catch {
     }
     throw err;
@@ -47016,12 +47593,12 @@ function writeScrubbedOutputFile(targetPath, opts) {
 }
 
 // src/read-only-policy.ts
-import path20 from "node:path";
+import path21 from "node:path";
 function dirsForRequest(req) {
-  const cwd = path20.resolve(req.cwd);
+  const cwd = path21.resolve(req.cwd);
   const reference = modeFor(req.tool, req.write) === "plan" ? req.referenceDirs ?? [] : [];
   const raw = [...req.dirs ?? [], ...reference, ...req.tool.extraDirs(req.args, cwd)];
-  return [...new Set(raw.map((d) => path20.isAbsolute(d) ? d : path20.resolve(cwd, d)))];
+  return [...new Set(raw.map((d) => path21.isAbsolute(d) ? d : path21.resolve(cwd, d)))];
 }
 function readOnlyModeFor(req, cfg) {
   return req.afterConfinedWrite || cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
@@ -47181,10 +47758,10 @@ async function cancelRuns(liveRuns, get, opts) {
 }
 
 // src/run-idempotency.ts
-import { createHash as createHash6 } from "node:crypto";
-import path21 from "node:path";
+import { createHash as createHash7 } from "node:crypto";
+import path22 from "node:path";
 function normalizeCwdKey(cwd, platform = process.platform) {
-  return platform === "win32" ? path21.win32.resolve(cwd).toLowerCase() : path21.resolve(cwd);
+  return platform === "win32" ? path22.win32.resolve(cwd).toLowerCase() : path22.resolve(cwd);
 }
 var DuplicateRunError = class extends InvalidRequestError {
   constructor(existing) {
@@ -47198,7 +47775,7 @@ var DuplicateRunError = class extends InvalidRequestError {
   existing;
 };
 function computeRunFingerprint(parts) {
-  const hash2 = createHash6("sha256");
+  const hash2 = createHash7("sha256");
   hash2.update(parts.tool).update("\0");
   hash2.update(parts.cwd).update("\0");
   hash2.update(parts.lane).update("\0");
@@ -47236,7 +47813,7 @@ function computeRunFingerprint(parts) {
     maxTokens: req.maxTokens,
     maxCacheReadTokens: req.maxCacheReadTokens
   });
-  return work + ":v2:" + createHash6("sha256").update(execution).digest("hex").slice(0, 24);
+  return work + ":v2:" + createHash7("sha256").update(execution).digest("hex").slice(0, 24);
 }
 function isNewerRecord(a, b) {
   if (a.enqueuedAt !== b.enqueuedAt) return a.enqueuedAt > b.enqueuedAt;
@@ -47256,10 +47833,9 @@ function latestResumeOf(rec, findRun) {
 }
 function resolveDuplicate(opts) {
   const refuseSecondWriter = () => {
-    if (opts.lane !== "write" || !opts.fingerprint || opts.allowDuplicate) return;
-    const work = opts.fingerprint.split(":")[0];
+    if (opts.lane !== "write" || !opts.workId || opts.allowDuplicate) return;
     for (const h of opts.live) {
-      if (!isTerminalState(h.record.state) && h.record.fingerprint?.split(":")[0] === work) {
+      if (!isTerminalState(h.record.state) && h.workId === opts.workId) {
         throw new DuplicateRunError(h.record);
       }
     }
@@ -47871,7 +48447,8 @@ var RunManager = class {
       controller,
       promise: promise2,
       record: record2,
-      ...meta3.client ? { client: meta3.client } : {}
+      ...meta3.client ? { client: meta3.client } : {},
+      ...meta3.workId ? { workId: meta3.workId } : {}
     };
     this.live.set(runId, handle);
     return handle;
@@ -48228,34 +48805,34 @@ function renderBurnRate(burn) {
 
 // src/write-tracker.ts
 import { execFile as execFile6 } from "node:child_process";
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat as lstat5, readdir as readdir5, readFile as readFile2 } from "node:fs/promises";
-import path24 from "node:path";
+import { lstat as lstat6, readdir as readdir5, readFile as readFile2 } from "node:fs/promises";
+import path25 from "node:path";
 import { promisify as promisify3 } from "node:util";
 
 // src/scan-roots.ts
-import { readlink as readlink3, stat as stat4 } from "node:fs/promises";
-import path22 from "node:path";
+import { readlink as readlink4, stat as stat5 } from "node:fs/promises";
+import path23 from "node:path";
 var MAX_LINKS = 40;
-var SEPARATOR = path22.sep === "\\" ? /[\\/]/ : "/";
+var SEPARATOR = path23.sep === "\\" ? /[\\/]/ : "/";
 async function placeBehind(link) {
-  const targetOf2 = (file2) => readlink3(file2).catch(() => void 0);
+  const targetOf2 = (file2) => readlink4(file2).catch(() => void 0);
   if (await targetOf2(link) === void 0) return void 0;
-  let at = path22.parse(link).root;
+  let at = path23.parse(link).root;
   const ahead = link.slice(at.length).split(SEPARATOR);
   for (let links = 0; ahead.length > 0; ) {
     const name = ahead.shift();
-    if (name === "..") at = path22.dirname(at);
+    if (name === "..") at = path23.dirname(at);
     if (name === "" || name === "." || name === "..") continue;
-    const next = path22.join(at, name);
+    const next = path23.join(at, name);
     const target = await targetOf2(next);
     if (target === void 0) {
       at = next;
       continue;
     }
     if (++links > MAX_LINKS) return void 0;
-    const { root } = path22.parse(target);
+    const { root } = path23.parse(target);
     if (root) at = root;
     ahead.unshift(...target.slice(root.length).split(SEPARATOR));
   }
@@ -48263,11 +48840,11 @@ async function placeBehind(link) {
 }
 function nameBelow(root, file2) {
   const dir = canonical(root);
-  return file2 !== dir && isEqualOrInside(file2, dir) ? [path22.join(root, path22.relative(dir, file2))] : [];
+  return file2 !== dir && isEqualOrInside(file2, dir) ? [path23.join(root, path23.relative(dir, file2))] : [];
 }
 async function filesOfRoot(root, leadsTo, previous) {
   try {
-    const st = await stat4(root);
+    const st = await stat5(root);
     if (!st.isFile()) return { files: [] };
     const place = leadsTo.get(root);
     if (place === void 0) return { files: [root] };
@@ -48287,8 +48864,8 @@ async function filesOfRoot(root, leadsTo, previous) {
 
 // src/write-backup.ts
 import { constants as fsConstants3 } from "node:fs";
-import { lstat as lstat4, mkdir as mkdir2, open as open3, readdir as readdir4, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import path23 from "node:path";
+import { lstat as lstat5, mkdir as mkdir2, open as open3, readdir as readdir4, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import path24 from "node:path";
 var MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
 var MAX_BACKUP_TOTAL_BYTES = 50 * 1024 * 1024;
 var DEFAULT_BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1e3;
@@ -48301,7 +48878,7 @@ var RESERVED_BACKUP_PREFIX_RE = /^_(?:drive_(?:rel_)?[a-z]_|unc_|abs_|outside_|r
 function sanitizeBackupSegments(raw) {
   return raw.split("/").filter((seg) => seg !== "" && seg !== ".").map((seg) => seg === ".." ? "_up_" : seg);
 }
-function safeBackupRelPath(relPath, pathApi = path23) {
+function safeBackupRelPath(relPath, pathApi = path24) {
   const isWin = pathApi.sep === "\\";
   const normalized = isWin ? relPath.replaceAll("\\", "/") : relPath;
   let namespace;
@@ -48346,7 +48923,7 @@ function safeBackupRelPath(relPath, pathApi = path23) {
   }
   return segs.join("/");
 }
-function isBackupDestContained(filesDir, dest, pathApi = path23) {
+function isBackupDestContained(filesDir, dest, pathApi = path24) {
   if (!dest || dest.includes("\0")) return false;
   const resolvedRoot = pathApi.resolve(filesDir);
   const resolvedDest = pathApi.resolve(dest);
@@ -48355,7 +48932,7 @@ function isBackupDestContained(filesDir, dest, pathApi = path23) {
     rel && rel !== "." && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel)
   );
 }
-function resolveBackupDest(filesDir, relPath, pathApi = path23) {
+function resolveBackupDest(filesDir, relPath, pathApi = path24) {
   if (!relPath || relPath.includes("\0")) return void 0;
   const safeRel = safeBackupRelPath(relPath, pathApi);
   if (!safeRel || safeRel.endsWith("/")) return void 0;
@@ -48367,14 +48944,14 @@ async function copyRegularFileBounded(absPath, dest, maxBytes, filesDir) {
   if (filesDir !== void 0 && !isBackupDestContained(filesDir, dest)) {
     return void 0;
   }
-  const pre = await lstat4(absPath);
+  const pre = await lstat5(absPath);
   if (!pre.isFile() || pre.size > maxBytes) return void 0;
   const flags = fsConstants3.O_RDONLY | (fsConstants3.O_NOFOLLOW ?? 0) | (fsConstants3.O_NONBLOCK ?? 0);
   const fh = await open3(absPath, flags);
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.size > maxBytes) return void 0;
-    await mkdir2(path23.dirname(dest), { recursive: true, mode: 448 });
+    await mkdir2(path24.dirname(dest), { recursive: true, mode: 448 });
     const out = await open3(dest, "w", 384);
     let written = 0;
     try {
@@ -48422,10 +48999,10 @@ async function pruneBackups(backupsRoot, opts = {}) {
       protectedCount++;
       continue;
     }
-    const full = path23.join(backupsRoot, entry.name);
-    const st = await lstat4(full).catch(() => null);
+    const full = path24.join(backupsRoot, entry.name);
+    const st = await lstat5(full).catch(() => null);
     if (!st || !st.isDirectory()) continue;
-    const finalized = await lstat4(path23.join(full, "manifest.json")).then(
+    const finalized = await lstat5(path24.join(full, "manifest.json")).then(
       () => true,
       () => false
     );
@@ -48455,8 +49032,8 @@ async function pruneBackups(backupsRoot, opts = {}) {
 }
 async function createPreRunBackup(runId, manifest, env = process.env, opts = {}) {
   if (!runId || runId === "." || runId === ".." || /[/\\]/.test(runId)) return void 0;
-  const backupsRoot = path23.join(cacheDir(env), "backups");
-  const dir = path23.join(backupsRoot, runId);
+  const backupsRoot = path24.join(cacheDir(env), "backups");
+  const dir = path24.join(backupsRoot, runId);
   try {
     await mkdir2(dir, { recursive: true, mode: 448 });
   } catch {
@@ -48464,7 +49041,7 @@ async function createPreRunBackup(runId, manifest, env = process.env, opts = {})
   }
   await pruneBackups(backupsRoot, { ...opts, keepNames: /* @__PURE__ */ new Set([runId]) }).catch(() => {
   });
-  const filesDir = path23.join(dir, "files");
+  const filesDir = path24.join(dir, "files");
   const copied = /* @__PURE__ */ new Map();
   let bytes = 0;
   for (const [absPath, entry] of manifest.files) {
@@ -48511,7 +49088,7 @@ async function finalizeBackup(backup, summary, allChangedPaths) {
     }
   }
   const saved = await writeFile2(
-    path23.join(backup.dir, "manifest.json"),
+    path24.join(backup.dir, "manifest.json"),
     JSON.stringify(
       { changedFiles: recorded?.changes ?? summary.changedFiles, backups: kept },
       null,
@@ -48534,7 +49111,7 @@ var DEADLINE_MS2 = 1e4;
 var IO_CONCURRENCY = 24;
 var REHASH_ALWAYS_LIMIT = 1500;
 var STAT_GRACE_MS = 5e3;
-function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path24) {
+function toRelativeTrackedPath(primaryRoot, absPath, pathApi = path25) {
   const rel = pathApi.relative(primaryRoot, absPath);
   return rel && rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel) ? rel : absPath;
 }
@@ -48545,10 +49122,10 @@ async function hashFile(absPath, size, mode, mtimeMs) {
   try {
     if (size <= 256 * 1024) {
       const buf = await readFile2(absPath);
-      return createHash7("sha256").update(buf).digest("hex");
+      return createHash8("sha256").update(buf).digest("hex");
     }
     return await new Promise((resolve2, reject) => {
-      const h = createHash7("sha256");
+      const h = createHash8("sha256");
       const stream = createReadStream(absPath);
       stream.on("data", (c) => h.update(c));
       stream.on("end", () => resolve2(h.digest("hex")));
@@ -48558,7 +49135,7 @@ async function hashFile(absPath, size, mode, mtimeMs) {
     return `unreadable:${size}:${mode}`;
   }
 }
-var placeHash = (place) => place === void 0 ? "" : `:${createHash7("sha256").update(place).digest("hex").slice(0, 12)}`;
+var placeHash = (place) => place === void 0 ? "" : `:${createHash8("sha256").update(place).digest("hex").slice(0, 12)}`;
 var untouched = (a, b) => a.ino === b.ino && a.ctimeMs === b.ctimeMs && a.mtimeMs === b.mtimeMs && a.size === b.size && a.mode === b.mode;
 async function readEntry(file2, st, late, place) {
   const { mode, size, mtimeMs, ctimeMs, ino } = st;
@@ -48605,7 +49182,7 @@ async function listGitNonIgnored(root) {
   }
 }
 async function captureFileManifest(rawRoots, opts = {}) {
-  const roots = [...new Set(rawRoots.map((r) => path24.resolve(r)))];
+  const roots = [...new Set(rawRoots.map((r) => path25.resolve(r)))];
   const stateDirs = agyStateRoots();
   const excluded = [
     .../* @__PURE__ */ new Set([
@@ -48648,7 +49225,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
     }
     for (const entry of entries) {
       if (top && TOP_SKIP.has(entry.name)) continue;
-      const full = path24.join(dir, entry.name);
+      const full = path25.join(dir, entry.name);
       if (matchesAnyDir(full, excluded)) continue;
       if (ALWAYS_SKIP.has(entry.name)) {
         nestedDotGits.push(full);
@@ -48690,7 +49267,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
         }
         const segs = rel.split("/");
         if (segs.some((s) => ALWAYS_SKIP.has(s))) continue;
-        const full = path24.join(root, ...segs);
+        const full = path25.join(root, ...segs);
         if (matchesAnyDir(full, excluded)) continue;
         if (toProcess.length >= maxFiles) {
           incompleteReason = `more than ${maxFiles} files in tracked roots`;
@@ -48731,9 +49308,9 @@ async function captureFileManifest(rawRoots, opts = {}) {
   const named = /* @__PURE__ */ new Set();
   const walkedTargets = [];
   for (const rawTarget of opts.includePaths ?? []) {
-    const abs = path24.resolve(roots[0] ?? process.cwd(), rawTarget);
+    const abs = path25.resolve(roots[0] ?? process.cwd(), rawTarget);
     try {
-      const st = await lstat5(abs);
+      const st = await lstat6(abs);
       named.add(abs);
       if (st.isDirectory()) {
         await walkDir(abs, false, { ignoreIncomplete: true, cap: maxFiles + 1e3 });
@@ -48745,8 +49322,8 @@ async function captureFileManifest(rawRoots, opts = {}) {
     }
   }
   const unscannedDirs = [];
-  for (const full of activeRoots.flatMap((root) => [...TOP_SKIP].map((n) => path24.join(root, n)))) {
-    const st = await lstat5(full).catch(() => void 0);
+  for (const full of activeRoots.flatMap((root) => [...TOP_SKIP].map((n) => path25.join(root, n)))) {
+    const st = await lstat6(full).catch(() => void 0);
     const walked = st?.isDirectory() && walkedTargets.some((dir) => isEqualOrInside(full, dir));
     if (st && !walked) unscannedDirs.push(toRelativeTrackedPath(primaryRoot, full));
   }
@@ -48759,7 +49336,8 @@ async function captureFileManifest(rawRoots, opts = {}) {
     });
     const earlier = { targets: opts.previous?.control ?? [] };
     const scan = mergeControl([earlier, ...own2, ...nested]);
-    return { targets: scan.targets, ...await readControl(scan) };
+    const repositories = own2.flatMap((scan2) => scan2.top ?? []);
+    return { targets: scan.targets, repositories, ...await readControl(scan) };
   };
   const controlScan = scanControl();
   controlScan.catch(() => {
@@ -48771,7 +49349,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
     const late = Date.now() > deadline;
     if (late) incompleteReason ??= `write-tracking hash exceeded ${DEADLINE_MS2 / 1e3}s`;
     try {
-      const st = await lstat5(file2.absPath);
+      const st = await lstat6(file2.absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
       if (!onTree.has(file2.absPath)) {
         const entry = await entryAt(file2.absPath).catch(() => void 0);
@@ -48798,6 +49376,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
     startedAt,
     files,
     control: control.targets,
+    repositories: control.repositories,
     ...incompleteReason ? { incompleteReason } : {},
     ...unlistedDirs.size ? { unlistedDirs } : {},
     scannedRoots: activeRoots,
@@ -48811,7 +49390,7 @@ async function captureFileManifest(rawRoots, opts = {}) {
 }
 async function findGitignored(cwd, relPaths) {
   if (relPaths.length === 0) return /* @__PURE__ */ new Set();
-  const relativeOnly = relPaths.filter((p) => !path24.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
+  const relativeOnly = relPaths.filter((p) => !path25.isAbsolute(p)).map((p) => p.replaceAll("\\", "/"));
   if (relativeOnly.length === 0) return /* @__PURE__ */ new Set();
   const toSet = (raw) => new Set(
     raw.split("\0").filter(Boolean).map((p) => p.replaceAll("\\", "/"))
@@ -48841,8 +49420,8 @@ function findWriteScopeViolations(changedAbsPaths, allowedPaths, baseDir) {
   for (const abs of changedAbsPaths) {
     const resolved = canonical(abs, baseDir);
     const ok = allowed.some((target) => {
-      const rel = path24.relative(target, resolved);
-      return rel === "" || rel !== ".." && !rel.startsWith(`..${path24.sep}`) && !path24.isAbsolute(rel);
+      const rel = path25.relative(target, resolved);
+      return rel === "" || rel !== ".." && !rel.startsWith(`..${path25.sep}`) && !path25.isAbsolute(rel);
     });
     if (!ok) violations.push(abs);
   }
@@ -48852,10 +49431,10 @@ function treeLookup(roots, named = /* @__PURE__ */ new Set(), throughLinks = fal
   const anchors = [...roots, ...named];
   const listings = /* @__PURE__ */ new Map();
   const read = async (dir) => {
-    const isStart = roots.includes(dir) || dir === path24.dirname(dir) || !anchors.some((anchor2) => isEqualOrInside(dir, anchor2));
+    const isStart = roots.includes(dir) || dir === path25.dirname(dir) || !anchors.some((anchor2) => isEqualOrInside(dir, anchor2));
     try {
       if (!isStart) {
-        const own2 = named.has(dir) ? await lstat5(dir) : await entryAt(dir);
+        const own2 = named.has(dir) ? await lstat6(dir) : await entryAt(dir);
         const leadsOn = own2?.isDirectory() || throughLinks && own2?.isSymbolicLink();
         if (!leadsOn) return void 0;
       }
@@ -48867,10 +49446,10 @@ function treeLookup(roots, named = /* @__PURE__ */ new Set(), throughLinks = fal
     }
   };
   const entryAt = async (file2) => {
-    const dir = path24.dirname(file2);
+    const dir = path25.dirname(file2);
     let listing = listings.get(dir);
     if (!listing) listings.set(dir, listing = read(dir));
-    return (await listing)?.get(path24.basename(file2));
+    return (await listing)?.get(path25.basename(file2));
   };
   return entryAt;
 }
@@ -48884,7 +49463,7 @@ async function completeScan(before, after) {
     const lostName = b.gitState === void 0 && needsName(b) && !after.onTree?.has(b.absPath);
     if (!a || lostName || a.unread && !untouched(b, a)) second.push(b);
   }
-  const controlDirs = second.filter((b) => b.gitState).map((b) => path24.dirname(b.absPath));
+  const controlDirs = second.filter((b) => b.gitState).map((b) => path25.dirname(b.absPath));
   const roots = before.scannedRoots ?? before.roots;
   const inTree = treeLookup([...roots, ...controlDirs], before.named);
   const asRoot = treeLookup(roots, before.named, true);
@@ -48905,7 +49484,7 @@ async function completeScan(before, after) {
         files.set(absPath, a);
         return;
       }
-      const st = await lstat5(absPath);
+      const st = await lstat6(absPath);
       if (!st.isFile() && !st.isSymbolicLink()) return;
       if (b.gitState !== void 0) {
         const read = await readControlFile({ path: absPath, kind: "file" });
@@ -48928,11 +49507,15 @@ function doubtAbout(before, after, unknown2) {
   const was = before.unlistedDirs ?? /* @__PURE__ */ new Set();
   const is = after.unlistedDirs ?? /* @__PURE__ */ new Set();
   const locked = [.../* @__PURE__ */ new Set([...was, ...is])].filter((dir) => was.has(dir) !== is.has(dir));
+  const around = (after.repositories ?? []).some(
+    (top) => !before.repositories?.includes(top) && !before.roots.some((root) => isEqualOrInside(top, root))
+  );
   const reasons = [
     before.incompleteReason ?? after.incompleteReason,
     unknown2 && `${unknown2} file(s) could not be checked after the run`,
     locked.length && `${locked.length} folder(s) could not be listed before or after the run`,
-    after.unseenTargets && `${after.unseenTargets} root(s) now lead to a file that was not looked at before the run`
+    after.unseenTargets && `${after.unseenTargets} root(s) now lead to a file that was not looked at before the run`,
+    around && "the workspace now belongs to another git repository, whose hooks are not listed"
   ];
   return reasons.filter(Boolean).join("; ") || void 0;
 }
@@ -48940,11 +49523,16 @@ async function diffFileManifests(before, after, opts) {
   const { files: afterFiles, unknown: unknown2 } = await completeScan(before, after);
   const allPaths = /* @__PURE__ */ new Set([...before.files.keys(), ...afterFiles.keys()]);
   const rawChanges = [];
+  const isRoutine = (file2) => file2.copied || file2.gitState === ROUTINE;
+  const cameOrWent = (file2) => {
+    const pointer = path25.join(path25.dirname(file2), "commondir");
+    return before.files.has(pointer) !== afterFiles.has(pointer);
+  };
   const isOutside = (file2) => !before.roots.some((root) => isEqualOrInside(file2, root));
   for (const absPath of [...allPaths].sort()) {
     const b = before.files.get(absPath);
     const a = afterFiles.get(absPath);
-    if ((b ?? a)?.gitState === ROUTINE && !(b && a)) continue;
+    if (!(b && a) && isRoutine(b ?? a) && cameOrWent(absPath)) continue;
     if (!b && a?.gitState && isOutside(absPath) && !isControlled(before.control ?? [], absPath)) {
       continue;
     }
@@ -49005,12 +49593,12 @@ async function diffFileManifests(before, after, opts) {
   );
   for (const c of rawChanges) {
     const root = rootsDeepestFirst.find((r) => {
-      const rel = path24.relative(r, c.absPath);
-      return rel !== "" && !rel.startsWith("..") && !path24.isAbsolute(rel);
+      const rel = path25.relative(r, c.absPath);
+      return rel !== "" && !rel.startsWith("..") && !path25.isAbsolute(rel);
     });
     if (!root) continue;
     const list = byRoot.get(root) ?? [];
-    list.push({ rel: path24.relative(root, c.absPath), entry: c.entry });
+    list.push({ rel: path25.relative(root, c.absPath), entry: c.entry });
     byRoot.set(root, list);
   }
   await Promise.all(
@@ -49051,7 +49639,7 @@ async function diffFileManifests(before, after, opts) {
 }
 async function startWriteTracking(opts) {
   const canonWritePaths = (opts.writePaths ?? []).map((p) => canonical(p, opts.cwd));
-  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path24.resolve(opts.cwd, dir)).filter((resolvedDir) => {
+  const excludeScratch = (opts.writableDirs ?? []).map((dir) => path25.resolve(opts.cwd, dir)).filter((resolvedDir) => {
     const cDir = canonical(resolvedDir, opts.cwd);
     return !canonWritePaths.some((wp) => pathsOverlap(cDir, wp));
   });
@@ -49113,12 +49701,12 @@ function normalizeDelegationRequest(req) {
       "Cannot combine `project` with `session_id`; a continued conversation already belongs to its project."
     );
   }
-  const cwd = path25.resolve(req.cwd);
-  const resolveRel = (list) => list?.map((d) => path25.isAbsolute(d) ? d : path25.resolve(cwd, d));
+  const cwd = path26.resolve(req.cwd);
+  const resolveRel = (list) => list?.map((d) => path26.isAbsolute(d) ? d : path26.resolve(cwd, d));
   const resolveWritePaths = (list) => list?.map((raw) => {
     const trailing = raw.endsWith("/") || raw.endsWith("\\");
-    const resolved = path25.isAbsolute(raw) ? path25.resolve(raw) : path25.resolve(cwd, raw);
-    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path25.sep}` : resolved;
+    const resolved = path26.isAbsolute(raw) ? path26.resolve(raw) : path26.resolve(cwd, raw);
+    return trailing && !resolved.endsWith("/") && !resolved.endsWith("\\") ? `${resolved}${path26.sep}` : resolved;
   });
   const dirs = resolveRel(req.dirs);
   const referenceDirs = resolveRel(req.referenceDirs);
@@ -49345,8 +49933,7 @@ ${toolPrompt}` : loadedPrompt.text : toolPrompt;
   const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
   const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
-  const fingerprint = computeRunFingerprint({
-    request: req,
+  const work = {
     tool: req.tool.name,
     cwd: req.cwd,
     lane,
@@ -49354,6 +49941,12 @@ ${toolPrompt}` : loadedPrompt.text : toolPrompt;
     conversationId: req.conversationId,
     writePaths: req.writePaths,
     outputPath: outputTarget
+  };
+  const fingerprint = computeRunFingerprint({ ...work, request: req });
+  const workId = computeRunFingerprint({
+    ...work,
+    cwd: canonical(req.cwd),
+    writePaths: req.writePaths?.map((target) => canonical(target))
   });
   return {
     plan,
@@ -49372,7 +49965,8 @@ ${toolPrompt}` : loadedPrompt.text : toolPrompt;
     maxCacheReadTokens,
     idleStallSec,
     queueWaitSec,
-    fingerprint
+    fingerprint,
+    workId
   };
 }
 function buildDelegatorStatus(parts) {
@@ -49625,19 +50219,19 @@ async function computeEffectiveRoutes(cfg, models, preference, preloaded) {
 }
 
 // src/warm.ts
-import { spawn as spawn5 } from "node:child_process";
-import { createHash as createHash8 } from "node:crypto";
+import { spawn as spawn6 } from "node:child_process";
+import { createHash as createHash9 } from "node:crypto";
 import { rm as rm3 } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { StringDecoder as StringDecoder2 } from "node:string_decoder";
 
 // src/logtail.ts
-import { open as open4, stat as stat5 } from "node:fs/promises";
+import { open as open4, stat as stat6 } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 var READ_BYTES = 1024 * 1024;
 var LogTail = class {
-  constructor(path31, maxBytes = MAX_RAW_OUTPUT_BYTES) {
-    this.path = path31;
+  constructor(path32, maxBytes = MAX_RAW_OUTPUT_BYTES) {
+    this.path = path32;
     this.maxBytes = maxBytes;
   }
   path;
@@ -49652,7 +50246,7 @@ var LogTail = class {
   async append() {
     let pre;
     try {
-      pre = await stat5(this.path);
+      pre = await stat6(this.path);
     } catch {
       return false;
     }
@@ -49728,15 +50322,109 @@ var LogTail = class {
   }
 };
 
+// src/warm-stop.ts
+function appendWarmLog(log, chunk) {
+  return appendTail(log, chunk, 256 * 1024).text;
+}
+function observeWarmStderr(proc, times) {
+  const text2 = proc.stderr?.() ?? "";
+  times.observeStderr(text2, proc.stderrDropped?.());
+  return text2;
+}
+var WarmTimeout = class extends Error {
+  constructor(text2, usage, stderr, log, steps) {
+    super("resident agy session exceeded the turn timeout");
+    this.text = text2;
+    this.usage = usage;
+    this.stderr = stderr;
+    this.log = log;
+    this.steps = steps;
+    this.name = "WarmTimeout";
+  }
+  text;
+  usage;
+  stderr;
+  log;
+  steps;
+  finishedReason = "print_timeout";
+  conversationId;
+  numTurns;
+  deniedActions;
+};
+async function waitForResident(proc, timeoutMs) {
+  if (!proc.wait) return true;
+  let timer;
+  try {
+    return await Promise.race([
+      proc.wait().then(() => true),
+      new Promise((resolve2) => {
+        timer = setTimeout(() => resolve2(false), timeoutMs);
+      })
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+var WarmQuotaDrain = class {
+  constructor(stdout, remainingBytes, times) {
+    this.stdout = stdout;
+    this.remainingBytes = remainingBytes;
+    this.times = times;
+    this.fragmentAt = times.now();
+  }
+  stdout;
+  remainingBytes;
+  times;
+  terminalError;
+  fragmentAt;
+  readResult(text2, at) {
+    const envelope = parseEnvelope(text2);
+    if (!envelope) return;
+    this.terminalError = envelope.error;
+    this.times.observeTerminal(at);
+  }
+  append(chunk) {
+    this.remainingBytes -= Buffer.byteLength(chunk);
+    if (this.remainingBytes < 0) return;
+    const at = this.times.now();
+    const end = chunk.lastIndexOf("\n");
+    if (end < 0) {
+      this.stdout += chunk;
+    } else {
+      this.readResult(this.stdout + chunk.slice(0, end), at);
+      this.stdout = chunk.slice(end + 1);
+    }
+    this.fragmentAt = at;
+  }
+  async finish(failure2, session, log, timeoutMs) {
+    if (!await waitForResident(session.proc, timeoutMs)) {
+      Object.assign(failure2, { treeKillUnconfirmed: true });
+    }
+    const stderr = observeWarmStderr(session.proc, this.times);
+    try {
+      if (session.logTail) {
+        const appended = await session.logTail.flush();
+        this.times.observeLog(appended);
+        log = appendWarmLog(log, appended);
+      }
+    } catch (error62) {
+      if (!(error62 instanceof OutputLimitError)) throw error62;
+    }
+    this.readResult(this.stdout, this.fragmentAt);
+    return failure2.withReset(detectQuota(log, stderr, this.terminalError, this.times));
+  }
+};
+
 // src/warm.ts
 var MAX_WARM_STDERR_CHARS = 256 * 1024;
-var MAX_WARM_LOG_CHARS = 256 * 1024;
 function turnMessage(prompt) {
   return `${JSON.stringify({ event: "user", message: { content: prompt } })}
 `;
 }
 var spawnSessionProcess = (file2, args, opts) => {
-  const child = spawn5(file2, args, {
+  const child = spawn6(file2, args, {
     cwd: opts.cwd,
     ...agyProcessOptions,
     env: { ...opts.baseEnv ?? process.env, ...opts.env }
@@ -49744,6 +50432,12 @@ var spawnSessionProcess = (file2, args, opts) => {
   const decoder = new StringDecoder2("utf8");
   const errDecoder = new StringDecoder2("utf8");
   let errBuf = "";
+  let errDropped = 0;
+  const appendStderr = (chunk) => {
+    const { text: text2, dropped } = appendTail(errBuf, chunk, MAX_WARM_STDERR_CHARS);
+    errBuf = text2;
+    errDropped += dropped;
+  };
   let exitInfo = {};
   let onStdout;
   let writeErr;
@@ -49756,7 +50450,7 @@ var spawnSessionProcess = (file2, args, opts) => {
     let fallback;
     const finish = () => {
       flushStdout();
-      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
+      appendStderr(errDecoder.end());
       if (writeErr) exitInfo = { ...exitInfo, writeError: writeErr };
       resolve2();
     };
@@ -49785,9 +50479,7 @@ var spawnSessionProcess = (file2, args, opts) => {
   });
   child.stderr?.on("error", () => {
   });
-  child.stderr?.on("data", (d) => {
-    errBuf = appendTail(errBuf, errDecoder.write(d), MAX_WARM_STDERR_CHARS).text;
-  });
+  child.stderr?.on("data", (d) => appendStderr(errDecoder.write(d)));
   return {
     asyncWrite: true,
     write: (line, onSettled) => {
@@ -49821,8 +50513,10 @@ var spawnSessionProcess = (file2, args, opts) => {
       void done.then(() => cb(exitInfo));
     },
     stderr: () => errBuf,
+    stderrDropped: () => errDropped,
     clearStderr: () => {
       errBuf = "";
+      errDropped = 0;
     },
     wait: () => done,
     kill: (signal) => signalAgyProcess(child, signal)
@@ -49850,29 +50544,14 @@ var WarmTurnUncertain = class extends AgyFailure {
     this.name = "WarmTurnUncertain";
   }
 };
-var WarmTimeout = class extends Error {
-  constructor(text2, usage, stderr, log, steps) {
-    super("resident agy session exceeded the turn timeout");
-    this.text = text2;
-    this.usage = usage;
-    this.stderr = stderr;
-    this.log = log;
-    this.steps = steps;
-    this.name = "WarmTimeout";
-  }
-  text;
-  usage;
-  stderr;
-  log;
-  steps;
-  finishedReason = "print_timeout";
-  conversationId;
-  numTurns;
-  deniedActions;
-};
+function removeResidentLog(session) {
+  if (session.logPath && !session.quotaDrain)
+    void rm3(session.logPath, { force: true }).catch(() => {
+    });
+}
 function envDigest(env) {
   const entries = Object.entries(env).sort(([a], [b]) => a < b ? -1 : 1);
-  return createHash8("sha256").update(JSON.stringify(entries)).digest("hex");
+  return createHash9("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 function usageDelta(now, before) {
   const d = (a, b) => Math.max(0, a - b);
@@ -49920,21 +50599,8 @@ var WarmSessions = class {
     ]);
     for (const s of all) this.drop(s, "cold continuation", true);
     for (const s of all) {
-      if (!s.proc.wait) continue;
-      let timer;
-      try {
-        await Promise.race([
-          s.proc.wait(),
-          new Promise((_, reject) => {
-            timer = setTimeout(
-              () => reject(new WarmTurnUncertain("previous resident did not exit")),
-              this.killGraceMs + 1e3
-            );
-          })
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      if (!await waitForResident(s.proc, this.killGraceMs + 1e3))
+        throw new WarmTurnUncertain("previous resident did not exit");
     }
   }
   policyKey(opts) {
@@ -49992,6 +50658,7 @@ var WarmSessions = class {
     let deadline;
     let poller;
     let turnLog = "";
+    const resetTimes = opts.resetTimes ?? new QuotaResetTimes();
     let capturedText = "";
     let capturedSteps = 0;
     const clearWait = () => {
@@ -50020,6 +50687,8 @@ var WarmSessions = class {
     try {
       const envelope = await new Promise((rawResolve, rawReject) => {
         const resolve2 = (env) => {
+          opts.onBeforeSettlement?.();
+          resetTimes.observeTerminal();
           capturedText = session.pending?.text ?? "";
           capturedSteps = session.pending?.steps ?? 0;
           clearWait();
@@ -50050,7 +50719,7 @@ var WarmSessions = class {
           if (polling || session.pending !== pending) return;
           polling = true;
           try {
-            const stderrNow = session.proc.stderr?.() ?? "";
+            const stderrNow = observeWarmStderr(session.proc, resetTimes);
             if (!pending.text && INTERACTIVE_AUTH_PROMPT_RE.test(stderrNow)) {
               this.drop(
                 session,
@@ -50069,18 +50738,25 @@ var WarmSessions = class {
             if (session.logTail) {
               const appended = await session.logTail.read();
               if (appended) {
-                turnLog = appendTail(turnLog, appended, MAX_WARM_LOG_CHARS).text;
+                resetTimes.observeLog(appended);
+                turnLog = appendWarmLog(turnLog, appended);
                 if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
                   quotaStall = { at: Date.now(), steps: pending.steps };
                 }
               }
               if (session.pending !== pending) return;
               if (quotaStall && pending.steps > quotaStall.steps) quotaStall = void 0;
-              const reset = quotaStall ? detectQuota(turnLog)?.resetSeconds : void 0;
-              const resetPastDeadline = reset !== void 0 && Date.now() + reset * 1e3 > turnDeadline;
+              const resetPastDeadline = resetTimes.logResetPast(turnDeadline);
               const stalled = quotaStall !== void 0 && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
-                const info = detectQuota(turnLog) ?? {};
+                const info = detectQuota(turnLog, "", "", resetTimes) ?? {};
+                opts.onBeforeSettlement?.();
+                observeWarmStderr(session.proc, resetTimes);
+                session.quotaDrain = new WarmQuotaDrain(
+                  session.buffer,
+                  MAX_RAW_OUTPUT_BYTES - session.outputBytes,
+                  resetTimes
+                );
                 this.drop(
                   session,
                   "quota stall",
@@ -50107,18 +50783,14 @@ var WarmSessions = class {
         poller.unref?.();
         deadline = setTimeout(
           () => {
+            opts.onBeforeSettlement?.();
+            const stderr = observeWarmStderr(session.proc, resetTimes);
             this.drop(
               session,
               "turn timed out",
               false,
               Object.assign(
-                new WarmTimeout(
-                  pending.text,
-                  pending.usage,
-                  session.proc.stderr?.() ?? "",
-                  turnLog,
-                  pending.steps
-                ),
+                new WarmTimeout(pending.text, pending.usage, stderr, turnLog, pending.steps),
                 { conversationId: session.key }
               )
             );
@@ -50152,10 +50824,12 @@ var WarmSessions = class {
           );
         }
       });
-      const turnStderr = session.proc.stderr?.() ?? "";
+      const turnStderr = observeWarmStderr(session.proc, resetTimes);
       if (session.logTail) {
         try {
-          turnLog = appendTail(turnLog, await session.logTail.read(), MAX_WARM_LOG_CHARS).text;
+          const appended = await session.logTail.read();
+          resetTimes.observeLog(appended);
+          turnLog = appendWarmLog(turnLog, appended);
         } catch (err) {
           if (err instanceof OutputLimitError) {
             this.drop(session, "run log limit exceeded");
@@ -50196,7 +50870,15 @@ var WarmSessions = class {
         ...capturedText ? { streamedText: capturedText } : {},
         ...capturedSteps ? { streamedSteps: capturedSteps } : {}
       };
+    } catch (error62) {
+      if (error62 instanceof QuotaError && session.quotaDrain)
+        throw await session.quotaDrain.finish(error62, session, turnLog, this.killGraceMs + 1e3);
+      throw error62;
     } finally {
+      if (session.quotaDrain) {
+        delete session.quotaDrain;
+        removeResidentLog(session);
+      }
       clearWait();
       session.busy = false;
       session.lastUsed = this.now();
@@ -50282,8 +50964,7 @@ var WarmSessions = class {
         delete session.killTimer;
       }
       this.terminating.delete(session);
-      if (session.logPath) void rm3(session.logPath, { force: true }).catch(() => {
-      });
+      removeResidentLog(session);
       if (info?.spawnError) {
         session.pending?.reject(
           new WarmUnavailable(`resident agy failed to start: ${info.spawnError.message}`)
@@ -50304,7 +50985,7 @@ var WarmSessions = class {
     return session;
   }
   consume(session, chunk) {
-    if (!session.alive) return;
+    if (!session.alive) return session.quotaDrain?.append(chunk);
     const bytes = Buffer.byteLength(chunk);
     if (bytes > MAX_RAW_OUTPUT_BYTES - session.outputBytes) {
       session.pending?.reject(
@@ -50393,8 +51074,7 @@ var WarmSessions = class {
     }
     session.alive = false;
     this.forget(session);
-    if (session.logPath) void rm3(session.logPath, { force: true }).catch(() => {
-    });
+    removeResidentLog(session);
     if (!session.exited) this.terminating.add(session);
     const pending = session.pending;
     delete session.pending;
@@ -50455,7 +51135,7 @@ function continuationOf2(requested, reported) {
 }
 async function runWarmAttempt(req, prompt, ctx) {
   const conversationId = req.conversationId;
-  const { knownModel, runId, attempts } = ctx;
+  const { knownModel, runId, attempts, resetTimes } = ctx;
   let usageRecorded = false;
   try {
     ctx.ledger.assertWithinBudget();
@@ -50464,6 +51144,8 @@ async function runWarmAttempt(req, prompt, ctx) {
     const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
       timeoutMs: req.timeoutSec * 1e3,
       remainingMs: ctx.remainingMs,
+      onBeforeSettlement: ctx.observeQuota,
+      resetTimes,
       ...ctx.env ? { env: ctx.env } : {},
       ...req.client?.env ? { baseEnv: req.client.env } : {},
       dirs,
@@ -50521,9 +51203,7 @@ async function runWarmAttempt(req, prompt, ctx) {
       });
     }
     const details = parseAgyError(warmStderr);
-    const quotaInfo = classified.kind === "quota" ? detectQuota(`${envelope.quotaLog ?? ""}
-${warmStderr}
-${envelope.error ?? ""}`) : null;
+    const quotaInfo = classified.kind === "quota" ? detectQuota(envelope.quotaLog ?? "", warmStderr, envelope.error, resetTimes) : null;
     const failure2 = quotaInfo ? new QuotaError(knownModel, quotaInfo) : new AgyFailure(
       classified.kind,
       classified.message || "The resident agy session did not complete.",
@@ -50545,7 +51225,7 @@ ${envelope.error ?? ""}`) : null;
       throw failure2;
     }
     if (classified.kind === "quota" && knownModel) {
-      await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure2.message);
+      await ctx.recordQuotaCooldown(knownModel, failure2);
     }
     throw new NotRepeatedError(
       failure2,
@@ -50564,8 +51244,7 @@ ${envelope.error ?? ""}`) : null;
         ...(err.steps ?? 0) > 0 ? {} : { trailingLog: err.log }
       });
       if (cause) {
-        const quotaInfo = cause.kind === "quota" ? detectQuota(`${err.log ?? ""}
-${err.stderr ?? ""}`) : null;
+        const quotaInfo = cause.kind === "quota" ? detectQuota(err.log ?? "", err.stderr, "", resetTimes) : null;
         const failure2 = quotaInfo ? new QuotaError(knownModel, quotaInfo) : new AgyFailure(cause.kind, cause.message, knownModel);
         Object.assign(failure2, {
           ...err.usage ? { usage: err.usage } : {},
@@ -50577,7 +51256,7 @@ ${err.stderr ?? ""}`) : null;
           ...err.deniedActions ? { deniedActions: err.deniedActions } : {}
         });
         if (cause.kind === "quota" && knownModel) {
-          await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure2.message);
+          await ctx.recordQuotaCooldown(knownModel, failure2);
         }
         throw new NotRepeatedError(
           failure2,
@@ -50604,13 +51283,17 @@ ${err.stderr ?? ""}`) : null;
       return null;
     }
     if (!usageRecorded) ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
+    if (err instanceof QuotaError) {
+      if (knownModel) await ctx.recordQuotaCooldown(knownModel, err);
+      throw new NotRepeatedError(err, "failed over to the next model");
+    }
     throw err;
   }
 }
 
 // src/runner.ts
-import { spawn as spawn6 } from "node:child_process";
-import { rm as rm4, stat as stat6 } from "node:fs/promises";
+import { spawn as spawn7 } from "node:child_process";
+import { rm as rm4, stat as stat7 } from "node:fs/promises";
 import { StringDecoder as StringDecoder3 } from "node:string_decoder";
 
 // src/runner-settle.ts
@@ -50636,28 +51319,34 @@ function settleRunResult(input2) {
     anyNonUserStep,
     modelSteps
   } = input2;
-  let { timedOut, earlyQuotaFailure } = input2;
+  let { timedOut } = input2;
+  const { earlyQuotaFailure } = input2;
+  const terminalQuota = () => detectQuota(trailingLog, finished.stderr, envelope?.error, input2.resetTimes);
   const details = parseAgyError(finished.stderr);
   const partialMeta = answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {};
   const sessionMeta = conversationId || req.conversationId ? { conversationId: conversationId ?? req.conversationId } : {};
   const envelopeTurns = envelope ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions } : {};
-  if (outputFailure || input2.treeKillUnconfirmed) {
+  const stoppedMeta = {
+    ...spent ? { usage: spent } : {},
+    ...details ? { details } : {},
+    usageKnown: envelope?.usageKnown ?? false,
+    ...partialMeta,
+    ...envelopeTurns,
+    ...envelope?.structuredOutput === void 0 ? {} : { structuredOutput: envelope.structuredOutput }
+  };
+  if (outputFailure || input2.treeKillUnconfirmed || input2.cancelled) {
     const failure2 = outputFailure ?? Object.assign(
       new AgyFailure(
         "agy_error",
-        "Child process termination unconfirmed. Inspect the workspace before retrying.",
+        input2.treeKillUnconfirmed ? "Child process termination unconfirmed. Inspect the workspace before retrying." : "agy run cancelled by client.",
         req.model
       ),
       { finishedReason: "interrupted" }
     );
     throw Object.assign(failure2, {
       ...input2.treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {},
-      ...spent ? { usage: spent } : {},
-      ...details ? { details } : {},
-      usageKnown: envelope?.usageKnown ?? false,
-      ...partialMeta,
-      ...outputFailure ? sessionMeta : conversationId ? { conversationId } : {},
-      ...envelopeTurns
+      ...stoppedMeta,
+      ...outputFailure || input2.cancelled || conversationId ? sessionMeta : {}
     });
   }
   if (tokenBudgetExceeded) {
@@ -50670,19 +51359,19 @@ function settleRunResult(input2) {
         req.model
       ),
       {
-        ...spent ? { usage: spent } : {},
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...partialMeta,
+        ...stoppedMeta,
         ...sessionMeta,
-        finishedReason: "token_budget_exceeded",
-        ...envelopeTurns
+        finishedReason: "token_budget_exceeded"
       }
     );
   }
-  if (earlyAuthFailure) throw earlyAuthFailure;
-  const noSpend = !spent || Object.values(spent).every((count) => count === 0);
-  const envelopeZeroTurn = envelope !== null && envelope.numTurnsKnown === true && envelope.numTurns === 0 && envelope.deniedActions.length === 0 && envelope.structuredOutput === void 0 && !anyNonUserStep && !answer && noSpend;
-  const earlyQuotaZeroTurn = envelope === null && outputFormat === "stream-json" && !upstreamAlive && !anyNonUserStep && modelSteps === 0 && !answer && noSpend;
+  const noWork = !input2.malformedStream && !anyNonUserStep && !upstreamAlive && modelSteps === 0 && !answer && (!spent || Object.values(spent).every((count) => count === 0)) && !envelope?.numTurns && !envelope?.deniedActions.length && envelope?.structuredOutput === void 0;
+  if (earlyAuthFailure) {
+    if (noWork) throw earlyAuthFailure;
+    throw Object.assign(earlyAuthFailure, stoppedMeta, sessionMeta);
+  }
+  const envelopeZeroTurn = noWork && envelope?.numTurnsKnown === true && envelope.numTurns === 0;
+  const earlyQuotaZeroTurn = noWork && envelope === null && outputFormat === "stream-json";
   if (idleStalled && outputFormat === "stream-json" && authLineSeen && !upstreamAlive && !anyNonUserStep && modelSteps === 0 && !answer) {
     const shown = (cfg.redact ? redact(authLineSeen).text : authLineSeen).trim().slice(0, 300);
     throw Object.assign(
@@ -50700,21 +51389,16 @@ function settleRunResult(input2) {
       }
     );
   }
-  if (idleStalled && !earlyQuotaFailure && input2.quotaStallActive) {
-    const info = detectQuota(trailingLog) ?? {};
-    earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
-      finishedReason: "quota_stall"
-    });
-  }
-  if (earlyQuotaFailure) {
+  if (earlyQuotaFailure || idleStalled && input2.quotaStallActive) {
+    const info = terminalQuota();
+    const failure2 = earlyQuotaFailure?.withReset(info) ?? new QuotaError(req.model, info ?? {});
     const zeroTurn = envelopeZeroTurn || earlyQuotaZeroTurn;
     const zeroMeta = { noExecution: zeroTurn, ...!envelope && zeroTurn ? { numTurns: 0 } : {} };
-    throw Object.assign(earlyQuotaFailure, {
-      ...spent ? { usage: spent } : {},
-      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
-      ...partialMeta,
+    throw Object.assign(failure2, {
+      finishedReason: failure2.finishedReason ?? "quota_stall",
+      ...stoppedMeta,
       ...sessionMeta,
-      ...envelopeTurns,
+      usageKnown: stoppedMeta.usageKnown || zeroTurn,
       ...zeroMeta
     });
   }
@@ -50727,9 +51411,7 @@ function settleRunResult(input2) {
   }
   if (finishedReason === "print_timeout") timedOut = true;
   const throwClassified = (failure2) => {
-    const quota = failure2.kind === "quota" ? detectQuota(`${trailingLog}
-${finished.stderr}
-${envelope?.error ?? ""}`) : null;
+    const quota = failure2.kind === "quota" ? terminalQuota() : null;
     const quotaErr = quota ? new QuotaError(req.model, quota) : null;
     if (quotaErr && failure2.message && !quotaErr.message.includes(failure2.message)) {
       const message = cfg.redact ? redact(failure2.message).text : failure2.message;
@@ -50740,15 +51422,11 @@ ${envelope?.error ?? ""}`) : null;
     const zeroTurn = envelopeZeroTurn || idleStalled && earlyQuotaZeroTurn;
     const zeroMeta = { noExecution: zeroTurn, ...!envelope && zeroTurn ? { numTurns: 0 } : {} };
     throw Object.assign(quotaErr ?? new AgyFailure(failure2.kind, failure2.message, req.model), {
-      ...spent ? { usage: spent } : {},
-      ...details ? { details } : {},
-      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
-      ...partialMeta,
+      ...stoppedMeta,
+      usageKnown: stoppedMeta.usageKnown || zeroTurn,
       ...resumable ? { conversationId: resumable } : {},
       ...finishedReason ? { finishedReason } : {},
-      ...envelopeTurns,
-      ...zeroMeta,
-      ...envelope?.structuredOutput === void 0 ? {} : { structuredOutput: envelope.structuredOutput }
+      ...zeroMeta
     });
   };
   if (idleStalled) {
@@ -50766,12 +51444,9 @@ ${envelope?.error ?? ""}`) : null;
         req.model
       ),
       {
-        ...spent ? { usage: spent } : {},
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...partialMeta,
+        ...stoppedMeta,
         ...sessionMeta,
-        finishedReason: "idle_stall",
-        ...envelopeTurns
+        finishedReason: "idle_stall"
       }
     );
   }
@@ -50803,6 +51478,22 @@ ${envelope?.error ?? ""}`) : null;
       );
     }
   }
+  if (input2.duplicateResult) {
+    throw Object.assign(
+      new AgyFailure(
+        "agy_error",
+        "agy returned multiple terminal results. Check the run before retrying.",
+        req.model
+      ),
+      {
+        ...stoppedMeta,
+        ...sessionMeta,
+        noExecution: false,
+        usageKnown: false,
+        finishedReason: "duplicate_result"
+      }
+    );
+  }
   return {
     output: answer,
     ...conversationId ? { conversationId } : {},
@@ -50822,7 +51513,7 @@ var MAX_TRAILING_LOG_CHARS = 1024 * 1024;
 var spawnDetached = (file2, args, opts) => {
   let child;
   try {
-    child = spawn6(file2, args, {
+    child = spawn7(file2, args, {
       cwd: opts.cwd,
       ...agyProcessOptions,
       env: { ...opts.baseEnv ?? process.env, ...opts.env }
@@ -50904,7 +51595,7 @@ async function spawnFailure(error62, cwd, agyPath) {
   if (error62.code !== "ENOENT" && error62.code !== "ENOTDIR") {
     return new AgyFailure("agy_error", `agy failed: ${error62.message}`);
   }
-  const dir = await stat6(cwd).catch(() => void 0);
+  const dir = await stat7(cwd).catch(() => void 0);
   if (!dir) return new InvalidRequestError(`Working directory "${cwd}" does not exist.`);
   if (!dir.isDirectory())
     return new InvalidRequestError(`Working directory "${cwd}" is not a directory.`);
@@ -50946,23 +51637,12 @@ function answerOf(envelope, stdout, format, streamed) {
   }
   return stdout.trim();
 }
-function waitWithTimeout(promise2, ms) {
-  let timer;
-  return Promise.race([
-    promise2,
-    new Promise((resolve2) => {
-      timer = setTimeout(resolve2, ms);
-      timer.unref?.();
-    })
-  ]).finally(() => {
-    if (timer !== void 0) clearTimeout(timer);
-  });
-}
 function outputFormatFor(req, caps) {
   if (!caps.has("--output-format")) return void 0;
   return req.onProgress || req.onSessionId || req.onUpstreamAlive || req.maxTokens || req.maxCacheReadTokens || req.idleStallSec || req.streamEvents ? "stream-json" : "json";
 }
-function spentUsage(envelope, streamed) {
+function spentUsage(envelope, streamed, duplicateResult) {
+  if (duplicateResult && envelope && streamed) return observedSpend(streamed, envelope.usage);
   if (envelope?.usageKnown) return envelope.usage;
   return streamed ?? envelope?.usage;
 }
@@ -50994,13 +51674,12 @@ async function runAgy(req, cfg, caps, deps = {}) {
   let budgetHit;
   let streamedUsage;
   let trailingLog = "";
-  let child;
+  const resetTimes = deps.resetTimes ?? new QuotaResetTimes();
   let untrack;
-  let exited = false;
-  let reapWaited = false;
-  let killStartedAt;
+  let cancelled2 = false;
   let treeKillUnconfirmed = false;
   let streamedText = "";
+  let evidence = { envelope: null, malformed: false, duplicateResult: false };
   let modelStreamedText = false;
   let streamedConversationId;
   let outputFailure;
@@ -51034,12 +51713,11 @@ async function runAgy(req, cfg, caps, deps = {}) {
     throw markNotStarted(new Error("Execution deadline reached before launch."));
   const finished = await new Promise(
     (resolve2, reject) => {
-      child = spawnAgy(command.file, command.args, {
+      const proc = spawnAgy(command.file, command.args, {
         cwd: req.cwd,
         ...req.env ? { env: req.env } : {},
         ...req.baseEnv ? { baseEnv: req.baseEnv } : {}
       });
-      const proc = child;
       if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {
         try {
           req.onSpawn?.({
@@ -51056,7 +51734,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
       let polling = false;
       let streamCursor = 0;
       let streamRest = "";
-      let escalate;
+      let stopping = false;
       const timers = [];
       const hasUpstreamProgress = () => upstreamAlive || anyNonUserStep || modelSteps > 0 || modelStreamedText;
       const disarmAuthWatch = () => {
@@ -51066,27 +51744,25 @@ async function runAgy(req, cfg, caps, deps = {}) {
           authLineAt = void 0;
         }
       };
-      const killChild2 = () => {
-        if (exited) return true;
-        killStartedAt ??= Date.now();
-        const stopped = proc.kill("SIGTERM");
-        if (stopped === false) treeKillUnconfirmed = true;
-        escalate ??= setTimeout(() => {
-          if (!exited) proc.kill("SIGKILL");
-        }, killGraceMs);
-        escalate.unref?.();
-        return stopped;
-      };
-      const finish = (fn) => {
-        if (settled) return;
-        settled = true;
+      const stopChild = () => {
+        if (stopping || settled) return;
+        stopping = true;
+        deps.onBeforeSettlement?.();
+        resetTimes.observeStderr(proc.stderr());
         clearInterval(poller);
-        for (const t of timers) clearTimeout(t);
-        req.signal?.removeEventListener("abort", onAbort);
-        fn();
+        if (proc.kill("SIGTERM") === false) treeKillUnconfirmed = true;
+        timers.push(
+          setTimeout(() => {
+            if (proc.kill("SIGKILL") === false) treeKillUnconfirmed = true;
+          }, killGraceMs),
+          setTimeout(() => {
+            treeKillUnconfirmed = true;
+            finish(null);
+          }, reapMs)
+        );
       };
       const drainProgress = (eof = false) => {
-        if (outputFormat !== "stream-json") return;
+        if (!outputFormat || outputFormat === "json" && !eof) return;
         const all = proc.stdout();
         const dropped = proc.stdoutDropped?.() ?? 0;
         let chunk = "";
@@ -51100,10 +51776,11 @@ async function runAgy(req, cfg, caps, deps = {}) {
         } else {
           return;
         }
-        const toParse = eof && chunk && !chunk.endsWith("\n") ? `${chunk}
-` : chunk;
-        const { events, rest } = parseStreamEvents(toParse);
+        const { events, rest, ...observed } = parseStreamEvents(chunk, eof, evidence);
+        if (observed.envelope !== evidence.envelope) resetTimes.observeTerminal();
+        evidence = observed;
         streamRest = rest;
+        if (outputFormat !== "stream-json") return;
         for (const ev of events) {
           if (ev.kind === "init") {
             if (ev.conversationId && ev.conversationId !== streamedConversationId) {
@@ -51143,54 +51820,68 @@ async function runAgy(req, cfg, caps, deps = {}) {
           if (hit) {
             tokenBudgetExceeded = true;
             budgetHit = hit;
-            if (!exited && !settled) {
-              killChild2();
-              timers.push(
-                setTimeout(() => {
-                  reapWaited = true;
-                  drainProgress(true);
-                  finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
-                }, reapMs)
-              );
-            }
-            return;
+            stopChild();
           }
         }
       };
-      const stopForOutputLimit = (failure2) => {
-        outputFailure ??= failure2;
+      const finish = (code, error62) => {
+        if (settled) return;
+        settled = true;
+        if (!stopping) deps.onBeforeSettlement?.();
+        clearInterval(poller);
+        for (const timer of timers) clearTimeout(timer);
+        const limit = outputLimitOf(proc);
+        if (limit) {
+          if (limit.treeSignalSent === false) treeKillUnconfirmed = true;
+          outputFailure ??= new OutputLimitError(limit.source, limit.limitBytes, req.model);
+        }
         drainProgress(true);
-        if (!exited) killChild2();
-        finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+        req.signal?.removeEventListener("abort", onAbort);
+        if (error62 && !stopping && !outputFailure) {
+          void spawnFailure(error62, req.cwd, cfg.agyPath).then((failure2) => {
+            if (error62.syscall?.startsWith("spawn")) markNotStarted(failure2);
+            reject(failure2);
+          });
+          return;
+        }
+        if (error62) treeKillUnconfirmed = true;
+        const stderr = proc.stderr();
+        resetTimes.observeStderr(stderr);
+        resolve2({ stdout: proc.stdout(), stderr, code });
       };
       const spawnedAt = Date.now();
       let lastActivityAt = spawnedAt;
       let lastStdoutLen = 0;
       let lastStderrLen = 0;
       const poller = setInterval(async () => {
-        if (polling || settled) return;
+        if (polling || stopping || settled) return;
         polling = true;
         try {
           const limit = outputLimitOf(proc);
           if (limit) {
-            stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
+            outputFailure = new OutputLimitError(limit.source, limit.limitBytes, req.model);
+            stopChild();
             return;
           }
           const curOutLen = proc.stdout().length + (proc.stdoutDropped?.() ?? 0);
-          const curErrLen = proc.stderr().length;
+          const stderr = proc.stderr();
+          resetTimes.observeStderr(stderr);
+          const curErrLen = stderr.length;
           if (curOutLen !== lastStdoutLen || curErrLen !== lastStderrLen) {
             lastStdoutLen = curOutLen;
             lastStderrLen = curErrLen;
             lastActivityAt = Date.now();
           }
           drainProgress();
+          if (stopping) return;
           disarmAuthWatch();
           const appended = await tail.read();
           if (appended) {
             lastActivityAt = Date.now();
+            resetTimes.observeLog(appended);
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           }
-          if (settled) return;
+          if (stopping || settled) return;
           const noModelOutputYet = !upstreamAlive && !anyNonUserStep && modelSteps === 0 && !streamedText && (outputFormat === "stream-json" || !proc.stdout().trim());
           if (noModelOutputYet && !earlyAuthFailure && INTERACTIVE_AUTH_PROMPT_RE.test(proc.stderr())) {
             earlyAuthFailure = new AgyFailure(
@@ -51198,9 +51889,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
               `agy prompted for interactive sign-in (stdin is closed in headless MCP mode). ${SIGN_IN_ADVICE}`,
               req.model
             );
-            drainProgress(true);
-            if (!exited) killChild2();
-            finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           const watchStream = outputFormat === "stream-json";
@@ -51224,39 +51913,34 @@ async function runAgy(req, cfg, caps, deps = {}) {
               `agy reported an authentication failure before the run started: ${shown}`,
               req.model
             );
-            drainProgress(true);
-            if (!exited) killChild2();
-            finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           const watchQuota = watchStream;
-          let resetPastDeadline = false;
           if (watchQuota && appended && !quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
             quotaStall = { at: Date.now(), steps: modelSteps };
-            const reset = detectQuota(trailingLog)?.resetSeconds;
-            resetPastDeadline = reset !== void 0 && Date.now() + reset * 1e3 > runDeadline;
           }
           if (quotaStall && modelSteps > quotaStall.steps) quotaStall = void 0;
+          const resetPastDeadline = quotaStall !== void 0 && resetTimes.logResetPast(runDeadline);
           const stalled = quotaStall !== void 0 && Date.now() - quotaStall.at >= quotaStallMs;
           if (!earlyQuotaFailure && (resetPastDeadline || stalled)) {
-            const info = detectQuota(trailingLog) ?? {};
+            const info = detectQuota(trailingLog, "", "", resetTimes) ?? {};
             earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
               finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall"
             });
-            drainProgress(true);
-            if (!exited) killChild2();
-            finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           if (idleStallMs !== void 0 && !idleStalled && Date.now() - lastActivityAt >= idleStallMs) {
             idleStalled = true;
-            drainProgress(true);
-            if (!exited) killChild2();
-            finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
         } catch (error62) {
-          if (error62 instanceof OutputLimitError) stopForOutputLimit(error62);
+          if (error62 instanceof OutputLimitError) {
+            outputFailure ??= error62;
+            stopChild();
+          }
         } finally {
           polling = false;
         }
@@ -51264,58 +51948,18 @@ async function runAgy(req, cfg, caps, deps = {}) {
       timers.push(
         setTimeout(
           () => {
-            if (!exited) killChild2();
+            if (stopping) return;
             timedOut = true;
-            timers.push(
-              setTimeout(() => {
-                reapWaited = true;
-                drainProgress(true);
-                finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
-              }, reapMs)
-            );
+            stopChild();
           },
           Math.max(0, runDeadline + graceMs - Date.now())
         )
       );
       const onAbort = () => {
-        const stopped = exited ? true : killChild2();
-        drainProgress(true);
-        const envelope2 = outputFormat ? parseEnvelope(proc.stdout()) : null;
-        const partial2 = answerOf(envelope2, proc.stdout(), outputFormat, streamedText);
-        const spent2 = spentUsage(envelope2, streamedUsage);
-        finish(
-          () => reject(
-            Object.assign(new AgyFailure("agy_error", "agy run cancelled by client.", req.model), {
-              ...stopped === false ? { treeKillUnconfirmed: true } : {},
-              usageKnown: envelope2?.usageKnown ?? false,
-              ...spent2 ? { usage: spent2 } : {},
-              ...envelope2 ? { numTurns: envelope2.numTurns } : {},
-              conversationId: envelope2?.conversationId ?? streamedConversationId ?? req.conversationId,
-              finishedReason: "interrupted",
-              ...partial2 ? { partialOutput: clipPartialOutput(partial2, cfg.redact) } : {}
-            })
-          )
-        );
+        cancelled2 = true;
+        stopChild();
       };
-      void proc.wait().then(async ({ code, error: error62 }) => {
-        exited = true;
-        if (escalate) clearTimeout(escalate);
-        if (settled) return;
-        const limit = outputLimitOf(proc);
-        if (limit) {
-          if (limit.treeSignalSent === false) treeKillUnconfirmed = true;
-          stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
-          return;
-        }
-        drainProgress(true);
-        if (error62) {
-          const failure2 = await spawnFailure(error62, req.cwd, cfg.agyPath);
-          if (error62.syscall?.startsWith("spawn")) markNotStarted(failure2);
-          finish(() => reject(failure2));
-          return;
-        }
-        finish(() => resolve2({ stdout: proc.stdout(), stderr: proc.stderr(), code }));
-      });
+      void proc.wait().then(({ code, error: error62 }) => finish(code, error62));
       if (req.signal?.aborted) {
         onAbort();
         return;
@@ -51323,13 +51967,11 @@ async function runAgy(req, cfg, caps, deps = {}) {
       req.signal?.addEventListener("abort", onAbort, { once: true });
     }
   ).finally(async () => {
-    if (child && !exited && !reapWaited) {
-      const remaining = killStartedAt === void 0 ? reapMs : Math.max(0, reapMs - (Date.now() - killStartedAt));
-      if (remaining > 0) await waitWithTimeout(child.wait(), remaining);
-    }
     untrack?.();
     try {
-      trailingLog = appendTail(trailingLog, await tail.flush(), MAX_TRAILING_LOG_CHARS).text;
+      const appended = await tail.flush();
+      resetTimes.observeLog(appended);
+      trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
     } catch (error62) {
       if (error62 instanceof OutputLimitError) outputFailure ??= error62;
     } finally {
@@ -51337,9 +51979,9 @@ async function runAgy(req, cfg, caps, deps = {}) {
       });
     }
   });
-  const envelope = outputFormat ? parseEnvelope(finished.stdout) : null;
+  const { envelope, duplicateResult, malformed: malformedStream } = evidence;
   const answer = answerOf(envelope, finished.stdout, outputFormat, streamedText);
-  const spent = spentUsage(envelope, streamedUsage);
+  const spent = spentUsage(envelope, streamedUsage, duplicateResult);
   const conversationId = envelope?.conversationId ?? streamedConversationId;
   if (conversationId) {
     try {
@@ -51348,6 +51990,9 @@ async function runAgy(req, cfg, caps, deps = {}) {
     }
   }
   return settleRunResult({
+    malformedStream,
+    duplicateResult,
+    cancelled: cancelled2,
     treeKillUnconfirmed,
     req,
     cfg,
@@ -51358,6 +52003,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
     spent,
     conversationId,
     trailingLog,
+    resetTimes,
     timedOut,
     tokenBudgetExceeded,
     budgetHit,
@@ -51379,7 +52025,7 @@ var DEFAULT_RETRY_DELAY_MS = 500;
 function warmEligible(host, req) {
   return host.warm.enabled && req.conversationId !== void 0 && !req.jsonSchema && !req.model && !req.effort && !req.maxTokens && !req.maxCacheReadTokens && !req.idleTimeoutSec && modeFor(req.tool, req.write) === "plan";
 }
-async function runOnce(host, req, deadline, prompt, model, effort2, attempts, note, runId, onSessionId, writeConfinement2, onUpstreamAlive, onChildSpawn, onScrubbedOutput) {
+async function runOnce(host, req, deadline, prompt, model, effort2, attempts, note, runId, onSessionId, writeConfinement2, onBeforeSettlement, onUpstreamAlive, onChildSpawn, onScrubbedOutput) {
   const result = await runAgy(
     buildRunAgyRequest({
       req,
@@ -51398,6 +52044,8 @@ async function runOnce(host, req, deadline, prompt, model, effort2, attempts, no
     host.caps,
     {
       spawn: host.deps.spawn,
+      onBeforeSettlement,
+      resetTimes: host.inventory.resetTimes(),
       confinement: host.deps.confinement,
       timing: host.deps.timing,
       remainingMs: () => deadline.remainingMs(),
@@ -51456,6 +52104,15 @@ async function runAttemptLoop(host, input2, budget) {
   const networkRetry = input2.networkRetry ?? { used: false };
   const retryDelayMs = host.deps.timing?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const recordFailedSpend = (model, err, id, tool) => recordFailedAttemptSpend(host.ledger, model, err, id, tool);
+  let observation;
+  const observeQuota = () => {
+    observation ??= host.inventory.observeQuota();
+  };
+  const quotaBudget = {
+    signal: req.signal,
+    remainingMs: () => deadline.remainingMs()
+  };
+  const origin = (error62) => observation && error62 instanceof QuotaError && error62.resetAt !== void 0 ? { ...observation, resetAt: error62.resetAt } : observation;
   if (warmEligible(host, req)) {
     const knownModel = host.lookupConversationModel(req.conversationId);
     if (!req.fanoutParent) {
@@ -51476,7 +52133,15 @@ async function runAttemptLoop(host, input2, budget) {
         attempts,
         onSessionId,
         finish: (partial2) => finishDelegation(host.cfg, partial2, onScrubbedOutput),
-        recordQuotaCooldown: (m, r, msg) => host.inventory.recordQuotaCooldown(m, r, msg),
+        observeQuota,
+        resetTimes: host.inventory.resetTimes(),
+        recordQuotaCooldown: (model, error62) => host.inventory.recordQuotaCooldown(
+          model,
+          error62 instanceof QuotaError ? error62.resetSeconds : void 0,
+          error62.message,
+          quotaBudget,
+          origin(error62)
+        ),
         recordFailedSpend
       });
     } catch (err) {
@@ -51523,6 +52188,7 @@ async function runAttemptLoop(host, input2, budget) {
         }
         if (retrying) attempts[attempts.length - 1] += "; retried once";
         started = true;
+        observation = void 0;
         const result = await runOnce(
           host,
           remaining,
@@ -51535,6 +52201,7 @@ async function runAttemptLoop(host, input2, budget) {
           runId,
           onSessionId,
           writeConfinement2,
+          observeQuota,
           () => host.upstream.recordHealthy(),
           onChildSpawn,
           onScrubbedOutput
@@ -51543,6 +52210,7 @@ async function runAttemptLoop(host, input2, budget) {
         return budget.success(result);
       } catch (err) {
         if (!started) throw err;
+        input2.onAttemptEnded?.();
         host.upstream.recordOutcome(err);
         lease.release();
         const attributed = model ?? host.lookupConversationModel(req.conversationId);
@@ -51552,7 +52220,20 @@ async function runAttemptLoop(host, input2, budget) {
         const network = err instanceof AgyFailure && err.kind === "network";
         const invalidModel = err instanceof AgyFailure && err.kind === "invalid_model";
         if (!quota && !network && !invalidModel) throw err;
-        const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
+        const reset = err instanceof QuotaError ? err.resetSeconds : void 0;
+        const cooldown = quota && attributed ? host.inventory.beginQuotaCooldown(
+          attributed,
+          reset,
+          err.message,
+          origin(err),
+          readOnlyPlan
+        ) : void 0;
+        let treeMoved = false;
+        try {
+          if (readOnlyPlan) treeMoved = treeChanged(before, await fingerprint());
+        } finally {
+          cooldown?.publish?.();
+        }
         const repeatable = (readOnlyPlan || "noExecution" in err && err.noExecution === true) && canSafelyRepeat(err, readOnlyPlan, treeMoved, readOnlyEnforced);
         let budgetAllowsRetry = budget.canRetry();
         if (repeatable) {
@@ -51562,13 +52243,12 @@ async function runAttemptLoop(host, input2, budget) {
             budgetAllowsRetry = false;
           }
         }
-        if (quota && attributed) {
-          const reset = err instanceof QuotaError ? err.resetSeconds : void 0;
-          await host.inventory.recordQuotaCooldown(attributed, reset, err.message);
+        if (cooldown) {
+          await cooldown.refresh(quotaBudget);
           if (!repeatable) {
             throw new NotRepeatedError(err, "failed over to the next model");
           }
-          if (!budgetAllowsRetry) throw err;
+          if (!budgetAllowsRetry || req.signal?.aborted || !budget.canRetry()) throw err;
           attempts.push(
             `${attributed}: quota exhausted${reset !== void 0 ? ` (resets in ${formatDuration(reset)})` : ""}`
           );
@@ -51624,7 +52304,7 @@ async function executeAttemptWithRefresh(host, input2) {
 }
 
 // src/delegation-fanout.ts
-import path26 from "node:path";
+import path27 from "node:path";
 var liveFanoutResults = /* @__PURE__ */ new WeakMap();
 function buildFanoutSummary(legs) {
   let completed = 0;
@@ -51893,7 +52573,7 @@ async function executeFanout(params) {
   if (!background && waitSec === void 0 && req.signal?.aborted) {
     throw new Error("agy run cancelled by client.");
   }
-  const resolvedCwd = path26.resolve(req.cwd);
+  const resolvedCwd = path27.resolve(req.cwd);
   const normCwd = process.platform === "win32" ? resolvedCwd.toLowerCase() : resolvedCwd;
   const rawPrompt = req.args?.prompt;
   const semanticPrompt = typeof rawPrompt === "string" ? rawPrompt : "";
@@ -52131,7 +52811,7 @@ async function executeFanout(params) {
       tool: req.tool.name,
       lane: "read",
       priority: req.priority ?? "high",
-      cwd: path26.resolve(req.cwd),
+      cwd: path27.resolve(req.cwd),
       ...req.dirs?.length ? { dirs: req.dirs } : {},
       ...req.model ? { model: req.model, requestedModel: req.model } : {},
       ...req.effort ? { effort: req.effort } : {},
@@ -52476,8 +53156,10 @@ function mergeFailedWrapUp(first, err, reason) {
   const usageKnown = top?.usageKnown ?? inner?.usageKnown;
   const numTurns = top?.numTurns ?? inner?.numTurns ?? 0;
   const attempts = top?.attempts ?? inner?.attempts ?? [];
+  const deniedActions = top?.deniedActions ?? inner?.deniedActions ?? [];
   return {
     ...first,
+    deniedActions: [...first.deniedActions, ...deniedActions],
     ...usage ? { usage: addUsage(first.usage, usage) } : {},
     usageKnown: first.usageKnown !== false && usageKnown !== false && (usage !== void 0 || numTurns === 0),
     numTurns: first.numTurns + numTurns,
@@ -52518,13 +53200,38 @@ function extractInterruptedTurn(err, fallback) {
       attempts,
       sessionId,
       timedOut: false,
-      finishedReason: "steered_interrupt",
-      deniedActions: [],
+      finishedReason: STEERED_INTERRUPT,
+      deniedActions: top?.deniedActions ?? inner?.deniedActions ?? [],
       usage,
       usageKnown,
       numTurns,
       warm: false,
       redactions: 0
+    }
+  };
+}
+
+// src/turn-interrupt.ts
+function openInterruptibleTurn(opts) {
+  const { steers, runId, signal, resumes } = opts;
+  let sessionId = resumes;
+  const controller = new AbortController();
+  const onOuterAbort = () => controller.abort(signal.reason);
+  if (signal.aborted) onOuterAbort();
+  else signal.addEventListener("abort", onOuterAbort, { once: true });
+  steers.setInterruptHook(runId, () => {
+    if (controller.signal.aborted || !sessionId) return false;
+    controller.abort(STEER_INTERRUPT_REASON);
+    return true;
+  });
+  return {
+    signal: controller.signal,
+    sessionStarted: (id) => void (sessionId = id),
+    attemptEnded: () => void (sessionId = resumes),
+    wasSteerInterrupted: () => controller.signal.aborted && controller.signal.reason === STEER_INTERRUPT_REASON && !signal.aborted,
+    close: () => {
+      steers.setInterruptHook(runId, void 0);
+      signal.removeEventListener("abort", onOuterAbort);
     }
   };
 }
@@ -52814,25 +53521,12 @@ async function executeManagedRun(host, params, ctx) {
         const turn1Deadline = softPlan.enabled ? new ExecutionDeadline(softPlan.workSec, host.deps.now ?? Date.now, () => {
           deadline.begin();
         }) : deadline;
-        const bindTurnSignal = () => {
-          const turnController = new AbortController();
-          const onOuterAbort = () => turnController.abort(ctx.signal.reason);
-          if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
-          else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
-          host.steers.setInterruptHook(ctx.runId, () => {
-            if (turnController.signal.aborted || !capturedSessionId) return false;
-            turnController.abort(STEER_INTERRUPT_REASON);
-            return true;
-          });
-          return {
-            signal: turnController.signal,
-            wasSteerInterrupted: () => turnController.signal.aborted && turnController.signal.reason === STEER_INTERRUPT_REASON && !ctx.signal.aborted,
-            cleanup: () => {
-              host.steers.setInterruptHook(ctx.runId, void 0);
-              ctx.signal.removeEventListener("abort", onOuterAbort);
-            }
-          };
-        };
+        const openTurn = (resumes) => openInterruptibleTurn({
+          steers: host.steers,
+          runId: ctx.runId,
+          signal: ctx.signal,
+          ...resumes ? { resumes } : {}
+        });
         const networkRetry = { used: false };
         let childSpawned = false;
         const onTurnSpawn = (info) => {
@@ -52845,7 +53539,7 @@ async function executeManagedRun(host, params, ctx) {
         let result;
         let turn1Completed = false;
         try {
-          const turn1 = bindTurnSignal();
+          const turn1 = openTurn(req.conversationId);
           try {
             result = await host.attemptWithInventoryRefresh(
               {
@@ -52860,7 +53554,11 @@ async function executeManagedRun(host, params, ctx) {
                 onModelChange,
                 route,
                 runId: ctx.runId,
-                onSessionId,
+                onSessionId: (id) => {
+                  turn1.sessionStarted(id);
+                  onSessionId(id);
+                },
+                onAttemptEnded: turn1.attemptEnded,
                 readOnlyPlan: plan,
                 readOnlyEnforced: Boolean(readOnly?.enforced),
                 before: beforeSnap,
@@ -52886,7 +53584,7 @@ async function executeManagedRun(host, params, ctx) {
             }
             result = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
           } finally {
-            turn1.cleanup();
+            turn1.close();
           }
           if (result.model) currentModel = result.model;
           turn1Completed = true;
@@ -53023,13 +53721,18 @@ async function executeManagedRun(host, params, ctx) {
                 lastStreamedText = "";
               }
             },
+            onTurnRejected: () => {
+              pendingScrubbed = "";
+              lastStreamedText = "";
+            },
             runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
               priorUsage = budget.spent;
               priorSteps += lastTurnSteps;
               lastTurnSteps = 0;
-              const turnN = bindTurnSignal();
+              const turnN = openTurn(sessionId);
+              let heard = false;
               try {
                 return await host.attemptWithInventoryRefresh(
                   {
@@ -53048,6 +53751,7 @@ async function executeManagedRun(host, params, ctx) {
                     runId: ctx.runId,
                     // Only the run's own conversation may name the run's session.
                     onSessionId: (id) => {
+                      heard = true;
                       if (id === sessionId) onSessionId(id);
                     },
                     readOnlyPlan: plan,
@@ -53066,9 +53770,10 @@ async function executeManagedRun(host, params, ctx) {
                   partialText: lastStreamedText
                 });
                 if (!extracted.ok) throw turnErr;
-                return finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                const cut = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                return { ...cut, unheard: !heard && !lastTurnSteps && !lastStreamedText };
               } finally {
-                turnN.cleanup();
+                turnN.close();
               }
             }
           });
@@ -53250,7 +53955,7 @@ function comparePrerelease(a, b) {
   return 0;
 }
 function versionAtLeast(version2, min) {
-  const parse4 = (v) => {
+  const parse5 = (v) => {
     const m = SEMVER_RE2.exec(v);
     if (!m) return void 0;
     return {
@@ -53258,8 +53963,8 @@ function versionAtLeast(version2, min) {
       pre: m[4] ? m[4].split(".") : void 0
     };
   };
-  const have = parse4(version2);
-  const need = parse4(min);
+  const have = parse5(version2);
+  const need = parse5(min);
   if (!have || !need) return false;
   for (let i = 0; i < 3; i++) {
     if (have.core[i] !== need.core[i]) return have.core[i] > need.core[i];
@@ -53507,6 +54212,7 @@ var ACCOUNT_QUOTA_TTL_MS = 6e4;
 var ACCOUNT_QUOTA_ERROR_TTL_MS = 5e3;
 var AGENTS_TTL_MS = 6e4;
 var GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
+var ROUTING_HANDOFF_MS = 3e4;
 var QuotaInventory = class {
   constructor(cfg, caps, models, cooldowns, deps) {
     this.cfg = cfg;
@@ -53544,9 +54250,9 @@ var QuotaInventory = class {
    */
   accountQuota(forceRefresh = false) {
     if (forceRefresh) this.models.invalidate();
-    return this.fetchAccountQuota(forceRefresh);
+    return this.fetchAccountQuota(forceRefresh, "status");
   }
-  fetchAccountQuota(forceRefresh) {
+  fetchAccountQuota(forceRefresh, source) {
     if (!this.deps.accountQuota && this.caps.notInstalled) {
       return Promise.resolve({ available: false, reason: "agy is not installed" });
     }
@@ -53566,8 +54272,8 @@ var QuotaInventory = class {
           return this.lastAccountQuota() ?? value;
         }
         const ttlMs = value.available ? ACCOUNT_QUOTA_TTL_MS : ACCOUNT_QUOTA_ERROR_TTL_MS;
-        this.quotaCache = { value, freshUntil: this.now() + ttlMs };
-        await this.reconcileWithQuota(value);
+        this.quotaCache = { generation, value, freshUntil: this.now() + ttlMs };
+        await this.reconcileWithQuota(value, generation, source);
         return value;
       } finally {
         settled = true;
@@ -53580,20 +54286,23 @@ var QuotaInventory = class {
     return promise2;
   }
   /**
-   * Clears stale multi-minute cooldowns when fresh `agy usage` shows a model's
-   * quota group has refreshed to ~100%, while leaving short transient burst
-   * backoffs (<= MIN_COOLDOWN_SEC) intact until they expire or a call succeeds.
+   * A full account bucket clears old estimates. A short burst backoff or an
+   * explicit model reset stays in force until expiry or a successful call.
    */
-  async reconcileWithQuota(quota) {
+  async reconcileWithQuota(quota, generation, source) {
     if (!quota.available) return;
-    const active = this.cooldowns.active();
-    if (active.length === 0) return;
-    const available = await this.models.available();
-    if (!available) return;
+    const estimates = this.cooldowns.active("estimate");
+    if (!estimates.length && (source === "routing" || !this.cooldowns.active("model_backoff").length))
+      return;
+    const available = source === "routing" ? this.models.settledListing() : await this.models.available();
+    if (!available || generation !== this.quotaGeneration) return;
     const full = new Set(fullQuotaModels(available, quota, this.now()));
-    const stale = active.filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model)).map((entry) => entry.model);
+    const stale = estimates.filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model)).map((entry) => entry.model);
     if (stale.length > 0) {
-      this.cooldowns.clear(stale, { minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1e3 });
+      this.cooldowns.clear(stale, {
+        keepModelBackoffs: true,
+        minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1e3
+      });
     }
   }
   /** Clears a model ID's own cooldown after a live success (leaves legacy display-label overrides to quota reconciliation). */
@@ -53604,12 +54313,16 @@ var QuotaInventory = class {
   lastAccountQuota() {
     return this.quotaCache && this.now() < this.quotaCache.freshUntil ? this.quotaCache.value : null;
   }
+  /** A prior snapshot can still be displayed while a refresh owns routing. */
+  routingQuota() {
+    return this.quotaCache?.generation === this.quotaGeneration ? this.lastAccountQuota() : null;
+  }
   async cachedAccountQuota(forceRefresh = false) {
     if (!this.deps.accountQuota && !versionAtLeast(this.caps.version, USAGE_MIN_VERSION)) {
       return void 0;
     }
     try {
-      return await this.fetchAccountQuota(forceRefresh);
+      return await this.fetchAccountQuota(forceRefresh, "routing");
     } catch {
       return void 0;
     }
@@ -53628,40 +54341,131 @@ var QuotaInventory = class {
   }
   /** Why `model` should be skipped right now (own cooldown or exhausted group), if at all. */
   async coolingFor(model) {
-    const available = await this.models.available();
+    const listed = await this.models.available();
+    const quota = listed ? await this.cachedAccountQuota() : void 0;
+    const available = this.models.settledListing();
     const row = available?.find((item) => item.id === model);
     const aliases = /* @__PURE__ */ new Set([model]);
     if (row && available?.filter((item) => item.name === row.name).length === 1) {
       aliases.add(row.name);
     }
-    if (available) {
-      const quota = await this.cachedAccountQuota();
-      const exhausted = quota ? exhaustedGroupFor(model, available, quota, this.now()) : void 0;
+    if (available && quota && quota === this.lastAccountQuota()) {
+      const exhausted = exhaustedGroupFor(model, available, quota, this.now());
       if (exhausted) {
         const when = exhausted.resetSeconds !== void 0 ? `, ${formatUntil(exhausted.resetSeconds, this.now())}` : "";
         return `shared quota group "${exhausted.groupName}" exhausted${when}`;
       }
     }
-    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
+    const longest = this.cooldowns.active("routing").find((entry) => aliases.has(entry.model));
     if (longest) {
-      const span = this.cooldowns.describe(longest.model);
+      const span = formatDuration(longest.secondsLeft);
       return `quota cooldown, ${formatUntil(longest.secondsLeft, this.now(), span)}`;
     }
     return void 0;
   }
-  /** Cools `model`, and its quota-group siblings when the group is exhausted or the error names a group limit. */
-  async recordQuotaCooldown(model, resetSeconds, errorMessage) {
-    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC);
-    const available = await this.models.available();
-    const quota = available ? await this.cachedAccountQuota(true) : void 0;
-    const group = available && quota?.available ? groupSiblingsFor(model, available, quota, this.now()) : void 0;
-    if (group && !group.exhausted && group.full && resetSeconds === void 0) {
-      return;
+  resetTimes() {
+    return this.cooldowns.resetTimes();
+  }
+  observeQuota() {
+    return this.cooldowns.observe();
+  }
+  /** Block this model locally before a plan checks whether the workspace changed. */
+  beginQuotaCooldown(model, resetSeconds, errorMessage, observation = this.observeQuota(), defer = false) {
+    const publish = this.cooldowns.set(
+      model,
+      resetSeconds ?? MIN_COOLDOWN_SEC,
+      "model_backoff",
+      observation,
+      defer
+    );
+    const failure2 = {
+      model,
+      resetSeconds,
+      namesGroupLimit: GROUP_LIMIT_RE.test(errorMessage),
+      observation
+    };
+    return { publish, refresh: (budget) => this.refreshCooldowns(failure2, budget) };
+  }
+  recordQuotaCooldown(model, resetSeconds, errorMessage, budget, observation = this.observeQuota()) {
+    return this.beginQuotaCooldown(model, resetSeconds, errorMessage, observation).refresh(budget);
+  }
+  async refreshCooldowns(failure2, budget) {
+    const { signal, remainingMs } = budget ?? {};
+    const expired = () => signal?.aborted || remainingMs && remainingMs() <= 0;
+    if (expired()) return;
+    const stopped = /* @__PURE__ */ Symbol();
+    let stop;
+    const cutoff = new Promise((resolve2) => {
+      stop = () => resolve2(stopped);
+    });
+    signal?.addEventListener("abort", stop, { once: true });
+    const timer = remainingMs ? setTimeout(stop, Math.min(remainingMs(), 2147483647)) : void 0;
+    try {
+      const listing = this.models.available({ restartOnInvalidation: false });
+      const available = await Promise.race([listing, cutoff]);
+      if (available !== stopped && !expired()) {
+        const usage = available ? this.newestQuota(this.cachedAccountQuota(true)) : { quota: void 0 };
+        const answer = await Promise.race([usage, cutoff]);
+        if (answer !== stopped && !expired()) {
+          if (answer) this.publishCooldowns(failure2, answer.quota, "attempt");
+          return;
+        }
+      }
+      void this.finishRouting(failure2, listing);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
     }
-    if (resetSeconds === void 0) this.cooldowns.set(model, void 0);
-    if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
+  }
+  /** The usage read that counts now: the one under way, or else its fresh answer. */
+  currentRead() {
+    return this.quotaPending?.promise ?? this.routingQuota();
+  }
+  /**
+   * The answer of `read`, or of the read that replaced it meanwhile: a second failure starts
+   * a read of its own, which counts for the first one too. Undefined once invalidated.
+   */
+  async newestQuota(read) {
+    while (read) {
+      const generation = this.quotaGeneration;
+      const quota = await Promise.resolve(read).catch(() => void 0);
+      if (generation === this.quotaGeneration) return { quota };
+      read = this.currentRead();
+    }
+    return void 0;
+  }
+  /** Routing owns already-issued reads after the request stops waiting. */
+  async finishRouting(failure2, listing) {
+    let timer;
+    try {
+      const usage = this.currentRead();
+      if (!usage) return;
+      const result = await Promise.race([
+        Promise.all([this.newestQuota(usage), listing]),
+        new Promise((resolve2) => {
+          timer = setTimeout(() => resolve2(void 0), ROUTING_HANDOFF_MS).unref();
+        })
+      ]);
+      const answer = result?.[0];
+      if (answer) this.publishCooldowns(failure2, answer.quota, "handoff");
+    } catch {
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  publishCooldowns({ model, resetSeconds, namesGroupLimit, observation }, quota, source) {
+    if (quota?.available && quota !== this.routingQuota()) return;
+    const available = this.models.settledListing();
+    const evaluatedAt = this.now();
+    const group = available && quota?.available ? groupSiblingsFor(model, available, quota, evaluatedAt) : void 0;
+    if (group && !group.exhausted && group.full && resetSeconds === void 0) return;
+    if (source === "attempt" && resetSeconds === void 0)
+      this.cooldowns.set(model, void 0, "estimate", observation);
+    if (group && (group.exhausted || namesGroupLimit)) {
       const duration3 = resetSeconds ?? group.resetSeconds;
-      for (const sibling of group.siblings) this.cooldowns.set(sibling, duration3);
+      const origin = resetSeconds === void 0 && group.resetSeconds !== void 0 ? { ...observation, at: evaluatedAt } : observation;
+      for (const sibling of group.siblings)
+        this.cooldowns.set(sibling, duration3, "estimate", origin);
     }
   }
 };
@@ -53818,7 +54622,7 @@ var RunEventHub = class {
 };
 
 // src/run-resume.ts
-import { existsSync as existsSync8, statSync as statSync9 } from "node:fs";
+import { existsSync as existsSync9, statSync as statSync9 } from "node:fs";
 var DEFAULT_BULK_LIMIT = 20;
 var MAX_BULK_LIMIT = 50;
 var DEFAULT_BULK_MAX_AGE_SEC = 24 * 3600;
@@ -53850,7 +54654,7 @@ function validatePriorForResume(prior, mode, spec, opts = {}) {
     return `Refusing to resume write run "${prior.runId}": saved checkpoint policy is unavailable, so its original write_scope/write_paths cannot be verified. Pass explicit write_scope/write_paths (or write: false for read-only recovery).`;
   }
   const promptFilePath = spec?.promptFile ?? prior.promptFile;
-  const hasPromptFile = Boolean(promptFilePath && existsSync8(promptFilePath));
+  const hasPromptFile = Boolean(promptFilePath && existsSync9(promptFilePath));
   if (mode === "session") {
     if (!prior.sessionId || prior.failureKind === "session_not_found") {
       return `Run "${prior.runId}" has no resumable session_id; omit resume_mode (defaults to "checkpoint") for a cheap fresh-session checkpoint resume.`;
@@ -53883,7 +54687,7 @@ async function resumeSingleRun(host, req) {
     const outputPath = req.outputPath ?? (effectiveWrite || prior.lane === "read" ? spec?.outputPath ?? prior.outputPath : void 0);
     const liveGit = prior.gitBefore ? await captureGitAfter(prior.gitBefore) : void 0;
     const promptFilePath = spec?.promptFile ?? prior.promptFile;
-    const hasPromptFile = Boolean(promptFilePath && existsSync8(promptFilePath));
+    const hasPromptFile = Boolean(promptFilePath && existsSync9(promptFilePath));
     let promptFileBytes = 0;
     if (hasPromptFile && promptFilePath) {
       try {
@@ -54659,12 +55463,12 @@ var Delegator = class {
   /** Resumes one paused, interrupted, timed-out, or failed run from its checkpoint (`AG-22`). */
   resumeRun(req) {
     assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
-    return resumeSingleRun(this.resumeHost(), req);
+    return withGitEnv(req.client?.env, () => resumeSingleRun(this.resumeHost(), req));
   }
   /** Bulk-recovers paused/interrupted runs into the admission queue (`AG-22`). */
   resumeRuns(req) {
     assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
-    return resumeBulkRuns(this.resumeHost(), req);
+    return withGitEnv(req.client?.env, () => resumeBulkRuns(this.resumeHost(), req));
   }
   /** Checks `AGY_ASK_MODEL` before bulk checkpoint dispatch so capable clients see the model form once. */
   async ensureModelSelected(explicitModel) {
@@ -54841,7 +55645,10 @@ var Delegator = class {
    * Primary execution entry point supporting synchronous, background (`background: true`),
    * and bounded-wait (`waitSec`) runs with persistent run IDs and deduplication.
    */
-  async dispatch(rawReq, opts = {}) {
+  dispatch(rawReq, opts = {}) {
+    return withGitEnv(rawReq.client?.env, () => this.dispatchInSession(rawReq, opts));
+  }
+  async dispatchInSession(rawReq, opts) {
     const req = normalizeDelegationRequest(rawReq);
     assertJsonSchemaIsSendable(req.jsonSchema);
     await this.maybeReprobeCapabilities();
@@ -54857,7 +55664,8 @@ var Delegator = class {
       priority,
       maxTokens,
       maxCacheReadTokens,
-      fingerprint
+      fingerprint,
+      workId
     } = prepared;
     const depsList = this.preGates.validateDependencies(req.after, this.runs);
     const pref = this.prefs.load();
@@ -54895,6 +55703,7 @@ var Delegator = class {
       idempotencyKey: req.idempotencyKey,
       retryFailed: req.retryFailed,
       fingerprint,
+      workId,
       lane,
       allowDuplicate: req.allowDuplicate
     });
@@ -54946,6 +55755,7 @@ var Delegator = class {
         ...attempt !== void 0 ? { attempt } : {},
         ...priorAttemptRunId ? { priorAttemptRunId } : {},
         fingerprint,
+        workId,
         timeoutSec: req.timeoutSec,
         ...depsList.length ? { after: depsList } : {},
         maxTokens,
@@ -55072,8 +55882,8 @@ var Delegator = class {
 
 // src/fault-log.ts
 import { randomBytes as randomBytes7 } from "node:crypto";
-import { chmodSync as chmodSync4, mkdirSync as mkdirSync8, readFileSync as readFileSync10, rmSync as rmSync10, writeFileSync as writeFileSync8 } from "node:fs";
-import path27 from "node:path";
+import { chmodSync as chmodSync4, mkdirSync as mkdirSync9, readFileSync as readFileSync10, rmSync as rmSync11, writeFileSync as writeFileSync8 } from "node:fs";
+import path28 from "node:path";
 var MAX_FAULT_ENTRIES = 50;
 var MAX_FAULT_FILE_BYTES = 32 * 1024;
 var MAX_SUMMARY_CHARS2 = 200;
@@ -55104,7 +55914,7 @@ var VALID_COMPONENTS = /* @__PURE__ */ new Set([
   "daemon"
 ]);
 function faultsFile(env = process.env) {
-  return path27.join(cacheDir(env), "faults.jsonl");
+  return path28.join(cacheDir(env), "faults.jsonl");
 }
 function sanitizeField(raw, maxChars) {
   const scrubbed = redact(raw).text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -55210,9 +56020,9 @@ var FileFaultLog = class {
     const entry = normalizeEntry(input2, this.now());
     const merged = mergeFault(this.loadAll(), entry);
     const body = serializeBounded(merged);
-    const dir = path27.dirname(this.file);
+    const dir = path28.dirname(this.file);
     try {
-      mkdirSync8(dir, { recursive: true, mode: 448 });
+      mkdirSync9(dir, { recursive: true, mode: 448 });
       try {
         chmodSync4(dir, 448);
       } catch {
@@ -55222,7 +56032,7 @@ var FileFaultLog = class {
         writeFileSync8(tmp, body, { encoding: "utf8", mode: 384 });
         renameAtomicSync(tmp, this.file, this.renameOpts);
       } catch (err) {
-        rmSync10(tmp, { force: true });
+        rmSync11(tmp, { force: true });
         throw err;
       }
       return true;
@@ -55476,11 +56286,11 @@ function shortHash(hash2) {
 function changedCount(summary) {
   return `${summary.totalChanged}${summary.reason ? "+" : ""}`;
 }
-function formatChangedFile(f) {
+function formatChangedFile(f, redactOutput) {
   const code = f.status === "added" ? "A" : f.status === "deleted" ? "D" : f.status === "mode_changed" ? "T" : "M";
   const tag = f.gitignored ? " [gitignored]" : "";
   const hashes = f.status === "added" ? `sha256:${shortHash(f.afterHash)}` : f.status === "deleted" ? `was sha256:${shortHash(f.beforeHash)}` : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
-  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
+  return `  ${code} ${safeField(f.path, 300, redactOutput)}${tag} (${hashes})`;
 }
 function renderGitTruthLines(git, redactOutput = true) {
   const lines = [];
@@ -55561,7 +56371,7 @@ function renderWriteSummaryLines(summary, maxShown = 40, runView = false, redact
   lines.push(
     `write summary: every file changed under the run's roots while it ran, by any process (not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
     `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
-    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile)
+    ...summary.changedFiles.slice(0, maxShown).map((f) => formatChangedFile(f, redactOutput))
   );
   const shown = Math.min(summary.changedFiles.length, maxShown);
   const total = Math.max(summary.totalChanged, summary.changedFiles.length);
@@ -55668,7 +56478,7 @@ function structuredCancelOutcomes(res) {
     ...res.notFound.map((run_id) => ({ run_id, status: "not_found" }))
   ];
 }
-function renderCancelResult(res, nonce, drain) {
+function renderCancelResult(res, nonce, drain, redactOutput = true) {
   const lines = [];
   if (drain) {
     lines.push(
@@ -55694,7 +56504,7 @@ function renderCancelResult(res, nonce, drain) {
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
       );
       if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false, redactOutput)) {
           lines.push(`    ${wsLine}`);
         }
       }
@@ -55708,7 +56518,7 @@ function renderCancelResult(res, nonce, drain) {
         `  ${c.runId} (was ${c.previousState}${c.sessionId ? `, session=${c.sessionId}` : ""}${c.outputPath ? `, output-file=${safeField(c.outputPath, 180)}` : ""}): ${note}`
       );
       if (c.writeSummary) {
-        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false)) {
+        for (const wsLine of renderWriteSummaryLines(c.writeSummary, 15, false, redactOutput)) {
           lines.push(`    ${wsLine}`);
         }
       }
@@ -55998,7 +56808,7 @@ function deniedNote(d) {
 function failureText(text2, cfg) {
   return truncate(cfg.redact ? redact(text2).text : text2, cfg.maxOutputChars);
 }
-function renderDelegation(d, timeoutSec, nonce, updateNotice) {
+function renderDelegation(d, timeoutSec, nonce, updateNotice, redactOutput = true) {
   const modelLabel = d.model ?? (d.warm ? "the conversation's own" : d.continuation ? "the conversation's own (unrecorded)" : "agy default");
   const meta3 = [`model: ${safeField(modelLabel, 160)}`];
   if (d.runId) meta3.push(`run: ${safeField(d.runId, 120, false)}`);
@@ -56055,7 +56865,9 @@ function renderDelegation(d, timeoutSec, nonce, updateNotice) {
   if (denied) warnings.push(denied);
   if (d.wroteInReadOnlyMode) warnings.push(treeMovedWarning(d.readOnly));
   if (d.seatbeltDenials?.length) warnings.push(...renderSeatbeltDenialLines(d.seatbeltDenials));
-  if (d.writeSummary) warnings.push(...renderWriteSummaryLines(d.writeSummary));
+  if (d.writeSummary) {
+    warnings.push(...renderWriteSummaryLines(d.writeSummary, void 0, void 0, redactOutput));
+  }
   if (d.continuation && !d.continuation.resumed) {
     warnings.push(
       `SESSION NOT RESUMED \u2014 you asked to continue ${d.continuation.requested}, but agy answered from ${d.sessionId ? `a different conversation (${d.sessionId})` : "a different conversation"}, so this answer has none of that history. agy before 1.5.20 did this when it could not find the requested conversation; newer agy fails the call instead. Re-send the context, or continue the new session deliberately.`
@@ -56269,7 +57081,9 @@ function renderFanout(results, timeoutSec, nonce, cfg, updateNotice, runId) {
       const empty = renderDelegation(
         { ...r.delegation, output: "", truncatedFrom: r.delegation.output.length },
         timeoutSec,
-        nonce
+        nonce,
+        void 0,
+        cfg.redact
       );
       return sum + sep + `[${SERVER_NAME} ${nonce}] leg: ${r.label}
 `.length + empty.length;
@@ -56280,7 +57094,7 @@ function renderFanout(results, timeoutSec, nonce, cfg, updateNotice, runId) {
   const bounded = clipFanoutLegOutputs(results, cfg.maxOutputChars, framingChars, cfg.redact);
   const parts = bounded.map(
     (r) => r.delegation ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}
-${renderDelegation(r.delegation, timeoutSec, nonce)}` : `[${SERVER_NAME} ${nonce}] leg: ${r.label}
+${renderDelegation(r.delegation, timeoutSec, nonce, void 0, cfg.redact)}` : `[${SERVER_NAME} ${nonce}] leg: ${r.label}
 [${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`
   );
   return `${intro}${parts.join("\n\n")}`;
@@ -56868,27 +57682,27 @@ function registerRunResources(server, delegatorOrReady, options = {}) {
 }
 
 // src/skills-status.ts
-import { lstatSync as lstatSync5, readFileSync as readFileSync11, realpathSync as realpathSync5, statSync as statSync10 } from "node:fs";
+import { lstatSync as lstatSync6, readFileSync as readFileSync11, realpathSync as realpathSync5, statSync as statSync10 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import path28 from "node:path";
+import path29 from "node:path";
 var SKILL_VERSION_FILE = ".antigravity-mcp-version";
 var BUNDLED_SKILL_NAMES = ["antigravity-mcp", "antigravity-mcp-routing"];
 var stampCache = /* @__PURE__ */ new Map();
 function defaultSkillTargets(env = process.env, home = homedir5()) {
-  const xdgConfig = env.XDG_CONFIG_HOME || path28.join(home, ".config");
-  const claudeRoot = env.CLAUDE_CONFIG_DIR || path28.join(home, ".claude");
+  const xdgConfig = env.XDG_CONFIG_HOME || path29.join(home, ".config");
+  const claudeRoot = env.CLAUDE_CONFIG_DIR || path29.join(home, ".claude");
   return [
-    { name: "Claude Code", dir: path28.join(claudeRoot, "skills") },
-    { name: "Codex / shared agents", dir: path28.join(home, ".agents", "skills") },
-    { name: "Cursor", dir: path28.join(home, ".cursor", "skills") },
-    { name: "OpenCode", dir: path28.join(xdgConfig, "opencode", "skills") },
-    { name: "Pi", dir: path28.join(home, ".pi", "agent", "skills") },
-    { name: "Windsurf", dir: path28.join(home, ".codeium", "windsurf", "skills") },
-    { name: "GitHub Copilot", dir: path28.join(home, ".copilot", "skills") },
-    { name: "Cline", dir: path28.join(home, ".cline", "skills") },
-    { name: "Roo Code", dir: path28.join(home, ".roo", "skills") },
-    { name: "Goose", dir: path28.join(xdgConfig, "goose", "skills") },
-    { name: "zcode", dir: path28.join(home, ".zcode", "skills") }
+    { name: "Claude Code", dir: path29.join(claudeRoot, "skills") },
+    { name: "Codex / shared agents", dir: path29.join(home, ".agents", "skills") },
+    { name: "Cursor", dir: path29.join(home, ".cursor", "skills") },
+    { name: "OpenCode", dir: path29.join(xdgConfig, "opencode", "skills") },
+    { name: "Pi", dir: path29.join(home, ".pi", "agent", "skills") },
+    { name: "Windsurf", dir: path29.join(home, ".codeium", "windsurf", "skills") },
+    { name: "GitHub Copilot", dir: path29.join(home, ".copilot", "skills") },
+    { name: "Cline", dir: path29.join(home, ".cline", "skills") },
+    { name: "Roo Code", dir: path29.join(home, ".roo", "skills") },
+    { name: "Goose", dir: path29.join(xdgConfig, "goose", "skills") },
+    { name: "zcode", dir: path29.join(home, ".zcode", "skills") }
   ];
 }
 function safeRealpath2(p) {
@@ -56916,26 +57730,26 @@ function readStampVersion(stampPath) {
     return null;
   }
 }
-function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path28.join(homedir5(), ".agents", "skills")) {
+function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path29.join(homedir5(), ".agents", "skills")) {
   const canonicalRealRoot = safeRealpath2(canonicalSkillsDir);
   const reports = [];
   for (const target of targets) {
     const targetRealDir = safeRealpath2(target.dir);
     for (const skill of BUNDLED_SKILL_NAMES) {
-      const dest = path28.join(target.dir, skill);
+      const dest = path29.join(target.dir, skill);
       let st;
       try {
-        st = lstatSync5(dest);
+        st = lstatSync6(dest);
       } catch {
         continue;
       }
       let inspectDir = dest;
       if (st.isSymbolicLink()) {
-        const canonicalSkillPath = canonicalRealRoot ? path28.join(canonicalRealRoot, skill) : null;
+        const canonicalSkillPath = canonicalRealRoot ? path29.join(canonicalRealRoot, skill) : null;
         let canonicalIsRealDir = false;
         if (canonicalSkillPath && targetRealDir !== canonicalRealRoot) {
           try {
-            const canonicalStat = lstatSync5(canonicalSkillPath);
+            const canonicalStat = lstatSync6(canonicalSkillPath);
             canonicalIsRealDir = !canonicalStat.isSymbolicLink() && canonicalStat.isDirectory();
           } catch {
             canonicalIsRealDir = false;
@@ -56951,7 +57765,7 @@ function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), 
       } else if (!st.isDirectory()) {
         continue;
       }
-      const installedVersion = readStampVersion(path28.join(inspectDir, SKILL_VERSION_FILE));
+      const installedVersion = readStampVersion(path29.join(inspectDir, SKILL_VERSION_FILE));
       reports.push(
         installedVersion ? {
           target: target.name,
@@ -56982,7 +57796,7 @@ function formatSkillsStatusLine(reports, serverVersion) {
 }
 
 // src/server-handlers.ts
-import path29 from "node:path";
+import path30 from "node:path";
 
 // src/status-view.ts
 import { randomBytes as randomBytes8 } from "node:crypto";
@@ -57608,7 +58422,7 @@ async function applyModelElicitationResponse(delegator, ctx) {
   return { ok: true };
 }
 function createToolHandler(tool, cfg, delegator, options = {}) {
-  const resolveCwd = (cwd) => options.clientCwd && !path29.isAbsolute(cwd) ? path29.resolve(options.clientCwd, cwd) : cwd;
+  const resolveCwd = (cwd) => options.clientCwd && !path30.isAbsolute(cwd) ? path30.resolve(options.clientCwd, cwd) : cwd;
   const canElicit = options.canElicit ?? (() => false);
   const clientOpt = options.client ? { client: options.client } : {};
   const unsuccessful = (rec) => isTerminalState(rec.state) && rec.state !== "completed";
@@ -57815,7 +58629,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           content: [
             {
               type: "text",
-              text: renderCancelResult(result, nonce, drain)
+              text: renderCancelResult(result, nonce, drain, cfg.redact)
             }
           ],
           structuredContent: {
@@ -58021,7 +58835,13 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
             content: [
               {
                 type: "text",
-                text: renderDelegation(delegation2, effectiveTimeoutSec, nonce, updateNotice2)
+                text: renderDelegation(
+                  delegation2,
+                  effectiveTimeoutSec,
+                  nonce,
+                  updateNotice2,
+                  cfg.redact
+                )
               }
             ],
             ...structured2 ? { structuredContent: structured2 } : {},
@@ -58158,7 +58978,10 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const meta3 = record2 ? buildDelegationPluginMeta(record2, cfg.redact) : void 0;
         return {
           content: [
-            { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) }
+            {
+              type: "text",
+              text: renderDelegation(delegation, timeoutSec, nonce, updateNotice, cfg.redact)
+            }
           ],
           ...structured ? { structuredContent: structured } : {},
           ...meta3 ? { _meta: meta3 } : {},
@@ -58360,7 +59183,7 @@ function makeDelegatorInstance(cfg, caps, confinement, env = process.env, shared
       confinement,
       cooldowns: new CooldownRegistry(new FileCooldownStore(cacheDir(env), legacyCacheDir(env))),
       // A separate directory: the hold is not a model, so it never shows as a cooldown.
-      upstreamStore: new FileCooldownStore(join3(cacheDir(env), "upstream")),
+      upstreamStore: new FileCooldownStore(join4(cacheDir(env), "upstream")),
       preferences: new FilePreferenceStore(configDir(env), legacyConfigDir(env)),
       runStore: shared2?.runStore ?? new FileRunStore(cfg.runStoreDir ?? runsDir(env), {
         retentionHours: cfg.runRetentionHours
@@ -58502,7 +59325,7 @@ async function startDaemonServer(opts) {
       );
     }
     try {
-      rmSync11(paths2.socketPath, { force: true });
+      rmSync12(paths2.socketPath, { force: true });
     } catch {
     }
   }
@@ -58564,12 +59387,12 @@ async function startDaemonServer(opts) {
     const current = readDaemonMeta(paths2.metaFile);
     if (!current || current.bootId === PROCESS_BOOT_ID) {
       try {
-        rmSync11(paths2.metaFile, { force: true });
+        rmSync12(paths2.metaFile, { force: true });
       } catch {
       }
       if (process.platform !== "win32") {
         try {
-          rmSync11(paths2.socketPath, { force: true });
+          rmSync12(paths2.socketPath, { force: true });
         } catch {
         }
       }
@@ -58809,18 +59632,18 @@ async function startDaemonServer(opts) {
         holdsPlace = false;
       };
       socket.once("close", releasePlace);
-      let runEnv;
+      let runEnv2;
       try {
         if (leftover.length > 0) socket.unshift(leftover);
         await writeNdjsonLine(socket, { ok: true, kind: "send_env" });
         const second = await readOneNdjsonLine(socket, { maxBytes: MAX_CLIENT_ENV_BYTES });
         leftover = second.leftover;
-        runEnv = clientRunEnv(JSON.parse(second.line)?.env);
+        runEnv2 = clientRunEnv(JSON.parse(second.line)?.env);
       } catch {
         socket.destroy();
         return;
       }
-      if (!runEnv) {
+      if (!runEnv2) {
         releasePlace();
         await replyAndEnd(socket, {
           ok: false,
@@ -58860,7 +59683,7 @@ async function startDaemonServer(opts) {
       const clientCwd = typeof hello.clientCwd === "string" && hello.clientCwd ? hello.clientCwd : void 0;
       const clientDepth = typeof hello.clientDepth === "number" && Number.isInteger(hello.clientDepth) && hello.clientDepth >= 0 ? hello.clientDepth : 0;
       const client = {
-        env: runEnv,
+        env: runEnv2,
         othersAccept: () => [...sessions].some((s) => s !== client && s.drainingSince === void 0)
       };
       const transport = new StdioServerTransport(socket, socket);
@@ -58942,21 +59765,21 @@ var RELATIVE_STORAGE_ENV_KEYS = [
   "TEMP"
 ];
 function resolveAgyPath(agyPath, baseCwd) {
-  if (path30.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path30.sep)) {
+  if (path31.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path31.sep)) {
     return agyPath;
   }
-  return path30.resolve(baseCwd, agyPath);
+  return path31.resolve(baseCwd, agyPath);
 }
 function resolveRoots(roots, baseCwd) {
-  return roots.map((root) => path30.isAbsolute(root) ? root : path30.resolve(baseCwd, root));
+  return roots.map((root) => path31.isAbsolute(root) ? root : path31.resolve(baseCwd, root));
 }
 function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
   let copy;
   for (const key of RELATIVE_STORAGE_ENV_KEYS) {
     const raw = env[key]?.trim();
-    if (!raw || path30.isAbsolute(raw)) continue;
+    if (!raw || path31.isAbsolute(raw)) continue;
     copy ??= { ...env };
-    copy[key] = path30.resolve(baseCwd, raw);
+    copy[key] = path31.resolve(baseCwd, raw);
   }
   if (env.AGY_PATH) {
     const executable = resolveAgyPath(env.AGY_PATH, baseCwd);
@@ -58966,9 +59789,9 @@ function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
     }
   }
   const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
-  if (roots.some((root) => !path30.isAbsolute(root))) {
+  if (roots.some((root) => !path31.isAbsolute(root))) {
     const resolved = resolveRoots(roots, baseCwd);
-    const encoded = resolved.join(path30.delimiter);
+    const encoded = resolved.join(path31.delimiter);
     const decoded = parseRoots(encoded);
     if (decoded.length !== resolved.length || decoded.some((root, i) => root !== resolved[i])) {
       throw new Error("Cannot represent the resolved launch directory in AGY_ALLOWED_ROOTS.");
@@ -59046,14 +59869,14 @@ async function sendControl(meta3, hello, clientEnv = {}) {
   }
 }
 async function acquireStartupLock(lockDir) {
-  ensureSafeOwnerDir(path30.dirname(lockDir));
+  ensureSafeOwnerDir(path31.dirname(lockDir));
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (true) {
     try {
-      mkdirSync9(lockDir, { mode: 448 });
+      mkdirSync10(lockDir, { mode: 448 });
       try {
         writeFileSync9(
-          path30.join(lockDir, "owner.json"),
+          path31.join(lockDir, "owner.json"),
           JSON.stringify({ pid: process.pid, at: Date.now() }),
           { mode: 384 }
         );
@@ -59061,7 +59884,7 @@ async function acquireStartupLock(lockDir) {
       }
       return () => {
         try {
-          rmSync12(lockDir, { recursive: true, force: true });
+          rmSync13(lockDir, { recursive: true, force: true });
         } catch {
         }
       };
@@ -59069,21 +59892,21 @@ async function acquireStartupLock(lockDir) {
       if (err.code !== "EEXIST") throw err;
       let stale = false;
       try {
-        const ownerRaw = readFileSync12(path30.join(lockDir, "owner.json"), "utf8");
+        const ownerRaw = readFileSync12(path31.join(lockDir, "owner.json"), "utf8");
         const owner = JSON.parse(ownerRaw);
         if (typeof owner.pid === "number" && !isProcessAlive(owner.pid) || typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) {
           stale = true;
         }
       } catch {
         try {
-          const st = lstatSync6(lockDir);
+          const st = lstatSync7(lockDir);
           if (Date.now() - st.mtimeMs > LOCK_STALE_MS) stale = true;
         } catch {
         }
       }
       if (stale) {
         try {
-          rmSync12(lockDir, { recursive: true, force: true });
+          rmSync13(lockDir, { recursive: true, force: true });
         } catch {
         }
         continue;
@@ -59096,15 +59919,15 @@ async function acquireStartupLock(lockDir) {
   }
 }
 function openBoundedLogFd(logFile) {
-  ensureSafeOwnerDir(path30.dirname(logFile));
+  ensureSafeOwnerDir(path31.dirname(logFile));
   try {
     const st = statSync11(logFile);
     if (st.size > MAX_DAEMON_LOG_BYTES) {
-      rmSync12(logFile, { force: true });
+      rmSync13(logFile, { force: true });
     }
   } catch {
   }
-  return openSync2(logFile, "a", 384);
+  return openSync3(logFile, "a", 384);
 }
 function spawnDetachedDaemon(entryPath, logFile, env) {
   const logFd = openBoundedLogFd(logFile);
@@ -59113,7 +59936,7 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
     AGY_DELEGATION_DEPTH: "0"
   };
   try {
-    const child = spawn7(process.execPath, [entryPath, "daemon", "run"], {
+    const child = spawn8(process.execPath, [entryPath, "daemon", "run"], {
       detached: true,
       cwd: os3.homedir(),
       stdio: ["ignore", logFd, logFd],
@@ -59123,14 +59946,14 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
     child.unref();
   } finally {
     try {
-      closeSync2(logFd);
+      closeSync3(logFd);
     } catch {
     }
   }
 }
-async function retirePreviousDaemon(cfg, env, client) {
+async function retirePreviousDaemon(env, entryPath) {
   const proto = DAEMON_PROTO_VERSION - 1;
-  const configDigest = daemonConfigDigest(cfg, env, proto);
+  const configDigest = daemonConfigDigest(loadConfig(env), env, proto);
   const meta3 = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
   if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) return;
   const { socket } = await sendControl(meta3, {
@@ -59140,19 +59963,20 @@ async function retirePreviousDaemon(cfg, env, client) {
     version: VERSION2,
     configDigest,
     clientDepth: 0,
-    ...client
+    entryHash: entryFileHash(entryPath, VERSION2),
+    clientCwd: process.cwd()
   });
   socket.destroy();
 }
 async function connectOrStartDaemon(opts) {
-  const clientCwd = path30.resolve(opts.clientCwd ?? process.cwd());
-  const entryPath = path30.resolve(clientCwd, opts.entryPath);
+  const clientCwd = path31.resolve(opts.clientCwd ?? process.cwd());
+  const entryPath = path31.resolve(clientCwd, opts.entryPath);
   const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
   const cfg = opts.cfg ? {
     ...opts.cfg,
     agyPath: resolveAgyPath(opts.cfg.agyPath, clientCwd),
     allowedRoots: resolveRoots(opts.cfg.allowedRoots, clientCwd),
-    ...opts.cfg.runStoreDir && !path30.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path30.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
+    ...opts.cfg.runStoreDir && !path31.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path31.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
   } : loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
   const entryHash = entryFileHash(entryPath, VERSION2);
@@ -59220,18 +60044,16 @@ async function connectOrStartDaemon(opts) {
       );
     }
     try {
-      rmSync12(paths2.metaFile, { force: true });
+      rmSync13(paths2.metaFile, { force: true });
     } catch {
     }
     if (process.platform !== "win32") {
       try {
-        rmSync12(paths2.socketPath, { force: true });
+        rmSync13(paths2.socketPath, { force: true });
       } catch {
       }
     }
     spawnDetachedDaemon(entryPath, paths2.logFile, env);
-    void retirePreviousDaemon(cfg, env, { entryHash, clientCwd }).catch(() => {
-    });
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const attempt = await tryAttach();
@@ -59411,6 +60233,8 @@ async function runDaemonCli(args, opts) {
       entryPath: opts.entryPath,
       onStopped: () => resolveStop()
     });
+    void retirePreviousDaemon(env, opts.entryPath).catch(() => {
+    });
     const stopNow = () => {
       void running.close({ force: true });
     };
@@ -59487,6 +60311,18 @@ async function main() {
     }
     if (cmd === "--help" || cmd === "-h") {
       console.log(formatCliHelp(VERSION2));
+      return;
+    }
+    if (cmd === "prepare-rollback" && rest.length === 0) {
+      try {
+        const removed = prepareCooldownRollback();
+        console.log(`Quota cache prepared for rollback. Cleared records removed: ${removed}.`);
+      } catch {
+        console.error(
+          "Cannot verify the quota cache. Stop all bridges, check cache access and integrity, and retry before downgrading."
+        );
+        process.exitCode = 1;
+      }
       return;
     }
     if (cmd === "update") {

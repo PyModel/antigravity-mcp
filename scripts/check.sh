@@ -20,6 +20,8 @@ check() {
 
 # npm writes node_modules/.package-lock.json on every install, so an older one is out of date.
 if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules/.package-lock.json ]]; then
+  # Through a link, npm ci would empty the node_modules of the checkout that it leads to.
+  if [[ -L node_modules ]]; then rm node_modules || exit 1; fi
   printf '==> npm ci --ignore-scripts\n'
   npm ci --ignore-scripts || exit 1
 fi

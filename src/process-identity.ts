@@ -20,6 +20,8 @@ export interface ExecResult {
 
 export interface ReadProcessStartDeps {
   platform?: NodeJS.Platform;
+  /** A zombie still has a PID and start time but cannot supervise a child. */
+  requireRunning?: boolean;
   env?: NodeJS.ProcessEnv;
   readProcStat?: (pid: number) => string;
   execPs?: (pid: number, env: NodeJS.ProcessEnv) => ExecResult;
@@ -43,8 +45,9 @@ export function parseLinuxProcStatStart(stat: string): string | undefined {
   return `linux:${startTicks}`;
 }
 
-function defaultExecPs(pid: number, env: NodeJS.ProcessEnv): ExecResult {
-  const res = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+function defaultExecPs(pid: number, env: NodeJS.ProcessEnv, requireRunning = false): ExecResult {
+  const columns = requireRunning ? "state=,lstart=" : "lstart=";
+  const res = spawnSync("ps", ["-o", columns, "-p", String(pid)], {
     encoding: "utf8",
     timeout: 1500,
     env: { ...env, TZ: "UTC", LC_ALL: "C" },
@@ -103,6 +106,8 @@ export function readProcessStartToken(
   if (platform === "linux") {
     try {
       const stat = (deps.readProcStat ?? ((p) => readFileSync(`/proc/${p}/stat`, "utf8")))(pid);
+      if (deps.requireRunning && /^[ZXx]/.test(stat.slice(stat.lastIndexOf(")") + 1).trimStart()))
+        return "gone";
       return parseLinuxProcStatStart(stat);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
@@ -120,9 +125,15 @@ export function readProcessStartToken(
     return undefined;
   }
 
-  const res = (deps.execPs ?? defaultExecPs)(pid, env);
+  const res = (deps.execPs ?? defaultExecPs)(pid, env, deps.requireRunning);
   if (res.error) return undefined;
-  const out = res.stdout.trim().replace(/\s+/g, " ");
+  let out = res.stdout.trim().replace(/\s+/g, " ");
+  if (deps.requireRunning && res.status === 0) {
+    const space = out.indexOf(" ");
+    if (space < 1) return undefined;
+    if (/^[ZXx]/.test(out)) return "gone";
+    out = out.slice(space + 1);
+  }
   if (res.status === 0 && out) return `posix:${out}`;
   if (res.status !== 0 && !out && !res.stderr.trim()) return "gone";
   return undefined;

@@ -16,10 +16,10 @@
  */
 import { redact } from "./egress.js";
 import { applyBriefPrecedence, assertPromptIsSendable, truncate } from "./runner-args.js";
-import type { AgyUsage } from "./envelope.js";
+import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { isZeroTurnFailure, type Delegation } from "./delegation-types.js";
 import { AbortError } from "./concurrency.js";
-import { InvalidRequestError, markNotStarted } from "./failure.js";
+import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
 import type { RunManager } from "./run-manager.js";
 import { isTerminalState, type RunRecord } from "./run-store.js";
 
@@ -443,6 +443,8 @@ export interface SteerLoopOptions {
   onSteering: (log: SteerRecord[]) => void;
   /** Called right after a steer turn is accepted and merged (never on dropped/wrong-session turns). */
   onTurnMerged?: (turn: number, next: Delegation) => void;
+  /** The answer of a turn was not taken into the run. */
+  onTurnRejected?: () => void;
   /** Runs one more turn of the same conversation. */
   runTurn: (
     prompt: string,
@@ -454,8 +456,11 @@ export interface SteerLoopOptions {
       /** What the run's earlier turns spent, so live usage can count from it. */
       spent: AgyUsage;
     },
-  ) => Promise<Delegation>;
+  ) => Promise<SteerTurn>;
 }
+
+/** `unheard`: the turn was interrupted before anything showed that agy had the message. */
+export type SteerTurn = Delegation & { unheard?: boolean };
 
 /** Why a pending steer cannot be sent after this turn, or undefined when it can. */
 function blocker(o: SteerLoopOptions, acc: Delegation): string | undefined {
@@ -497,17 +502,40 @@ interface SteerFailure {
   usageKnown?: boolean;
   numTurns?: number;
   attempts?: string[];
+  deniedActions?: DeniedAction[];
   finishedReason?: string;
   treeKillUnconfirmed?: boolean;
   partialOutput?: string;
   conversationId?: string;
 }
 
+/** `finishedReason` of a turn that a steer message stopped, until a later turn continues it. */
+export const STEERED_INTERRUPT = "steered_interrupt";
+
+/** A turn was stopped for a message, and no later turn took the work up again. */
+function cutOff(acc: Delegation): Error {
+  const message = "The turn was interrupted for a steering message, and no turn continued it.";
+  const text = [message, acc.note].filter(Boolean).join(" ");
+  return Object.assign(new AgyFailure("agy_error", text, acc.model), {
+    conversationId: acc.sessionId,
+    partialOutput: acc.output,
+    // Every turn so far is already accepted; there is no text of a further one.
+    steerTurnPartial: "",
+    usage: acc.usage,
+    usageKnown: acc.usageKnown,
+    numTurns: acc.numTurns,
+    attempts: acc.attempts,
+    deniedActions: acc.deniedActions,
+    finishedReason: acc.finishedReason,
+  });
+}
+
 /**
  * After a run's turn: sends pending steers as further turns of the same
  * conversation until none is pending, then seals the box. A steer that cannot
  * be sent is dropped. Once sent, delivery stays uncertain without an acknowledgement
- * or proof that execution never started. Cancellation and unconfirmed stops propagate.
+ * or proof that execution never started. Cancellation and unconfirmed stops propagate, and
+ * so does any failure to continue an interrupted turn: its answer is only a part.
  */
 export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegation> {
   let acc = o.first;
@@ -533,16 +561,21 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     o.box.sending(batch);
     persist();
     let next: Delegation;
+    let unheard: boolean | undefined;
     try {
       if (o.signal.aborted) throw markNotStarted(new AbortError());
-      next = await o.runTurn(steerPrompt(batch.map((e) => e.text)), acc.sessionId!, {
-        ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
-        ...(o.maxCacheReadTokens !== undefined
-          ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
-          : {}),
-        timeoutSec: Math.floor(o.secondsLeft()),
-        spent: acc.usage,
-      });
+      ({ unheard, ...next } = await o.runTurn(
+        steerPrompt(batch.map((e) => e.text)),
+        acc.sessionId!,
+        {
+          ...(o.maxTokens !== undefined ? { maxTokens: o.maxTokens - acc.usage.totalTokens } : {}),
+          ...(o.maxCacheReadTokens !== undefined
+            ? { maxCacheReadTokens: o.maxCacheReadTokens - acc.usage.cacheReadTokens }
+            : {}),
+          timeoutSec: Math.floor(o.secondsLeft()),
+          spent: acc.usage,
+        },
+      ));
     } catch (err) {
       const failure = err as (SteerFailure & { cause?: SteerFailure }) | undefined;
       const cause = failure?.cause;
@@ -555,19 +588,21 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
           acc.usageKnown !== false && (unsent || (attempt.usageKnown === true && !!attempt.usage)),
         numTurns: acc.numTurns + (attempt.numTurns ?? 0),
         attempts: [...acc.attempts, ...(attempt.attempts ?? [])],
+        deniedActions: [...acc.deniedActions, ...(attempt.deniedActions ?? [])],
       };
       const reason = o.signal.aborted
         ? "the run was cancelled during the steering turn"
         : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
       lose(batch, reason, !unsent);
-      if (o.signal.aborted || unconfirmed) {
+      if (o.signal.aborted || unconfirmed || acc.finishedReason === STEERED_INTERRUPT) {
         const partial = attempt.partialOutput ?? "";
         const joined = partial
           ? `${acc.output}\n\n--- partial steering turn ${turn + 1} ---\n\n${partial}`
           : acc.output;
         const metadata = {
           ...totals,
-          conversationId: attempt.conversationId ?? acc.sessionId,
+          // The run's own: a failed turn can name another conversation, without this work.
+          conversationId: acc.sessionId,
           partialOutput: truncate(joined, o.maxOutputChars ?? Infinity).text,
           ...(unconfirmed ? { treeKillUnconfirmed: true } : {}),
           ...(unsent ? { finishedReason: "interrupted" } : {}),
@@ -584,20 +619,24 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     if (lost) {
       // The turn still ran and spent tokens: count them, keep the first answer.
       lose(batch, lost);
+      o.onTurnRejected?.();
       acc = {
         ...acc,
         usage: addUsage(acc.usage, next.usage),
         usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
+        deniedActions: [...acc.deniedActions, ...next.deniedActions],
         note: noted(lost),
       };
       break;
     }
-    o.box.delivered(batch, turn);
+    if (unheard) o.box.drop(batch, "interrupted before agy confirmed the message", true);
+    else o.box.delivered(batch, turn);
     persist();
     acc = mergeTurns(acc, next, turn, o.maxOutputChars);
     o.onTurnMerged?.(turn, next);
     turn += 1;
   }
+  if (acc.finishedReason === STEERED_INTERRUPT) throw cutOff(acc);
   const log = o.box.log(o.runId);
   return log ? { ...acc, steering: log } : acc;
 }

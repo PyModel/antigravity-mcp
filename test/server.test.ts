@@ -97,6 +97,14 @@ describe("renderDelegation", () => {
     expect(header).toContain("brand-new");
   });
 
+  it("redacts the names of changed files only when redaction is on", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const changed = { path: `${token}.txt`, status: "added" as const, afterHash: "ab" };
+    const d = delegation({ writeSummary: { changedFiles: [changed], totalChanged: 1 } });
+    expect(renderDelegation(d, 3600, N)).not.toContain(token);
+    expect(renderDelegation(d, 3600, N, undefined, false)).toContain(token);
+  });
+
   it("stays quiet about continuity when the conversation was resumed or unknown", () => {
     for (const continuation of [{ requested: "abc", resumed: true }, undefined]) {
       const text = renderDelegation(

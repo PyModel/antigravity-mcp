@@ -27,6 +27,7 @@
         { "type": "json", "path": "server.json", "jsonpath": "$.packages[0].version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".codex-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "roam/plugin.json", "jsonpath": "$.version" },
         "README.md",
         "docs/multi-client-support.md"
       ]

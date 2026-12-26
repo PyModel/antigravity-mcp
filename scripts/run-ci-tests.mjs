@@ -276,13 +276,8 @@ export function runWithWatchdog({
   return new Promise((resolve, reject) => {
     const runToken = randomBytes(12).toString("hex");
     const childEnv = { ...env, [WATCHDOG_TOKEN_ENV]: runToken };
-    const child = spawn(command, args, {
-      cwd,
-      env: childEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      windowsHide: true,
-    });
+    let child;
+    let watchdog;
 
     let settled = false;
     let timedOut = false;
@@ -376,10 +371,25 @@ export function runWithWatchdog({
       process.on(sig, fn);
     }
 
+    // A child may run before spawn returns. Arm forwarding first so a signal
+    // during launch reaches the tree once the event loop resumes.
+    try {
+      child = spawn(command, args, {
+        cwd,
+        env: childEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+        windowsHide: true,
+      });
+    } catch (error) {
+      cleanup();
+      reject(error);
+      return;
+    }
     child.stdout.on("data", (chunk) => onStdout(chunk));
     child.stderr.on("data", (chunk) => onStderr(chunk));
 
-    const watchdog = setTimeout(() => {
+    watchdog = setTimeout(() => {
       if (settled || externalSignal !== null) return;
       timedOut = true;
       const snap = captureTree();

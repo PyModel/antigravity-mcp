@@ -415,7 +415,7 @@ export function createToolHandler(
           content: [
             {
               type: "text",
-              text: renderCancelResult(result, nonce, drain),
+              text: renderCancelResult(result, nonce, drain, cfg.redact),
             },
           ],
           structuredContent: {
@@ -697,7 +697,13 @@ export function createToolHandler(
             content: [
               {
                 type: "text",
-                text: renderDelegation(delegation, effectiveTimeoutSec, nonce, updateNotice),
+                text: renderDelegation(
+                  delegation,
+                  effectiveTimeoutSec,
+                  nonce,
+                  updateNotice,
+                  cfg.redact,
+                ),
               },
             ],
             ...(structured ? { structuredContent: structured } : {}),
@@ -855,7 +861,10 @@ export function createToolHandler(
         const meta = record ? buildDelegationPluginMeta(record, cfg.redact) : undefined;
         return {
           content: [
-            { type: "text", text: renderDelegation(delegation, timeoutSec, nonce, updateNotice) },
+            {
+              type: "text",
+              text: renderDelegation(delegation, timeoutSec, nonce, updateNotice, cfg.redact),
+            },
           ],
           ...(structured ? { structuredContent: structured } : {}),
           ...(meta ? { _meta: meta } : {}),

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -383,13 +383,14 @@ describe("observed cancellation", () => {
   it("refuses a second copy of an active write under a new or absent key", async () => {
     const runs = new RunManager();
     const fingerprint = "work:v2:exec";
-    const h = runs.start({ ...base, idempotencyKey: "first", fingerprint }, ({ signal }) => {
+    const same = { fingerprint, workId: "work" };
+    const h = runs.start({ ...base, idempotencyKey: "first", ...same }, ({ signal }) => {
       return new Promise((_, reject) =>
         signal.addEventListener("abort", () => reject(new Error("stop")), { once: true }),
       );
     });
     try {
-      const again = { lane: "write", fingerprint } as const;
+      const again = { lane: "write", ...same } as const;
       for (const idempotencyKey of ["second", undefined]) {
         expect(() => runs.checkDuplicate({ ...again, idempotencyKey })).toThrow(DuplicateRunError);
         expect(runs.checkDuplicate({ ...again, idempotencyKey, allowDuplicate: true })).toBeNull();
@@ -399,9 +400,84 @@ describe("observed cancellation", () => {
       await runs.cancel({ runId: h.runId });
     }
   });
+  it.skipIf(process.platform === "win32")(
+    "refuses a second copy that names the workspace through a link",
+    async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-same-work-")));
+      const [real, link] = [join(dir, "real"), join(dir, "link")];
+      mkdirSync(real);
+      symlinkSync(real, link);
+      const agy = fakeAgy({ neverExit: true });
+      const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+      const write = (cwd: string, more: Record<string, unknown>) =>
+        createToolHandler(
+          toolNamed("delegate"),
+          cfg,
+          delegator,
+        )({ prompt: "write it", write: true, background: true, cwd, ...more });
+      try {
+        for (const more of [{}, { write_paths: ["a.txt"] }, { output_path: "out.md" }]) {
+          await write(real, more);
+          const second = JSON.stringify(await write(link, more));
+          expect(second, JSON.stringify(more)).toContain("Duplicate write run already");
+        }
+      } finally {
+        delegator.shutdown();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+  it("asks git about a resumed run only in the environment of the session", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-resume-env-")));
+    const [bridge, session] = [join(dir, "bridge.log"), join(dir, "session.log")];
+    const env = { ...(process.env as Record<string, string>), GIT_TRACE: session };
+    vi.stubEnv("GIT_TRACE", bridge);
+    const store = new MemoryRunStore();
+    const gitBefore = { root: process.cwd(), branch: "main", beforeHead: "0".repeat(40) };
+    store.save(record({ state: "interrupted", partialOutput: "half", gitBefore }));
+    const { delegator } = makeDelegator({
+      spawn: fakeAgy({ answer: "rest" }).spawn,
+      runStore: store,
+    });
+    try {
+      await delegator.resumeRun({ runId: "run_saved", client: { env } }).catch(() => {});
+      expect(existsSync(session)).toBe(true);
+      expect(existsSync(bridge)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      delegator.shutdown();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it.skipIf(process.platform === "win32")(
+    "returns the saved answer of a key after the link to its workspace is gone",
+    async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-gone-link-")));
+      const [real, link] = [join(dir, "real"), join(dir, "link")];
+      mkdirSync(real);
+      symlinkSync(real, link);
+      const agy = fakeAgy({ answer: "saved answer" });
+      const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+      const send = () =>
+        createToolHandler(
+          toolNamed("delegate"),
+          cfg,
+          delegator,
+        )({ prompt: "look", idempotency_key: "K1", cwd: link });
+      try {
+        expect(JSON.stringify(await send())).toContain("saved answer");
+        rmSync(link);
+        expect(JSON.stringify(await send())).toContain("saved answer");
+        expect(agy.runs).toHaveLength(1);
+      } finally {
+        delegator.shutdown();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
   it("refuses the next attempt of a failed write while the same work runs under another key", async () => {
     const runs = new RunManager();
-    const work = { ...base, fingerprint: "work:v2:exec" };
+    const work = { ...base, fingerprint: "work:v2:exec", workId: "work" };
     const failed = runs.start({ ...work, idempotencyKey: "first" }, async ({ markRunning }) => {
       markRunning();
       throw new Error("failed");
@@ -410,6 +486,7 @@ describe("observed cancellation", () => {
     const retry = {
       lane: "write",
       fingerprint: work.fingerprint,
+      workId: work.workId,
       idempotencyKey: "first",
       retryFailed: true,
     } as const;

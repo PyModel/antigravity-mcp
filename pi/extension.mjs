@@ -1,0 +1,20 @@
+import * as ai from "@earendil-works/pi-ai";
+import { createProvider, discoverModels } from "../dist/pi-runtime.js";
+
+export default async function antigravity(pi) {
+  let models;
+  let failure;
+  try {
+    if (process.env.PI_OFFLINE !== "1") models = await discoverModels();
+  } catch (error) {
+    failure = error.message;
+  }
+  const provider = createProvider(ai, models);
+  pi.registerProvider(provider);
+  pi.on("session_start", (_, ctx) => {
+    if (failure && !provider.getModels().length) ctx.ui.notify(failure, "warning");
+  });
+  pi.on("cache_warming_decision", (_, ctx) => {
+    if (ctx.model?.provider === provider.id) return { action: "stop" };
+  });
+}

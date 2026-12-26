@@ -98,6 +98,9 @@ if (prompt.includes("@@SLEEP")) {
   const names = /@@ENV:([\w,]+)/.exec(prompt)[1].split(",");
   const values = Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]));
   console.log(envelope("env:" + JSON.stringify(values), requested ?? "conv-env-1"));
+} else if (prompt.includes("@@TOUCH:")) {
+  writeFileSync(path.resolve(/@@TOUCH:(\S+)/.exec(prompt)[1]), "touched");
+  console.log(envelope("touched", requested ?? "conv-touch-1"));
 } else if (prompt.includes("@@CWD")) {
   console.log(envelope(`cwd:${process.cwd()}`, requested ?? "conv-cwd-1"));
 } else if (prompt.includes("@@FORK")) {

@@ -123,10 +123,11 @@ function latestResumeOf(rec: RunRecord, findRun: (runId: string) => RunRecord | 
  * `next-attempt` marker carrying the incremented attempt number (`AG-26`).
  * A run that was resumed counts with the state of its last resume.
  */
-export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
+export function resolveDuplicate<H extends { record: RunRecord; workId?: string }>(opts: {
   idempotencyKey?: string;
   retryFailed?: boolean;
   fingerprint?: string;
+  workId?: string;
   lane: Lane;
   allowDuplicate?: boolean;
   fanoutParent?: boolean;
@@ -137,10 +138,9 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   findRun: (runId: string) => RunRecord | null;
 }): DuplicateCheckResult<H> {
   const refuseSecondWriter = () => {
-    if (opts.lane !== "write" || !opts.fingerprint || opts.allowDuplicate) return;
-    const work = opts.fingerprint.split(":")[0];
+    if (opts.lane !== "write" || !opts.workId || opts.allowDuplicate) return;
     for (const h of opts.live) {
-      if (!isTerminalState(h.record.state) && h.record.fingerprint?.split(":")[0] === work) {
+      if (!isTerminalState(h.record.state) && h.workId === opts.workId) {
         throw new DuplicateRunError(h.record);
       }
     }

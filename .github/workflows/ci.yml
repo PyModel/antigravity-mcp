@@ -39,6 +39,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/check-pr-commits.mjs
 
+      # Pi Roam needs newer Node than the bridge development toolchain.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: matrix.os == 'ubuntu-latest'
+        with: { node-version: "26.15.1", cache: npm }
+      - name: Test the packed Pi CLI and Roam adapters
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run test:pi-hosts
+
   package:
     name: package (Node ${{ matrix.node }})
     strategy:
