@@ -31,6 +31,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const { WORK } = process.env;
+if (!WORK) throw new Error("WORK is not set. Run step 1 in this shell first.");
 const project = WORK + "/project";
 const client = new Client({ name: "verify", version: "1.0.0" });
 await client.connect(
