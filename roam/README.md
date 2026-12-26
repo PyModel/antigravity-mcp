@@ -21,9 +21,24 @@ The local Antigravity CLI (`agy acp`) completes the full turn. It cannot use Pi'
    other's process identity on the host.
    If you changed the directory, set `AGY_PI_HOME` to that absolute path for both processes.
    Configure these on the host. A browser session does not supply them. Keep secrets out of plugin settings.
-3. Install the **whole package** from a trusted source. For a local build, run `npm ci` and `npm run build`
-   in the repository root. Then run `pi-roam plugin install "$PWD"` there. The package includes both
-   `roam/` and `dist/pi-runtime.js`. Review pending changes before choosing **Apply** on the Plugins page.
+3. With Pi Roam running, install the package.
+
+   ```sh
+   pi-roam plugin install npm:@pymodel/antigravity-mcp
+   ```
+
+   Pi Roam uses the `npm` of its own Node.js, not the one on `PATH`. If it answers
+   `npm isn't available to this Pi`, install the folder instead.
+
+   ```sh
+   npm install -g @pymodel/antigravity-mcp
+   pi-roam plugin install "$(npm root -g)/@pymodel/antigravity-mcp"
+   ```
+
+   For a local build, run `npm ci` and `npm run build` in the repository root. Then run
+   `pi-roam plugin install "$PWD"` there. Install the **whole package**: the plugin needs both `roam/`
+   and `dist/pi-runtime.js`. Review pending changes before choosing **Apply** on the Plugins page.
+
 4. As the only person with access to this Pi, open its **Settings → + New → Model provider → Antigravity**.
    Review the single-user notice and choose **Make**. Select an offered model and thinking level in the composer.
 
