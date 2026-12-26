@@ -1,9 +1,28 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { CooldownClearOptions, CooldownSource } from "./quota.js";
 
 export const modelHash = (model: string) => createHash("sha256").update(model).digest("hex");
+
+/** A missing cache starts empty. A failed scan cannot prove there are no clears. */
+export function cooldownFiles(dir: string): string[] | undefined {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return readdirSync(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT" && !existsSync(dir)) return [];
+    }
+  }
+}
 
 interface Marker {
   name: string;
@@ -29,17 +48,20 @@ function parse(name: string): Marker | undefined {
   };
 }
 
-/** The original observation's matching clear IDs, or undefined if a newer clear intervened. */
+/** Only verified IDs permit publication. An unavailable scan can be retried. */
 export type CooldownGuard = (
   model: string,
   until: number,
   source: CooldownSource,
-) => string[] | undefined;
+) => string[] | "local" | "unavailable" | undefined;
 
 export class ClearSnapshot {
   private readonly byModel = new Map<string, Marker[]>();
 
-  constructor(names: Set<string>) {
+  constructor(
+    names: Set<string>,
+    readonly verified: boolean,
+  ) {
     for (const name of names) {
       const marker = parse(name);
       if (!marker) continue;
@@ -65,19 +87,16 @@ export class CooldownClears {
 
   constructor(private readonly dir?: string) {}
 
-  private markers(): Set<string> {
-    if (this.dir) {
-      try {
-        return new Set([...this.local, ...readdirSync(this.dir)]);
-      } catch {
-        // Missing or unavailable cache. Local clears still apply.
-      }
-    }
-    return new Set(this.local);
+  private markers(): { names: Set<string>; verified: boolean } {
+    const names = new Set(this.local);
+    const files = this.dir ? cooldownFiles(this.dir) : [];
+    for (const name of files ?? []) if (name[64] === "-") names.add(name);
+    return { names, verified: files !== undefined };
   }
 
   snapshot(): ClearSnapshot {
-    return new ClearSnapshot(this.markers());
+    const { names, verified } = this.markers();
+    return new ClearSnapshot(names, verified);
   }
 
   observe(): CooldownGuard {
@@ -85,15 +104,43 @@ export class CooldownClears {
     return (model, until, source) => {
       const hash = modelHash(model);
       const ids = seen.matching(hash, until, source);
-      const current = this.snapshot().matching(hash, until, source);
-      return current.every((id) => ids.includes(id)) ? ids : undefined;
+      const current = this.snapshot();
+      if (current.matching(hash, until, source).some((id) => !ids.includes(id))) return;
+      if (!current.verified) return seen.verified ? "unavailable" : "local";
+      // An observation made without a verified baseline cannot be replayed.
+      if (seen.verified) return ids;
     };
+  }
+
+  private publish(name: string): boolean {
+    if (!this.dir) return false;
+    const marker = join(this.dir, name);
+    let descriptor: number;
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      descriptor = openSync(marker, "wx", 0o600);
+    } catch {
+      // The name is the entire marker. An empty directory with that exact
+      // name also works when the system cannot open a file descriptor.
+      try {
+        mkdirSync(marker, { recursive: true, mode: 0o700 });
+        return true;
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === "EEXIST" && existsSync(marker);
+      }
+    }
+    try {
+      closeSync(descriptor);
+    } catch {
+      // Creation committed the clear. Retrying it could undo a peer's newer write.
+    }
+    return true;
   }
 
   clear(models: readonly string[], opts: CooldownClearOptions = {}, now = 0): void {
     const min = Math.max(0, opts.minUntilMs ?? 0);
     if (!Number.isFinite(min)) return;
-    const prior = this.markers();
+    const { names: prior } = this.markers();
     for (const hash of new Set(models.map(modelHash))) {
       const estimatesOnly = opts.keepModelBackoffs === true;
       const previous: Marker[] = [];
@@ -113,16 +160,7 @@ export class CooldownClears {
       const scope = estimatesOnly ? "e" : "a";
       const id = randomUUID().replaceAll("-", "");
       const name = `${hash}-${scope}-${min}-${id}${parent ? "_" + parent.id : ""}`;
-      let persisted = false;
-      if (this.dir) {
-        try {
-          mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-          writeFileSync(join(this.dir, name), "", { mode: 0o600, flag: "wx" });
-          persisted = true;
-        } catch {
-          // A failed marker cannot supersede any other process's evidence.
-        }
-      }
+      const persisted = this.publish(name);
       if (!persisted) this.local.add(name);
 
       // A later clear with a lower threshold supersedes the earlier one.
@@ -146,7 +184,12 @@ export class CooldownClears {
       try {
         rmSync(join(this.dir, marker.name), { force: true });
       } catch {
-        // Redundant markers are harmless.
+        // A fallback marker is an empty directory. Never remove its contents.
+        try {
+          rmdirSync(join(this.dir, marker.name));
+        } catch {
+          // Redundant markers are harmless.
+        }
       }
     }
   }

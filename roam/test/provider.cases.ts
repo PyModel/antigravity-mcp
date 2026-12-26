@@ -248,13 +248,20 @@ const shutdown =
   "After confirming exit, remove the matching empty pi-shutdown- file in AGY_PI_HOME before retrying.";
 const directory = "Cannot remove the private agy session directory.";
 const warning = shutdown + " " + directory;
+const abandoned =
+  "Cannot confirm the previous Pi session is still supervised. Inspect running processes. " +
+  "After confirming exit, remove the abandoned pi-shutdown- file in AGY_PI_HOME before retrying.";
 
-async function incident() {
+async function onlyMarker() {
   const home = process.env.AGY_PI_HOME!;
   const files = (await readdir(home)).filter((file) => file.startsWith("pi-shutdown-"));
   assert.equal(files.length, 1);
   assert.match(files[0]!, /^pi-shutdown-[0-9a-f-]{36}(?:\.directory)?$/);
-  const file = join(home, files[0]!);
+  return join(home, files[0]!);
+}
+
+async function incident() {
+  const file = await onlyMarker();
   assert.equal(fs.lstatSync(file).size, 0);
   return file;
 }
@@ -375,6 +382,38 @@ test("directory cleanup alone does not require shutdown recovery", async (t) => 
     });
     await ref.refreshModels!({}, ctx);
     assert.equal(ref.models.value.rows.length, 2);
+  });
+});
+
+test("a legacy reservation without a verifiable owner blocks discovery and held workers", async (t) => {
+  const { host, server, workspace, provider, maker, agent } = await setup(t);
+  await server.holding(agent, workspace, provider, async (worker, scope) => {
+    const offered = worker.models.value.rows[0]!.model;
+    const { ask } = await holdModel(host, provider, offered, scope);
+    await worker.authorize!({}, scope);
+    const file = join(process.env.AGY_PI_HOME!, "pi-shutdown-" + randomUUID());
+    // An older host that exited abruptly left its one-byte reservation in place.
+    await writeFile(file, "1", { flag: "wx", mode: 0o600 });
+    const starts = countStarts(t);
+    await server.holding(maker, workspace, provider, async (ref, ctx) => {
+      await assert.rejects(ref.refreshModels!({}, ctx), /still supervised/);
+      assert.deepEqual(ref.info.value.catalog, {
+        kind: "failed",
+        message: messages.message("cleanup", abandoned),
+        details: "",
+      });
+      assert.deepEqual(ref.models.value.rows, []);
+      await assert.rejects(worker.authorize!({}, scope), /still supervised/);
+      const reply = await ask();
+      assert.equal(reply.stopReason, "error");
+      assert.equal(reply.errorMessage, abandoned);
+      assert.equal(starts(), 0);
+      await unlink(file);
+      await assert.rejects(worker.authorize!({}, scope), /still supervised/);
+      await ref.refreshModels!({}, ctx);
+      assert.equal(starts(), 1);
+      await worker.authorize!({}, scope);
+    });
   });
 });
 
@@ -515,6 +554,41 @@ function pauseDiscovery(t: TestContext) {
   });
   return paused.promise;
 }
+
+test("a live Roam host cannot vouch for a session whose reservation handle closed", async (t) => {
+  const { server, workspace, provider, maker, agent } = await setup(t);
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    const paused = pauseDiscovery(t);
+    const refresh = ref.refreshModels!({}, ctx);
+    const resume = await Promise.race([
+      paused,
+      refresh.then(() => assert.fail("refresh finished before the fixture started")),
+    ]);
+    let file: string;
+    let reservation: Buffer;
+    try {
+      file = await onlyMarker();
+      reservation = fs.readFileSync(file);
+      await server.holding(agent, workspace, provider, async (worker, scope) => {
+        await worker.authorize!({}, scope);
+      });
+    } finally {
+      resume();
+    }
+    await refresh;
+    // Recreate the residue of an exited worker without terminating the host or its children.
+    await writeFile(file, reservation, { flag: "wx", mode: 0o600 });
+    await server.holding(agent, workspace, provider, async (worker, scope) => {
+      await assert.rejects(worker.authorize!({}, scope), /still supervised/);
+    });
+    assert.deepEqual(ref.models.value.rows, []);
+    assert.deepEqual(ref.info.value.catalog, {
+      kind: "failed",
+      message: messages.message("cleanup", abandoned),
+      details: "",
+    });
+  });
+});
 
 test("a successful discovery cannot override an incident created by another client during refresh", async (t) => {
   const { server, workspace, provider, maker, agent } = await setup(t);

@@ -6,6 +6,8 @@ const recovery = {
     "Could not confirm Antigravity shutdown. Inspect running processes. After confirming exit, remove the matching empty pi-shutdown- file in AGY_PI_HOME before retrying.",
   reservation:
     "Cannot manage the private Antigravity session marker. Verify AGY_PI_HOME and its permissions.",
+  abandoned:
+    "Cannot confirm the previous Pi session is still supervised. Inspect running processes. After confirming exit, remove the abandoned pi-shutdown- file in AGY_PI_HOME before retrying.",
   inspection:
     "Cannot check for unresolved Antigravity shutdowns. Verify AGY_PI_HOME and its permissions.",
   unsaved:
@@ -15,7 +17,7 @@ const recovery = {
 export type CleanupIssue = keyof typeof recovery;
 
 export function recoveryMessage(issues: readonly CleanupIssue[]): string {
-  return (["shutdown", "directory", "inspection", "unsaved", "reservation"] as const)
+  return (["shutdown", "abandoned", "directory", "inspection", "unsaved", "reservation"] as const)
     .filter((key) => issues.includes(key))
     .map((key) => recovery[key])
     .join(" ");

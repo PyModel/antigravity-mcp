@@ -100,19 +100,32 @@ See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
 
 ## Recover from an unconfirmed shutdown
 
-Each session reserves a one-byte `pi-shutdown-<uuid>` file in the dedicated `AGY_PI_HOME`.
-Never remove a live session's file. The adapter removes it after a confirmed shutdown.
-If it cannot confirm that `agy acp` stopped, an **empty** file blocks new model discovery and turns
-for every Pi client using that directory. A `.directory` suffix also indicates a temporary directory
-cleanup failure. Refreshing the model list or restarting Roam cannot clear the file.
+Each session reserves a private `pi-shutdown-<uuid>` file in `AGY_PI_HOME`. It records the supervising
+Pi process ID, the marker's file descriptor and, when available, a hash of the process start time.
+It contains no credentials or prompts. The adapter removes the file after a confirmed shutdown.
+Never remove a live session's file.
+
+On Linux and macOS, concurrent clients check the supervising process and its open file descriptor
+through `/proc` or `/usr/sbin/lsof`. This detects a stopped worker even if its host stays open.
+Use one Pi process at a time on other platforms, or if the host restricts these checks.
+Wait for the active client to finish and remove its own marker before starting another client.
+
+These markers block discovery and turns for every Pi client using this directory.
+
+- An **empty** marker means the adapter could not confirm that `agy acp` stopped. A `.directory` suffix
+  also indicates a temporary directory cleanup failure.
+- A **nonempty** marker blocks use if the supervising process exited or its identity cannot be
+  verified. This includes older one-byte markers. A Pi process can exit before its children stop.
+
+Refreshing the model list or restarting Roam cannot clear either condition.
 
 1. Stop using the login in all clients. On the host, inspect the running processes for every
    `agy acp` instance and its children that use this dedicated login. If you cannot confirm that all
    of them stopped, keep the files in place and leave the login idle.
-2. After you confirm exit, remove only the exact marker files you inspected in `AGY_PI_HOME`.
-   Do not use wildcards. Check any new marker separately. Remove a stale one-byte file only after
-   you stop all clients and confirm that all relevant processes exited. If you saw a directory
-   warning, inspect the host's temporary directories for leftover private session data.
+2. For a nonempty marker, stop all clients using the login and verify that their processes exited.
+   After confirming exit, remove only the empty or abandoned `pi-shutdown-` markers you inspected in `AGY_PI_HOME`.
+   Do not use wildcards. Check any new marker separately. If you saw a directory warning, inspect
+   the host's temporary directories for leftover private session data.
 3. If the adapter could not save a marker, only the affected process can block this login.
    Check all clients, fix the directory permissions and restart them only after you confirm exit.
 4. Choose **Refresh models** in Roam or run `/reload` in Pi CLI. A directory warning on its own

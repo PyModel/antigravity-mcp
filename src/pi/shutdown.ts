@@ -13,16 +13,18 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { PiCleanupError, type CleanupIssue } from "./errors.js";
+import { inspectMarker, reservation } from "./supervisor.js";
 
 const marker = /^pi-shutdown-[0-9a-f-]{36}(?:\.directory)?$/;
 const local = new Map<string, CleanupIssue[]>();
 
-// One private byte means a concurrent client has reserved the file. Zero
-// means a shutdown needs inspection. A healthy client only removes its own file.
+// A live reservation belongs to a concurrent client. An abandoned or empty
+// one needs inspection. A healthy client only removes its own file.
 export function checkShutdown(home: string): void {
   const failed = local.get(home);
   if (failed) throw new PiCleanupError(failed);
   const issues = new Set<CleanupIssue>();
+  const peers = new Map<number, string | undefined>();
   try {
     const info = lstatSync(home, { throwIfNoEntry: false });
     if (!info) return; // First startup, before the dedicated login is created.
@@ -32,15 +34,13 @@ export function checkShutdown(home: string): void {
       // A peer can annotate a shutdown between listing and inspection.
       const file = join(home, name);
       let directory = name.endsWith(".directory");
-      let current = lstatSync(file, { throwIfNoEntry: false });
-      if (!current && !directory) {
+      let state = inspectMarker(file, peers);
+      if (state === "missing" && !directory) {
         directory = true;
-        current = lstatSync(file + ".directory", { throwIfNoEntry: false });
+        state = inspectMarker(file + ".directory", peers);
       }
-      if (!current) continue; // A healthy peer finished during the scan.
-      if (!current.isFile() || current.size > 1) throw new Error();
-      if (current.size === 1) continue;
-      issues.add("shutdown");
+      if (state === "missing" || state === "live") continue;
+      issues.add(state);
       if (directory) issues.add("directory");
     }
   } catch {
@@ -59,7 +59,7 @@ export function shutdownGuard(home: string) {
   let fd: number | undefined;
   try {
     fd = openSync(temp, "wx", 0o600);
-    writeFileSync(fd, "1");
+    writeFileSync(fd, reservation(fd));
     reserved = fstatSync(fd);
     renameSync(temp, file);
   } catch {
@@ -108,10 +108,14 @@ export function shutdownGuard(home: string) {
       const handle = fd;
       fd = undefined;
       try {
-        closeSync(handle);
-        if ((!failure || incident !== file) && ownsFile()) unlinkSync(file);
-        if (failure && directoryFailed && (incident !== file || ownsFile()))
-          renameSync(incident, incident + ".directory");
+        try {
+          // Retire a healthy reservation before releasing the descriptor that proves it is live.
+          if ((!failure || incident !== file) && ownsFile()) unlinkSync(file);
+          if (failure && directoryFailed && (incident !== file || ownsFile()))
+            renameSync(incident, incident + ".directory");
+        } finally {
+          closeSync(handle);
+        }
       } catch {
         if (!failure) return ["reservation"];
         // If annotation failed the empty marker still blocks the login.

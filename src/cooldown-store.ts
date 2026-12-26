@@ -1,7 +1,6 @@
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,6 +13,7 @@ import path from "node:path";
 import type { CooldownClearOptions, CooldownSource, CooldownStore } from "./quota.js";
 import {
   CooldownClears,
+  cooldownFiles,
   type ClearSnapshot,
   type CooldownGuard,
   modelHash,
@@ -126,11 +126,22 @@ function recordKey(model: string, source: CooldownSource): string {
   return source === "model_backoff" ? hash + ".+" : hash + ".";
 }
 
+function recordSource(name: string): CooldownSource {
+  return name[65] === "+" ? "model_backoff" : "estimate";
+}
+
 interface CachedCooldownFile extends CooldownData {
   ino: number;
   size: number;
   mtimeMs: number;
   ctimeMs: number;
+}
+
+interface PendingCooldown {
+  model: string;
+  until: number;
+  source: CooldownSource;
+  guard: CooldownGuard;
 }
 
 // A writer can see both a new marker and its predecessor during compaction.
@@ -141,8 +152,9 @@ function superseded(
   observed: string[],
   snapshot: ClearSnapshot,
 ): boolean {
-  const source = name[65] === "+" ? "model_backoff" : "estimate";
-  return snapshot.matching(name.slice(0, 64), until, source).some((id) => !observed.includes(id));
+  return snapshot
+    .matching(name.slice(0, 64), until, recordSource(name))
+    .some((id) => !observed.includes(id));
 }
 
 /**
@@ -167,10 +179,10 @@ export class FileCooldownStore implements CooldownStore {
   private readonly readDirs: string[];
   private readonly recordsDir: string;
   private readonly clears: CooldownClears;
-  private readonly pending = new Map<
-    string,
-    { model: string; until: number; source: CooldownSource; guard: CooldownGuard }
-  >();
+  // Equal expiries can straddle a peer clear. Keep their guards independent
+  // while disk scans cannot determine which observation is still valid.
+  private readonly pending = new Set<PendingCooldown>();
+  private readonly deferred = new Set<PendingCooldown>();
   private readonly fileCache = new Map<string, CachedCooldownFile>();
 
   constructor(
@@ -182,7 +194,7 @@ export class FileCooldownStore implements CooldownStore {
     const previousDir = legacyDir ?? (dir === undefined ? legacyCacheDir() : undefined);
     this.readDirs = [...new Set([currentDir, ...(previousDir === undefined ? [] : [previousDir])])];
     this.recordsDir = path.join(currentDir, "cooldowns.d");
-    this.clears = new CooldownClears(path.join(currentDir, "cooldown-clears.d"));
+    this.clears = new CooldownClears(this.recordsDir);
   }
 
   private read(file: string): Record<string, number> {
@@ -216,14 +228,10 @@ export class FileCooldownStore implements CooldownStore {
   }
 
   private records(dir: string = this.recordsDir): string[] {
-    try {
-      return readdirSync(dir).filter((file) => RECORD_FILE_RE.test(file));
-    } catch {
-      return [];
-    }
+    return (cooldownFiles(dir) ?? []).filter((file) => RECORD_FILE_RE.test(file));
   }
 
-  private fromDisk(): Record<string, number> {
+  private fromDisk(source?: CooldownSource): Map<string, number> {
     const present = new Set<string>();
     const entries = new Map<string, number>();
     const include = (data: CooldownData) => {
@@ -236,15 +244,16 @@ export class FileCooldownStore implements CooldownStore {
       const data = this.readCached(legacy);
       if (data) {
         present.add(legacy);
-        include(data);
+        if (source !== "model_backoff") include(data);
       }
       const recordsDir = path.join(dir, "cooldowns.d");
       let current: ClearSnapshot | undefined;
       for (const file of this.records(recordsDir)) {
         const full = path.join(recordsDir, file);
+        present.add(full);
+        if (source && recordSource(file) !== source) continue;
         const record = this.readCached(full);
         if (!record) continue;
-        present.add(full);
         // A clear may have failed to remove the file. Recheck the markers
         // even when the file itself didn't change since the last load.
         if (recordsDir === this.recordsDir) {
@@ -252,6 +261,7 @@ export class FileCooldownStore implements CooldownStore {
           if (name?.until === undefined) continue;
           if (name.generation !== "legacy") {
             current ??= this.clears.snapshot();
+            if (!current.verified) continue;
             const observed = name.generation === "first" ? [] : record.observed;
             if (!observed || superseded(file, name.until, observed, current)) continue;
           }
@@ -262,25 +272,33 @@ export class FileCooldownStore implements CooldownStore {
     for (const file of this.fileCache.keys()) {
       if (!present.has(file)) this.fileCache.delete(file);
     }
-    return Object.fromEntries(entries);
+    return entries;
   }
 
   observe(): CooldownGuard {
     return this.clears.observe();
   }
 
-  private discardCleared(): void {
-    for (const [file, { model, until, source, guard }] of this.pending)
-      if (!guard(model, until, source)) this.pending.delete(file);
+  private revalidate(): PendingCooldown[] {
+    const visible: PendingCooldown[] = [];
+    for (const entries of [this.pending, this.deferred]) {
+      for (const entry of entries) {
+        const state = entry.guard(entry.model, entry.until, entry.source);
+        if (state === undefined) entries.delete(entry);
+        else if (state !== "unavailable") visible.push(entry);
+      }
+    }
+    return visible;
   }
 
-  load(): Record<string, number> {
-    this.discardCleared();
-    const entries = { ...this.fromDisk() };
-    for (const { model, until } of this.pending.values()) {
-      if (until > (entries[model] ?? 0)) entries[model] = until;
+  load(source?: CooldownSource): Record<string, number> {
+    const visible = this.revalidate();
+    const entries = this.fromDisk(source);
+    for (const { model, until, source: kind } of visible) {
+      if (source && source !== kind) continue;
+      if (until > (entries.get(model) ?? 0)) entries.set(model, until);
     }
-    return entries;
+    return Object.fromEntries(entries);
   }
 
   record(
@@ -288,8 +306,22 @@ export class FileCooldownStore implements CooldownStore {
     until: number,
     now: number,
     source: CooldownSource,
-    guard?: CooldownGuard,
-  ): void {
+    guard = this.observe(),
+    defer = false,
+  ): void | ((now?: number) => void) {
+    if (defer) {
+      // A fingerprint in progress must not see this write. Reserve by attempt
+      // identity so an unrelated flush or identical expiry cannot release it.
+      if (!Number.isFinite(until) || until <= now || guard(model, until, source) === undefined)
+        return;
+      const entry = { model, until, source, guard };
+      this.deferred.add(entry);
+      return (at = now) => {
+        if (!this.deferred.delete(entry) || until <= at) return;
+        this.pending.add(entry);
+        this.flush(at);
+      };
+    }
     this.queue(model, until, source, guard);
     this.flush(now);
   }
@@ -301,24 +333,15 @@ export class FileCooldownStore implements CooldownStore {
     this.flush(now);
   }
 
-  private queue(
-    model: string,
-    until: number,
-    source: CooldownSource,
-    guard = this.observe(),
-  ): void {
-    if (!Number.isFinite(until) || until <= 0 || !guard(model, until, source)) return;
-    // A leading zero distinguishes first-generation estimates from legacy
-    // writes without changing the numeric expiry for older readers.
-    const value = source === "estimate" ? "0" + until : String(until);
-    const file = `${recordKey(model, source)}${value}.json`;
-    this.pending.set(file, { model, until, source, guard });
+  private queue(model: string, until: number, source: CooldownSource, guard: CooldownGuard): void {
+    if (!Number.isFinite(until) || until <= 0) return;
+    this.pending.add({ model, until, source, guard });
   }
 
   private flush(now: number): void {
-    this.discardCleared();
-    for (const [file, entry] of this.pending) {
-      if (entry.until <= now) this.pending.delete(file);
+    this.revalidate();
+    for (const entry of this.pending) {
+      if (entry.until <= now) this.pending.delete(entry);
     }
     try {
       mkdirSync(this.recordsDir, { recursive: true, mode: 0o700 });
@@ -326,8 +349,8 @@ export class FileCooldownStore implements CooldownStore {
       return; // A read-only cache dir degrades to in-process cooldowns; not fatal.
     }
     // Once published, only disk owns the record. A peer can clear it at any time.
-    for (const [file, { model, until, source, guard }] of this.pending) {
-      if (this.write(file, model, until, source, guard)) this.pending.delete(file);
+    for (const entry of this.pending) {
+      if (this.write(entry)) this.pending.delete(entry);
     }
     for (const file of this.records()) {
       const fullPath = path.join(this.recordsDir, file);
@@ -358,24 +381,22 @@ export class FileCooldownStore implements CooldownStore {
       keys.add(recordKey(model, "estimate"));
       if (!opts?.keepModelBackoffs) keys.add(recordKey(model, "model_backoff"));
     }
-    this.discardCleared();
+    this.revalidate();
     // Invalidate staged writes first. A rename that wins the race is visible
     // in the second pass. Both passes must respect later observations.
-    let staged: string[];
-    try {
-      staged = readdirSync(this.recordsDir);
-    } catch {
-      return;
-    }
+    const staged = cooldownFiles(this.recordsDir);
+    if (!staged) return;
     // Each marker snapshot must follow its directory listing. Another clear
     // can supersede this one and admit new observations between the passes.
     const beforeRename = this.clears.snapshot();
+    if (!beforeRename.verified) return;
     for (const tmp of staged) {
       const name = /^(.+\.json)\.\d+\.[0-9a-f-]{36}\.tmp$/.exec(tmp)?.[1];
       if (name) this.removeCleared(tmp, name, keys, beforeRename, opts?.minUntilMs);
     }
     const published = this.records();
     const afterRename = this.clears.snapshot();
+    if (!afterRename.verified) return;
     for (const file of published)
       this.removeCleared(file, file, keys, afterRename, opts?.minUntilMs);
   }
@@ -412,15 +433,13 @@ export class FileCooldownStore implements CooldownStore {
     }
   }
 
-  private write(
-    name: string,
-    model: string,
-    until: number,
-    source: CooldownSource,
-    guard: CooldownGuard,
-  ): boolean {
+  private write({ model, until, source, guard }: PendingCooldown): boolean {
     const clears = guard(model, until, source);
-    if (!clears) return true;
+    if (!Array.isArray(clears)) return clears === undefined;
+    // A leading zero distinguishes first-generation estimates from legacy
+    // writes without changing the numeric expiry for older readers.
+    const value = source === "estimate" ? "0" + until : String(until);
+    const name = `${recordKey(model, source)}${value}.json`;
     const file = path.join(this.recordsDir, publicationName(name, clears));
     if (existsSync(file)) return true;
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
@@ -434,9 +453,10 @@ export class FileCooldownStore implements CooldownStore {
         mode: 0o600,
         flag: "wx",
       });
-      if (!guard(model, until, source)) {
+      const current = guard(model, until, source);
+      if (!Array.isArray(current)) {
         rmSync(tmp, { force: true });
-        return true;
+        return current === undefined;
       }
       renameAtomicSync(tmp, file, this.renameOpts);
       return true;

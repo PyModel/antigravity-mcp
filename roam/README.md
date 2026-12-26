@@ -17,8 +17,9 @@ The local Antigravity CLI (`agy acp`) completes the full turn. It cannot use Pi'
    ```
 
 2. Make `agy` available on the server and worker `PATH`, or set `AGY_PATH` to its absolute executable path.
-   The server and worker must use the same private login directory for shutdown checks.
-   If you changed it, set `AGY_PI_HOME` to that absolute path for both processes.
+   The server and worker must use the same private login directory and be able to verify each
+   other's process identity on the host.
+   If you changed the directory, set `AGY_PI_HOME` to that absolute path for both processes.
    Configure these on the host. A browser session does not supply them. Keep secrets out of plugin settings.
 3. Install the **whole package** from a trusted source. For a local build, run `npm ci` and `npm run build`
    in the repository root. Then run `pi-roam plugin install "$PWD"` there. The package includes both
@@ -36,10 +37,12 @@ members and other owners. If a second person gains access, the plugin hides its 
 refreshes and provider creation. It checks access before each request. This cannot recall a turn already submitted.
 Keep the host and owner login private. Do not let anyone else use the same Pi identity.
 
-If discovery fails, the picker drops the unavailable models. If Roam cannot confirm shutdown, stop using
-this login in every client. Follow the [owner recovery steps](../docs/pi.md#recover-from-an-unconfirmed-shutdown)
-on the host before retrying. **Refresh models** cannot clear a shutdown marker. If the marker could not be
-saved, check every client and restart them only after verifying process exit.
+If discovery fails, the picker drops the unavailable models. Stop using the login in every client if
+Roam cannot confirm shutdown or verify that the previous Pi session still has a supervisor.
+An abandoned marker can remain after Pi exits unexpectedly. Older one-byte markers also block use.
+Follow the [owner recovery steps](../docs/pi.md#recover-from-an-unconfirmed-shutdown) on the host
+before retrying. Never remove a live session's file. **Refresh models** cannot clear a marker.
+If the marker could not be saved, check every client and restart them only after verifying process exit.
 
 For other discovery failures, check the installation, dedicated login and strict settings on the host.
 Then choose **Refresh models** in the provider's settings. Sign in locally when needed.

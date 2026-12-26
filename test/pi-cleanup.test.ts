@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
   statSync,
@@ -12,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { shutdownGuard } from "../src/pi/shutdown.js";
 import * as agy from "../src/agy-process.js";
 import { createProvider, discoverModels, shutdownWarning } from "../src/pi/runtime.js";
 
@@ -20,6 +22,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...fs,
     rmSync: vi.fn(fs.rmSync),
+    readSync: vi.fn(fs.readSync),
     ftruncateSync: vi.fn(fs.ftruncateSync),
     writeFileSync: vi.fn(fs.writeFileSync),
     readdirSync: vi.fn(fs.readdirSync),
@@ -44,6 +47,7 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.mocked(rmSync).mockReset();
+    vi.mocked(readSync).mockReset();
     vi.mocked(ftruncateSync).mockReset();
     vi.mocked(writeFileSync).mockReset();
     vi.mocked(readdirSync).mockReset();
@@ -121,6 +125,22 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
       expect(readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"))).toHaveLength(1);
     },
   );
+
+  it.each(["confirmed", "unconfirmed"])("handles %s stop while verifying a live owner", (when) => {
+    const session = shutdownGuard(home);
+    const read = vi.mocked(readSync).getMockImplementation()!;
+    vi.mocked(readSync).mockImplementationOnce((...args) => {
+      const bytes = read(...args);
+      if (when === "confirmed") session.release(false);
+      else session.unconfirmed();
+      return bytes;
+    });
+    try {
+      expect(shutdownWarning()?.issues).toEqual(when === "confirmed" ? undefined : ["shutdown"]);
+    } finally {
+      session.release(false);
+    }
+  });
 
   it.each([
     { unconfirmed: true, leftover: true, cancel: false },

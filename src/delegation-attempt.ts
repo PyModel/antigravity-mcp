@@ -198,24 +198,15 @@ async function runAttemptLoop(
   const observeQuota = () => {
     observation ??= host.inventory.observeQuota();
   };
-  const recordQuotaCooldown = (model: string, error: Error) => {
-    const quota = error instanceof QuotaError ? error : undefined;
-    // Keep the failure time and clear ordering independent of the selected reset.
-    const origin =
-      observation && quota?.resetAt !== undefined
-        ? { ...observation, resetAt: quota.resetAt }
-        : observation;
-    return host.inventory.recordQuotaCooldown(
-      model,
-      quota?.resetSeconds,
-      error.message,
-      {
-        signal: req.signal,
-        remainingMs: () => deadline.remainingMs(),
-      },
-      origin,
-    );
+  const quotaBudget = {
+    signal: req.signal,
+    remainingMs: () => deadline.remainingMs(),
   };
+  // Keep the failure time and clear ordering independent of the selected reset.
+  const origin = (error: Error) =>
+    observation && error instanceof QuotaError && error.resetAt !== undefined
+      ? { ...observation, resetAt: error.resetAt }
+      : observation;
 
   if (warmEligible(host, req)) {
     const knownModel = host.lookupConversationModel(req.conversationId);
@@ -239,7 +230,14 @@ async function runAttemptLoop(
         finish: (partial) => finishDelegation(host.cfg, partial, onScrubbedOutput),
         observeQuota,
         resetTimes: host.inventory.resetTimes(),
-        recordQuotaCooldown,
+        recordQuotaCooldown: (model, error) =>
+          host.inventory.recordQuotaCooldown(
+            model,
+            error instanceof QuotaError ? error.resetSeconds : undefined,
+            error.message,
+            quotaBudget,
+            origin(error),
+          ),
         recordFailedSpend,
       });
     } catch (err) {
@@ -326,7 +324,24 @@ async function runAttemptLoop(
         const invalidModel = err instanceof AgyFailure && err.kind === "invalid_model";
         if (!quota && !network && !invalidModel) throw err;
 
-        const treeMoved = readOnlyPlan ? treeChanged(before, await fingerprint()) : false;
+        const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
+        const cooldown =
+          quota && attributed
+            ? host.inventory.beginQuotaCooldown(
+                attributed,
+                reset,
+                err.message,
+                origin(err),
+                readOnlyPlan,
+              )
+            : undefined;
+        let treeMoved: boolean | undefined = false;
+        try {
+          if (readOnlyPlan) treeMoved = treeChanged(before, await fingerprint());
+        } finally {
+          // The cache can be inside the protected tree. Publish only after measuring it.
+          cooldown?.publish?.();
+        }
         // Only the runner sees silent tool steps. Counters alone cannot authorize another write.
         const repeatable =
           (readOnlyPlan || ("noExecution" in err && err.noExecution === true)) &&
@@ -340,9 +355,8 @@ async function runAttemptLoop(
           }
         }
 
-        if (quota && attributed) {
-          const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-          await recordQuotaCooldown(attributed, err as Error);
+        if (cooldown) {
+          await cooldown.refresh(quotaBudget);
           if (!repeatable) {
             throw new NotRepeatedError(err as Error, "failed over to the next model");
           }

@@ -443,11 +443,13 @@ The shared vocabulary is `low`, `medium`, `high`, `xhigh`, and `max`; support is
 
 ### Quota cooldowns and retries
 
-Modern AGY versions handle transient retries internally. The bridge lets those retries finish. An intermediate log 429 does not kill a healthy turn. A terminal quota failure records a direct model backoff immediately. A relative reset starts when the bridge observes that reset, including one received during shutdown.
+Modern AGY versions handle transient retries internally. The bridge lets those retries finish. An intermediate log 429 does not kill a healthy turn. Once the bridge identifies the model behind a terminal quota failure, its automatic router skips that model during backoff. For a read-only retry, the bridge checks the workspace for changes before publishing the backoff to the shared cache. Write runs and warm turns publish it without that wait. A relative reset starts when the bridge observes that reset, including one received during shutdown.
 
 If a request times out or is cancelled during a metadata read, routing can use already-started reads and fresh cached usage for up to 30 seconds to protect the shared group. It starts no new lookup or model turn for that request. Without sufficient evidence, only the direct backoff applies.
 
-The bridge stores immutable cooldown records in the cache. Upgraded clients with a writable shared cache distinguish a new failure from an older one that was still being saved when a peer cleared it. An unavailable cache limits protection to the current process. Older `cooldowns.json` files remain readable.
+The bridge keeps cooldowns and clear markers in the same cache directory. Upgraded clients with read and write access can distinguish a new failure from an older one still being saved when a peer cleared it. If a client cannot check the markers, it keeps new observations local. If it cannot save a clear, that clear protects only the current process. Older `cooldowns.json` files remain readable.
+
+Keep `XDG_CACHE_HOME` and `AGY_RUN_STORE_DIR` outside the workspaces you delegate. Read-only checks include changes to any monitored file, including the bridge's own records. Storing them inside a watched tree can trigger a warning or stop a later retry.
 
 **Safe automatic recovery without blind write replay.** When a failure cannot double-apply a write — either a read-only (`plan`) run whose working tree did not move and produced no partial output, or a zero-turn/zero-token failure before any model turn ran (even on `write: true`) — the bridge automatically fails over across remaining route candidates on quota or `invalid_model` errors and retries transient network errors once (bounded by budget and client cancellation). Once a writable run has executed turns or emitted partial output, or a read-only working tree moved, the bridge refuses automatic replay (`NotRepeatedError`) and preserves partial output, session ID, usage, and diagnostics so the caller can inspect and continue deliberately. Only a warm path known to be unavailable before sending the prompt may fall back to cold execution.
 

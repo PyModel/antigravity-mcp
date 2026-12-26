@@ -29,6 +29,11 @@ interface QuotaFailure {
   observation: QuotaObservation;
 }
 
+interface QuotaBudget {
+  signal?: AbortSignal;
+  remainingMs: () => number;
+}
+
 /**
  * Account-level inventory the Delegator consults before and after a run: the
  * `agy usage` quota snapshot (60s TTL, single-flight), configured `agy agents`,
@@ -123,13 +128,18 @@ export class QuotaInventory {
     source: "status" | "routing",
   ): Promise<void> {
     if (!quota.available) return;
-    const active = this.cooldowns.active();
-    if (active.length === 0) return;
+    const estimates = this.cooldowns.active("estimate");
+    // A status refresh also replaces the listing used by a pending routing handoff.
+    if (
+      !estimates.length &&
+      (source === "routing" || !this.cooldowns.active("model_backoff").length)
+    )
+      return;
     const available =
       source === "routing" ? this.models.settledListing() : await this.models.available();
     if (!available || generation !== this.quotaGeneration) return;
     const full = new Set(fullQuotaModels(available, quota, this.now()));
-    const stale = active
+    const stale = estimates
       .filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model))
       .map((entry) => entry.model);
     if (stale.length > 0) {
@@ -219,27 +229,44 @@ export class QuotaInventory {
     return this.cooldowns.observe();
   }
 
-  /** Cools `model`, and its quota-group siblings when the group is exhausted or the error names a group limit. */
-  async recordQuotaCooldown(
+  /** Block this model locally before a plan checks whether the workspace changed. */
+  beginQuotaCooldown(
     model: string,
     resetSeconds: number | undefined,
     errorMessage: string,
-    budget?: { signal?: AbortSignal; remainingMs: () => number },
     observation = this.observeQuota(),
-  ): Promise<void> {
-    // Block concurrent launches before awaiting usage. A full shared bucket
-    // cannot override the reset time in the model's own terminal 429.
-    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC, "model_backoff", observation);
-    const { signal, remainingMs } = budget ?? {};
-    const expired = () => signal?.aborted || (remainingMs && remainingMs() <= 0);
-    if (expired()) return;
-
+    defer = false,
+  ) {
+    const publish = this.cooldowns.set(
+      model,
+      resetSeconds ?? MIN_COOLDOWN_SEC,
+      "model_backoff",
+      observation,
+      defer,
+    );
     const failure = {
       model,
       resetSeconds,
       namesGroupLimit: GROUP_LIMIT_RE.test(errorMessage),
       observation,
     };
+    return { publish, refresh: (budget?: QuotaBudget) => this.refreshCooldowns(failure, budget) };
+  }
+
+  recordQuotaCooldown(
+    model: string,
+    resetSeconds: number | undefined,
+    errorMessage: string,
+    budget?: QuotaBudget,
+    observation = this.observeQuota(),
+  ): Promise<void> {
+    return this.beginQuotaCooldown(model, resetSeconds, errorMessage, observation).refresh(budget);
+  }
+
+  private async refreshCooldowns(failure: QuotaFailure, budget?: QuotaBudget): Promise<void> {
+    const { signal, remainingMs } = budget ?? {};
+    const expired = () => signal?.aborted || (remainingMs && remainingMs() <= 0);
+    if (expired()) return;
     const stopped = Symbol();
     let stop!: () => void;
     const cutoff = new Promise<typeof stopped>((resolve) => {

@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFileSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,7 +20,7 @@ vi.mock("node:fs", async (original) => {
     ...fs,
     rmSync: vi.fn(fs.rmSync),
     readFileSync: vi.fn(fs.readFileSync),
-    writeFileSync: vi.fn(fs.writeFileSync),
+    openSync: vi.fn(fs.openSync),
   };
 });
 
@@ -22,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.mocked(rmSync).mockReset();
-  vi.mocked(writeFileSync).mockReset();
+  vi.mocked(openSync).mockReset();
   vi.mocked(readFileSync).mockReset();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -39,12 +47,12 @@ it("keeps the later clear when overlapping refreshes publish out of threshold or
   const b = new FileCooldownStore(dir);
   const refresh = (store: FileCooldownStore, now: number) =>
     store.clear(["Flash"], { minUntilMs: now + 60_000, keepModelBackoffs: true }, now);
-  const write = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementationOnce((...args) => {
+  const open = vi.mocked(openSync).getMockImplementation()!;
+  vi.mocked(openSync).mockImplementationOnce((...args) => {
     refresh(b, 1_000_001);
     writer.record("Flash", 1_090_001, 1_000_001, "estimate");
     expect(writer.load()).toEqual({ Flash: 1_090_001 });
-    write(...args);
+    return open(...args);
   });
   refresh(a, 1_000_000);
   refresh(b, 1_060_002);
@@ -63,13 +71,19 @@ it("compacts superseded refreshes without losing a stalled writer's clear", () =
     other.clear(["Flash"], { keepModelBackoffs: true, minUntilMs: time + 60_000 });
     time += 61_000;
   }
-  expect(readdirSync(join(dir, "cooldown-clears.d")).length).toBeLessThanOrEqual(2);
+  const markers = readdirSync(join(dir, "cooldowns.d"));
+  expect(markers.length).toBeGreaterThan(0);
+  expect(markers.length).toBeLessThanOrEqual(2);
+  for (const name of markers)
+    expect(name).toMatch(/^[a-f0-9]{64}-e-\d+-[a-f0-9]{32}(?:_[a-f0-9]{32})?$/);
   writer.set("Flash", 3600, "estimate", stalled);
   expect(other.active()).toEqual([]);
   writer.set("Flash", 3600, "model_backoff", stalled);
   expect(other.active()).toEqual([{ model: "Flash", secondsLeft: 1770 }]);
   other.clear(["Flash"]);
-  expect(readdirSync(join(dir, "cooldown-clears.d"))).toHaveLength(1);
+  expect(readdirSync(join(dir, "cooldowns.d"))).toEqual([
+    expect.stringMatching(/^[a-f0-9]{64}-a-0-[a-f0-9]{32}$/),
+  ]);
   expect(writer.active()).toEqual([]);
 });
 
@@ -85,12 +99,13 @@ it.each(["staged", "published", "replaced"])(
         else renameSync(from, to);
       },
     });
-    const write = vi.mocked(writeFileSync).getMockImplementation()!;
+    const open = vi.mocked(openSync).getMockImplementation()!;
     owner.record("Flash", 500, 0, "estimate");
     if (phase === "replaced") owner.record("Flash", 900, 0, "model_backoff");
-    vi.mocked(writeFileSync).mockImplementationOnce((...args) => {
-      write(...args);
+    vi.mocked(openSync).mockImplementationOnce((...args) => {
+      const fd = open(...args);
       writer.record("Flash", 900, 0, "model_backoff");
+      return fd;
     });
     owner.clear(["Flash"]);
     if (phase === "staged") expect(finishRename).toBeDefined();
@@ -169,10 +184,15 @@ it("keeps the legacy reader's numeric fallback for both sources after a clear", 
     expect(entries).toEqual([["Flash", 900]]);
   }
   writer.clear(["Flash"], { keepModelBackoffs: true });
-  expect(readdirSync(records)).toHaveLength(1);
+  const markers = readdirSync(records).filter((file) => !file.endsWith(".json"));
+  expect(markers.sort()).toEqual([
+    expect.stringMatching(/^[a-f0-9]{64}-a-0-[a-f0-9]{32}$/),
+    expect.stringMatching(/^[a-f0-9]{64}-e-0-[a-f0-9]{32}$/),
+  ]);
+  expect(readdirSync(records)).toHaveLength(3);
   expect(writer.load()).toEqual({ Flash: 900 });
   writer.save({}, 900);
-  expect(readdirSync(records)).toHaveLength(0);
+  expect(readdirSync(records).sort()).toEqual(markers);
 });
 
 it.each(["estimate", "model_backoff"] as const)(
@@ -186,13 +206,17 @@ it.each(["estimate", "model_backoff"] as const)(
       throw Object.assign(new Error("in use"), { code: "EBUSY" });
     });
     new FileCooldownStore(dir).clear(["Flash"]);
-    expect(readdirSync(join(dir, "cooldowns.d"))).toHaveLength(1);
+    const files = readdirSync(join(dir, "cooldowns.d"));
+    expect(files).toHaveLength(2);
+    const marker = files.find((file) => !file.endsWith(".json"));
+    expect(marker).toMatch(/^[a-f0-9]{64}-a-0-[a-f0-9]{32}$/);
+    expect(files.filter((file) => file.endsWith(".json"))).toHaveLength(1);
     expect(peer.load()).toEqual({});
     expect(new FileCooldownStore(dir).load()).toEqual({});
     writer.record("Flash", 900, 0, source);
     expect(peer.load()).toEqual({ Flash: 900 });
     writer.save({}, 900);
-    expect(readdirSync(join(dir, "cooldowns.d"))).toHaveLength(0);
+    expect(readdirSync(join(dir, "cooldowns.d"))).toEqual([marker]);
   },
 );
 
@@ -203,10 +227,11 @@ it("applies the first marker before the sweep, only to matching observations", (
   peer.record("Pro", 800, 0, "estimate");
   peer.record("Other", 900, 0, "estimate");
   const during: Record<string, number>[] = [];
-  const write = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementation((...args) => {
-    write(...args);
+  const open = vi.mocked(openSync).getMockImplementation()!;
+  vi.mocked(openSync).mockImplementation((...args) => {
+    const fd = open(...args);
     during.push(peer.load());
+    return fd;
   });
   new FileCooldownStore(dir).clear(["Flash", "Pro"], { keepModelBackoffs: true, minUntilMs: 800 });
   expect(during).toEqual(Array(2).fill({ Flash: 700, Pro: 800, Other: 900 }));

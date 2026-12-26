@@ -376,7 +376,9 @@ describe("I16: cooldown reconciliation when account quota is 100% or a call succ
     const statusText = textOf(await statusHandler({ detail: "full" }));
     expect(statusText).toContain("quota cooldowns: none");
     expect(delegator.status().cooldowns).toEqual([]);
-    expect(readdirSync(path.join(dir, "cooldowns.d"))).toEqual([]);
+    expect(readdirSync(path.join(dir, "cooldowns.d"))).toEqual([
+      expect.stringMatching(new RegExp(`^[a-f0-9]{64}-e-${now + 60_000}-[a-f0-9]{32}$`)),
+    ]);
   });
 
   it("uses short single-model backoff on transient 429 at 100% quota and clears cooldown on success", async () => {
