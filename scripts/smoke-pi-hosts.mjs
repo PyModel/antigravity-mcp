@@ -52,12 +52,14 @@ try {
     temp,
     { env: process.env },
   );
-  const [packed] = JSON.parse(
+  const packResult = JSON.parse(
     run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", temp], root, {
       stdio: "pipe",
       env: process.env,
     }),
   );
+  // npm 12 keys the result by package name; older versions return a list.
+  const packed = Array.isArray(packResult) ? packResult[0] : Object.values(packResult)[0];
   run("tar", ["-xzf", packed.filename]);
   const pi = (args) =>
     run(binary("pi"), args, sandbox, { stdio: ["ignore", "pipe", "inherit"] }).trim();
