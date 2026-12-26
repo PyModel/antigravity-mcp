@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
 import childProcess, { type SpawnOptions } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { access, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { access, mkdtemp, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, beforeEach, test, type TestContext } from "node:test";
 import {
   type Api,
   BACKGROUND_CONTEXT as context,
+  type Ctx,
   defineFacet,
   type KindName,
   type Model,
+  type PiRoamPrincipal,
   type RegistryTable,
 } from "@earendil-works/pi-roam/v1";
 import type { AttemptId } from "@earendil-works/pi-roam/v1/auth";
-import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
+import { type ModelId, ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { thingInterface } from "@earendil-works/pi-roam/v1/server";
 import { ModelDefinitions } from "@earendil-works/pi-roam/v1/server/providers";
 import {
@@ -35,12 +38,13 @@ const packageDir = dirname(plugin);
 const root = await mkdtemp(join(tmpdir(), "pi-antigravity-"));
 before(async () => {
   process.env.AGY_PATH = join(packageDir, "test/fixtures/fake-acp.mjs");
-  process.env.AGY_PI_HOME = join(root, "home");
   await access(process.env.AGY_PATH);
-  await mkdir(process.env.AGY_PI_HOME, { mode: 0o700 });
   // Chord discovers the built-ins' contracts and this package's sibling dist/ in a single root.
   await symlink(dirname(builtInPlugin("providers")), join(root, "builtin"), "dir");
   await symlink(packageDir, join(root, "antigravity"), "dir");
+});
+beforeEach(async () => {
+  process.env.AGY_PI_HOME = await mkdtemp(join(root, "home-"));
 });
 after(() => rm(root, { recursive: true, force: true }));
 
@@ -239,9 +243,31 @@ test("failed discovery clears the picker until an admin refreshes", async (t) =>
   });
 });
 
-const warning =
-  "Could not confirm Antigravity shutdown. Inspect running processes before retrying. " +
-  "Cannot remove the private agy session directory.";
+const shutdown =
+  "Could not confirm Antigravity shutdown. Inspect running processes. " +
+  "After confirming exit, remove the matching empty pi-shutdown- file in AGY_PI_HOME before retrying.";
+const directory = "Cannot remove the private agy session directory.";
+const warning = shutdown + " " + directory;
+
+async function incident() {
+  const home = process.env.AGY_PI_HOME!;
+  const files = (await readdir(home)).filter((file) => file.startsWith("pi-shutdown-"));
+  assert.equal(files.length, 1);
+  assert.match(files[0]!, /^pi-shutdown-[0-9a-f-]{36}(?:\.directory)?$/);
+  const file = join(home, files[0]!);
+  assert.equal(fs.lstatSync(file).size, 0);
+  return file;
+}
+
+function countStarts(t: TestContext) {
+  const spawn = t.mock.method(childProcess, "spawn");
+  syncBuiltinESMExports();
+  t.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return () => spawn.mock.calls.filter((call) => call.arguments[0] === process.env.AGY_PATH).length;
+}
 
 function failCleanup(t: TestContext, only?: "shutdown" | "directory") {
   const kill = process.kill;
@@ -270,6 +296,151 @@ function failCleanup(t: TestContext, only?: "shutdown" | "directory") {
   t.after(restore);
   return restore;
 }
+
+type Fixture = Awaited<ReturnType<typeof setup>>;
+
+async function holdModel(
+  host: Fixture["host"],
+  provider: Fixture["provider"],
+  offered: ModelId,
+  scope: Ctx<PiRoamPrincipal>,
+) {
+  const definitions = (await host.registry(ModelDefinitions, scope)).value.get(
+    Antigravity.name,
+  )!.value;
+  const code = (await host.registry(ModelProviderCode, scope)).value.get(Antigravity.name)!.value;
+  const model = (await definitions.definition(provider, offered, scope)) as unknown as Model<Api>;
+  const runtime = await code.load();
+  return {
+    definitions,
+    ask: () =>
+      runtime
+        .streamSimple(
+          model,
+          normalizeContext({
+            messages: [{ role: "user", content: "pi-smoke", timestamp: Date.now() }],
+          }),
+        )
+        .result(),
+  };
+}
+
+test("concurrent refresh cannot clear a previous unconfirmed shutdown", async (t) => {
+  const { host, server, workspace, provider, maker, agent } = await setup(t);
+  await server.holding(agent, workspace, provider, async (worker, scope) => {
+    const offered = worker.models.value.rows[0]!.model;
+    const { definitions, ask } = await holdModel(host, provider, offered, scope);
+    await worker.authorize!({}, scope);
+    await server.holding(maker, workspace, provider, async (ref, ctx) => {
+      const restore = failCleanup(t, "shutdown");
+      await assert.rejects(ref.refreshModels!({}, ctx), /Inspect running processes/);
+      restore();
+      const starts = countStarts(t);
+      const attempts = await Promise.allSettled([
+        ref.refreshModels!({}, ctx),
+        ref.refreshModels!({}, ctx),
+      ]);
+      assert.equal(starts(), 0);
+      assert.deepEqual(
+        attempts.map((result) => result.status),
+        ["rejected", "rejected"],
+      );
+      assert.deepEqual(ref.models.value.rows, []);
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+      assert.equal(await definitions.definition(provider, offered, scope), undefined);
+      // Dispatch with a model and authorization acquired before the shutdown incident.
+      const reply = await ask();
+      assert.equal(reply.stopReason, "error");
+      assert.equal(reply.errorMessage, shutdown);
+      assert.equal(starts(), 0);
+      await unlink(await incident());
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+      await Promise.all([ref.refreshModels!({}, ctx), ref.refreshModels!({}, ctx)]);
+      assert.equal(starts(), 1);
+      await worker.authorize!({}, scope);
+    });
+  });
+});
+
+test("directory cleanup alone does not require shutdown recovery", async (t) => {
+  const { server, workspace, provider, maker } = await setup(t);
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    const restore = failCleanup(t, "directory");
+    await assert.rejects(ref.refreshModels!({}, ctx), /private agy session directory/);
+    restore();
+    assert.deepEqual(ref.info.value.catalog, {
+      kind: "failed",
+      message: messages.message("cleanup", directory),
+      details: "",
+    });
+    await ref.refreshModels!({}, ctx);
+    assert.equal(ref.models.value.rows.length, 2);
+  });
+});
+
+test("model lookup clears stale models when the shared shutdown state cannot be checked", async (t) => {
+  const { host, server, workspace, provider, agent } = await setup(t);
+  await server.holding(agent, workspace, provider, async (worker, scope) => {
+    const offered = worker.models.value.rows[0]!.model;
+    const { definitions } = await holdModel(host, provider, offered, scope);
+    const file = join(process.env.AGY_PI_HOME!, "pi-shutdown-" + randomUUID());
+    await writeFile(file, "private data", { flag: "wx", mode: 0o600 });
+    assert.equal(await definitions.definition(provider, offered, scope), undefined);
+    assert.deepEqual(worker.models.value.rows, []);
+    await assert.rejects(worker.authorize!({}, scope), /Cannot check for unresolved/);
+    assert.deepEqual(worker.info.value.catalog, {
+      kind: "failed",
+      message: messages.message(
+        "cleanup",
+        "Cannot check for unresolved Antigravity shutdowns. Verify AGY_PI_HOME and its permissions.",
+      ),
+      details: "",
+    });
+  });
+});
+
+test("a worker shutdown blocks existing and newly opened providers for the same login", async (t) => {
+  const { host, server, workspace, provider, agent, maker } = await setup(t);
+  await server.holding(agent, workspace, provider, async (worker, scope) => {
+    const offered = worker.models.value.rows[0]!.model;
+    const { ask } = await holdModel(host, provider, offered, scope);
+    await worker.authorize!({}, scope);
+    const restore = failCleanup(t);
+    const reply = await ask();
+    restore();
+    assert.equal(reply.errorMessage, warning);
+    const first = await incident();
+    const starts = countStarts(t);
+    await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+    assert.deepEqual(worker.models.value.rows, []);
+    const next = await setup(t);
+    await next.server.holding(next.maker, next.workspace, next.provider, async (ref, ctx) => {
+      assert.deepEqual(ref.info.value.catalog, {
+        kind: "failed",
+        message: messages.message("cleanup", warning),
+        details: "",
+      });
+      await assert.rejects(ref.refreshModels!({}, ctx), /Inspect running processes/);
+      assert.equal(starts(), 0);
+      await unlink(first);
+      await ref.refreshModels!({}, ctx);
+      assert.equal(starts(), 1);
+    });
+    await server.holding(maker, workspace, provider, async (ref, ctx) => {
+      await ref.refreshModels!({}, ctx);
+      await worker.authorize!({}, scope);
+      const failAgain = failCleanup(t, "shutdown");
+      await assert.rejects(ref.refreshModels!({}, ctx), /Inspect running processes/);
+      failAgain();
+      const second = await incident();
+      assert.notEqual(first, second);
+      await assert.rejects(unlink(first), { code: "ENOENT" });
+      await assert.rejects(ref.refreshModels!({}, ctx), /Inspect running processes/);
+      await access(second);
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+    });
+  });
+});
 
 test("each recovery action appears once across successive discovery failures", async (t) => {
   const { server, workspace, provider, maker } = await setup(t);
@@ -317,9 +488,56 @@ test("startup and refresh show both cleanup warnings without private errors", as
       await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
     });
     restore();
+    await unlink(await incident());
     await ref.refreshModels!({}, ctx);
     assert.equal(ref.info.value.catalog.kind, "listed");
     assert.equal(ref.models.value.rows.length, 2);
+  });
+});
+
+function pauseDiscovery(t: TestContext) {
+  // Hold the fixture's first ACP reply until the test changes the shared state.
+  const paused = Promise.withResolvers<() => void>();
+  const spawn = childProcess.spawn;
+  t.mock.method(childProcess, "spawn", (file: string, args: string[], options: SpawnOptions) => {
+    const child = spawn(file, args, options);
+    if (file === process.env.AGY_PATH)
+      child.once("spawn", () => {
+        const stream = child.stdout!.pause();
+        paused.resolve(() => stream.resume());
+      });
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return paused.promise;
+}
+
+test("a successful discovery cannot override an incident created by another client during refresh", async (t) => {
+  const { server, workspace, provider, maker, agent } = await setup(t);
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    const paused = pauseDiscovery(t);
+    const refresh = assert.rejects(ref.refreshModels!({}, ctx), /Inspect running processes/);
+    const resume = await Promise.race([
+      paused,
+      refresh.then(() => assert.fail("refresh finished before the fixture started")),
+    ]);
+    try {
+      await writeFile(join(process.env.AGY_PI_HOME!, "pi-shutdown-" + randomUUID()), "", {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } finally {
+      resume();
+    }
+    await refresh;
+    assert.deepEqual(ref.models.value.rows, []);
+    await server.holding(agent, workspace, provider, async (worker, scope) => {
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+    });
   });
 });
 
@@ -329,22 +547,11 @@ test("sharing during refresh hides cleanup warnings until the owner is alone aga
   const party = { kind: "person" as const, person: reader.person };
   await server.holding(maker, workspace, provider, async (ref, ctx) => {
     assert.equal(ref.models.value.rows.length, 2);
-    // Hold the fixture's first ACP reply until the role change reaches this live catalog.
-    const paused = Promise.withResolvers<() => void>();
-    const spawn = childProcess.spawn;
-    t.mock.method(childProcess, "spawn", (file: string, args: string[], options: SpawnOptions) => {
-      const child = spawn(file, args, options);
-      if (file === process.env.AGY_PATH)
-        child.once("spawn", () => {
-          const stream = child.stdout!.pause();
-          paused.resolve(() => stream.resume());
-        });
-      return child;
-    });
+    const paused = pauseDiscovery(t);
     const restore = failCleanup(t);
     const refresh = assert.rejects(ref.refreshModels!({}, ctx), /single-user/);
     const resume = await Promise.race([
-      paused.promise,
+      paused,
       refresh.then(() => assert.fail("refresh finished before the fixture started")),
     ]);
     try {
@@ -378,16 +585,21 @@ test("sharing during refresh hides cleanup warnings until the owner is alone aga
       details: "",
     });
     assert.deepEqual(ref.models.value.rows, []);
+    await assert.rejects(
+      ref.refreshModels!({}, ctx),
+      /Inspect running processes.*private agy session directory/,
+    );
+    await unlink(await incident());
+    // Once the owner confirms shutdown, preserve the directory issue through an unrelated failure.
     const original = process.env.AGY_PATH!;
     try {
-      // No child starts. A directory-only failure must not erase the earlier shutdown warning.
       process.env.AGY_PATH = join(root, "missing-agy");
-      const restore = failCleanup(t);
-      await assert.rejects(
-        ref.refreshModels!({}, ctx),
-        /Inspect running processes.*private agy session directory/,
-      );
-      restore();
+      await assert.rejects(ref.refreshModels!({}, ctx), /private agy session directory/);
+      assert.deepEqual(ref.info.value.catalog, {
+        kind: "failed",
+        message: messages.message("cleanup", directory),
+        details: "",
+      });
     } finally {
       process.env.AGY_PATH = original;
     }

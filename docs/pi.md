@@ -98,6 +98,26 @@ See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
   so it can redact credentials split across messages. Cancellation stops the local process tree.
   An interrupted request may have consumed quota. The adapter never resubmits it automatically.
 
+## Recover from an unconfirmed shutdown
+
+Each session reserves a one-byte `pi-shutdown-<uuid>` file in the dedicated `AGY_PI_HOME`.
+Never remove a live session's file. The adapter removes it after a confirmed shutdown.
+If it cannot confirm that `agy acp` stopped, an **empty** file blocks new model discovery and turns
+for every Pi client using that directory. A `.directory` suffix also indicates a temporary directory
+cleanup failure. Refreshing the model list or restarting Roam cannot clear the file.
+
+1. Stop using the login in all clients. On the host, inspect the running processes for every
+   `agy acp` instance and its children that use this dedicated login. If you cannot confirm that all
+   of them stopped, keep the files in place and leave the login idle.
+2. After you confirm exit, remove only the exact marker files you inspected in `AGY_PI_HOME`.
+   Do not use wildcards. Check any new marker separately. Remove a stale one-byte file only after
+   you stop all clients and confirm that all relevant processes exited. If you saw a directory
+   warning, inspect the host's temporary directories for leftover private session data.
+3. If the adapter could not save a marker, only the affected process can block this login.
+   Check all clients, fix the directory permissions and restart them only after you confirm exit.
+4. Choose **Refresh models** in Roam or run `/reload` in Pi CLI. A directory warning on its own
+   does not require shutdown confirmation.
+
 ## Verification
 
 Run `npm run build`, `npm test` and `npm run test:pi-hosts`. The last command requires Node.js 26.15.1+

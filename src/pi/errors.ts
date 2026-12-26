@@ -2,13 +2,20 @@
 export class PiError extends Error {}
 
 const recovery = {
-  shutdown: "Could not confirm Antigravity shutdown. Inspect running processes before retrying.",
+  shutdown:
+    "Could not confirm Antigravity shutdown. Inspect running processes. After confirming exit, remove the matching empty pi-shutdown- file in AGY_PI_HOME before retrying.",
+  reservation:
+    "Cannot manage the private Antigravity session marker. Verify AGY_PI_HOME and its permissions.",
+  inspection:
+    "Cannot check for unresolved Antigravity shutdowns. Verify AGY_PI_HOME and its permissions.",
+  unsaved:
+    "Could not save the shutdown warning. Check all clients of this login and restart them only after verifying exit.",
   directory: "Cannot remove the private agy session directory.",
 };
 export type CleanupIssue = keyof typeof recovery;
 
 export function recoveryMessage(issues: readonly CleanupIssue[]): string {
-  return (["shutdown", "directory"] as const)
+  return (["shutdown", "directory", "inspection", "unsaved", "reservation"] as const)
     .filter((key) => issues.includes(key))
     .map((key) => recovery[key])
     .join(" ");

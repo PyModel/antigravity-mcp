@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,12 @@ import { CooldownRegistry } from "../src/quota.js";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, readFileSync: vi.fn(fs.readFileSync), writeFileSync: vi.fn(fs.writeFileSync) };
+  return {
+    ...fs,
+    rmSync: vi.fn(fs.rmSync),
+    readFileSync: vi.fn(fs.readFileSync),
+    writeFileSync: vi.fn(fs.writeFileSync),
+  };
 });
 
 let dir: string;
@@ -15,6 +21,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "quota-order-"));
 });
 afterEach(() => {
+  vi.mocked(rmSync).mockReset();
   vi.mocked(writeFileSync).mockReset();
   vi.mocked(readFileSync).mockReset();
   rmSync(dir, { recursive: true, force: true });
@@ -166,4 +173,52 @@ it("keeps the legacy reader's numeric fallback for both sources after a clear", 
   expect(writer.load()).toEqual({ Flash: 900 });
   writer.save({}, 900);
   expect(readdirSync(records)).toHaveLength(0);
+});
+
+it.each(["estimate", "model_backoff"] as const)(
+  "rejects the first %s after a durable clear even if removal fails",
+  (source) => {
+    const writer = new FileCooldownStore(dir);
+    const peer = new FileCooldownStore(dir);
+    writer.record("Flash", 900, 0, source);
+    expect(peer.load()).toEqual({ Flash: 900 });
+    vi.mocked(rmSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    });
+    new FileCooldownStore(dir).clear(["Flash"]);
+    expect(readdirSync(join(dir, "cooldowns.d"))).toHaveLength(1);
+    expect(peer.load()).toEqual({});
+    expect(new FileCooldownStore(dir).load()).toEqual({});
+    writer.record("Flash", 900, 0, source);
+    expect(peer.load()).toEqual({ Flash: 900 });
+    writer.save({}, 900);
+    expect(readdirSync(join(dir, "cooldowns.d"))).toHaveLength(0);
+  },
+);
+
+it("applies the first marker before the sweep, only to matching observations", () => {
+  const peer = new FileCooldownStore(dir);
+  peer.record("Flash", 900, 0, "estimate");
+  peer.record("Flash", 700, 0, "model_backoff");
+  peer.record("Pro", 800, 0, "estimate");
+  peer.record("Other", 900, 0, "estimate");
+  const during: Record<string, number>[] = [];
+  const write = vi.mocked(writeFileSync).getMockImplementation()!;
+  vi.mocked(writeFileSync).mockImplementation((...args) => {
+    write(...args);
+    during.push(peer.load());
+  });
+  new FileCooldownStore(dir).clear(["Flash", "Pro"], { keepModelBackoffs: true, minUntilMs: 800 });
+  expect(during).toEqual(Array(2).fill({ Flash: 700, Pro: 800, Other: 900 }));
+});
+
+it("keeps a genuine legacy write after the first marker readable on upgrade", () => {
+  const peer = new FileCooldownStore(dir);
+  peer.record("Flash", 900, 0, "estimate");
+  peer.clear(["Flash"]);
+  const hash = createHash("sha256").update("Flash").digest("hex");
+  writeFileSync(join(dir, "cooldowns.d", hash + ".900.json"), '{"Flash":900}');
+  expect(peer.load()).toEqual({ Flash: 900 });
+  peer.clear(["Flash"]);
+  expect(new FileCooldownStore(dir).load()).toEqual({});
 });

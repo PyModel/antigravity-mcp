@@ -30,7 +30,12 @@ import {
   ModelRows,
   setPromptCache,
 } from "@earendil-works/pi-roam/v1/server/providers";
-import { cleanupWarning, discoverModels } from "../dist/pi-runtime.js";
+import {
+  cleanupWarning,
+  discoverModels,
+  recoveryMessage,
+  shutdownWarning,
+} from "../dist/pi-runtime.js";
 import { Antigravity, messages } from "./contract.ts";
 import { antigravity } from "./plugin.ts";
 
@@ -48,6 +53,7 @@ const Catalog = antigravity.local("catalog", {
     rows: ModelRows,
     status: obj({ refreshedAt: ModelsRefreshedAt, warning: str() }),
     definition: method(obj({ model: ModelId }), unknown()),
+    checkShutdown: method(obj({})),
     refresh: method(obj({})),
   },
 });
@@ -88,8 +94,23 @@ export default defineFacet((host, self) => {
     const sources = [people, snapshot] as const;
     let pending: Promise<void> | undefined;
 
+    // Another worker or Pi CLI can leave a shutdown marker after this catalog opened.
+    // Only a fresh discovery after local owner recovery may restore the picker.
+    function blocked(previous = recovery?.issues) {
+      const warning = shutdownWarning(previous);
+      if (!warning) return false;
+      recovery = warning;
+      snapshot.set(unavailable(warning.message));
+      return true;
+    }
+
     async function discover(signal?: AbortSignal) {
-      if (people.value.length !== 1) return;
+      if (people.value.length !== 1 || blocked()) return;
+      // A removed marker resolves only the shutdown. Retain directory guidance until success.
+      const issues = ["directory"];
+      recovery = recovery?.issues.includes("directory")
+        ? { issues, message: recoveryMessage(issues) }
+        : undefined;
       let models: Model<Api>[] = [];
       let warning: ReturnType<typeof cleanupWarning>;
       try {
@@ -98,6 +119,7 @@ export default defineFacet((host, self) => {
         warning = cleanupWarning(error, recovery?.issues);
       }
       // A cancelled refresh must still invalidate stale models on a failed shutdown.
+      if (blocked(warning?.issues)) return;
       if (!warning) signal?.throwIfAborted();
       if (people.value.length !== 1 || !models.length) {
         recovery = warning ?? recovery;
@@ -119,12 +141,13 @@ export default defineFacet((host, self) => {
       return pending;
     }
     // Reopening settings must show the warning before another process starts.
-    if (!recovery) {
-      object.open(
-        (ctx) => refresh(ctx.abortSignal),
-        () => {},
-      );
-    }
+    object.open(
+      async (ctx) => {
+        if (!recovery) return refresh(ctx.abortSignal);
+        if (people.value.length === 1) blocked();
+      },
+      () => {},
+    );
     return {
       rows: modelRows(
         object,
@@ -136,9 +159,14 @@ export default defineFacet((host, self) => {
         members.length === 1 ? s.status : { refreshedAt: { kind: "none" }, warning: "" },
       ),
       definition: async ({ model }) => {
-        if (people.value.length !== 1) return null;
+        if (people.value.length !== 1 || blocked()) return null;
         const match = snapshot.value.models.find(({ id }) => id === model);
         return match ? modelDefinition(match) : null;
+      },
+      checkShutdown: async () => {
+        if (people.value.length !== 1) throw personalOnly();
+        blocked();
+        return null;
       },
       refresh: async (_args, ctx) => {
         if (people.value.length !== 1) throw personalOnly();
@@ -200,13 +228,15 @@ export default defineFacet((host, self) => {
           if (people.value.length !== 1) throw personalOnly();
           return setPromptCache(cache, change, ctx);
         },
-        signInAgain: async () => {
+        signInAgain: async (_args, ctx) => {
+          await catalog.checkShutdown({}, ctx);
           if (people.value.length !== 1) throw personalOnly();
           if (catalog.status.value.warning) throw discoveryError(catalog.status.value.warning);
           throw invalid("args", "Sign in locally with agy", { message: messages.message("login") });
         },
-        authorize: async () => {
-          // An existing session can keep its reference while a second person gains access.
+        authorize: async (_args, ctx) => {
+          await catalog.checkShutdown({}, ctx);
+          // An existing session can keep its reference across membership and login changes.
           if (people.value.length !== 1) throw personalOnly();
           const { refreshedAt, warning } = catalog.status.value;
           if (refreshedAt.kind !== "refreshed") throw discoveryError(warning);

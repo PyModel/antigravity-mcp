@@ -14,6 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { canonical } from "../egress.js";
 import { PiError, PiCleanupError } from "./errors.js";
+import { checkShutdown, shutdownGuard } from "./shutdown.js";
 
 const APP_DIR = "antigravity-cli";
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -68,7 +69,7 @@ function checkSettings(home: string, create: boolean) {
   throw new PiError('The dedicated agy settings.json must set "toolPermission" to "strict".');
 }
 
-function loginHome(env: NodeJS.ProcessEnv) {
+export function loginHome(env: NodeJS.ProcessEnv) {
   const user = env.HOME || env.USERPROFILE || homedir();
   const path = env.AGY_PI_HOME ?? join(user, ".local", "share", "antigravity-mcp", "pi");
   if (!isAbsolute(path)) throw new PiError("AGY_PI_HOME must be an absolute path.");
@@ -77,7 +78,6 @@ function loginHome(env: NodeJS.ProcessEnv) {
   if (profile === canonical(user) || profile === canonical(join(user, ".gemini"))) {
     throw new PiError("Choose a dedicated AGY_PI_HOME separate from your user and Gemini homes.");
   }
-  checkSettings(home, true);
   return home;
 }
 
@@ -187,6 +187,8 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
   let session: string | undefined;
   try {
     const home = loginHome(env);
+    checkSettings(home, true);
+    checkShutdown(home);
     const root = mkdtempSync(join(tmpdir(), "agy-pi-"));
     session = root;
     const cwd = join(root, "workspace");
@@ -195,6 +197,9 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
     privateFile(log, "");
     const original = lstatSync(log);
     agentFiles(cwd, agent, system);
+    const envVars = childEnv(env, root);
+    checkSettings(home, false);
+    const guard = shutdownGuard(home);
     return {
       cwd,
       args: [
@@ -212,12 +217,23 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
         "--log-file",
         log,
       ],
-      env: childEnv(env, root),
+      env: envVars,
       checkAgent: () => {
         checkSettings(home, false);
+        checkShutdown(home);
         checkLog(log, original);
       },
-      dispose: () => removeWorkspace(root),
+      beforeSpawn: () => checkShutdown(home),
+      unconfirmed: guard.unconfirmed,
+      dispose: () => {
+        try {
+          removeWorkspace(root);
+        } catch {
+          throw new PiCleanupError(["directory", ...guard.release(true)]);
+        }
+        const issues = guard.release(false);
+        if (issues.length) throw new PiCleanupError(issues);
+      },
     };
   } catch (error) {
     if (session) removeWorkspace(session);

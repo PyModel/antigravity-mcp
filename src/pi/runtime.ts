@@ -10,10 +10,14 @@ import type {
   Usage,
 } from "@earendil-works/pi-ai";
 import { redact } from "../egress.js";
+import { checkShutdown } from "./shutdown.js";
+import { loginHome } from "./workspace.js";
 import { withSession, record } from "./acp.js";
 import { catalog, select } from "./catalog.js";
 import { PiError, PiCleanupError, recoveryMessage, type CleanupIssue } from "./errors.js";
 import { checkedPrompt, transcript, type Host } from "./transcript.js";
+
+export { recoveryMessage };
 
 const label = "Antigravity";
 const id = "antigravity";
@@ -38,6 +42,18 @@ export function cleanupWarning(error: unknown, previous: readonly CleanupIssue[]
   if (!(error instanceof PiCleanupError)) return undefined;
   const issues = [...new Set([...previous, ...error.issues])];
   return { issues, message: recoveryMessage(issues) };
+}
+
+/** Check the shared login without starting an ACP process or modifying the profile. */
+export function shutdownWarning(previous: readonly CleanupIssue[] = []) {
+  try {
+    checkShutdown(loginHome(process.env));
+  } catch (error) {
+    return (
+      cleanupWarning(error, previous) ??
+      cleanupWarning(new PiCleanupError(["inspection"]), previous)
+    );
+  }
 }
 
 export async function discoverModels(parent?: AbortSignal): Promise<Model<Api>[]> {

@@ -105,16 +105,22 @@ function publicationName(name: string, clears: string[]): string {
   return name.slice(0, -5) + "--" + BigInt("0x" + digest) + ".json";
 }
 
-function parseRecordUntil(file: string): number | undefined {
+function parseRecordName(file: string) {
   const match = RECORD_FILE_RE.exec(file);
-  if (!match) return undefined;
-  const until = Number(match[2]);
-  return Number.isFinite(until) ? until : undefined;
+  if (!match) return;
+  const value = Number(match[2]);
+  const until = Number.isFinite(value) ? value : undefined;
+  // Only v2.14.2 writes the canonical number. It does not observe markers,
+  // so a marker cannot establish whether one of its writes is stale.
+  const generation = match[3]
+    ? "observed"
+    : file.slice(65, -5) === String(value)
+      ? "legacy"
+      : "first";
+  return { key: match[1]!, until, generation };
 }
 
-// Keep the model hash and numeric expiry readable and clearable by v2.14.2.
-// A leading plus marks a direct reset without changing the numeric value.
-// This leaves a distinct immutable file for an estimate with the same expiry.
+// A plus marks a direct reset without changing its expiry in v2.14.2.
 function recordKey(model: string, source: CooldownSource): string {
   const hash = modelHash(model);
   return source === "model_backoff" ? hash + ".+" : hash + ".";
@@ -241,15 +247,14 @@ export class FileCooldownStore implements CooldownStore {
         present.add(full);
         // A clear may have failed to remove the file. Recheck the markers
         // even when the file itself didn't change since the last load.
-        if (recordsDir === this.recordsDir && RECORD_FILE_RE.exec(file)?.[3]) {
-          current ??= this.clears.snapshot();
-          const until = parseRecordUntil(file);
-          if (
-            !record.observed ||
-            until === undefined ||
-            superseded(file, until, record.observed, current)
-          )
-            continue;
+        if (recordsDir === this.recordsDir) {
+          const name = parseRecordName(file);
+          if (name?.until === undefined) continue;
+          if (name.generation !== "legacy") {
+            current ??= this.clears.snapshot();
+            const observed = name.generation === "first" ? [] : record.observed;
+            if (!observed || superseded(file, name.until, observed, current)) continue;
+          }
         }
         include(record);
       }
@@ -303,8 +308,10 @@ export class FileCooldownStore implements CooldownStore {
     guard = this.observe(),
   ): void {
     if (!Number.isFinite(until) || until <= 0 || !guard(model, until, source)) return;
-    // A selective peer clear can discard a long estimate but leave a shorter one.
-    const file = `${recordKey(model, source)}${until}.json`;
+    // A leading zero distinguishes first-generation estimates from legacy
+    // writes without changing the numeric expiry for older readers.
+    const value = source === "estimate" ? "0" + until : String(until);
+    const file = `${recordKey(model, source)}${value}.json`;
     this.pending.set(file, { model, until, source, guard });
   }
 
@@ -324,7 +331,7 @@ export class FileCooldownStore implements CooldownStore {
     }
     for (const file of this.records()) {
       const fullPath = path.join(this.recordsDir, file);
-      const parsedUntil = parseRecordUntil(file);
+      const parsedUntil = parseRecordName(file)?.until;
       const expired =
         parsedUntil !== undefined
           ? parsedUntil <= now
@@ -380,10 +387,10 @@ export class FileCooldownStore implements CooldownStore {
     current: ClearSnapshot,
     min?: number,
   ): void {
-    const match = RECORD_FILE_RE.exec(name);
-    if (!match || !keys.has(match[1]!)) return;
+    const record = parseRecordName(name);
+    if (!record || !keys.has(record.key)) return;
     const fullPath = path.join(this.recordsDir, file);
-    const until = parseRecordUntil(name);
+    const { until } = record;
     if (min !== undefined) {
       if (until !== undefined) {
         if (!(until > min)) return;
@@ -393,7 +400,7 @@ export class FileCooldownStore implements CooldownStore {
       }
     }
     try {
-      if (match[3] && until !== undefined) {
+      if (record.generation === "observed" && until !== undefined) {
         // Incomplete staged writes still check the guard before rename.
         const { observed } = parse(readFileSync(fullPath, "utf8"));
         if (!observed || !superseded(name, until, observed, current)) return;

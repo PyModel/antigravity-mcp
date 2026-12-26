@@ -122,6 +122,7 @@ async function transport<T>(
   signal: AbortSignal,
   run: (session: Session) => Promise<T>,
 ) {
+  workspace.beforeSpawn();
   const child = spawn(process.env.AGY_PATH || "agy", workspace.args, {
     cwd: workspace.cwd,
     env: workspace.env,
@@ -139,12 +140,18 @@ async function transport<T>(
     child.stdin.on("error", () => reject(new PiError("Antigravity closed its input.")));
   });
   const stop = () => signalAgyProcess(child, "SIGKILL");
-  process.once("exit", stop);
+  const onExit = () => {
+    if (!child.pid) return;
+    workspace.unconfirmed();
+    stop();
+  };
+  process.once("exit", onExit);
   try {
     return await Promise.race([converse(child, workspace, signal, run), failed]);
   } finally {
     signal.removeEventListener("abort", abort!);
     const signalled = stop();
+    if (child.pid && !signalled) workspace.unconfirmed();
     child.stdin.destroy();
     child.stdout.destroy();
     let timer: NodeJS.Timeout | undefined;
@@ -155,10 +162,10 @@ async function transport<T>(
       }),
     ]);
     clearTimeout(timer);
-    process.removeListener("exit", stop);
+    process.removeListener("exit", onExit);
     if (child.pid && (!signalled || !stopped)) {
       child.unref();
-      throw new PiCleanupError(["shutdown"]);
+      throw workspace.unconfirmed();
     }
   }
 }
