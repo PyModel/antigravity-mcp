@@ -236,3 +236,46 @@ it("cancels a blocked Pi payload hook without opening a session", async () => {
   expect((await pending.result()).stopReason).toBe("aborted");
   expect(existsSync(join(home, "antigravity-cli"))).toBe(false);
 });
+
+it("checks nested historical tool arguments before JSON escaping or payload hooks", async () => {
+  const onPayload = vi.fn();
+  const command = 'PASSWORD="' + "example value" + '"';
+  const messages: ai.Message[] = [
+    user("first"),
+    {
+      role: "assistant",
+      timestamp: 1,
+      api: model.api,
+      model: model.id,
+      provider: model.provider,
+      stopReason: "toolUse",
+      usage: {
+        input: 1,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 2,
+        cost: { ...model.cost, total: 0 },
+      },
+      content: [
+        { type: "toolCall", id: "old", name: "batch", arguments: { steps: [{ command }] } },
+      ],
+    },
+    {
+      role: "toolResult",
+      timestamp: 1,
+      toolCallId: "old",
+      toolName: "batch",
+      isError: false,
+      content: [{ type: "text", text: "ok" }],
+    },
+    user("pi-smoke"),
+  ];
+  const result = await createProvider(ai)
+    .streamSimple(model, ai.normalizeContext({ messages }), { onPayload })
+    .result();
+  expect(result.errorMessage).toMatch(/credential/);
+  expect(result.errorMessage).not.toContain(command);
+  expect(onPayload).not.toHaveBeenCalled();
+  expect(existsSync(join(home, "antigravity-cli"))).toBe(false);
+});

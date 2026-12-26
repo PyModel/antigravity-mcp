@@ -7,11 +7,12 @@ import type { Config } from "./config.js";
 import type { Effort } from "./models.js";
 import type { Capabilities } from "./capabilities.js";
 import {
-  parseEnvelope,
+  observedSpend,
   parseStreamEvents,
   type AgyEnvelope,
   type AgyUsage,
   type DeniedAction,
+  type StreamEvidence,
 } from "./envelope.js";
 import {
   AgyFailure,
@@ -367,7 +368,9 @@ function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-
 function spentUsage(
   envelope: { usage: AgyUsage; usageKnown: boolean } | null,
   streamed: AgyUsage | undefined,
+  duplicateResult: boolean,
 ): AgyUsage | undefined {
+  if (duplicateResult && envelope && streamed) return observedSpend(streamed, envelope.usage);
   if (envelope?.usageKnown) return envelope.usage;
   return streamed ?? envelope?.usage;
 }
@@ -413,7 +416,7 @@ export async function runAgy(
   let cancelled = false;
   let treeKillUnconfirmed = false;
   let streamedText = "";
-  let malformedStream = false;
+  let evidence: StreamEvidence = { envelope: null, malformed: false, duplicateResult: false };
   let modelStreamedText = false;
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
@@ -509,7 +512,7 @@ export async function runAgy(
       };
 
       const drainProgress = (eof = false) => {
-        if (outputFormat !== "stream-json") return;
+        if (!outputFormat || (outputFormat === "json" && !eof)) return;
         const all = proc.stdout();
         const dropped = proc.stdoutDropped?.() ?? 0;
         let chunk = "";
@@ -523,9 +526,10 @@ export async function runAgy(
         } else {
           return;
         }
-        const { events, rest, malformed } = parseStreamEvents(chunk, eof);
+        const { events, rest, ...observed } = parseStreamEvents(chunk, eof, evidence);
+        evidence = observed;
         streamRest = rest;
-        malformedStream ||= malformed;
+        if (outputFormat !== "stream-json") return;
         for (const ev of events) {
           if (ev.kind === "init") {
             if (ev.conversationId && ev.conversationId !== streamedConversationId) {
@@ -767,9 +771,9 @@ export async function runAgy(
     }
   });
 
-  const envelope = outputFormat ? parseEnvelope(finished.stdout) : null;
+  const { envelope, duplicateResult, malformed: malformedStream } = evidence;
   const answer = answerOf(envelope, finished.stdout, outputFormat, streamedText);
-  const spent = spentUsage(envelope, streamedUsage);
+  const spent = spentUsage(envelope, streamedUsage, duplicateResult);
   const conversationId = envelope?.conversationId ?? streamedConversationId;
   if (conversationId) {
     try {
@@ -780,6 +784,7 @@ export async function runAgy(
   }
   return settleRunResult({
     malformedStream,
+    duplicateResult,
     cancelled,
     treeKillUnconfirmed,
     req,

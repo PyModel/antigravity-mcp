@@ -135,7 +135,7 @@ export async function runWarmAttempt(
     const details = parseAgyError(warmStderr);
     const quotaInfo =
       classified.kind === "quota"
-        ? detectQuota(`${envelope.quotaLog ?? ""}\n${warmStderr}\n${envelope.error ?? ""}`)
+        ? detectQuota(envelope.quotaLog ?? "", warmStderr, envelope.error)
         : null;
     const failure = quotaInfo
       ? new QuotaError(knownModel, quotaInfo)
@@ -183,8 +183,7 @@ export async function runWarmAttempt(
         ...((err.steps ?? 0) > 0 ? {} : { trailingLog: err.log }),
       });
       if (cause) {
-        const quotaInfo =
-          cause.kind === "quota" ? detectQuota(`${err.log ?? ""}\n${err.stderr ?? ""}`) : null;
+        const quotaInfo = cause.kind === "quota" ? detectQuota(err.log ?? "", err.stderr) : null;
         const failure = quotaInfo
           ? new QuotaError(knownModel, quotaInfo)
           : new AgyFailure(cause.kind, cause.message, knownModel);

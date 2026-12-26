@@ -30,6 +30,10 @@ const zeroTurnQuota = envelopeJson({
   numTurns: 0,
   totalTokens: 0,
 });
+const resultLine = (json: string) =>
+  JSON.stringify({ event: "result", result: JSON.parse(json) }) + "\n";
+const quotaWithUsage = (usage: unknown) =>
+  JSON.stringify({ ...JSON.parse(zeroTurnQuota), usage }) + "\n";
 
 function stoppingChild(options: {
   log?: string;
@@ -69,6 +73,115 @@ function stoppingChild(options: {
 }
 
 describe("cold child shutdown", () => {
+  it.each([
+    ["wrapped", resultLine(finalAnswer), resultLine(zeroTurnQuota)],
+    ["bare", finalAnswer, zeroTurnQuota],
+    ["mixed", finalAnswer, resultLine(zeroTurnQuota).trimEnd()],
+    [
+      "lower streamed usage before final spend",
+      '{"event":"step_update","step_update":{"step_type":"agent_response","usage":{"total_tokens":5}}}\n' +
+        resultLine(finalAnswer),
+      resultLine(zeroTurnQuota),
+    ],
+  ])("keeps work preceding a contradictory zero-turn error (%s)", async (_, first, last) => {
+    const agy = fakeAgy(() =>
+      agy.runs.length === 1 ? { stdout: first + last } : { answer: "second write" },
+    );
+    const { delegator } = makeDelegator({ spawn: agy.spawn });
+    try {
+      await expect(delegator.run(write)).rejects.toMatchObject({
+        name: "NotRepeatedError",
+        cause: {
+          noExecution: false,
+          partialOutput: "edited",
+          numTurns: 1,
+          usage: { totalTokens: 55 },
+          usageKnown: false,
+        },
+      });
+      expect(agy.runs).toHaveLength(1);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it.each([
+    ["error then success", zeroTurnQuota, finalAnswer],
+    ["two successes", finalAnswer, envelopeJson({ response: "newer", totalTokens: 10 })],
+  ])("never reports success after conflicting terminal results (%s)", async (_, first, last) => {
+    const agy = fakeAgy({ stdout: resultLine(first) + resultLine(last) });
+    await expect(
+      runAgy(
+        { prompt: "edit", cwd: "/repo", timeoutSec: 60, streamEvents: true },
+        testConfig,
+        fullCaps,
+        { spawn: agy.spawn, timing: FAST_TIMING },
+      ),
+    ).rejects.toMatchObject({
+      kind: "agy_error",
+      finishedReason: "duplicate_result",
+      noExecution: false,
+      usageKnown: false,
+      usage: { totalTokens: 55 },
+      partialOutput: JSON.parse(last).response,
+    });
+    expect(agy.runs).toHaveLength(1);
+  });
+
+  it("counts separate terminal results across polls even if both claim zero turns", async () => {
+    const { spawn, fallback } = stoppingChild({
+      log: LOG_429 + "\n",
+      initial: resultLine(zeroTurnQuota),
+      flush: zeroTurnQuota.trimEnd(),
+    });
+    const { delegator } = makeDelegator({ spawn });
+    try {
+      await expect(delegator.run(write)).rejects.toMatchObject({
+        name: "NotRepeatedError",
+        cause: { noExecution: false },
+      });
+      expect(fallback.runs).toHaveLength(0);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it.each([
+    ["string counter", { total_tokens: "55" }],
+    ["unknown representation", { tokens: 55 }],
+    ["null", null],
+    ["negative", { ...JSON.parse(zeroTurnQuota).usage, output_tokens: -1 }],
+    ["incomplete", { total_tokens: 0 }],
+  ] as const)("does not treat malformed usage as zero spend (%s)", async (_, usage) => {
+    const agy = fakeAgy(() =>
+      agy.runs.length === 1 ? { stdout: quotaWithUsage(usage) } : { answer: "second write" },
+    );
+    const { delegator } = makeDelegator({ spawn: agy.spawn });
+    try {
+      await expect(delegator.run(write)).rejects.toMatchObject({
+        name: "NotRepeatedError",
+        cause: { noExecution: false, usageKnown: false },
+      });
+      expect(agy.runs).toHaveLength(1);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it.each([
+    ["bare duplicates", finalAnswer + zeroTurnQuota],
+    ["bad usage in a wrapped result", resultLine(quotaWithUsage({ total_tokens: "55" }))],
+  ])("also blocks unsafe replay with json output (%s)", async (_, stdout) => {
+    await expect(
+      runAgy(
+        { prompt: "edit", cwd: "/repo", timeoutSec: 60, mode: "accept-edits" },
+        testConfig,
+        fullCaps,
+        { spawn: fakeAgy({ stdout }).spawn, timing: FAST_TIMING },
+      ),
+    ).rejects.toMatchObject({ noExecution: false });
+  });
+
   it("keeps the final answer and spend when a throttled process flushes on exit", async () => {
     const { spawn, fallback } = stoppingChild({ log: LOG_429 + "\n", flush: finalAnswer });
     const { delegator } = makeDelegator({ spawn });

@@ -6,13 +6,14 @@ The local Antigravity CLI (`agy acp`) completes the full turn. It cannot use Pi'
 ## Owner setup
 
 1. Install an ACP-capable `agy` on the Pi host. Sign in as the operating system user that runs Pi Roam.
+   If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable path before login.
    Use the [dedicated Pi login](../docs/pi.md). The default directory is
    `$HOME/.local/share/antigravity-mcp/pi`. Keep it private (0700) with strict tool permissions.
 
    ```sh
    export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
    mkdir -p -m 700 "$AGY_PI_HOME"
-   agy acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
+   "${AGY_PATH:-agy}" acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
    ```
 
 2. Make `agy` available on the server and worker `PATH`, or set `AGY_PATH` to its absolute executable path.

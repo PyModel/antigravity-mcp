@@ -26,6 +26,7 @@ import {
 } from "./failure.js";
 import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
 import { LogTail } from "./logtail.js";
+import { appendWarmLog, waitForResident, WarmQuotaDrain } from "./warm-stop.js";
 import {
   EMPTY_USAGE,
   parseStreamEvents,
@@ -35,7 +36,6 @@ import {
 } from "./envelope.js";
 
 const MAX_WARM_STDERR_CHARS = 256 * 1024;
-const MAX_WARM_LOG_CHARS = 256 * 1024;
 
 /**
  * A resident agy process that answers one turn per NDJSON line on its stdin.
@@ -284,6 +284,7 @@ interface Session {
   usageSoFar: AgyUsage;
   idleTimer?: NodeJS.Timeout;
   killTimer?: NodeJS.Timeout;
+  quotaDrain?: WarmQuotaDrain;
   /** Set while a turn is in flight. */
   pending?: {
     /** True once the prompt reached agy's stdin, so a replay would be a second run. */
@@ -296,6 +297,11 @@ interface Session {
     usage?: AgyUsage;
     steps: number;
   };
+}
+
+function removeResidentLog(session: Session): void {
+  if (session.logPath && !session.quotaDrain)
+    void rm(session.logPath, { force: true }).catch(() => {});
 }
 
 export interface WarmDeps {
@@ -393,21 +399,8 @@ export class WarmSessions {
     ]);
     for (const s of all) this.drop(s, "cold continuation", true);
     for (const s of all) {
-      if (!s.proc.wait) continue; // synchronous fake adapter
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        await Promise.race([
-          s.proc.wait(),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new WarmTurnUncertain("previous resident did not exit")),
-              this.killGraceMs + 1000,
-            );
-          }),
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      if (!(await waitForResident(s.proc, this.killGraceMs + 1000)))
+        throw new WarmTurnUncertain("previous resident did not exit");
     }
   }
 
@@ -576,7 +569,7 @@ export class WarmSessions {
             if (session.logTail) {
               const appended = await session.logTail.read();
               if (appended) {
-                turnLog = appendTail(turnLog, appended, MAX_WARM_LOG_CHARS).text;
+                turnLog = appendWarmLog(turnLog, appended);
                 if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
                   quotaStall = { at: Date.now(), steps: pending.steps };
                 }
@@ -590,6 +583,10 @@ export class WarmSessions {
                 quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
                 const info = detectQuota(turnLog) ?? {};
+                session.quotaDrain = new WarmQuotaDrain(
+                  session.buffer,
+                  MAX_RAW_OUTPUT_BYTES - session.outputBytes,
+                );
                 this.drop(
                   session,
                   "quota stall",
@@ -669,7 +666,7 @@ export class WarmSessions {
       const turnStderr = session.proc.stderr?.() ?? "";
       if (session.logTail) {
         try {
-          turnLog = appendTail(turnLog, await session.logTail.read(), MAX_WARM_LOG_CHARS).text;
+          turnLog = appendWarmLog(turnLog, await session.logTail.read());
         } catch (err) {
           if (err instanceof OutputLimitError) {
             this.drop(session, "run log limit exceeded");
@@ -712,7 +709,15 @@ export class WarmSessions {
         ...(capturedText ? { streamedText: capturedText } : {}),
         ...(capturedSteps ? { streamedSteps: capturedSteps } : {}),
       };
+    } catch (error) {
+      if (error instanceof QuotaError && session.quotaDrain)
+        throw await session.quotaDrain.finish(error, session, turnLog, this.killGraceMs + 1000);
+      throw error;
     } finally {
+      if (session.quotaDrain) {
+        delete session.quotaDrain;
+        removeResidentLog(session);
+      }
       clearWait();
       session.busy = false;
       session.lastUsed = this.now();
@@ -801,7 +806,7 @@ export class WarmSessions {
         delete session.killTimer;
       }
       this.terminating.delete(session);
-      if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
+      removeResidentLog(session);
       // An async spawn error (e.g. ENOENT/EACCES) means the child never started,
       // even if stdin.write buffered the turn line before the error fired.
       if (info?.spawnError) {
@@ -828,7 +833,7 @@ export class WarmSessions {
   }
 
   private consume(session: Session, chunk: string): void {
-    if (!session.alive) return;
+    if (!session.alive) return session.quotaDrain?.append(chunk);
     const bytes = Buffer.byteLength(chunk);
     // Count complete events too: clearing the NDJSON carry never bounds the
     // accumulated text of a long stream with otherwise well-formed lines.
@@ -932,7 +937,7 @@ export class WarmSessions {
     }
     session.alive = false;
     this.forget(session);
-    if (session.logPath) void rm(session.logPath, { force: true }).catch(() => {});
+    removeResidentLog(session);
     if (!session.exited) this.terminating.add(session);
     const pending = session.pending;
     // Detach pending before signaling so a synchronous onExit inside proc.kill()

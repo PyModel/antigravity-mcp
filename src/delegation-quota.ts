@@ -193,26 +193,51 @@ export class QuotaInventory {
     model: string,
     resetSeconds: number | undefined,
     errorMessage: string,
+    budget?: { signal?: AbortSignal; remainingMs: () => number },
   ): Promise<void> {
     // Block concurrent launches before awaiting usage. A full shared bucket
     // cannot override the reset time in the model's own terminal 429.
     this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC, "model_backoff");
-    const available = await this.models.available();
-    const quota = available ? await this.cachedAccountQuota(true) : undefined;
-    const group =
-      available && quota?.available
-        ? groupSiblingsFor(model, available, quota, this.now())
+    const { signal, remainingMs } = budget ?? {};
+    const expired = () => signal?.aborted || (remainingMs && remainingMs() <= 0);
+    if (expired()) return;
+
+    // Inventory probes can be shared with other requests. Bound this caller's
+    // wait and discard late estimates after cancellation or expiry.
+    const stopped = Symbol();
+    let stop!: () => void;
+    const cutoff = new Promise<typeof stopped>((resolve) => {
+      stop = () => resolve(stopped);
+    });
+    signal?.addEventListener("abort", stop, { once: true });
+    const timer = remainingMs
+      ? setTimeout(stop, Math.min(remainingMs(), 2_147_483_647))
+      : undefined;
+    try {
+      const available = await Promise.race([this.models.available(), cutoff]);
+      if (available === stopped || expired()) return;
+      const quota = available
+        ? await Promise.race([this.cachedAccountQuota(true), cutoff])
         : undefined;
-    // A 429 without a reset time while `agy usage` reports every group at ~100%
-    // is a transient burst/RPM limit, not bucket exhaustion: keep the brief
-    // single-model backoff instead of locking all group siblings for 15 minutes (I16).
-    if (group && !group.exhausted && group.full && resetSeconds === undefined) {
-      return;
-    }
-    if (resetSeconds === undefined) this.cooldowns.set(model, undefined);
-    if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
-      const duration = resetSeconds ?? group.resetSeconds;
-      for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
+      if (quota === stopped || expired()) return;
+      const group =
+        available && quota?.available
+          ? groupSiblingsFor(model, available, quota, this.now())
+          : undefined;
+      // A 429 without a reset time while `agy usage` reports every group at ~100%
+      // is a transient burst/RPM limit, not bucket exhaustion: keep the brief
+      // single-model backoff instead of locking all group siblings for 15 minutes (I16).
+      if (group && !group.exhausted && group.full && resetSeconds === undefined) {
+        return;
+      }
+      if (resetSeconds === undefined) this.cooldowns.set(model, undefined);
+      if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
+        const duration = resetSeconds ?? group.resetSeconds;
+        for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
+      }
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
     }
   }
 }

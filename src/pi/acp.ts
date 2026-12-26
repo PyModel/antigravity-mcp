@@ -172,11 +172,22 @@ export async function withSession<T>(
 ): Promise<T> {
   signal.throwIfAborted();
   const workspace = prepareWorkspace(system, process.env);
+  let shutdownFailure: PiCleanupError | undefined;
   try {
     const result = await transport(workspace, signal, run);
     signal.throwIfAborted();
     return result;
+  } catch (error) {
+    if (error instanceof PiCleanupError) shutdownFailure = error;
+    throw error;
   } finally {
-    workspace.dispose();
+    try {
+      workspace.dispose();
+    } catch (error) {
+      // Only combine provider-authored cleanup diagnostics. Other errors can contain private data.
+      if (shutdownFailure && error instanceof PiCleanupError)
+        throw new PiCleanupError(`${shutdownFailure.message} ${error.message}`);
+      throw error;
+    }
   }
 }

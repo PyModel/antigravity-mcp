@@ -51,6 +51,37 @@ describe("parseEnvelope", () => {
 });
 
 describe("parseStreamEvents", () => {
+  it("tracks a duplicate result across a split without counting a partial record twice", () => {
+    const cut = Math.floor(SUCCESS_ENVELOPE.length / 2);
+    const first = parseStreamEvents(SUCCESS_ENVELOPE.slice(0, cut));
+    expect(first).toMatchObject({ malformed: false, duplicateResult: false, envelope: null });
+    const next = parseStreamEvents(first.rest + SUCCESS_ENVELOPE.slice(cut), false, first);
+    expect(next).toMatchObject({
+      malformed: false,
+      duplicateResult: false,
+      envelope: { usageKnown: true },
+    });
+    const repeated = parseStreamEvents(STREAM_NDJSON, true, next);
+    expect(repeated).toMatchObject({
+      malformed: true,
+      duplicateResult: true,
+      envelope: { usageKnown: false, usage: { totalTokens: 8205 } },
+    });
+    expect(parseStreamEvents("\n", true, repeated)).toMatchObject({
+      malformed: true,
+      duplicateResult: true,
+    });
+  });
+
+  it("distinguishes omitted usage from a malformed turn count or explicit usage", () => {
+    const base = { status: "ERROR", num_turns: 0 };
+    const parse = (result: object) =>
+      parseStreamEvents(JSON.stringify({ event: "result", result }), true);
+    expect(parse(base)).toMatchObject({ malformed: false, envelope: { usageKnown: false } });
+    expect(parse({ ...base, usage: { total_tokens: "55" } }).malformed).toBe(true);
+    expect(parse({ ...base, num_turns: "0" }).malformed).toBe(true);
+  });
+
   it("decodes init, step and result events and holds back a partial line", () => {
     const { events, rest } = parseStreamEvents(STREAM_NDJSON + '{"event":"par');
     expect(rest).toBe('{"event":"par');

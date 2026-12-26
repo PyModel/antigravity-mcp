@@ -189,6 +189,12 @@ async function runAttemptLoop(
   const recordFailedSpend = (model: string | undefined, err: unknown, id?: string, tool?: string) =>
     recordFailedAttemptSpend(host.ledger, model, err, id, tool);
 
+  const recordQuotaCooldown = (model: string, reset: number | undefined, message: string) =>
+    host.inventory.recordQuotaCooldown(model, reset, message, {
+      signal: req.signal,
+      remainingMs: () => deadline.remainingMs(),
+    });
+
   if (warmEligible(host, req)) {
     const knownModel = host.lookupConversationModel(req.conversationId);
     if (!req.fanoutParent) {
@@ -209,7 +215,7 @@ async function runAttemptLoop(
         attempts,
         onSessionId,
         finish: (partial) => finishDelegation(host.cfg, partial, onScrubbedOutput),
-        recordQuotaCooldown: (m, r, msg) => host.inventory.recordQuotaCooldown(m, r, msg),
+        recordQuotaCooldown,
         recordFailedSpend,
       });
     } catch (err) {
@@ -310,11 +316,11 @@ async function runAttemptLoop(
 
         if (quota && attributed) {
           const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-          await host.inventory.recordQuotaCooldown(attributed, reset, (err as Error).message);
+          await recordQuotaCooldown(attributed, reset, (err as Error).message);
           if (!repeatable) {
             throw new NotRepeatedError(err as Error, "failed over to the next model");
           }
-          if (!budgetAllowsRetry) throw err;
+          if (!budgetAllowsRetry || req.signal?.aborted || !budget.canRetry()) throw err;
           attempts.push(
             `${attributed}: quota exhausted${reset !== undefined ? ` (resets in ${formatDuration(reset)})` : ""}`,
           );

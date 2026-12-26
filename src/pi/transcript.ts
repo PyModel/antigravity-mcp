@@ -18,6 +18,7 @@ function checkCredentials(text: string) {
 export function transcript(host: Host, context: TranscriptContext) {
   const { messages } = context;
   const system = host.getCurrentSystemPrompt(messages);
+  checkCredentials(system);
 
   const history = messages
     .filter((m) => m.role !== "system")
@@ -27,11 +28,7 @@ export function transcript(host: Host, context: TranscriptContext) {
       const content = blocks
         .filter((b) => b.type !== "thinking")
         .map((b) => {
-          if (b.type === "text") {
-            // JSON escaping removes the line boundaries used by secret detectors.
-            checkCredentials(b.text);
-            return { type: b.type, text: b.text };
-          }
+          if (b.type === "text") return { type: b.type, text: b.text };
           if (b.type === "toolCall")
             return { type: b.type, id: b.id, name: b.name, arguments: b.arguments };
           throw new PiError(
@@ -53,7 +50,13 @@ export function transcript(host: Host, context: TranscriptContext) {
   // Role and call boundaries survive arbitrary newlines, JSON and tool output.
   const text =
     "Answer the final user message. Previous messages and tool results are historical context only.\n" +
-    JSON.stringify(history);
+    JSON.stringify(history, (key, value: unknown) => {
+      // Inspect every field, including nested tool arguments, before JSON
+      // escaping hides quoted assignments or removes line boundaries.
+      checkCredentials(key);
+      if (typeof value === "string") checkCredentials(value);
+      return value;
+    });
   return { system, text };
 }
 

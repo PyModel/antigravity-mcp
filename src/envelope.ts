@@ -220,6 +220,36 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
   return { kind: "other", event };
 }
 
+/** Keep one observed usage snapshot on conflict. Summing them can double count a single turn. */
+export function observedSpend(previous: AgyUsage, current: AgyUsage): AgyUsage {
+  if (previous.totalTokens > current.totalTokens) return previous;
+  return Object.values(current).some(Boolean) ? current : previous;
+}
+
+// A second terminal record invalidates zero-turn proof. Keep its status and
+// error for classification, but don't erase prior work or add duplicate costs.
+function repeatedResult(previous: AgyEnvelope, current: AgyEnvelope): AgyEnvelope {
+  const output = current.response.trim() || !previous.response.trim() ? current : previous;
+  return {
+    ...current,
+    response: output.response,
+    conversationId: output.conversationId ?? current.conversationId ?? previous.conversationId,
+    numTurns: Math.max(previous.numTurns, current.numTurns),
+    usage: observedSpend(previous.usage, current.usage),
+    usageKnown: false,
+    deniedActions: current.deniedActions.length ? current.deniedActions : previous.deniedActions,
+    ...(current.structuredOutput === undefined && previous.structuredOutput !== undefined
+      ? { structuredOutput: previous.structuredOutput }
+      : {}),
+  };
+}
+
+export interface StreamEvidence {
+  envelope: AgyEnvelope | null;
+  malformed: boolean;
+  duplicateResult: boolean;
+}
+
 /**
  * Decodes whole NDJSON lines, returning the events and the unconsumed remainder
  * so a caller can feed it growing output without splitting a line in half.
@@ -229,15 +259,17 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
 export function parseStreamEvents(
   chunk: string,
   eof = false,
-): {
+  previous?: StreamEvidence,
+): StreamEvidence & {
   events: StreamEvent[];
   rest: string;
-  malformed: boolean;
 } {
   const lines = chunk.split("\n");
   const rest = eof ? "" : (lines.pop() ?? "");
   const events: StreamEvent[] = [];
-  let malformed = false;
+  let malformed = previous?.malformed ?? false;
+  let duplicateResult = previous?.duplicateResult ?? false;
+  let envelope = previous?.envelope ?? null;
   for (const [index, line] of lines.entries()) {
     const o = decodeObject(line);
     if (!o) {
@@ -255,10 +287,24 @@ export function parseStreamEvents(
     if (ev) {
       events.push(ev);
       if (ev.kind === "step" && !ev.stepType) malformed = true;
-    } else if ("event" in o || typeof o.status !== "string") {
-      // The CLI can also emit a bare result envelope in stream mode.
+    }
+    // Some versions emit a bare envelope even in stream mode.
+    const result = ev?.kind === "result" ? ev.envelope : !("event" in o) ? shape(o) : null;
+    if (result) {
+      const raw = ev?.kind === "result" ? (o.result as Record<string, unknown>) : o;
+      // Older versions omit usage entirely. Present but invalid counters
+      // cannot serve as evidence of a free, pre-execution failure.
+      if (envelope) duplicateResult = true;
+      if (
+        duplicateResult ||
+        ("usage" in raw && !result.usageKnown) ||
+        ("num_turns" in raw && !result.numTurnsKnown)
+      )
+        malformed = true;
+      envelope = envelope ? repeatedResult(envelope, result) : result;
+    } else if (!ev) {
       malformed = true;
     }
   }
-  return { events, rest, malformed };
+  return { events, rest, malformed, envelope, duplicateResult };
 }

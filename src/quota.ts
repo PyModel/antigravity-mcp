@@ -36,7 +36,7 @@ export const QUOTA_RE =
  * and spaced ("3d 4h 5m") reset durations. The trailing lookahead keeps a unit
  * from being read off a longer word: "45ms" is not 45 minutes (QUO-1).
  */
-const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/i;
+const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/gi;
 
 export interface QuotaInfo {
   resetText?: string;
@@ -77,11 +77,19 @@ export function formatDuration(totalSeconds: number): string {
   return out;
 }
 
-export function detectQuota(log: string): QuotaInfo | null {
-  if (!QUOTA_RE.test(log)) return null;
-  const reset = RESET_RE.exec(log)?.[1];
-  const resetSeconds = reset ? parseResetDuration(reset) : undefined;
-  return { resetText: resetSeconds !== undefined ? reset : undefined, resetSeconds };
+/** Prefer the terminal error, then stderr, then the latest valid retry-log reset. */
+export function detectQuota(log: string, stderr = "", terminalError = ""): QuotaInfo | null {
+  const sources = [terminalError, stderr, log];
+  if (!sources.some((text) => QUOTA_RE.test(text))) return null;
+  for (const text of sources) {
+    let latest: QuotaInfo | undefined;
+    for (const [, resetText] of text.matchAll(RESET_RE)) {
+      const resetSeconds = parseResetDuration(resetText!);
+      if (resetSeconds !== undefined) latest = { resetText, resetSeconds };
+    }
+    if (latest) return latest;
+  }
+  return { resetText: undefined, resetSeconds: undefined };
 }
 
 export class QuotaError extends Error {
@@ -111,6 +119,14 @@ export class QuotaError extends Error {
     this.name = "QuotaError";
     this.resetSeconds = info.resetSeconds;
     this.resetText = info.resetText;
+  }
+
+  /** A stall can trigger shutdown before agy reports its final reset. */
+  withReset(info: QuotaInfo | null): QuotaError {
+    if (info?.resetSeconds === undefined) return this;
+    if (info.resetSeconds === this.resetSeconds && info.resetText === this.resetText) return this;
+    const { resetText, resetSeconds, ...metadata } = this;
+    return Object.assign(new QuotaError(this.model, info), metadata);
   }
 }
 

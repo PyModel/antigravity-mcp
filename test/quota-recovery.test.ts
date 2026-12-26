@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
   FAST_TIMING,
   LISTING,
   LOG_429,
+  envelopeJson,
   fakeAgy,
   fullCaps,
   makeDelegator,
@@ -47,6 +48,154 @@ afterEach(() => {
 });
 
 describe("model reset evidence", () => {
+  const terminal = (error: string) =>
+    JSON.stringify({
+      event: "result",
+      result: JSON.parse(
+        envelopeJson({
+          status: "ERROR",
+          error,
+          numTurns: 0,
+          totalTokens: 0,
+          conversationId: "conv-1",
+        }),
+      ),
+    }) + "\n";
+
+  it.each([
+    ["during shutdown", "HTTP 429", "", "HTTP 429. Resets in 600s", true, 600],
+    [
+      "after a shorter log reset",
+      "HTTP 429. Resets in 61s",
+      "",
+      "HTTP 429. Resets in 600s",
+      false,
+      600,
+    ],
+    [
+      "after longer historical resets",
+      LOG_429,
+      "HTTP 429. Resets in 720s",
+      "HTTP 429. Resets in 600s",
+      false,
+      600,
+    ],
+    ["from stderr during shutdown", "HTTP 429", "HTTP 429. Resets in 600s", "HTTP 429", true, 600],
+    [
+      "from the latest valid log entry",
+      "HTTP 429. Resets in 61s\nHTTP 429. Resets in 600s",
+      "",
+      "HTTP 429. Resets in 5ms",
+      false,
+      600,
+    ],
+    ["when no newer reset arrives", "HTTP 429. Resets in 61s", "", "HTTP 429", true, 61],
+  ] as const)(
+    "uses the cold terminal reset %s",
+    async (_, log, stderr, error, stopping, seconds) => {
+      const agy = fakeAgy({ log: log + "\n", neverExit: stopping, exitCode: 1 });
+      const { delegator } = makeDelegator({
+        spawn: (...args) => ({
+          ...agy.spawn(...args),
+          stdout: () => (!stopping || agy.kills.length ? terminal(error) : ""),
+          stderr: () => (!stopping || agy.kills.length ? stderr : ""),
+        }),
+        accountQuota: fullQuota,
+        timing: { quotaStallMs: 0 },
+        now: () => 1_000_000,
+      });
+      live.push(delegator);
+      await expect(delegator.run({ ...request, model: flash })).rejects.toMatchObject({
+        name: "QuotaError",
+        resetSeconds: seconds,
+        resetText: seconds + "s",
+        message: expect.stringContaining("resets in " + seconds + "s"),
+        conversationId: "conv-1",
+        usageKnown: true,
+        numTurns: 0,
+        ...(stopping ? { finishedReason: expect.stringMatching(/^quota_/) } : {}),
+      });
+      await delegator.accountQuota(true);
+      expect(delegator.status().cooldowns).toEqual([{ model: flash, secondsLeft: seconds }]);
+      expect(agy.runs).toHaveLength(1);
+    },
+  );
+
+  it.each(["envelope", "shutdown", "shutdown stderr", "shutdown log", "unconfirmed shutdown"])(
+    "retains the warm terminal reset from %s",
+    async (source) => {
+      const cold = fakeAgy({ envelope: { response: "first", conversationId: "conv-1" } });
+      const { delegator } = makeDelegator({
+        cfg: { warmSessions: true },
+        spawn: cold.spawn,
+        accountQuota: fullQuota,
+        now: () => 1_000_000,
+        spawnSession: (_file, args) => {
+          const log = valueOf(args, "--log-file")!;
+          let emit!: (data: string) => void;
+          let exit!: () => void;
+          let close!: () => void;
+          let stderr = "";
+          const done = new Promise<void>((resolve) => {
+            close = resolve;
+          });
+          const result = terminal("HTTP 429. Resets in 600s");
+          return {
+            write: () => {
+              writeFileSync(log, "HTTP 429. Resets in 61s\n");
+              if (source === "envelope") emit(result);
+              if (source === "shutdown") emit(result.slice(0, 15));
+            },
+            onData: (cb) => {
+              emit = cb;
+            },
+            onExit: (cb) => {
+              exit = cb;
+            },
+            stderr: () => stderr,
+            wait: () => done,
+            kill: (signal) => {
+              if (signal !== "SIGTERM") return;
+              setImmediate(() => {
+                if (source === "shutdown") emit(result.slice(15).trimEnd());
+                if (source === "unconfirmed shutdown") emit(result);
+                if (source === "shutdown stderr") stderr = "HTTP 429. Resets in 600s";
+                if (source === "shutdown log") appendFileSync(log, "HTTP 429. Resets in 600s");
+                close();
+                exit();
+              });
+              return source !== "unconfirmed shutdown";
+            },
+          };
+        },
+      });
+      live.push(delegator);
+      await delegator.run(request);
+      await expect(
+        delegator.run({
+          ...request,
+          tool: toolNamed("follow_up"),
+          args: { session_id: "conv-1", question: "more?" },
+          conversationId: "conv-1",
+        }),
+      ).rejects.toMatchObject({
+        name: "NotRepeatedError",
+        cause: {
+          name: "QuotaError",
+          conversationId: "conv-1",
+          resetSeconds: 600,
+          resetText: "600s",
+          ...(source === "unconfirmed shutdown"
+            ? { treeKillUnconfirmed: true, finishedReason: "quota_reset_after_deadline" }
+            : {}),
+        },
+      });
+      await delegator.accountQuota(true);
+      expect(delegator.status().cooldowns).toEqual([{ model: flash, secondsLeft: 600 }]);
+      expect(cold.runs).toHaveLength(1);
+    },
+  );
+
   it.each([60, 61, 600])("honors a %is reset even when account quota is full", async (seconds) => {
     let now = 1_000_000;
     let first = true;

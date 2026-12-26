@@ -21,8 +21,8 @@ This independent integration uses the unmodified CLI. Google has not certified i
 
 Use Pi 1.12.0 with Node.js 22.19 or later. Use Node.js 24 or later for the repository build.
 The instructions below use a local checkout. The provider requires the `agy acp` command and
-its model configuration options. Check `agy acp --help` first. Set `AGY_PATH` to an absolute executable
-path if your host cannot find `agy`.
+its model configuration options. If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable
+path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
 
 1. Build from the repository root and create a private login directory.
 
@@ -36,7 +36,7 @@ path if your host cannot find `agy`.
 2. Sign in through Antigravity for this profile.
 
    ```sh
-   agy acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
+   "${AGY_PATH:-agy}" acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
    ```
 
    Both hosts use that default directory. For a different directory, set the same absolute
