@@ -13,11 +13,25 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createProvider, discoverModels, withSignIn } from "../src/pi/runtime.js";
 import { terminalSignIn } from "../src/pi/login.js";
+import * as agy from "../src/agy-process.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, rmSync: vi.fn(fs.rmSync) };
+});
 
 let root: string;
 let home: string;
 const token = () => join(home, "antigravity-cli", "antigravity-oauth-token");
 const leftovers = () => readdirSync(join(root, "tmp"));
+const markers = () => readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"));
+const remove = vi.mocked(rmSync).getMockImplementation()!;
+/** Remove the directory, but report a failure once. */
+const failRemoval = () =>
+  vi.mocked(rmSync).mockImplementationOnce((path, options) => {
+    remove(path, options);
+    throw new Error("cannot remove private path " + path);
+  });
 
 function login(answer: (signal: AbortSignal) => Promise<string>, signal?: AbortSignal) {
   const events: ai.AuthEvent[] = [];
@@ -43,7 +57,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  rmSync(root, { recursive: true, force: true });
+  vi.mocked(rmSync).mockReset();
+  remove(root, { recursive: true, force: true });
 });
 
 describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
@@ -123,6 +138,51 @@ describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
     const error = await login(vi.fn()).result.catch((reason: Error) => reason);
     expect(String(error)).toMatch(/Check the temporary directory/);
     expect(String(error)).not.toContain(root);
+  });
+
+  it("waits until an unconfirmed shutdown is resolved", async () => {
+    writeFileSync(join(home, "pi-shutdown-f6116ecb-f888-47f9-898e-fb1129814c20"), "");
+    await expect(login(vi.fn()).result).rejects.toThrow(/Could not confirm Antigravity shutdown/);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await terminalSignIn()).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/Could not confirm/));
+    expect(existsSync(join(home, "login-env.json"))).toBe(false); // agy never started.
+  });
+
+  it("blocks later clients when its own agy may still run", async () => {
+    const stop = agy.signalAgyProcess;
+    vi.spyOn(agy, "signalAgyProcess").mockImplementation((child, signal) => {
+      stop(child, signal);
+      return false;
+    });
+    await expect(login(async () => "wrong").result).rejects.toThrow(/Could not confirm/);
+    expect(markers()).toHaveLength(1);
+    await expect(discoverModels()).rejects.toThrow(/Could not confirm/);
+  });
+
+  it("reserves the login while it runs and frees it afterwards", async () => {
+    const { result } = login(async () => {
+      expect(markers()).toHaveLength(1);
+      return "good-code";
+    });
+    await result;
+    expect(markers()).toEqual([]);
+  });
+
+  it("does not call a completed sign-in a failure when only the cleanup fails", async () => {
+    failRemoval();
+    const { events, result } = login(async () => "good-code");
+    expect(await result).toMatchObject({ type: "oauth" });
+    expect(events.at(-1)).toEqual({
+      type: "info",
+      message: "Signed in. Cannot remove the private agy session directory.",
+    });
+    expect(markers()).toEqual([]);
+  });
+
+  it("reports a refused code together with a failed cleanup as a cleanup problem", async () => {
+    failRemoval();
+    await expect(login(async () => "wrong").result).rejects.toThrow(/^Cannot remove the private/);
   });
 
   it("explains a missing link and a missing executable", async () => {

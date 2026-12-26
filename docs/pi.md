@@ -46,7 +46,13 @@ path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
    pi --model "antigravity/<id>"
    ```
 
-   If you did not install the package, add `-e npm:@pymodel/antigravity-mcp` to each command.
+   If you did not install the package, load it in each command.
+
+   ```sh
+   pi -e npm:@pymodel/antigravity-mcp --list-models antigravity
+   pi -e npm:@pymodel/antigravity-mcp --model "antigravity/<id>"
+   ```
+
    Offline startup skips discovery.
    Missing models never cause this adapter to substitute another model or effort.
 
@@ -58,8 +64,8 @@ Do not point it at your normal Gemini profile. The adapter creates `antigravity-
 with `"toolPermission": "strict"` when absent. If the dedicated file exists, check that it contains
 this setting. The adapter rejects invalid settings and leaves existing files unchanged.
 
-The sign-in and the sessions run `agy` with the same temporary home directory. On macOS, `agy` then
-cannot reach your Keychain and keeps the token in the private directory. Your normal `agy` login
+The sign-in and each session run `agy` with their own temporary home directory. They share only the
+private directory above. On macOS, `agy` then cannot reach your Keychain and keeps the token there. Your normal `agy` login
 stays unchanged. On Linux and Windows, `agy` can use the system credential store of your user, so
 both logins can be the same one.
 
@@ -138,7 +144,7 @@ through `/proc` or `/usr/sbin/lsof`. This detects a stopped worker even if its h
 Use one Pi process at a time on other platforms, or if the host restricts these checks.
 Wait for the active client to finish and remove its own marker before starting another client.
 
-These markers block discovery and turns for every Pi client using this directory.
+These markers block discovery, turns and new sign-ins for every Pi client using this directory.
 
 - An **empty** marker means the adapter could not confirm that `agy acp` stopped. A `.directory` suffix
   also indicates a temporary directory cleanup failure.
