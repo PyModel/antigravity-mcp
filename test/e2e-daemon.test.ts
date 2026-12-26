@@ -422,6 +422,34 @@ describe("AG-21 persistent local daemon (end-to-end)", () => {
     expect(holders).toEqual([]);
   }, 40_000);
 
+  it("looks for git hooks where the git of the session that asked finds them", async () => {
+    const s = makeSandbox({ GIT_CONFIG_NOSYSTEM: "1" });
+    cleanups.push(s.cleanup);
+    const hooks = path.join(".git", "team-hooks");
+    execFileSync("git", ["init", "-q"], { cwd: s.work });
+    mkdirSync(path.join(s.work, hooks));
+    const plain = path.join(s.dir, "plain");
+    const team = path.join(s.dir, "team");
+    writeFileSync(plain, "");
+    writeFileSync(team, "[core]\n\thooksPath = .git/team-hooks\n");
+
+    const first = await openClient({ ...s.env, GIT_CONFIG_GLOBAL: plain }, s.work);
+    const second = await openClient({ ...s.env, GIT_CONFIG_GLOBAL: team }, s.work);
+    const touch = async (c: typeof first, name: string) =>
+      textOf(
+        await c.client.callTool({
+          name: "delegate",
+          arguments: { prompt: `@@TOUCH:${path.join(hooks, name)}`, write: true },
+        }),
+      );
+    try {
+      expect(await touch(first, "pre-push")).toContain("changed files: none");
+      expect(await touch(second, "pre-commit")).toContain(`A ${path.join(hooks, "pre-commit")}`);
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+    }
+  }, 40_000);
+
   it("spawns exactly one daemon under parallel cold-start contention and rejects wrong tokens", async () => {
     const s = makeSandbox();
     cleanups.push(s.cleanup);

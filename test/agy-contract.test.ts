@@ -16,7 +16,12 @@ import {
 } from "../src/capabilities.js";
 import { loadConfig } from "../src/config.js";
 import { parseEnvelope, parseStreamEvents } from "../src/envelope.js";
-import { classifyRun, classifyTimedOutCause, parseAgyError } from "../src/failure.js";
+import {
+  classifyRun,
+  classifyTimedOutCause,
+  loginSignalOf,
+  parseAgyError,
+} from "../src/failure.js";
 import { ModelRegistry, parseListing } from "../src/models.js";
 import { detectQuota } from "../src/quota.js";
 import {
@@ -311,6 +316,15 @@ describe("recorded agy 1.5.26 CLI contract", () => {
       "explore",
       "code-reviewer",
     ]);
+  });
+
+  it("reads the login verdict in the log lines of agy 1.5.30 to 1.6.1", () => {
+    const at = (line: string) => `I1221 20:01:02.6 1 printmode.go:436] ${line}`;
+    expect(loginSignalOf(at("Print mode: silent auth succeeded"))).toBe("ok");
+    expect(loginSignalOf(at("Print mode: silent auth failed"))).toBe("failed");
+    // Logged at every start, for a signed-in account too.
+    const startup = "error getting token source: You are not logged into Antigravity.";
+    expect(loginSignalOf(`E1221 20:01:02.2 83 errorreport.go:271] ${startup}`)).toBeUndefined();
   });
 
   it("classifies recorded agy 1.6.4 print_timeout DEADLINE_EXCEEDED stderr as clean timeout, not network", () => {

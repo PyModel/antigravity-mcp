@@ -1,3 +1,4 @@
+import { canonical } from "./egress.js";
 import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
 import {
@@ -344,6 +345,8 @@ export interface PreparedDispatch {
   idleStallSec: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
+  /** Equal for two requests of the same work, also when they spell the workspace differently. */
+  workId: string;
 }
 
 /** Validates prompt/confinement constraints and derives scheduling metadata for a dispatch. */
@@ -422,8 +425,7 @@ export function prepareDispatchPlan(
   const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
   const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
-  const fingerprint = computeRunFingerprint({
-    request: req,
+  const work = {
     tool: req.tool.name,
     cwd: req.cwd,
     lane,
@@ -431,6 +433,12 @@ export function prepareDispatchPlan(
     conversationId: req.conversationId,
     writePaths: req.writePaths,
     outputPath: outputTarget,
+  };
+  const fingerprint = computeRunFingerprint({ ...work, request: req });
+  const workId = computeRunFingerprint({
+    ...work,
+    cwd: canonical(req.cwd),
+    writePaths: req.writePaths?.map((target) => canonical(target)),
   });
   return {
     plan,
@@ -450,6 +458,7 @@ export function prepareDispatchPlan(
     idleStallSec,
     queueWaitSec,
     fingerprint,
+    workId,
   };
 }
 

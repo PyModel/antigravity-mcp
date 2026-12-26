@@ -1,5 +1,8 @@
 // A finished write must not run again through its idempotency_key, and an
 // interrupt must not end a run that has no session to continue yet.
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Delegator } from "../src/delegation.js";
@@ -144,6 +147,8 @@ describe("retry_failed on a key whose run was resumed", () => {
 
 describe("steer_run interrupt before agy reports its session id", () => {
   const init = `${JSON.stringify({ event: "init", init: { conversation_id: "sess-early" } })}\n`;
+  const step = (text: string) =>
+    `${JSON.stringify({ event: "step_update", step_update: { step_index: 1, step_type: "PLANNER_RESPONSE", state: "ACTIVE", text_delta: text } })}\n`;
   const answer = (response: string) =>
     `${JSON.stringify({
       event: "result",
@@ -157,9 +162,17 @@ describe("steer_run interrupt before agy reports its session id", () => {
     })}\n`;
 
   const start = async (args: Record<string, unknown> = {}) => {
-    const children: { args: string[]; kills: number; emit(s: string): void; exit(): void }[] = [];
+    interface Child {
+      args: string[];
+      kills: number;
+      emit(s: string): void;
+      exit(): void;
+      fail(stderr: string): void;
+    }
+    const children: Child[] = [];
     const spawn: SpawnAgy = (_file, argv) => {
       let out = "";
+      let err = "";
       let exit!: (r: { code: number | null }) => void;
       const done = new Promise<{ code: number | null }>((r) => (exit = r));
       const child = {
@@ -167,12 +180,16 @@ describe("steer_run interrupt before agy reports its session id", () => {
         kills: 0,
         emit: (s: string) => void (out += s),
         exit: () => exit({ code: 0 }),
+        fail: (stderr: string) => {
+          err = stderr;
+          exit({ code: 1 });
+        },
       };
       children.push(child);
       const proc: AgyProcess = {
         pid: 6161,
         stdout: () => out,
-        stderr: () => "",
+        stderr: () => err,
         wait: () => done,
         kill: () => {
           child.kills++;
@@ -217,6 +234,114 @@ describe("steer_run interrupt before agy reports its session id", () => {
     expect(textOf(done)).toContain("state: completed");
     expect(textOf(done)).toContain("with tests");
     expect(textOf(done)).toContain("1 delivered");
+  });
+
+  it("interrupts again while the turn with the first message starts", async () => {
+    const { children, call, runId } = await start({ session_id: "sess-early" });
+    const interrupt = async (message: string) =>
+      textOf(await call("steer_run", { run_id: runId, message, mode: "interrupt" }));
+    expect(await interrupt("change course")).toContain("interrupting active turn");
+    await expect.poll(() => children.length).toBe(2);
+    expect(await interrupt("stop that too")).toContain("interrupting active turn");
+    expect(children[1]!.kills).toBeGreaterThan(0);
+    // Nothing shows that agy had the first message when it was stopped.
+    await expect.poll(() => children.length).toBe(3);
+    children[2]!.emit(init + answer("stopped"));
+    children[2]!.exit();
+    const done = textOf(await call("get_run", { run_id: runId, wait_sec: 10 }));
+    expect(done).toContain("state: completed");
+    expect(done).toContain("1 delivered");
+    expect(done).toContain("interrupted before agy confirmed the message");
+  });
+
+  it("keeps a rejected answer out of the output file", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "agy-rejected-")));
+    try {
+      const run = { session_id: "sess-early", cwd: dir, output_path: "out.md", write: true };
+      const { children, call, runId } = await start(run);
+      children[0]!.emit(init + step("half of the answer"));
+      await expect
+        .poll(async () => textOf(await call("get_run", { run_id: runId })))
+        .toContain("half of the answer");
+      await call("steer_run", { run_id: runId, message: "change course", mode: "interrupt" });
+      await expect.poll(() => children.length).toBe(2);
+      children[1]!.emit((init + answer("from elsewhere")).replaceAll("sess-early", "sess-other"));
+      children[1]!.exit();
+      const done = await call("get_run", { run_id: runId, wait_sec: 10 });
+      expect((done as CallToolResult).isError).toBe(true);
+      const saved = readFileSync(path.join(dir, "out.md"), "utf8");
+      expect(saved).toContain("half of the answer");
+      expect(saved).not.toContain("from elsewhere");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not call a run complete when the turn with the message fails", async () => {
+    const { children, call, runId } = await start({ session_id: "sess-early" });
+    await call("steer_run", { run_id: runId, message: "change course", mode: "interrupt" });
+    await expect.poll(() => children.length).toBe(2);
+    children[1]!.fail("dial tcp 192.0.2.1:443: connection refused\n");
+    // The one retry of a network error.
+    await expect.poll(() => children.length).toBe(3);
+    children[2]!.emit(init.replace("sess-early", "sess-other"));
+    children[2]!.fail("dial tcp 192.0.2.1:443: connection refused\n");
+    const done = await call("get_run", { run_id: runId, wait_sec: 10 });
+    expect(textOf(done)).not.toContain("state: completed");
+    expect(textOf(done)).toContain("connection refused");
+    expect(textOf(done)).toContain("sess-early");
+    expect(textOf(done)).not.toContain("sess-other");
+    expect((done as CallToolResult).isError).toBe(true);
+  });
+
+  it("fails a call that waits, too, when the message cannot be sent", async () => {
+    const { children, call } = await start({ session_id: "sess-other" });
+    // The interrupted turn reports no usage, so the token budget cannot be shared.
+    const waiting = call("follow_up", {
+      question: "go on",
+      session_id: "sess-early",
+      max_tokens: 1_000,
+    });
+    await expect.poll(() => children.length).toBe(2);
+    const listed = textOf(await call("list_runs", {}));
+    const ids = [...new Set(listed.match(/run_[\w-]+/g))];
+    for (const run_id of ids) {
+      await call("steer_run", { run_id, message: "change course", mode: "interrupt" });
+    }
+    const done = await waiting;
+    expect((done as CallToolResult).isError).toBe(true);
+    expect(textOf(done)).toContain("no turn continued it");
+    expect(textOf(done)).toContain("token use is unknown");
+    expect(textOf(done)).toContain("untrusted partial output begins");
+    expect((done as CallToolResult).structuredContent).toMatchObject({
+      complete: false,
+      session_id: "sess-early",
+      finished_reason: "steered_interrupt",
+    });
+  });
+
+  it("does not take the session of a failed attempt for that of its retry", async () => {
+    const { children, call, runId } = await start({ write: false });
+    children[0]!.emit(init.replace("sess-early", "sess-dead"));
+    await expect
+      .poll(async () => textOf(await call("get_run", { run_id: runId })))
+      .toContain("sess-dead");
+    children[0]!.fail("dial tcp 192.0.2.1:443: connection refused\n");
+    await expect.poll(() => children.length).toBe(2);
+
+    const reply = textOf(
+      await call("steer_run", { run_id: runId, message: "also add tests", mode: "interrupt" }),
+    );
+    expect(reply).toContain("the active turn was not interrupted");
+    expect(children[1]!.kills).toBe(0);
+    children[1]!.emit(init + answer("first answer"));
+    children[1]!.exit();
+    await expect.poll(() => children.length).toBe(3);
+    expect(children[2]!.args).toContain("sess-early");
+    children[2]!.emit(init + answer("with tests"));
+    children[2]!.exit();
+    const done = textOf(await call("get_run", { run_id: runId, wait_sec: 10 }));
+    expect(done).toContain("with tests");
   });
 
   it("says the same in a broadcast", async () => {
