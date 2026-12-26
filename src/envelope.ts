@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * The JSON envelope agy prints under `--output-format json`, and the NDJSON
  * events it prints under `--output-format stream-json`.
@@ -220,6 +222,13 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
   return { kind: "other", event };
 }
 
+/** At least one of them comes with the `status` of a real envelope. */
+const ENVELOPE_KEYS = ["conversation_id", "response", "error", "num_turns", "usage"];
+
+/** A line without `event` can also be a tool's own JSON, which often has a `status` too. */
+const isBareEnvelope = (o: Record<string, unknown>): boolean =>
+  !("event" in o) && ENVELOPE_KEYS.some((key) => key in o);
+
 /** Keep one observed usage snapshot on conflict. Summing them can double count a single turn. */
 export function observedSpend(previous: AgyUsage, current: AgyUsage): AgyUsage {
   if (previous.totalTokens > current.totalTokens) return previous;
@@ -289,8 +298,11 @@ export function parseStreamEvents(
       if (ev.kind === "step" && !ev.stepType) malformed = true;
     }
     // Some versions emit a bare envelope even in stream mode.
-    const result = ev?.kind === "result" ? ev.envelope : !("event" in o) ? shape(o) : null;
-    if (result) {
+    const result = ev?.kind === "result" ? ev.envelope : isBareEnvelope(o) ? shape(o) : null;
+    if (result && envelope && isDeepStrictEqual(result, envelope)) {
+      // The same result twice agrees about the run, but is no proof that a replay is safe.
+      malformed = true;
+    } else if (result) {
       const raw = ev?.kind === "result" ? (o.result as Record<string, unknown>) : o;
       // Older versions omit usage entirely. Present but invalid counters
       // cannot serve as evidence of a free, pre-execution failure.

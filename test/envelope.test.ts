@@ -73,6 +73,21 @@ describe("parseStreamEvents", () => {
     });
   });
 
+  it("accepts the same result twice and a tool's own status line, but no replay after them", () => {
+    const stray = JSON.stringify({ status: "ok" });
+    for (const stream of [
+      [SUCCESS_ENVELOPE.trim(), SUCCESS_ENVELOPE.trim()],
+      [stray, SUCCESS_ENVELOPE.trim()],
+      [SUCCESS_ENVELOPE.trim(), stray],
+    ]) {
+      expect(parseStreamEvents(stream.join("\n"), true)).toMatchObject({
+        malformed: true,
+        duplicateResult: false,
+        envelope: { status: "SUCCESS", response: "OK\n", usageKnown: true },
+      });
+    }
+  });
+
   it("distinguishes omitted usage from a malformed turn count or explicit usage", () => {
     const base = { status: "ERROR", num_turns: 0 };
     const parse = (result: object) =>

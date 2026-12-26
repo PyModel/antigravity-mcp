@@ -100,6 +100,49 @@ it.each([
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each([
+  ["unavailable", false],
+  ["unavailable", true],
+  ["exhausted", false],
+  ["exhausted", true],
+])(
+  "keeps the cooldowns of a failure that another one overtakes: %s, own read last %s",
+  async (state, ownLast) => {
+    const { inventory, usage, budget, accountQuota, cooldowns } = setup();
+    const second = pending<AccountQuota>();
+    const answer = () =>
+      state === "exhausted" ? group() : ({ available: false, reason: "offline" } as const);
+    const calls = [inventory.recordQuotaCooldown(flash, undefined, "HTTP 429", budget)];
+    await vi.advanceTimersByTimeAsync(0);
+    accountQuota.mockReturnValueOnce(second.promise);
+    calls.push(inventory.recordQuotaCooldown("gpt-oss-120b-medium", undefined, "HTTP 429", budget));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(accountQuota).toHaveBeenCalledTimes(2);
+    for (const read of ownLast ? [second, usage] : [usage, second]) {
+      read.finish(answer());
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await Promise.all(calls);
+    const seconds = Object.fromEntries(cooldowns.active().map((c) => [c.model, c.secondsLeft]));
+    expect(seconds[flash]).toBe(900);
+    expect(seconds[pro]).toBe(state === "exhausted" ? 600 : undefined);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("skips a model of a group known to be exhausted while a refresh runs", async () => {
+  const { inventory, usage, accountQuota } = setup();
+  usage.finish(group());
+  await inventory.accountQuota();
+  const refresh = pending<AccountQuota>();
+  accountQuota.mockReturnValueOnce(refresh.promise);
+  const refreshed = inventory.accountQuota(true);
+  expect(await inventory.coolingFor(pro)).toContain('group "Gemini" exhausted');
+  refresh.finish(group(1));
+  await refreshed;
+  expect(await inventory.coolingFor(pro)).toBeUndefined();
+});
+
 it.each(["usage", "listing"])("does not skip a route on invalidated %s", async (invalidated) => {
   const { inventory, usage, models, list, accountQuota } = setup();
   const skip = inventory.coolingFor(pro);

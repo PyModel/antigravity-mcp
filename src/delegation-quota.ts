@@ -208,7 +208,8 @@ export class QuotaInventory {
     }
     // The shared group comes first: it names the cause, and a model's own cooldown
     // is usually just that group's exhaustion recorded per model.
-    if (available && quota && quota === this.routingQuota()) {
+    // While a refresh runs, the last fresh answer still counts: it is what is known now.
+    if (available && quota && quota === this.lastAccountQuota()) {
       const exhausted = exhaustedGroupFor(model, available, quota, this.now());
       if (exhausted) {
         const when =
@@ -285,11 +286,12 @@ export class QuotaInventory {
       const listing = this.models.available({ restartOnInvalidation: false });
       const available = await Promise.race([listing, cutoff]);
       if (available !== stopped && !expired()) {
-        const usage = available ? this.cachedAccountQuota(true) : undefined;
-        const generation = this.quotaGeneration;
-        const quota = usage ? await Promise.race([usage, cutoff]) : undefined;
-        if (quota !== stopped && !expired()) {
-          if (generation === this.quotaGeneration) this.publishCooldowns(failure, quota, "attempt");
+        const usage = available
+          ? this.newestQuota(this.cachedAccountQuota(true))
+          : { quota: undefined };
+        const answer = await Promise.race([usage, cutoff]);
+        if (answer !== stopped && !expired()) {
+          if (answer) this.publishCooldowns(failure, answer.quota, "attempt");
           return;
         }
       }
@@ -298,6 +300,27 @@ export class QuotaInventory {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
     }
+  }
+
+  /** The usage read that counts now: the one under way, or else its fresh answer. */
+  private currentRead(): Promise<AccountQuota> | AccountQuota | null {
+    return this.quotaPending?.promise ?? this.routingQuota();
+  }
+
+  /**
+   * The answer of `read`, or of the read that replaced it meanwhile: a second failure starts
+   * a read of its own, which counts for the first one too. Undefined once invalidated.
+   */
+  private async newestQuota(
+    read: Promise<AccountQuota | undefined> | AccountQuota | null,
+  ): Promise<{ quota?: AccountQuota } | undefined> {
+    while (read) {
+      const generation = this.quotaGeneration;
+      const quota = await Promise.resolve(read).catch(() => undefined);
+      if (generation === this.quotaGeneration) return { quota };
+      read = this.currentRead();
+    }
+    return undefined;
   }
 
   /** Routing owns already-issued reads after the request stops waiting. */
@@ -309,18 +332,16 @@ export class QuotaInventory {
     try {
       // Never start another probe. A newer status refresh may have superseded
       // this attempt's usage read, or supplied it while listing was pending.
-      const generation = this.quotaGeneration;
-      const usage = this.quotaPending?.promise ?? this.routingQuota();
+      const usage = this.currentRead();
       if (!usage) return;
       const result = await Promise.race([
-        Promise.all([listing, usage]),
+        Promise.all([this.newestQuota(usage), listing]),
         new Promise<undefined>((resolve) => {
           timer = setTimeout(() => resolve(undefined), ROUTING_HANDOFF_MS).unref();
         }),
       ]);
-      if (!result || generation !== this.quotaGeneration) return;
-      const [, quota] = result;
-      this.publishCooldowns(failure, quota, "handoff");
+      const answer = result?.[0];
+      if (answer) this.publishCooldowns(failure, answer.quota, "handoff");
     } catch {
       // The original failure is final. A failed shared read leaves its direct backoff intact.
     } finally {
