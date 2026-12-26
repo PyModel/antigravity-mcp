@@ -226,6 +226,10 @@ describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
     try {
       await login(async () => "good-code").result;
       expect(markers()).toEqual([]);
+      writeFileSync(join(home, "no-link"), "");
+      await expect(login(vi.fn()).result).rejects.toThrow(/did not offer a sign-in link/);
+      expect(markers()).toEqual([]);
+      remove(join(home, "no-link"));
       const dialog = new AbortController();
       const { result } = login(() => {
         queueMicrotask(() => dialog.abort());

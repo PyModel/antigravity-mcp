@@ -31,7 +31,7 @@ function start<T extends ChildProcess>(launch: () => T) {
 }
 
 /** agy prints one sign-in link, then waits for the code on its input. */
-function signInLink(output: Readable) {
+function signInLink(output: Readable, closed: Promise<unknown>) {
   return new Promise<string>((resolve, reject) => {
     let text = "";
     const missing = () => reject(new PiError("Antigravity did not offer a sign-in link."));
@@ -42,7 +42,8 @@ function signInLink(output: Readable) {
       const link = /https:\/\/\S+(?=\s)/.exec(text)?.[0];
       if (link) resolve(link);
     });
-    output.once("close", missing);
+    // The output can close before Node records the exit, which the cleanup needs to know.
+    void closed.then(missing);
   });
 }
 
@@ -108,7 +109,7 @@ async function converse(ui: ProviderAuthInteraction, login: Login) {
     return Promise.race([work, stopped, late]).finally(() => clearTimeout(timer));
   };
   try {
-    const url = await within(30_000, signInLink(child.stdout));
+    const url = await within(30_000, signInLink(child.stdout, closed));
     ui.notify({
       type: "auth_url",
       url,
