@@ -88,7 +88,7 @@ export class QuotaInventory {
         }
         const ttlMs = value.available ? ACCOUNT_QUOTA_TTL_MS : ACCOUNT_QUOTA_ERROR_TTL_MS;
         this.quotaCache = { value, freshUntil: this.now() + ttlMs };
-        await this.reconcileWithQuota(value);
+        await this.reconcileWithQuota(value, generation);
         return value;
       } finally {
         settled = true;
@@ -102,22 +102,24 @@ export class QuotaInventory {
   }
 
   /**
-   * Clears stale multi-minute cooldowns when fresh `agy usage` shows a model's
-   * quota group has refreshed to ~100%, while leaving short transient burst
-   * backoffs (<= MIN_COOLDOWN_SEC) intact until they expire or a call succeeds.
+   * A full account bucket clears old estimates. A short burst backoff or an
+   * explicit model reset stays in force until expiry or a successful call.
    */
-  private async reconcileWithQuota(quota: AccountQuota): Promise<void> {
+  private async reconcileWithQuota(quota: AccountQuota, generation: number): Promise<void> {
     if (!quota.available) return;
     const active = this.cooldowns.active();
     if (active.length === 0) return;
     const available = await this.models.available();
-    if (!available) return;
+    if (!available || generation !== this.quotaGeneration) return;
     const full = new Set(fullQuotaModels(available, quota, this.now()));
     const stale = active
       .filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model))
       .map((entry) => entry.model);
     if (stale.length > 0) {
-      this.cooldowns.clear(stale, { minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1000 });
+      this.cooldowns.clear(stale, {
+        keepModelBackoffs: true,
+        minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1000,
+      });
     }
   }
 
@@ -192,9 +194,9 @@ export class QuotaInventory {
     resetSeconds: number | undefined,
     errorMessage: string,
   ): Promise<void> {
-    // Apply an immediate short provisional cooldown synchronously before awaiting
-    // `agy usage` so concurrent requests cannot stampede into the throttled model.
-    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC);
+    // Block concurrent launches before awaiting usage. A full shared bucket
+    // cannot override the reset time in the model's own terminal 429.
+    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC, "model_backoff");
     const available = await this.models.available();
     const quota = available ? await this.cachedAccountQuota(true) : undefined;
     const group =

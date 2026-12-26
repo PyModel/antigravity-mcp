@@ -63,6 +63,15 @@ try {
   assert.equal(packed?.id, `${pkg.name}@${pkg.version}`, "unexpected npm pack result");
   for (const file of [
     "dist/index.js",
+    "dist/pi-runtime.js",
+    "pi/extension.mjs",
+    "roam/README.md",
+    "roam/plugin.json",
+    "roam/contract.ts",
+    "roam/server.ts",
+    "roam/worker.ts",
+    "roam/web.tsx",
+    "docs/pi.md",
     "README.md",
     "AGENTS.md",
     "docs/multi-client-support.md",

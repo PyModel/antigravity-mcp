@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { canonical } from "../egress.js";
+import { PiError, PiCleanupError } from "./errors.js";
+
+const APP_DIR = "antigravity-cli";
+const MAX_BYTES = 8 * 1024 * 1024;
+
+function owned(file: Stats) {
+  return !process.getuid || process.getuid() === file.uid;
+}
+
+function privateFile(path: string, data: string) {
+  writeFileSync(path, data, { flag: "wx", mode: 0o600 });
+}
+
+// Publish a complete default atomically. Concurrent sessions may share the
+// login, but must never replace settings written by agy or the user.
+function checkSettings(home: string, create: boolean) {
+  const app = join(home, APP_DIR);
+  const settings = join(app, "settings.json");
+  try {
+    for (const dir of [home, app]) {
+      if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const info = lstatSync(dir);
+      if (
+        !info.isDirectory() ||
+        !owned(info) ||
+        (dir === home && process.platform !== "win32" && info.mode & 0o077)
+      ) {
+        throw new PiError(
+          "AGY_PI_HOME must be private (0700), owned by you and free of linked directories.",
+        );
+      }
+    }
+    if (create && !lstatSync(settings, { throwIfNoEntry: false })) {
+      const temp = join(app, randomUUID());
+      privateFile(temp, JSON.stringify({ toolPermission: "strict" }));
+      try {
+        linkSync(temp, settings);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      } finally {
+        unlinkSync(temp);
+      }
+    }
+    const info = lstatSync(settings);
+    if (info.isFile() && owned(info) && info.size <= MAX_BYTES) {
+      const data = JSON.parse(readFileSync(settings, "utf8"));
+      if (data?.toolPermission === "strict") return;
+    }
+  } catch (error) {
+    if (error instanceof PiError) throw error;
+    // Do not quote paths, settings or parser diagnostics to the host.
+  }
+  throw new PiError('The dedicated agy settings.json must set "toolPermission" to "strict".');
+}
+
+function loginHome(env: NodeJS.ProcessEnv) {
+  const user = env.HOME || env.USERPROFILE || homedir();
+  const path = env.AGY_PI_HOME ?? join(user, ".local", "share", "antigravity-mcp", "pi");
+  if (!isAbsolute(path)) throw new PiError("AGY_PI_HOME must be an absolute path.");
+  const home = resolve(path);
+  const profile = canonical(home);
+  if (profile === canonical(user) || profile === canonical(join(user, ".gemini"))) {
+    throw new PiError("Choose a dedicated AGY_PI_HOME separate from your user and Gemini homes.");
+  }
+  checkSettings(home, true);
+  return home;
+}
+
+function childEnv(env: NodeJS.ProcessEnv, root: string): NodeJS.ProcessEnv {
+  const home = join(root, "home");
+  const temp = join(root, "tmp");
+  for (const dir of [home, temp]) mkdirSync(dir, { mode: 0o700 });
+  const child: NodeJS.ProcessEnv = {
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: temp,
+    TEMP: temp,
+    TMP: temp,
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
+  for (const key of [
+    "PATH",
+    "Path",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "SystemRoot",
+    "WINDIR",
+    "PATHEXT",
+  ]) {
+    if (env[key] !== undefined) child[key] = env[key];
+  }
+  return child;
+}
+
+function quote(path: string) {
+  if (process.platform === "win32") {
+    if (/["!%]/.test(path)) throw new PiError("Cannot quote the native tool hook path.");
+    return '"' + path + '"';
+  }
+  return "'" + path.replaceAll("'", "'\\''") + "'";
+}
+
+// The ACP client requests a complete answer from the Antigravity agent.
+// Project access belongs to separate, explicitly scoped MCP delegations.
+function agentFiles(cwd: string, agent: string, system: string) {
+  const dir = join(cwd, ".agents", "agents", agent);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const deny = join(cwd, ".agents", "deny.cjs");
+  privateFile(
+    deny,
+    'process.stdout.write(JSON.stringify({decision:"deny",reason:"This session is text-only."}))',
+  );
+  const command = [quote(process.execPath), quote(deny)].join(" ");
+  const rule = { matcher: ".*", hooks: [{ type: "command", command }] };
+  privateFile(
+    join(cwd, ".agents", "hooks.json"),
+    JSON.stringify({ "deny-native": { PreToolUse: [rule] } }),
+  );
+  privateFile(
+    join(dir, "agent.md"),
+    [
+      "---",
+      "name: " + agent,
+      "description: Antigravity consultation in Pi",
+      "mainAgent: true",
+      "subagent: false",
+      "tools: []",
+      "skills: []",
+      "plugins: []",
+      "mcpServers: []",
+      "commandExecutionPolicy: sandbox",
+      "---",
+      system,
+      "",
+      "Answer the user as the Antigravity agent. Use only the supplied conversation. You have no project files or tools in this session.",
+      "",
+    ].join("\n"),
+  );
+}
+
+function checkLog(path: string, original: Stats) {
+  try {
+    const info = lstatSync(path);
+    if (
+      info.isFile() &&
+      info.dev === original.dev &&
+      info.ino === original.ino &&
+      info.size <= MAX_BYTES
+    ) {
+      const log = readFileSync(path, "utf8");
+      if (!/agent\b[^\r\n]{0,256}\bnot found,?\s+falling back to (?:the )?default/i.test(log))
+        return;
+      throw new PiError("Antigravity fell back to its default agent. The Pi agent is required.");
+    }
+  } catch (error) {
+    if (error instanceof PiError) throw error;
+  }
+  throw new PiError("Cannot check the private agy log for agent fallback.");
+}
+
+function removeWorkspace(root: string) {
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    throw new PiCleanupError("Cannot remove the private agy session directory.");
+  }
+}
+
+export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
+  let session: string | undefined;
+  try {
+    const home = loginHome(env);
+    const root = mkdtempSync(join(tmpdir(), "agy-pi-"));
+    session = root;
+    const cwd = join(root, "workspace");
+    const agent = "pi-" + randomUUID();
+    const log = join(root, "agy.log");
+    privateFile(log, "");
+    const original = lstatSync(log);
+    agentFiles(cwd, agent, system);
+    return {
+      cwd,
+      args: [
+        "acp",
+        "--gemini-dir",
+        home,
+        "--app-data-dir",
+        APP_DIR,
+        "--stdio",
+        "--sandbox",
+        "--disable-telemetry",
+        "--include-default-customizations=false",
+        "--agent",
+        agent,
+        "--log-file",
+        log,
+      ],
+      env: childEnv(env, root),
+      checkAgent: () => {
+        checkSettings(home, false);
+        checkLog(log, original);
+      },
+      dispose: () => removeWorkspace(root),
+    };
+  } catch (error) {
+    if (session) removeWorkspace(session);
+    if (error instanceof PiError) throw error;
+    throw new PiError(
+      "Cannot prepare a private agy workspace. Check AGY_PI_HOME and the temporary directory.",
+    );
+  }
+}

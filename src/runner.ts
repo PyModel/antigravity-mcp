@@ -31,7 +31,6 @@ import {
   assertCommandLineIsSendable,
   assertPromptIsSendable,
   buildArgs,
-  clipPartialOutput,
   commandFor,
   makeLogPath,
 } from "./runner-args.js";
@@ -347,19 +346,6 @@ function answerOf(
   return stdout.trim();
 }
 
-function waitWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | void> {
-  let timer: NodeJS.Timeout | undefined;
-  return Promise.race([
-    promise,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
-      timer.unref?.();
-    }),
-  ]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-  });
-}
-
 function outputFormatFor(req: RunRequest, caps: Capabilities): "json" | "stream-json" | undefined {
   if (!caps.has("--output-format")) return undefined;
   return req.onProgress ||
@@ -423,13 +409,11 @@ export async function runAgy(
   let budgetHit: "tokens" | "cache_read" | undefined;
   let streamedUsage: AgyUsage | undefined;
   let trailingLog = "";
-  let child: AgyProcess | undefined;
   let untrack: (() => void) | undefined;
-  let exited = false;
-  let reapWaited = false;
-  let killStartedAt: number | undefined;
+  let cancelled = false;
   let treeKillUnconfirmed = false;
   let streamedText = "";
+  let malformedStream = false;
   let modelStreamedText = false;
   let streamedConversationId: string | undefined;
   let outputFailure: OutputLimitError | undefined;
@@ -470,12 +454,11 @@ export async function runAgy(
     throw markNotStarted(new Error("Execution deadline reached before launch."));
   const finished = await new Promise<{ stdout: string; stderr: string; code: number | null }>(
     (resolve, reject) => {
-      child = spawnAgy(command.file, command.args, {
+      const proc = spawnAgy(command.file, command.args, {
         cwd: req.cwd,
         ...(req.env ? { env: req.env } : {}),
         ...(req.baseEnv ? { baseEnv: req.baseEnv } : {}),
       });
-      const proc = child;
       if (typeof proc.pid === "number" && Number.isInteger(proc.pid) && proc.pid > 0) {
         try {
           req.onSpawn?.({
@@ -494,7 +477,7 @@ export async function runAgy(
       let polling = false;
       let streamCursor = 0;
       let streamRest = "";
-      let escalate: NodeJS.Timeout | undefined;
+      let stopping = false;
       const timers: NodeJS.Timeout[] = [];
 
       const hasUpstreamProgress = () =>
@@ -507,24 +490,22 @@ export async function runAgy(
         }
       };
 
-      const killChild = () => {
-        if (exited) return true;
-        killStartedAt ??= Date.now();
-        const stopped = proc.kill("SIGTERM");
-        if (stopped === false) treeKillUnconfirmed = true;
-        escalate ??= setTimeout(() => {
-          if (!exited) proc.kill("SIGKILL");
-        }, killGraceMs);
-        escalate.unref?.();
-        return stopped;
-      };
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
+      // A stop signal is not EOF. A child can still report a tool call or its
+      // entire result while exiting. Only finish() drains and seals the stream.
+      const stopChild = () => {
+        if (stopping || settled) return;
+        stopping = true;
         clearInterval(poller);
-        for (const t of timers) clearTimeout(t);
-        req.signal?.removeEventListener("abort", onAbort);
-        fn();
+        if (proc.kill("SIGTERM") === false) treeKillUnconfirmed = true;
+        timers.push(
+          setTimeout(() => {
+            if (proc.kill("SIGKILL") === false) treeKillUnconfirmed = true;
+          }, killGraceMs),
+          setTimeout(() => {
+            treeKillUnconfirmed = true;
+            finish(null);
+          }, reapMs),
+        );
       };
 
       const drainProgress = (eof = false) => {
@@ -542,9 +523,9 @@ export async function runAgy(
         } else {
           return;
         }
-        const toParse = eof && chunk && !chunk.endsWith("\n") ? `${chunk}\n` : chunk;
-        const { events, rest } = parseStreamEvents(toParse);
+        const { events, rest, malformed } = parseStreamEvents(chunk, eof);
         streamRest = rest;
+        malformedStream ||= malformed;
         for (const ev of events) {
           if (ev.kind === "init") {
             if (ev.conversationId && ev.conversationId !== streamedConversationId) {
@@ -589,26 +570,33 @@ export async function runAgy(
           if (hit) {
             tokenBudgetExceeded = true;
             budgetHit = hit;
-            if (!exited && !settled) {
-              killChild();
-              timers.push(
-                setTimeout(() => {
-                  reapWaited = true;
-                  drainProgress(true);
-                  finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
-                }, reapMs),
-              );
-            }
-            return;
+            stopChild();
           }
         }
       };
 
-      const stopForOutputLimit = (failure: OutputLimitError) => {
-        outputFailure ??= failure;
+      const finish = (code: number | null, error?: NodeJS.ErrnoException) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(poller);
+        for (const timer of timers) clearTimeout(timer);
+        const limit = outputLimitOf(proc);
+        if (limit) {
+          if (limit.treeSignalSent === false) treeKillUnconfirmed = true;
+          outputFailure ??= new OutputLimitError(limit.source, limit.limitBytes, req.model);
+        }
         drainProgress(true);
-        if (!exited) killChild();
-        finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+        req.signal?.removeEventListener("abort", onAbort);
+        if (error && !stopping && !outputFailure) {
+          void spawnFailure(error, req.cwd, cfg.agyPath).then((failure) => {
+            if (error.syscall?.startsWith("spawn")) markNotStarted(failure);
+            reject(failure);
+          });
+          return;
+        }
+        // A kill error can resolve wait() before the process exits.
+        if (error) treeKillUnconfirmed = true;
+        resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code });
       };
 
       const spawnedAt = Date.now();
@@ -616,12 +604,13 @@ export async function runAgy(
       let lastStdoutLen = 0;
       let lastStderrLen = 0;
       const poller = setInterval(async () => {
-        if (polling || settled) return;
+        if (polling || stopping || settled) return;
         polling = true;
         try {
           const limit = outputLimitOf(proc);
           if (limit) {
-            stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
+            outputFailure = new OutputLimitError(limit.source, limit.limitBytes, req.model);
+            stopChild();
             return;
           }
           const curOutLen = proc.stdout().length + (proc.stdoutDropped?.() ?? 0);
@@ -632,13 +621,14 @@ export async function runAgy(
             lastActivityAt = Date.now();
           }
           drainProgress();
+          if (stopping) return;
           disarmAuthWatch();
           const appended = await tail.read();
           if (appended) {
             lastActivityAt = Date.now();
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           }
-          if (settled) return;
+          if (stopping || settled) return;
           // Headless agy prints an interactive OAuth URL on stderr and ignores
           // `--print-timeout`, hanging 60s on closed stdin. Abort immediately.
           // Note: agy emits a local `init` event (with conversation_id) before
@@ -659,9 +649,7 @@ export async function runAgy(
               `agy prompted for interactive sign-in (stdin is closed in headless MCP mode). ${SIGN_IN_ADVICE}`,
               req.model,
             );
-            drainProgress(true);
-            if (!exited) killChild();
-            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           // agy can sit on a failed login for minutes before exiting. Under stream-json,
@@ -697,9 +685,7 @@ export async function runAgy(
               `agy reported an authentication failure before the run started: ${shown}`,
               req.model,
             );
-            drainProgress(true);
-            if (!exited) killChild();
-            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           // agy retries a 429 itself, for as long as the run lasts. A quota line, then
@@ -726,9 +712,7 @@ export async function runAgy(
             earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
               finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
             });
-            drainProgress(true);
-            if (!exited) killChild();
-            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
           if (
@@ -737,13 +721,14 @@ export async function runAgy(
             Date.now() - lastActivityAt >= idleStallMs
           ) {
             idleStalled = true;
-            drainProgress(true);
-            if (!exited) killChild();
-            finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: null }));
+            stopChild();
             return;
           }
         } catch (error) {
-          if (error instanceof OutputLimitError) stopForOutputLimit(error);
+          if (error instanceof OutputLimitError) {
+            outputFailure ??= error;
+            stopChild();
+          }
         } finally {
           polling = false;
         }
@@ -752,62 +737,19 @@ export async function runAgy(
       timers.push(
         setTimeout(
           () => {
-            if (!exited) killChild();
+            if (stopping) return;
             timedOut = true;
-            timers.push(
-              setTimeout(() => {
-                reapWaited = true;
-                drainProgress(true);
-                finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code: 0 }));
-              }, reapMs),
-            );
+            stopChild();
           },
           Math.max(0, runDeadline + graceMs - Date.now()),
         ),
       );
 
       const onAbort = () => {
-        const stopped = exited ? true : killChild();
-        drainProgress(true);
-        const envelope = outputFormat ? parseEnvelope(proc.stdout()) : null;
-        const partial = answerOf(envelope, proc.stdout(), outputFormat, streamedText);
-        const spent = spentUsage(envelope, streamedUsage);
-        finish(() =>
-          reject(
-            Object.assign(new AgyFailure("agy_error", "agy run cancelled by client.", req.model), {
-              ...(stopped === false ? { treeKillUnconfirmed: true } : {}),
-              usageKnown: envelope?.usageKnown ?? false,
-              ...(spent ? { usage: spent } : {}),
-              ...(envelope ? { numTurns: envelope.numTurns } : {}),
-              conversationId:
-                envelope?.conversationId ?? streamedConversationId ?? req.conversationId,
-              finishedReason: "interrupted",
-              ...(partial ? { partialOutput: clipPartialOutput(partial, cfg.redact) } : {}),
-            }),
-          ),
-        );
+        cancelled = true;
+        stopChild();
       };
-      void proc.wait().then(async ({ code, error }) => {
-        exited = true;
-        if (escalate) clearTimeout(escalate);
-        if (settled) return;
-        const limit = outputLimitOf(proc);
-        if (limit) {
-          if (limit.treeSignalSent === false) treeKillUnconfirmed = true;
-          stopForOutputLimit(new OutputLimitError(limit.source, limit.limitBytes, req.model));
-          return;
-        }
-        drainProgress(true);
-        if (error) {
-          const failure = await spawnFailure(error, req.cwd, cfg.agyPath);
-          // Only a failed spawn proves agy never ran; the child also emits
-          // "error" when a kill fails after it started.
-          if (error.syscall?.startsWith("spawn")) markNotStarted(failure);
-          finish(() => reject(failure));
-          return;
-        }
-        finish(() => resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code }));
-      });
+      void proc.wait().then(({ code, error }) => finish(code, error));
       if (req.signal?.aborted) {
         onAbort();
         return;
@@ -815,11 +757,6 @@ export async function runAgy(
       req.signal?.addEventListener("abort", onAbort, { once: true });
     },
   ).finally(async () => {
-    if (child && !exited && !reapWaited) {
-      const remaining =
-        killStartedAt === undefined ? reapMs : Math.max(0, reapMs - (Date.now() - killStartedAt));
-      if (remaining > 0) await waitWithTimeout(child.wait(), remaining);
-    }
     untrack?.();
     try {
       trailingLog = appendTail(trailingLog, await tail.flush(), MAX_TRAILING_LOG_CHARS).text;
@@ -842,6 +779,8 @@ export async function runAgy(
     }
   }
   return settleRunResult({
+    malformedStream,
+    cancelled,
     treeKillUnconfirmed,
     req,
     cfg,

@@ -14,6 +14,8 @@ import { clipPartialOutput } from "./runner-args.js";
 import type { RunRequest, RunResult } from "./runner.js";
 
 export interface SettleRunInput {
+  malformedStream: boolean;
+  cancelled: boolean;
   treeKillUnconfirmed: boolean;
   req: RunRequest;
   cfg: Config;
@@ -76,25 +78,34 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     ? { numTurns: envelope.numTurns, deniedActions: envelope.deniedActions }
     : {};
 
-  if (outputFailure || input.treeKillUnconfirmed) {
+  const stoppedMeta = {
+    ...(spent ? { usage: spent } : {}),
+    ...(details ? { details } : {}),
+    usageKnown: envelope?.usageKnown ?? false,
+    ...partialMeta,
+    ...envelopeTurns,
+    ...(envelope?.structuredOutput === undefined
+      ? {}
+      : { structuredOutput: envelope.structuredOutput }),
+  };
+
+  if (outputFailure || input.treeKillUnconfirmed || input.cancelled) {
     const failure =
       outputFailure ??
       Object.assign(
         new AgyFailure(
           "agy_error",
-          "Child process termination unconfirmed. Inspect the workspace before retrying.",
+          input.treeKillUnconfirmed
+            ? "Child process termination unconfirmed. Inspect the workspace before retrying."
+            : "agy run cancelled by client.",
           req.model,
         ),
         { finishedReason: "interrupted" },
       );
     throw Object.assign(failure, {
       ...(input.treeKillUnconfirmed ? { treeKillUnconfirmed: true } : {}),
-      ...(spent ? { usage: spent } : {}),
-      ...(details ? { details } : {}),
-      usageKnown: envelope?.usageKnown ?? false,
-      ...partialMeta,
-      ...(outputFailure ? sessionMeta : conversationId ? { conversationId } : {}),
-      ...envelopeTurns,
+      ...stoppedMeta,
+      ...(outputFailure || input.cancelled || conversationId ? sessionMeta : {}),
     });
   }
 
@@ -115,36 +126,31 @@ export function settleRunResult(input: SettleRunInput): RunResult {
         req.model,
       ),
       {
-        ...(spent ? { usage: spent } : {}),
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...partialMeta,
+        ...stoppedMeta,
         ...sessionMeta,
         finishedReason: "token_budget_exceeded",
-        ...envelopeTurns,
       },
     );
   }
-  if (earlyAuthFailure) throw earlyAuthFailure;
 
   // Cached reads are billed separately and may be nonzero even with a zero total.
-  const noSpend = !spent || Object.values(spent).every((count) => count === 0);
-  const envelopeZeroTurn =
-    envelope !== null &&
-    envelope.numTurnsKnown === true &&
-    envelope.numTurns === 0 &&
-    envelope.deniedActions.length === 0 &&
-    envelope.structuredOutput === undefined &&
+  const noWork =
+    !input.malformedStream &&
     !anyNonUserStep &&
-    !answer &&
-    noSpend;
-  const earlyQuotaZeroTurn =
-    envelope === null &&
-    outputFormat === "stream-json" &&
     !upstreamAlive &&
-    !anyNonUserStep &&
     modelSteps === 0 &&
     !answer &&
-    noSpend;
+    (!spent || Object.values(spent).every((count) => count === 0)) &&
+    !envelope?.numTurns &&
+    !envelope?.deniedActions.length &&
+    envelope?.structuredOutput === undefined;
+  if (earlyAuthFailure) {
+    // An init event on its own does not establish a resumable conversation.
+    if (noWork) throw earlyAuthFailure;
+    throw Object.assign(earlyAuthFailure, stoppedMeta, sessionMeta);
+  }
+  const envelopeZeroTurn = noWork && envelope?.numTurnsKnown === true && envelope.numTurns === 0;
+  const earlyQuotaZeroTurn = noWork && envelope === null && outputFormat === "stream-json";
 
   // If idle_timeout_sec / AGY_IDLE_STALL_SEC fired before authStallMs or quotaStallMs,
   // resolve the underlying auth/quota failure so cooldowns, failover, and sign-in advice still trigger (`S9`).
@@ -183,11 +189,9 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     const zeroTurn = envelopeZeroTurn || earlyQuotaZeroTurn;
     const zeroMeta = { noExecution: zeroTurn, ...(!envelope && zeroTurn ? { numTurns: 0 } : {}) };
     throw Object.assign(earlyQuotaFailure, {
-      ...(spent ? { usage: spent } : {}),
-      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
-      ...partialMeta,
+      ...stoppedMeta,
       ...sessionMeta,
-      ...envelopeTurns,
+      usageKnown: stoppedMeta.usageKnown || zeroTurn,
       ...zeroMeta,
     });
   }
@@ -216,17 +220,11 @@ export function settleRunResult(input: SettleRunInput): RunResult {
     const zeroTurn = envelopeZeroTurn || (idleStalled && earlyQuotaZeroTurn);
     const zeroMeta = { noExecution: zeroTurn, ...(!envelope && zeroTurn ? { numTurns: 0 } : {}) };
     throw Object.assign(quotaErr ?? new AgyFailure(failure.kind, failure.message, req.model), {
-      ...(spent ? { usage: spent } : {}),
-      ...(details ? { details } : {}),
-      usageKnown: Boolean(envelope?.usageKnown) || zeroTurn,
-      ...partialMeta,
+      ...stoppedMeta,
+      usageKnown: stoppedMeta.usageKnown || zeroTurn,
       ...(resumable ? { conversationId: resumable } : {}),
       ...(finishedReason ? { finishedReason } : {}),
-      ...envelopeTurns,
       ...zeroMeta,
-      ...(envelope?.structuredOutput === undefined
-        ? {}
-        : { structuredOutput: envelope.structuredOutput }),
     });
   };
 
@@ -249,12 +247,9 @@ export function settleRunResult(input: SettleRunInput): RunResult {
         req.model,
       ),
       {
-        ...(spent ? { usage: spent } : {}),
-        usageKnown: Boolean(envelope?.usageKnown),
-        ...partialMeta,
+        ...stoppedMeta,
         ...sessionMeta,
         finishedReason: "idle_stall",
-        ...envelopeTurns,
       },
     );
   }

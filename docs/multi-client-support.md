@@ -163,11 +163,14 @@ the project to analyze.
 
 ## Pi
 
+For Pi CLI and Pi Roam 1.12.0, see [Antigravity in Pi](pi.md) for the optional model picker,
+the separate account setup, and Roam MCP configuration. This section covers Pi CLI tool delegation.
+
 Pi added MCP support as a **built-in extension in version 0.99.0 on
 September 29, 2026**. Use a current Pi release for the configuration below; older
 releases require an upgrade or a separately installed adapter with its own setup.
 See the [official changelog](https://pi.dev/changelog) and
-[MCP guide](https://docs.pi.dev/latest/mcp).
+[MCP guide](https://docs.earendil.com/pi/latest/mcp).
 
 Merge this into `~/.pi/agent/mcp.json` for user scope, or `.pi/mcp.json` for a
 trusted project:
@@ -493,7 +496,7 @@ Baseline client docs were checked on **2026-11-21**; native plugin manifests,
 `skills.sh` discovery, and local CLI syntax (`agy 1.5.26`, `claude 2.1.339`,
 `codex-cli 0.174.0`, `opencode v2.4.5`, `pi 1.8.0`) were verified on **2026-12-08**:
 
-- Pi: [MCP servers](https://docs.pi.dev/latest/mcp),
+- Pi: [MCP servers](https://docs.earendil.com/pi/latest/mcp),
   [CLI commands](https://docs.pi.dev/latest/cli), and
   [0.99.0 release notes, September 29, 2026](https://pi.dev/changelog).
 - OpenCode: [MCP servers](https://opencode.ai/docs/mcp-servers/),

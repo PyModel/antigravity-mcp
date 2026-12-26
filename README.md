@@ -21,6 +21,8 @@
 
 **Connect your coding agent to Antigravity models for research, code review, and implementation.** Use Pi, OpenCode, Codex, Claude Code, or another client that can launch a local MCP stdio server. Your host keeps its own model and workflow; delegated work runs through the authenticated Antigravity CLI (`agy`).
 
+**Pi CLI and Pi Roam** also support [full-turn Antigravity consultations](docs/pi.md) in their model pickers. Use a dedicated private login (`AGY_PI_HOME`) for text questions. Use MCP delegation for project work.
+
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
 **Package:** `@pymodel/antigravity-mcp@2.14.2`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
@@ -359,6 +361,8 @@ node scripts/install-skills.mjs --dir /absolute/path/to/your/agent/skills
 ### Saved preferences and cooldowns
 
 New preference writes go to `$XDG_CONFIG_HOME/antigravity-mcp/preferences.json`, normally `~/.config/antigravity-mcp/preferences.json`. If that file is absent, the bridge reads the previous `claude-agy-mcp/preferences.json` in the same config root. An existing new file takes precedence, including an explicit cleared preference; an old choice cannot silently reappear after clearing it.
+
+A direct model rate limit remains active through its stated reset even when a shared quota probe reports a full bucket. A successful pinned run can clear it early. Restart older bridge processes after upgrading so they also recognize these records.
 
 New cooldown records go to `$XDG_CACHE_HOME/antigravity-mcp/`, normally `~/.cache/antigravity-mcp/`. The bridge reads cooldowns from both the new and previous `claude-agy-mcp` cache locations and keeps the later expiry when they disagree. It rereads legacy records so an older process's subsequent lockout remains visible.
 

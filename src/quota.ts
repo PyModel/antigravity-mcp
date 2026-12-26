@@ -114,36 +114,66 @@ export class QuotaError extends Error {
   }
 }
 
+export type CooldownSource = "estimate" | "model_backoff";
+
+export interface CooldownClearOptions {
+  /** A full group cannot overrule a terminal reset or its minimum burst backoff. */
+  keepModelBackoffs?: boolean;
+  /** Only clear cooldown records whose expiry exceeds `minUntilMs` (protects concurrent short backoffs). */
+  minUntilMs?: number;
+}
+
 /**
  * Where cooldowns live between calls. The default keeps them in memory; the file
  * store shares them across every MCP client on the machine, so Claude Code and
  * Cursor do not each re-burn a call rediscovering the same 429.
  */
-export interface CooldownClearOptions {
-  /** Only clear cooldown records whose expiry exceeds `minUntilMs` (protects concurrent short backoffs). */
-  minUntilMs?: number;
-}
-
 export interface CooldownStore {
   load(): Record<string, number>;
   /** `entries` is every live cooldown as of `now` (epoch ms); anything older has expired. */
   save(entries: Record<string, number>, now: number): void;
+  /** Extend only the named model. Other clients may have cleared unrelated records. */
+  record(model: string, until: number, now: number, source: CooldownSource): void;
   /** Removes recorded cooldowns for specific models (e.g. after quota refresh or a successful run). */
-  clear?(models: readonly string[], opts?: CooldownClearOptions): void;
+  clear(models: readonly string[], opts?: CooldownClearOptions): void;
 }
 
 export class MemoryCooldownStore implements CooldownStore {
-  private entries: Record<string, number> = {};
+  private readonly estimates = new Map<string, number>();
+  private readonly backoffs = new Map<string, number>();
+
   load(): Record<string, number> {
-    return { ...this.entries };
+    const entries = new Map(this.estimates);
+    for (const [model, until] of this.backoffs) {
+      entries.set(model, Math.max(entries.get(model) ?? 0, until));
+    }
+    return Object.fromEntries(entries);
   }
+
   save(entries: Record<string, number>): void {
-    this.entries = { ...entries };
+    this.estimates.clear();
+    this.backoffs.clear();
+    for (const [model, until] of Object.entries(entries)) this.estimates.set(model, until);
   }
+
+  record(model: string, until: number, now: number, source: CooldownSource): void {
+    for (const records of [this.estimates, this.backoffs]) {
+      for (const [key, expiry] of records) if (expiry <= now) records.delete(key);
+    }
+    const records = source === "model_backoff" ? this.backoffs : this.estimates;
+    records.set(model, Math.max(records.get(model) ?? 0, until));
+  }
+
   clear(models: readonly string[], opts?: CooldownClearOptions): void {
     const min = opts?.minUntilMs;
     for (const model of models) {
-      if (min === undefined || (this.entries[model] ?? 0) > min) delete this.entries[model];
+      if (min === undefined || (this.estimates.get(model) ?? 0) > min) this.estimates.delete(model);
+      if (
+        !opts?.keepModelBackoffs &&
+        (min === undefined || (this.backoffs.get(model) ?? 0) > min)
+      ) {
+        this.backoffs.delete(model);
+      }
     }
   }
 }
@@ -160,32 +190,15 @@ export class CooldownRegistry {
     return Object.fromEntries(Object.entries(this.store.load()).filter(([, until]) => until > t));
   }
 
-  set(model: string, resetSeconds: number | undefined): void {
-    const entries = this.live();
+  set(model: string, resetSeconds: number | undefined, source: CooldownSource = "estimate"): void {
     const t = this.now();
     const duration = Number.isFinite(resetSeconds) ? resetSeconds! : DEFAULT_COOLDOWN_SEC;
-    entries[model] = Math.max(entries[model] ?? 0, t + Math.max(duration, MIN_COOLDOWN_SEC) * 1000);
-    this.store.save(entries, t);
+    this.store.record(model, t + Math.max(duration, MIN_COOLDOWN_SEC) * 1000, t, source);
   }
 
   /** Clears recorded cooldowns for `models` once fresh quota or a live success proves they are ready. */
   clear(models: readonly string[], opts?: CooldownClearOptions): void {
-    if (models.length === 0) return;
-    if (this.store.clear) {
-      this.store.clear(models, opts);
-      return;
-    }
-    const min = opts?.minUntilMs;
-    const remove = new Set(models);
-    const entries = this.live();
-    let changed = false;
-    for (const key of Object.keys(entries)) {
-      if (remove.has(key) && (min === undefined || (entries[key] ?? 0) > min)) {
-        delete entries[key];
-        changed = true;
-      }
-    }
-    if (changed) this.store.save(entries, this.now());
+    if (models.length) this.store.clear(models, opts);
   }
 
   // Own keys only: an inherited name such as "toString" is not a cooldown (QUO-5).

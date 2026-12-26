@@ -223,15 +223,42 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
 /**
  * Decodes whole NDJSON lines, returning the events and the unconsumed remainder
  * so a caller can feed it growing output without splitting a line in half.
+ * At EOF the last line is final, even if it has no terminating newline.
+ * Keep malformed records visible to callers deciding whether replay is safe.
  */
-export function parseStreamEvents(chunk: string): { events: StreamEvent[]; rest: string } {
+export function parseStreamEvents(
+  chunk: string,
+  eof = false,
+): {
+  events: StreamEvent[];
+  rest: string;
+  malformed: boolean;
+} {
   const lines = chunk.split("\n");
-  const rest = lines.pop() ?? "";
+  const rest = eof ? "" : (lines.pop() ?? "");
   const events: StreamEvent[] = [];
-  for (const line of lines) {
+  let malformed = false;
+  for (const [index, line] of lines.entries()) {
     const o = decodeObject(line);
-    const ev = o && streamEvent(o);
-    if (ev) events.push(ev);
+    if (!o) {
+      // agy can prefix a startup error with human-readable diagnostics.
+      // A damaged JSON record or a fragment left at EOF is ambiguous.
+      if (
+        line.includes("{") ||
+        line.includes('"step_update"') ||
+        (eof && index === lines.length - 1 && line.trim())
+      )
+        malformed = true;
+      continue;
+    }
+    const ev = streamEvent(o);
+    if (ev) {
+      events.push(ev);
+      if (ev.kind === "step" && !ev.stepType) malformed = true;
+    } else if ("event" in o || typeof o.status !== "string") {
+      // The CLI can also emit a bare result envelope in stream mode.
+      malformed = true;
+    }
   }
-  return { events, rest };
+  return { events, rest, malformed };
 }

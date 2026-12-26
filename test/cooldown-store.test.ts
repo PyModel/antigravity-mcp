@@ -1,5 +1,13 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -216,6 +224,48 @@ describe("FileCooldownStore across writers", () => {
 });
 
 describe("CooldownRegistry over a file store", () => {
+  it("never restores a peer's cleared cooldown when a different model fails", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      const open = () => new CooldownRegistry(new FileCooldownStore(dir), () => 0);
+      const a = open();
+      const b = open();
+      a.set("Flash", 600);
+      expect(b.cooling("Flash")).toBe(true);
+      b.clear(["Flash"]);
+      expect(open().cooling("Flash")).toBe(false);
+      a.set("Pro", 120);
+      expect(open().active()).toEqual([{ model: "Pro", secondsLeft: 120 }]);
+      expect(a.cooling("Flash")).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps failed writes local until recovery, then honors clears from another writer", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      let writable = false;
+      const writer = new FileCooldownStore(dir, undefined, {
+        rename: (from, to) => {
+          if (!writable) throw new Error("cache unavailable");
+          renameSync(from, to);
+        },
+      });
+      const peer = new FileCooldownStore(dir);
+      writer.save({ Flash: 600 }, 0);
+      expect(writer.load()).toEqual({ Flash: 600 });
+      expect(peer.load()).toEqual({});
+      writable = true;
+      writer.save({ Pro: 120 }, 0);
+      expect(peer.load()).toEqual({ Flash: 600, Pro: 120 });
+      peer.clear(["Flash"]);
+      expect(writer.load()).toEqual({ Pro: 120 });
+    } finally {
+      cleanup();
+    }
+  });
+
   it("survives a restart: a second registry sees the first one's cooldown", () => {
     const { dir, cleanup } = scratch();
     try {

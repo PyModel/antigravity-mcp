@@ -1,0 +1,107 @@
+# Antigravity in Pi CLI and Pi Roam
+
+Choose the integration that matches the task. Both can coexist on a personal machine.
+
+| Task                                                                 | Integration      | How to start                                                                                                                |
+| -------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Work on a project, review files, run tests or keep a long job        | MCP delegation   | Keep your usual Pi agent. [Configure MCP](multi-client-support.md#pi) and ask it to call `delegate` with an explicit `cwd`. |
+| Ask the Antigravity agent a question about the supplied conversation | ACP consultation | Select Antigravity in the [CLI](#pi-cli) or [Roam](../roam/README.md) model picker.                                         |
+
+The picker opens an isolated Antigravity agent for a complete text turn. It has no project access through Pi.
+It cannot execute Pi tools, continue a pending tool call, or use a tool request as an answer.
+For work that needs tools, select your regular Pi agent and delegate to Antigravity over MCP.
+MCP run IDs, quota routing, follow-ups and write controls apply to those delegated tasks.
+
+Use your own account. Review [Google’s terms](https://antigravity.google/terms/) and
+[the FAQ](https://antigravity.google/docs/faq/) first. Google describes supported ACP clients and
+delegated tasks. It prohibits pooling individual accounts and using the harness as a raw model proxy for another agent loop.
+This independent integration uses the unmodified CLI. Google has not certified it.
+
+## Pi CLI
+
+Use Pi 1.12.0 with Node.js 22.19 or later. Use Node.js 24 or later for the repository build.
+The instructions below use a local checkout. The provider requires the `agy acp` command and
+its model configuration options. Check `agy acp --help` first. Set `AGY_PATH` to an absolute executable
+path if your host cannot find `agy`.
+
+1. Build from the repository root and create a private login directory.
+
+   ```sh
+   npm ci
+   npm run build
+   export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
+   mkdir -p -m 700 "$AGY_PI_HOME"
+   ```
+
+2. Sign in through Antigravity for this profile.
+
+   ```sh
+   agy acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
+   ```
+
+   Both hosts use that default directory. For a different directory, set the same absolute
+   `AGY_PI_HOME` in each host. Do not point it at your normal Gemini profile. The adapter creates
+   `antigravity-cli/settings.json` with `"toolPermission": "strict"` when absent.
+   If the dedicated file exists, check that it contains this setting. The adapter rejects invalid
+   settings and leaves existing files unchanged.
+
+3. Load the package and list this account's current models.
+
+   ```sh
+   pi -e "$PWD" --list-models antigravity
+   pi -e "$PWD" --model "antigravity/<id>"
+   ```
+
+   Replace `<id>` with a listed ID. For persistent loading run `pi install "$PWD"`, then restart Pi
+   and use `/model`. Run `/reload` after changing the login. Offline startup skips discovery.
+   Missing models never cause this adapter to substitute another model or effort.
+
+## Pi Roam
+
+Follow the [Roam plugin guide](../roam/README.md) for the experimental Pi Roam 1.12.0 plugin API.
+Use a single-user Pi. Only the owner can create the provider. Granting another person access anywhere
+on that Pi blocks new provider requests. The server and worker need the same dedicated local account.
+
+For separate MCP delegation, use a trusted machine's `~/.config/pi/mcp.json` or enable the project's
+`.pi/mcp.json` in Roam. Example for a local build on that machine
+
+```json
+{
+  "mcpServers": {
+    "antigravity": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/antigravity-mcp/dist/index.js"],
+      "cwd": "/absolute/path/to/project"
+    }
+  }
+}
+```
+
+Use absolute paths and restrict access to the account owner. The MCP process uses the machine's
+ordinary `agy` login. Prefer asynchronous calls for long tasks and use `get_run` to check the result.
+See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
+
+## Privacy and failure handling
+
+- Each consultation starts a fresh `agy acp` process with a private temporary workspace. Discovery
+  opens a session without a model prompt. Before sending a question the adapter verifies the model
+  and reasoning level against that session. The adapter never reads or forwards a login token.
+- Pi supplies its current instructions and conversation, including prior tool arguments and results.
+  Hidden thoughts and tool metadata stay out of the prompt. Treat the whole conversation as data sent
+  to Google. The credential filter is a safeguard and cannot recognize every secret. The provider deletes
+  the temporary workspace on exit. Antigravity can retain state in its dedicated profile.
+- Images, deferred requests and inputs over 180,000 UTF-8 bytes fail before dispatch. Use `/compact`
+  or start a new conversation. The catalog uses conservative planning values of 32,768 context tokens
+  and 8,192 output tokens. Zero prices mean unknown subscription cost.
+- Discovery has 15 seconds. A prompt has up to ten minutes or a shorter host deadline.
+  Output is bounded to 8 MiB of ACP traffic. The adapter checks the full reply before displaying text
+  so it can redact credentials split across messages. Cancellation stops the local process tree.
+  An interrupted request may have consumed quota. The adapter never resubmits it automatically.
+
+## Verification
+
+Run `npm run build`, `npm test` and `npm run test:pi-hosts`. The last command requires Node.js 26.15.1+
+and installs the pinned CLI and Roam test versions into a temporary directory. It checks the npm
+tarball against both hosts using a simulated ACP process. It does not sign in or spend model quota.
+See the [Pi provider contract](https://docs.earendil.com/pi/latest/custom-provider) and
+[Antigravity ACP guide](https://antigravity.google/docs/acp/).

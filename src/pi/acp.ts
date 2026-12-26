@@ -1,0 +1,182 @@
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
+import { agyProcessOptions, signalAgyProcess } from "../agy-process.js";
+import { prepareWorkspace } from "./workspace.js";
+import { PiError, PiCleanupError } from "./errors.js";
+
+type Row = Record<string, unknown>;
+type Child = ChildProcessByStdio<Writable, Readable, null>;
+export function record(value: unknown): Row {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new PiError("Invalid ACP object.");
+  return value as Row;
+}
+
+async function* frames(pipe: Readable) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let buffer = "";
+  let bytes = 0;
+  for await (const chunk of pipe) {
+    bytes += chunk.length;
+    if (bytes > 8 * 1024 * 1024)
+      throw new PiError("Antigravity exceeded the session output limit.");
+    buffer += decoder.decode(chunk, { stream: true });
+    let index;
+    while ((index = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      if (!line.trim()) continue;
+      let frame: Row;
+      try {
+        frame = record(JSON.parse(line));
+      } catch {
+        throw new PiError("Invalid ACP frame.");
+      }
+      if (frame.jsonrpc !== "2.0") throw new PiError("Unsupported ACP envelope.");
+      yield frame;
+    }
+  }
+  throw new PiError("Antigravity closed the ACP stream before completing the request.");
+}
+
+interface Events {
+  update: (update: Row) => void;
+}
+
+// Exactly one request is outstanding. Permission requests terminate the
+// session without execution, even when Pi has a tool with the same name.
+function connection(child: Child, signal: AbortSignal) {
+  const input = frames(child.stdout);
+  let nextId = 0;
+  return async (method: string, params: Row, events?: Events): Promise<Row> => {
+    signal.throwIfAborted();
+    const id = ++nextId;
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    for (;;) {
+      const { value: frame } = await input.next();
+      signal.throwIfAborted();
+      if (!frame) throw new PiError("No response from Antigravity.");
+      if (frame.method === undefined) {
+        if (frame.id !== id) throw new PiError("Unexpected ACP response ID.");
+        if ("error" in frame)
+          throw new PiError(
+            "Antigravity rejected " + method + ". Check the dedicated agy login and model access.",
+          );
+        return record(frame.result);
+      }
+      const body = record(frame.params);
+      if (params.sessionId && body.sessionId !== params.sessionId)
+        throw new PiError("Mismatched ACP session.");
+      if (frame.method === "session/update" && !("id" in frame)) {
+        events?.update(record(body.update));
+        continue;
+      }
+      if (frame.method === "session/request_permission") {
+        throw new PiError(
+          "Antigravity requested a tool in a text-only consultation. Use MCP delegation for project work.",
+        );
+      }
+      // No filesystem, terminal, native tools or other client capabilities.
+      throw new PiError("Unsupported request from Antigravity.");
+    }
+  };
+}
+
+export interface Session {
+  inventory: Row;
+  set: (configId: string, value: string) => Promise<Row>;
+  prompt: (text: string, events: Events) => Promise<Row>;
+}
+
+async function converse<T>(
+  child: Child,
+  workspace: ReturnType<typeof prepareWorkspace>,
+  signal: AbortSignal,
+  run: (session: Session) => Promise<T>,
+) {
+  const rpc = connection(child, signal);
+  const init = await rpc("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+  });
+  if (init.protocolVersion !== 1) throw new PiError("Antigravity must support ACP version 1.");
+  const inventory = await rpc("session/new", { cwd: workspace.cwd, mcpServers: [] });
+  const sessionId = inventory.sessionId;
+  if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512)
+    throw new PiError("Missing ACP session ID.");
+  workspace.checkAgent();
+  const result = await run({
+    inventory,
+    set: (configId, value) => rpc("session/set_config_option", { sessionId, configId, value }),
+    prompt: (text, events) => {
+      workspace.checkAgent();
+      return rpc("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, events);
+    },
+  });
+  workspace.checkAgent();
+  return result;
+}
+
+async function transport<T>(
+  workspace: ReturnType<typeof prepareWorkspace>,
+  signal: AbortSignal,
+  run: (session: Session) => Promise<T>,
+) {
+  const child = spawn(process.env.AGY_PATH || "agy", workspace.args, {
+    cwd: workspace.cwd,
+    env: workspace.env,
+    stdio: ["pipe", "pipe", "ignore"],
+    ...agyProcessOptions,
+  });
+  const closed = new Promise<boolean>((resolve) => child.once("close", () => resolve(true)));
+  let abort: () => void;
+  const failed = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    child.once("error", () =>
+      reject(new PiError("Cannot start Antigravity. Check AGY_PATH and agy acp support.")),
+    );
+    child.stdin.on("error", () => reject(new PiError("Antigravity closed its input.")));
+  });
+  const stop = () => signalAgyProcess(child, "SIGKILL");
+  process.once("exit", stop);
+  try {
+    return await Promise.race([converse(child, workspace, signal, run), failed]);
+  } finally {
+    signal.removeEventListener("abort", abort!);
+    const signalled = stop();
+    child.stdin.destroy();
+    child.stdout.destroy();
+    let timer: NodeJS.Timeout | undefined;
+    const stopped = await Promise.race([
+      closed,
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), 2000);
+      }),
+    ]);
+    clearTimeout(timer);
+    process.removeListener("exit", stop);
+    if (child.pid && (!signalled || !stopped)) {
+      child.unref();
+      throw new PiCleanupError(
+        "Could not confirm Antigravity shutdown. Inspect running processes before retrying.",
+      );
+    }
+  }
+}
+
+export async function withSession<T>(
+  system: string,
+  signal: AbortSignal,
+  run: (session: Session) => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  const workspace = prepareWorkspace(system, process.env);
+  try {
+    const result = await transport(workspace, signal, run);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    workspace.dispose();
+  }
+}

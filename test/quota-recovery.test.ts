@@ -1,0 +1,224 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AccountQuota } from "../src/account-quota.js";
+import { FileCooldownStore } from "../src/cooldown-store.js";
+import { Delegator } from "../src/delegation.js";
+import { QuotaInventory } from "../src/delegation-quota.js";
+import { ModelRegistry } from "../src/models.js";
+import { CooldownRegistry } from "../src/quota.js";
+import {
+  FAST_TIMING,
+  LISTING,
+  LOG_429,
+  fakeAgy,
+  fullCaps,
+  makeDelegator,
+  testConfig,
+  toolNamed,
+  valueOf,
+} from "./support.js";
+
+const flash = "gemini-3.8-flash-high";
+const pro = "gemini-3.1-pro-low";
+const request = {
+  tool: toolNamed("delegate"),
+  args: { prompt: "check" },
+  cwd: "/repo",
+  timeoutSec: 60,
+};
+const fullQuota = async (): Promise<AccountQuota> => ({
+  available: true,
+  groups: [
+    {
+      name: "Gemini",
+      description: "Models within this group: Gemini 3.8 Flash, Gemini 3.1 Pro.",
+      buckets: [{ name: "5h", window: "5h", remainingFraction: 1, disabled: false }],
+    },
+  ],
+});
+
+const live: Delegator[] = [];
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of live.splice(0)) d.shutdown();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("model reset evidence", () => {
+  it.each([60, 61, 600])("honors a %is reset even when account quota is full", async (seconds) => {
+    let now = 1_000_000;
+    let first = true;
+    const agy = fakeAgy(() => {
+      if (!first) return { answer: "ok" };
+      first = false;
+      return {
+        envelope: {
+          status: "ERROR",
+          error: `RESOURCE_EXHAUSTED (code 429). Resets in ${seconds}s`,
+          numTurns: 0,
+          totalTokens: 0,
+        },
+        exitCode: 1,
+      };
+    });
+    const { delegator } = makeDelegator({
+      spawn: agy.spawn,
+      accountQuota: fullQuota,
+      now: () => now,
+    });
+    live.push(delegator);
+    await expect(delegator.run({ ...request, model: flash })).rejects.toThrow(/429/);
+    expect(delegator.status().cooldowns).toEqual([{ model: flash, secondsLeft: seconds }]);
+    await delegator.accountQuota(true);
+    expect((await delegator.run(request)).model).toBe(pro);
+    now += seconds * 1_000;
+    expect((await delegator.run(request)).model).toBe(flash);
+    expect(agy.runs.map(agy.modelOf)).toEqual([flash, pro, flash]);
+  });
+
+  it("preserves a direct reset across a restart and clears it on pinned success", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "reset-"));
+    dirs.push(dir);
+    const now = () => 1_000_000;
+    const open = (agy: ReturnType<typeof fakeAgy>) => {
+      const d = new Delegator(
+        testConfig,
+        new ModelRegistry(async () => LISTING),
+        fullCaps,
+        {
+          cooldowns: new CooldownRegistry(new FileCooldownStore(dir), now),
+          now,
+          spawn: agy.spawn,
+          timing: FAST_TIMING,
+          snapshot: async () => ({ method: "scan", digest: "unchanged" }),
+          listAgents: async () => [],
+          accountQuota: fullQuota,
+        },
+        {},
+      );
+      live.push(d);
+      return d;
+    };
+    const a = open(
+      fakeAgy({
+        envelope: { status: "ERROR", error: "HTTP 429. Resets in 10m" },
+        exitCode: 1,
+      }),
+    );
+    await expect(a.run({ ...request, model: flash })).rejects.toThrow(/429/);
+    const b = open(fakeAgy({ answer: "ok" }));
+    expect((await b.run(request)).model).toBe(pro);
+    await b.run({ ...request, model: flash });
+    expect(a.status().cooldowns).toEqual([]);
+    expect(new FileCooldownStore(dir).load()).toEqual({});
+  });
+
+  it("does not clear a cooldown from an obsolete probe still waiting for the model list", async () => {
+    let starting!: () => void;
+    const started = new Promise<void>((resolve) => {
+      starting = resolve;
+    });
+    let finish!: (listing: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const models = new ModelRegistry(() => {
+      starting();
+      return pending;
+    });
+    const now = () => 1_000_000;
+    const cooldowns = new CooldownRegistry(undefined, now);
+    cooldowns.set(flash, 1_200);
+    const inventory = new QuotaInventory(testConfig, fullCaps, models, cooldowns, {
+      accountQuota: fullQuota,
+      now,
+    });
+    const probe = inventory.accountQuota();
+    await started;
+    inventory.invalidateQuota();
+    finish(LISTING);
+    await probe;
+    expect(cooldowns.cooling(flash)).toBe(true);
+    await inventory.accountQuota();
+    expect(cooldowns.cooling(flash)).toBe(false);
+  });
+
+  it.each([
+    ["disk", undefined, 60],
+    ["disk", 600, 600],
+    ["memory", undefined, 60],
+    ["memory", 600, 600],
+  ] as const)(
+    "clears only the estimate for overlapping %s cooldowns with reset %s",
+    async (kind, seconds, expected) => {
+      const now = () => 1_000_000;
+      const dir = mkdtempSync(path.join(tmpdir(), "reset-"));
+      dirs.push(dir);
+      const cooldowns = new CooldownRegistry(
+        kind === "disk" ? new FileCooldownStore(dir) : undefined,
+        now,
+      );
+      const inventory = new QuotaInventory(
+        testConfig,
+        fullCaps,
+        new ModelRegistry(async () => LISTING),
+        cooldowns,
+        {
+          accountQuota: fullQuota,
+          now,
+        },
+      );
+      cooldowns.set(flash, 3_600);
+      await inventory.recordQuotaCooldown(flash, seconds, "HTTP 429");
+      expect(cooldowns.active()).toEqual([{ model: flash, secondsLeft: expected }]);
+      cooldowns.set(flash, 2_400);
+      expect(cooldowns.active()).toEqual([{ model: flash, secondsLeft: 2_400 }]);
+      await inventory.accountQuota(true);
+      expect(cooldowns.active()).toEqual([{ model: flash, secondsLeft: expected }]);
+      inventory.clearModelCooldown(flash);
+      expect(cooldowns.active()).toEqual([]);
+    },
+  );
+
+  it("records a warm log-only 429 without replaying the sent follow-up", async () => {
+    const cold = fakeAgy({ envelope: { response: "ok", conversationId: "conv-1" } });
+    const { delegator } = makeDelegator({
+      cfg: { warmSessions: true },
+      spawn: cold.spawn,
+      now: () => 1_000_000,
+      spawnSession: (_file, args) => ({
+        write: () => writeFileSync(valueOf(args, "--log-file")!, LOG_429 + "\n"),
+        onData: () => {},
+        onExit: () => {},
+        kill: () => {},
+      }),
+    });
+    live.push(delegator);
+    const first = await delegator.run(request);
+    expect(first.model).toBe(flash);
+    await expect(
+      delegator.run({
+        ...request,
+        tool: toolNamed("follow_up"),
+        args: { session_id: "conv-1", question: "more?" },
+        conversationId: "conv-1",
+      }),
+    ).rejects.toMatchObject({
+      name: "NotRepeatedError",
+      cause: {
+        name: "QuotaError",
+        conversationId: "conv-1",
+        finishedReason: "quota_reset_after_deadline",
+        usageKnown: false,
+      },
+    });
+    expect(cold.runs).toHaveLength(1);
+    expect(delegator.status().usage[0]?.unknownRuns).toBe(1);
+    expect(delegator.status().cooldowns).toEqual([
+      { model: flash, secondsLeft: 4 * 3_600 + 24 * 60 },
+    ]);
+    expect((await delegator.run(request)).model).toBe(pro);
+  });
+});

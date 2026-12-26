@@ -225,6 +225,11 @@ export async function runWarmAttempt(
       return null;
     }
     if (!usageRecorded) ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
+    // A terminal 429 in the resident log can stop the turn before any envelope arrives.
+    if (err instanceof QuotaError) {
+      if (knownModel) await ctx.recordQuotaCooldown(knownModel, err.resetSeconds, err.message);
+      throw new NotRepeatedError(err, "failed over to the next model");
+    }
     throw err;
   }
 }

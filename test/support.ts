@@ -146,7 +146,7 @@ export interface FakeAgyOptions {
   stderr?: string;
   exitCode?: number | null;
   spawnError?: NodeJS.ErrnoException;
-  /** Never exits — pair with a deadline, an abort signal, or a quota log. */
+  /** Never exits on its own. Ignores SIGTERM and exits on SIGKILL. */
   neverExit?: boolean;
   /** Exit only once this settles, so a test can hold a run open deterministically. */
   hold?: Promise<unknown>;
@@ -210,16 +210,21 @@ export function fakeAgy(plan: FakeAgyOptions | FakeAgyPlan = {}): FakeAgy {
     const logPath = valueOf(args, "--log-file");
     if (opts.log && logPath) writeFileSync(logPath, opts.log);
 
+    let killed: (() => void) | undefined;
     const process: AgyProcess = {
       stdout: () => stdoutFor(opts),
       stderr: () => opts.stderr ?? "",
       wait: async () => {
-        if (opts.neverExit) return new Promise<never>(() => {});
+        if (opts.neverExit)
+          return new Promise<{ code: null }>((resolve) => {
+            killed = () => resolve({ code: null });
+          });
         if (opts.hold) await opts.hold;
         return { code: opts.exitCode ?? 0, error: opts.spawnError };
       },
       kill: (signal) => {
         kills.push(signal);
+        if (signal === "SIGKILL") killed?.();
       },
     };
     return process;

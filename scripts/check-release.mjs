@@ -43,6 +43,7 @@ for (const [name, version] of Object.entries({
   "MCP npm package": manifest.packages?.find((item) => item.identifier === pkg.name)?.version,
   "Claude plugin": claudePlugin.version,
   "Codex plugin": codexPlugin.version,
+  "Roam plugin": read("roam/plugin.json").version,
 })) {
   assert.equal(version, pkg.version, `${name} version must match package.json`);
 }
