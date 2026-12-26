@@ -281,12 +281,11 @@ function spawnDetachedDaemon(
  * which `AGY_DAEMON_IDLE_SEC=0` makes endless.
  */
 async function retirePreviousDaemon(
-  cfg: Config,
   env: Record<string, string | undefined>,
-  client: { entryHash: string; clientCwd: string },
+  entryPath: string,
 ): Promise<void> {
   const proto = DAEMON_PROTO_VERSION - 1;
-  const configDigest = daemonConfigDigest(cfg, env, proto);
+  const configDigest = daemonConfigDigest(loadConfig(env), env, proto);
   const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
   if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) return;
   const { socket } = await sendControl(meta, {
@@ -296,7 +295,8 @@ async function retirePreviousDaemon(
     version: VERSION,
     configDigest,
     clientDepth: 0,
-    ...client,
+    entryHash: entryFileHash(entryPath, VERSION),
+    clientCwd: process.cwd(),
   });
   socket.destroy();
 }
@@ -434,7 +434,6 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
     }
 
     spawnDetachedDaemon(entryPath, paths.logFile, env);
-    void retirePreviousDaemon(cfg, env, { entryHash, clientCwd }).catch(() => {});
 
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
@@ -659,6 +658,7 @@ export async function runDaemonCli(
       entryPath: opts.entryPath,
       onStopped: () => resolveStop(),
     });
+    void retirePreviousDaemon(env, opts.entryPath).catch(() => {});
     const stopNow = () => {
       void running.close({ force: true });
     };
