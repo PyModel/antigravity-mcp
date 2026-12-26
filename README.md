@@ -25,7 +25,7 @@
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
-**Package:** `@pymodel/antigravity-mcp@2.14.2`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
+**Package:** `@pymodel/antigravity-mcp@2.15.0`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
 **Before starting an upgraded bridge**, check your cache layout. Use real directories for `antigravity-mcp` and its `cooldowns.d` subdirectory under `XDG_CACHE_HOME` (default `~/.cache`). Normal operation can follow directory links, but downgrade preparation refuses them. See [linked caches and rollback](#linked-caches-and-rollback) before first use.
 
@@ -331,7 +331,7 @@ antigravity-mcp daemon status           # inspect the persistent local daemon (P
 antigravity-mcp daemon stop --drain     # drain in-flight runs, then stop the local daemon (--force stops immediately)
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.14.2` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.15.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp

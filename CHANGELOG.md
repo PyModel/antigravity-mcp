@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.15.0](https://github.com/PyModel/antigravity-mcp/compare/v2.14.2...v2.15.0) (2026-12-26)
+
+### Features
+
+* support Pi CLI and Roam with isolated Antigravity turns ([#202](https://github.com/PyModel/antigravity-mcp/pull/202))
+
+### Bug Fixes
+
+* close gaps in git hook tracking, steering interrupts and daemon hand-over ([#203](https://github.com/PyModel/antigravity-mcp/pull/203))
+
+### Documentation
+
+* show how to install in Pi CLI and Pi Roam ([#205](https://github.com/PyModel/antigravity-mcp/pull/205))
+
+### CI & Automation
+
+* bump the actions-version-updates group with 2 updates ([#198](https://github.com/PyModel/antigravity-mcp/pull/198))
+
 ## [2.14.2](https://github.com/PyModel/antigravity-mcp/compare/v2.14.1...v2.14.2) (2026-12-25)
 
 ### Bug Fixes
