@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   unlinkSync,
@@ -18,9 +19,90 @@ import { checkShutdown, shutdownGuard } from "./shutdown.js";
 
 const APP_DIR = "antigravity-cli";
 const MAX_BYTES = 8 * 1024 * 1024;
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 function owned(file: Stats) {
   return !process.getuid || process.getuid() === file.uid;
+}
+
+function removeOwnedIfExists(target: string, recursive = false): void {
+  try {
+    const info = lstatSync(target, { throwIfNoEntry: false });
+    if (!info || info.isSymbolicLink() || !owned(info)) return;
+    if (recursive && info.isDirectory()) {
+      rmSync(target, { recursive: true, force: true });
+    } else if (info.isFile()) {
+      unlinkSync(target);
+    }
+  } catch {
+    // Best-effort per-session artifact pruning.
+  }
+}
+
+/**
+ * Best-effort removal of ephemeral per-session artifacts written by `agy acp`
+ * inside `AGY_PI_HOME/antigravity-cli/` once the child is confirmed stopped.
+ * Strictly scoped to this session's validated `sessionId` and `childPid` so
+ * concurrent Pi sessions sharing the login home are never disturbed.
+ */
+export function pruneSessionArtifacts(home: string, sessionId?: string, childPid?: number): void {
+  const app = join(home, APP_DIR);
+  if (sessionId && SAFE_SESSION_ID_RE.test(sessionId) && !sessionId.includes("..")) {
+    for (const suffix of [".db", ".db-wal", ".db-shm", ".pb"]) {
+      removeOwnedIfExists(join(app, "conversations", `${sessionId}${suffix}`));
+    }
+    removeOwnedIfExists(join(app, "brain", sessionId), true);
+    removeOwnedIfExists(join(app, "implicit", `${sessionId}.pb`));
+  }
+  if (childPid !== undefined && Number.isInteger(childPid) && childPid > 0) {
+    try {
+      const logDir = join(app, "log");
+      const logInfo = lstatSync(logDir, { throwIfNoEntry: false });
+      if (logInfo && logInfo.isDirectory() && !logInfo.isSymbolicLink() && owned(logInfo)) {
+        const suffix = `-${childPid}.log`;
+        for (const name of readdirSync(logDir)) {
+          if (name.startsWith("acp-server-") && name.endsWith(suffix)) {
+            removeOwnedIfExists(join(logDir, name));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const daemonDir = join(app, "daemon");
+      const daemonInfo = lstatSync(daemonDir, { throwIfNoEntry: false });
+      if (
+        daemonInfo &&
+        daemonInfo.isDirectory() &&
+        !daemonInfo.isSymbolicLink() &&
+        owned(daemonInfo)
+      ) {
+        for (const name of readdirSync(daemonDir)) {
+          if (!name.startsWith("cli_") || !name.endsWith(".json")) continue;
+          try {
+            const file = join(daemonDir, name);
+            const info = lstatSync(file, { throwIfNoEntry: false });
+            if (
+              !info ||
+              !info.isFile() ||
+              info.isSymbolicLink() ||
+              !owned(info) ||
+              info.size > 65536
+            ) {
+              continue;
+            }
+            const data = JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown };
+            if (data?.pid === childPid) unlinkSync(file);
+          } catch {
+            // ignore malformed or concurrently removed entry
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function privateFile(path: string, data: string) {
@@ -252,6 +334,9 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
     const envVars = childEnv(env, root);
     checkSettings(home, false);
     const guard = shutdownGuard(home);
+    let recordedSessionId: string | undefined;
+    let recordedPid: number | undefined;
+    let pruned = false;
     return {
       cwd,
       args: [
@@ -276,8 +361,20 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
       },
       /** Throws while another client's shutdown is unresolved. */
       checkPeers: () => checkShutdown(home),
+      recordSession: (id: string) => {
+        recordedSessionId = id;
+      },
+      recordPid: (pid: number) => {
+        recordedPid = pid;
+      },
       unconfirmed: guard.unconfirmed,
-      dispose: () => release(root, guard),
+      dispose: () => {
+        release(root, guard);
+        if (!pruned) {
+          pruned = true;
+          pruneSessionArtifacts(home, recordedSessionId, recordedPid);
+        }
+      },
     };
   } catch (error) {
     if (session) removeWorkspace(session);

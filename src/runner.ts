@@ -36,6 +36,7 @@ import {
   makeLogPath,
 } from "./runner-args.js";
 import { settleRunResult } from "./runner-settle.js";
+import { StreamProgressTracker } from "./stream-progress.js";
 
 /** How much authority a single run is granted. */
 export type RunMode = "plan" | "accept-edits";
@@ -431,9 +432,9 @@ export async function runAgy(
   const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1000;
   /** A 429 agy logged and then sat on; on 2026-12-08 one run waited out its whole hour. */
   let earlyQuotaFailure: QuotaError | undefined;
-  let quotaStall: { at: number; steps: number } | undefined;
-  /** Model steps streamed: agy's own init and prompt echo do not show a retry worked. */
-  let modelSteps = 0;
+  let quotaStall: { at: number; events: number } | undefined;
+  /** Distinct model steps and accumulated per-step usage for this run. */
+  const progress = new StreamProgressTracker();
   /** Any non-user step (including silent tool calls with no text/usage) rules out zero-turn replay. */
   let anyNonUserStep = false;
   let upstreamAlive = false;
@@ -487,7 +488,7 @@ export async function runAgy(
       const timers: NodeJS.Timeout[] = [];
 
       const hasUpstreamProgress = () =>
-        upstreamAlive || anyNonUserStep || modelSteps > 0 || modelStreamedText;
+        upstreamAlive || anyNonUserStep || progress.modelSteps > 0 || modelStreamedText;
       const disarmAuthWatch = () => {
         if (!authWatchDisarmed && hasUpstreamProgress()) {
           authWatchDisarmed = true;
@@ -553,9 +554,8 @@ export async function runAgy(
           // means the model may already have taken effect; only a step with
           // text or usage proves the upstream answered meaningfully.
           if (ev.stepType && ev.stepType !== "user_input") anyNonUserStep = true;
-          const modelStep = ev.stepType !== "user_input" && Boolean(ev.textDelta || ev.usage);
-          if (modelStep) modelSteps++;
-          if (!upstreamAlive && modelStep) {
+          const stepObs = progress.observeStep(ev);
+          if (!upstreamAlive && stepObs.isModelStep) {
             upstreamAlive = true;
             try {
               req.onUpstreamAlive?.();
@@ -566,17 +566,20 @@ export async function runAgy(
           if (ev.stepType !== "user_input" && ev.textDelta) modelStreamedText = true;
           streamedText += ev.textDelta;
           disarmAuthWatch();
-          if (ev.usage) streamedUsage = ev.usage;
+          if (stepObs.usage) streamedUsage = stepObs.usage;
           report(req.onProgress, {
             text: streamedText,
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            // A step without usage keeps the last count; most steps carry none.
+            // A step without usage keeps the accumulated count; most steps carry none.
             tokens: streamedUsage?.totalTokens ?? 0,
             ...(streamedUsage ? { usage: streamedUsage } : {}),
-            modelSteps,
+            modelSteps: stepObs.modelSteps,
           });
-          const hit = ev.usage && !tokenBudgetExceeded ? budgetReached(req, ev.usage) : undefined;
+          const hit =
+            ev.usage && streamedUsage && !tokenBudgetExceeded
+              ? budgetReached(req, streamedUsage)
+              : undefined;
           if (hit) {
             tokenBudgetExceeded = true;
             budgetHit = hit;
@@ -652,7 +655,7 @@ export async function runAgy(
           const noModelOutputYet =
             !upstreamAlive &&
             !anyNonUserStep &&
-            modelSteps === 0 &&
+            progress.modelSteps === 0 &&
             !streamedText &&
             (outputFormat === "stream-json" || !proc.stdout().trim());
           if (
@@ -716,9 +719,9 @@ export async function runAgy(
             !quotaStall &&
             appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))
           ) {
-            quotaStall = { at: Date.now(), steps: modelSteps };
+            quotaStall = { at: Date.now(), events: progress.modelEvents };
           }
-          if (quotaStall && modelSteps > quotaStall.steps) quotaStall = undefined;
+          if (quotaStall && progress.modelEvents > quotaStall.events) quotaStall = undefined;
           const resetPastDeadline =
             quotaStall !== undefined && resetTimes.logResetPast(runDeadline);
           const stalled = quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
@@ -822,6 +825,6 @@ export async function runAgy(
     outputFailure,
     upstreamAlive,
     anyNonUserStep,
-    modelSteps,
+    modelSteps: progress.modelSteps,
   });
 }

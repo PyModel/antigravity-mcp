@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -13,6 +14,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { delegationDepth, loadConfig, parseRoots, type Config } from "./config.js";
+import { cacheDir } from "./cooldown-store.js";
 import {
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
@@ -23,6 +25,7 @@ import {
   MAX_DAEMON_LOG_BYTES,
   readDaemonMeta,
   readOneNdjsonLine,
+  sweepStaleDaemonFiles,
   writeNdjsonLine,
   type DaemonClientEnv,
   type DaemonClientHello,
@@ -519,6 +522,28 @@ export function bridgeStdioToSocket(
   });
 }
 
+export interface DiscoveredDaemon {
+  key16: string;
+  metaFile: string;
+  meta: DaemonMeta;
+  matchesCurrentConfig: boolean;
+  status: DaemonStatusPayload | null;
+}
+
+async function queryStatusForMeta(meta: DaemonMeta): Promise<DaemonStatusPayload | null> {
+  try {
+    const { socket, reply } = await sendControl(meta, {
+      type: "status",
+      proto: meta.proto,
+      token: meta.token,
+    });
+    socket.destroy();
+    return reply.ok && reply.kind === "status" ? reply.status : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function queryDaemonStatus(
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
@@ -529,49 +554,74 @@ export async function queryDaemonStatus(
   const paths = daemonPaths(digest, normalized);
   const meta = readDaemonMeta(paths.metaFile);
   if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) return null;
-  try {
-    const { socket, reply } = await sendControl(meta, {
-      type: "status",
-      proto: DAEMON_PROTO_VERSION,
-      token: meta.token,
-    });
-    socket.destroy();
-    return reply.ok && reply.kind === "status" ? reply.status : null;
-  } catch {
-    return null;
-  }
+  return queryStatusForMeta(meta);
 }
 
-export async function stopDaemon(
-  mode: "drain" | "force",
+/**
+ * Lists all live daemons registered under `cacheDir(env)/daemon/`, across both
+ * the current config partition and any other partitions (e.g. different roots,
+ * limits, or pre-upgrade partitions), and sweeps dead metadata files.
+ */
+export async function listLiveDaemons(
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
-): Promise<{
+): Promise<DiscoveredDaemon[]> {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const currentDigest = daemonConfigDigest(cfg, normalized);
+  const metaDir = path.join(cacheDir(normalized), "daemon");
+  sweepStaleDaemonFiles(metaDir);
+  let names: string[];
+  try {
+    names = readdirSync(metaDir);
+  } catch {
+    return [];
+  }
+  const found: DiscoveredDaemon[] = [];
+  for (const name of names) {
+    const m = /^([0-9a-f]{16})\.json$/.exec(name);
+    if (!m) continue;
+    const key16 = m[1]!;
+    const metaFile = path.join(metaDir, name);
+    const meta =
+      readDaemonMeta(metaFile, DAEMON_PROTO_VERSION) ??
+      readDaemonMeta(metaFile, DAEMON_PROTO_VERSION - 1);
+    if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
+    const status = await queryStatusForMeta(meta);
+    found.push({
+      key16,
+      metaFile,
+      meta,
+      matchesCurrentConfig:
+        meta.proto === DAEMON_PROTO_VERSION && meta.configDigest === currentDigest,
+      status,
+    });
+  }
+  found.sort(
+    (a, b) =>
+      Number(b.matchesCurrentConfig) - Number(a.matchesCurrentConfig) ||
+      a.meta.startedAt - b.meta.startedAt,
+  );
+  return found;
+}
+
+export interface StopDaemonResult {
   status: "stopped" | "draining" | "failed";
   stopped: boolean;
   inFlight: number;
   queued: number;
   pid?: number;
   message: string;
-}> {
-  const normalized = normalizeDaemonEnv(env, cwd);
-  const cfg = loadConfig(normalized);
-  const digest = daemonConfigDigest(cfg, normalized);
-  const paths = daemonPaths(digest, normalized);
-  const meta = readDaemonMeta(paths.metaFile);
-  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) {
-    return {
-      status: "stopped",
-      stopped: true,
-      inFlight: 0,
-      queued: 0,
-      message: "No running daemon for this config.",
-    };
-  }
+}
+
+async function stopDaemonMeta(
+  meta: DaemonMeta,
+  mode: "drain" | "force",
+): Promise<StopDaemonResult> {
   try {
     const { socket, reply } = await sendControl(meta, {
       type: "stop",
-      proto: DAEMON_PROTO_VERSION,
+      proto: meta.proto,
       token: meta.token,
       mode,
     });
@@ -619,6 +669,50 @@ export async function stopDaemon(
   }
 }
 
+export async function stopDaemon(
+  mode: "drain" | "force",
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): Promise<StopDaemonResult> {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const cfg = loadConfig(normalized);
+  const digest = daemonConfigDigest(cfg, normalized);
+  const paths = daemonPaths(digest, normalized);
+  const meta = readDaemonMeta(paths.metaFile);
+  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) {
+    return {
+      status: "stopped",
+      stopped: true,
+      inFlight: 0,
+      queued: 0,
+      message: "No running daemon for this config.",
+    };
+  }
+  return stopDaemonMeta(meta, mode);
+}
+
+export async function stopAllDaemons(
+  mode: "drain" | "force",
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): Promise<Array<{ key16: string; result: StopDaemonResult }>> {
+  const daemons = await listLiveDaemons(env, cwd);
+  const outcomes: Array<{ key16: string; result: StopDaemonResult }> = [];
+  for (const d of daemons) {
+    outcomes.push({ key16: d.key16, result: await stopDaemonMeta(d.meta, mode) });
+  }
+  return outcomes;
+}
+
+function formatStatusLine(st: DaemonStatusPayload): string {
+  const uptimeSec = Math.max(0, Math.round((Date.now() - st.startedAt) / 1000));
+  return (
+    `pid ${st.pid}, v${st.version}, clients=${st.clients}, ` +
+    `in_flight=${st.inFlight}, queued=${st.queued}, draining=${st.draining}, uptime=${uptimeSec}s, ` +
+    `idle_timeout=${st.idleSec}s${st.pendingRestart ? ", pending_restart=true" : ""}`
+  );
+}
+
 export async function runDaemonCli(
   args: readonly string[],
   opts: {
@@ -639,10 +733,10 @@ export async function runDaemonCli(
         `Usage: ${SERVER_NAME} daemon <command>`,
         "",
         "Commands:",
-        "  status                Show running daemon PID, clients, active runs, and drain state",
-        "  start                 Start the persistent local daemon if not already running",
-        "  stop [--drain|--force]  Drain and stop the daemon (default --drain; --force stops immediately)",
-        "  run                   Run the daemon in the foreground (used by detached startup / launchd)",
+        "  status                       Show running daemon PID, clients, active runs, and drain state",
+        "  start                        Start the persistent local daemon if not already running",
+        "  stop [--drain|--force] [--all]  Drain and stop the daemon (--force immediate; --all every partition)",
+        "  run                          Run the daemon in the foreground (used by detached startup / launchd)",
       ].join("\n"),
     );
     return 0;
@@ -674,17 +768,28 @@ export async function runDaemonCli(
   }
 
   if (sub === "status") {
-    const st = await queryDaemonStatus(env);
-    if (!st) {
+    const all = await listLiveDaemons(env);
+    const matching = all.find((d) => d.matchesCurrentConfig && d.status);
+    const others = all.filter((d) => !d.matchesCurrentConfig);
+    if (matching?.status) {
+      out(`${SERVER_NAME} daemon: running (${formatStatusLine(matching.status)})`);
+    } else if (others.length === 0) {
       out(`${SERVER_NAME} daemon: not running`);
       return 0;
+    } else {
+      out(
+        `${SERVER_NAME} daemon: not running for this config (${others.length} running in other config partition(s))`,
+      );
     }
-    const uptimeSec = Math.max(0, Math.round((Date.now() - st.startedAt) / 1000));
-    out(
-      `${SERVER_NAME} daemon: running (pid ${st.pid}, v${st.version}, clients=${st.clients}, ` +
-        `in_flight=${st.inFlight}, queued=${st.queued}, draining=${st.draining}, uptime=${uptimeSec}s, ` +
-        `idle_timeout=${st.idleSec}s${st.pendingRestart ? ", pending_restart=true" : ""})`,
-    );
+    for (const o of others) {
+      const detail = o.status
+        ? formatStatusLine(o.status)
+        : `pid ${o.meta.pid}, v${o.meta.version}`;
+      out(`  other partition ${o.key16}: ${detail}`);
+    }
+    if (others.length > 0) {
+      out(`  hint: run \`${SERVER_NAME} daemon stop --all\` to stop all partitions`);
+    }
     return 0;
   }
 
@@ -697,12 +802,40 @@ export async function runDaemonCli(
 
   if (sub === "stop") {
     const force = rest.includes("--force");
-    const res = await stopDaemon(force ? "force" : "drain", env);
+    const stopAll = rest.includes("--all");
+    const mode = force ? "force" : "drain";
+    if (stopAll) {
+      const outcomes = await stopAllDaemons(mode, env);
+      if (outcomes.length === 0) {
+        out(`${SERVER_NAME} daemon: No running daemons.`);
+        return 0;
+      }
+      let failed = false;
+      for (const { key16, result } of outcomes) {
+        if (result.status === "failed") {
+          failed = true;
+          errOut(`${SERVER_NAME} daemon [${key16}]: ${result.message}`);
+        } else {
+          out(`${SERVER_NAME} daemon [${key16}]: ${result.message}`);
+        }
+      }
+      return failed ? 1 : 0;
+    }
+    const res = await stopDaemon(mode, env);
     if (res.status === "failed") {
       errOut(`${SERVER_NAME} daemon: ${res.message}`);
       return 1;
     }
     out(`${SERVER_NAME} daemon: ${res.message}`);
+    if (res.pid === undefined) {
+      const others = (await listLiveDaemons(env)).filter((d) => !d.matchesCurrentConfig);
+      if (others.length > 0) {
+        out(
+          `${SERVER_NAME} daemon: ${others.length} daemon(s) running in other config partition(s) ` +
+            `(pids: ${others.map((o) => o.meta.pid).join(", ")}); pass \`--all\` to stop them.`,
+        );
+      }
+    }
     return 0;
   }
 

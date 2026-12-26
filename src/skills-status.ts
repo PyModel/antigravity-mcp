@@ -20,9 +20,20 @@ export interface InstalledSkillReport {
 
 const stampCache = new Map<string, { stat: StatFingerprint; version: string | null }>();
 
+function effectiveHome(env: Record<string, string | undefined>): string {
+  return env.HOME || env.USERPROFILE || homedir();
+}
+
+export function defaultCanonicalSkillsDir(
+  env: Record<string, string | undefined> = process.env,
+  home: string = effectiveHome(env),
+): string {
+  return path.join(home, ".agents", "skills");
+}
+
 export function defaultSkillTargets(
   env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
+  home: string = effectiveHome(env),
 ): SkillTarget[] {
   const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, ".config");
   const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
@@ -32,6 +43,7 @@ export function defaultSkillTargets(
     { name: "Cursor", dir: path.join(home, ".cursor", "skills") },
     { name: "OpenCode", dir: path.join(xdgConfig, "opencode", "skills") },
     { name: "Pi", dir: path.join(home, ".pi", "agent", "skills") },
+    { name: "Pi (legacy)", dir: path.join(home, ".pi", "skills") },
     { name: "Windsurf", dir: path.join(home, ".codeium", "windsurf", "skills") },
     { name: "GitHub Copilot", dir: path.join(home, ".copilot", "skills") },
     { name: "Cline", dir: path.join(home, ".cline", "skills") },
@@ -80,7 +92,7 @@ function readStampVersion(stampPath: string): string | null {
 export function inspectInstalledSkills(
   serverVersion: string,
   targets: readonly SkillTarget[] = defaultSkillTargets(),
-  canonicalSkillsDir: string = path.join(homedir(), ".agents", "skills"),
+  canonicalSkillsDir: string = defaultCanonicalSkillsDir(),
 ): InstalledSkillReport[] {
   const canonicalRealRoot = safeRealpath(canonicalSkillsDir);
   const reports: InstalledSkillReport[] = [];
@@ -131,6 +143,20 @@ export function inspectInstalledSkills(
     }
   }
   return reports;
+}
+
+export function formatStaleSkillsNotice(
+  reports: readonly InstalledSkillReport[],
+  serverVersion: string,
+): string | undefined {
+  const stale = reports.filter((r) => r.state === "stale");
+  if (!stale.length) return undefined;
+  const versions = [...new Set(stale.map((r) => r.installedVersion).filter(Boolean))];
+  const targets = [...new Set(stale.map((r) => r.target))];
+  const fromLabel = versions.length ? ` (installed ${versions.join(", ")})` : "";
+  const where =
+    targets.length <= 2 ? ` in ${targets.join(", ")}` : ` in ${targets.length} locations`;
+  return `bundled skills stale vs v${serverVersion}${fromLabel}${where} — run \`antigravity-mcp-install-skills\` to sync`;
 }
 
 export function formatSkillsStatusLine(

@@ -122,6 +122,15 @@ export function buildAgentCatalog(home = homedir(), env = process.env, cwd = pro
       detectDirs: [path.join(home, ".pi", "agent", "skills"), path.join(home, ".pi", "agent")],
     },
     {
+      // Keep an existing legacy ~/.pi/skills directory in sync without creating it.
+      id: "pi-legacy",
+      name: "Pi (legacy)",
+      universal: false,
+      globalDir: path.join(home, ".pi", "skills"),
+      projectDir: path.join(cwd, ".pi", "skills"),
+      detectDirs: [path.join(home, ".pi", "skills")],
+    },
+    {
       id: "windsurf",
       name: "Windsurf",
       universal: false,
@@ -769,8 +778,12 @@ async function resolveTargets(options, catalog, activePlugins) {
 
   const pluginSkips = [];
   const filtered = [];
+  const seenTargetDirs = new Set();
   for (const entry of selected) {
     const dir = options.project ? entry.projectDir : entry.globalDir;
+    const resolvedDir = path.resolve(dir);
+    if (seenTargetDirs.has(resolvedDir)) continue;
+    seenTargetDirs.add(resolvedDir);
     const activePluginId =
       !options.project && entry.pluginHost ? activePlugins[entry.pluginHost] : null;
     if (activePluginId && !options.force && options.agents.length === 0) {

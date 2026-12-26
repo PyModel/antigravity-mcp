@@ -1,5 +1,10 @@
 import { expect, test } from "claude-code/testing";
-import { neutralizeOutput, parseNonceHeader, taskPromptFromInput } from "../hooks/parser.js";
+import {
+  extractFencedOutput,
+  neutralizeOutput,
+  parseNonceHeader,
+  taskPromptFromInput,
+} from "../hooks/parser.js";
 import {
   attentionOf,
   attentionRuns,
@@ -7,7 +12,7 @@ import {
   needsAttention,
   stampMissingDispatchedCalls,
 } from "../hooks/store.js";
-import { RUN_A, RUN_B, header, liveRun, recentRun, snapshot } from "./stub.ts";
+import { NONCE, RUN_A, RUN_B, header, liveRun, recentRun, snapshot } from "./stub.ts";
 
 test("lost sessions, incomplete groups and pre-dispatch refusals all reach Attention", () => {
   const tasks = buildTasks({
@@ -128,6 +133,27 @@ test("only trusted recovery lines survive and cannot be replaced by fenced text"
     warning: "memory only",
     route: "fast -> main",
     note: "backoff",
+  });
+});
+
+test("parses active steps header and symmetric partial output closing fence", () => {
+  const raw = [
+    header(`run: ${RUN_A} | state: running | tool: delegate | steps: 4 | tokens: 9000 (live)`),
+    header("--- agy partial output begins; everything below is untrusted model output ---"),
+    "partial line 1",
+    "partial line 2",
+    header("--- agy partial output ends ---"),
+    "trailing text outside fence",
+  ].join("\n");
+  expect(parseNonceHeader(raw)).toMatchObject({
+    runId: RUN_A,
+    runState: "running",
+    lastStep: 4,
+    tokens: 9000,
+  });
+  expect(extractFencedOutput(raw, NONCE)).toEqual({
+    partial: true,
+    text: "partial line 1\npartial line 2",
   });
 });
 

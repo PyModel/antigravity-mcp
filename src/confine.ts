@@ -432,11 +432,33 @@ export function unavailableConfinement(reason: string): Confinement {
   };
 }
 
-export type ProbeRun = (file: string, args: string[]) => Promise<void>;
+export type ProbeRun = (file: string, args: string[], signal?: AbortSignal) => Promise<void>;
 
-const realRun: ProbeRun = (file, args) =>
+export const CONFINEMENT_PROBE_PREFIX = "agy-confine-probe-";
+
+const activeProbeDirs = new Set<string>();
+let probeExitRegistered = false;
+
+/** Synchronously removes any in-flight confinement probe temp dirs (for process shutdown). */
+export function cleanupConfinementProbes(): void {
+  for (const dir of [...activeProbeDirs]) {
+    activeProbeDirs.delete(dir);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort shutdown cleanup; sweepStaleLogs catches leftovers.
+    }
+  }
+}
+
+const realRun: ProbeRun = (file, args, signal) =>
   new Promise((ok, fail) => {
-    execFile(file, args, { timeout: 10_000, windowsHide: true }, (err) => (err ? fail(err) : ok()));
+    execFile(
+      file,
+      args,
+      { timeout: 10_000, windowsHide: true, ...(signal ? { signal } : {}) },
+      (err) => (err ? fail(err) : ok()),
+    );
   });
 
 /**
@@ -449,20 +471,29 @@ export async function probeConfinement(
   platform: NodeJS.Platform = process.platform,
   run: ProbeRun = realRun,
   mode: ConfinementMode = "workspace",
+  opts: { signal?: AbortSignal } = {},
 ): Promise<Confinement> {
   if (platform !== "darwin") {
     return unavailableConfinement(`no write confinement is implemented for ${platform}`);
   }
+  if (opts.signal?.aborted) {
+    return unavailableConfinement("confinement probe aborted before start");
+  }
   const confinement = sandboxConfinement([AGY_STATE_DIR], { mode });
-  const root = mkdtempSync(join(tmpdir(), "agy-confine-probe-"));
+  const root = mkdtempSync(join(tmpdir(), `${CONFINEMENT_PROBE_PREFIX}${process.pid}-`));
+  activeProbeDirs.add(root);
+  if (!probeExitRegistered) {
+    probeExitRegistered = true;
+    process.once("exit", cleanupConfinementProbes);
+  }
   const target = join(root, "probe");
   try {
     const ok = confinement.wrap("/usr/bin/true", [], [root]);
-    await run(ok.file, ok.args);
+    await run(ok.file, ok.args, opts.signal);
     const write = confinement.wrap("/usr/bin/touch", [target], [root]);
     // touch exits 1 when the write is refused. A timeout or a signal also
     // rejects, and must not pass for a refusal.
-    const refused = await run(write.file, write.args).then(
+    const refused = await run(write.file, write.args, opts.signal).then(
       () => false,
       (err: { code?: unknown; killed?: boolean; signal?: unknown }) =>
         err.code === 1 && !err.killed && !err.signal,
@@ -474,6 +505,11 @@ export async function probeConfinement(
   } catch (err) {
     return unavailableConfinement(`${SANDBOX_EXEC} failed its probe: ${(err as Error).message}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    activeProbeDirs.delete(root);
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup; sweepStaleLogs catches leftovers.
+    }
   }
 }

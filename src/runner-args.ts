@@ -34,6 +34,9 @@ export const MAX_WINDOWS_COMMAND_LINE_CHARS = 32_767 - 256;
 
 const LOG_DIR_PREFIX = `${SERVER_NAME}-`;
 const LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
+const PROBE_DIR_PID_PATTERN = /^agy-confine-probe-(\d+)-/;
+const LEGACY_PROBE_DIR_PATTERN = /^agy-confine-probe-(?!\d+-)[^/]+$/;
+const LEGACY_PROBE_STALE_MS = 5 * 60 * 1000;
 let logDir: string | undefined;
 
 function isUsableLogDir(dir: string, getUid: (() => number) | undefined = process.getuid): boolean {
@@ -80,12 +83,15 @@ function isRunning(pid: number): boolean {
 }
 
 /**
- * Removes run logs left behind by bridges that died without cleaning up. Only
- * entries this user owns whose recorded pid is no longer running are touched.
+ * Removes run logs and confinement probe directories left behind by bridges
+ * that died without cleaning up. Only entries this user owns whose recorded
+ * pid is no longer running (or legacy un-PID'd probe dirs older than 5 min
+ * containing at most the probe file) are touched.
  */
 export function sweepStaleLogs(
   dir: string = tmpdir(),
   getUid: (() => number) | null | undefined = process.getuid,
+  now: number = Date.now(),
 ): void {
   // Only delete when current-user ownership can be established; skip when no
   // UID provider is available (e.g. Windows or explicit null).
@@ -98,14 +104,30 @@ export function sweepStaleLogs(
     return;
   }
   for (const name of names) {
-    const pid = LOG_DIR_PATTERN.exec(name)?.[1];
-    if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
-    const full = path.join(dir, name);
-    try {
-      if (lstatSync(full).uid !== uid) continue;
-      rmSync(full, { recursive: true, force: true });
-    } catch {
-      // Gone already, or not ours to remove.
+    const pid = LOG_DIR_PATTERN.exec(name)?.[1] ?? PROBE_DIR_PID_PATTERN.exec(name)?.[1];
+    if (pid) {
+      if (Number(pid) === process.pid || isRunning(Number(pid))) continue;
+      const full = path.join(dir, name);
+      try {
+        if (lstatSync(full).uid !== uid) continue;
+        rmSync(full, { recursive: true, force: true });
+      } catch {
+        // Gone already, or not ours to remove.
+      }
+      continue;
+    }
+    if (LEGACY_PROBE_DIR_PATTERN.test(name)) {
+      const full = path.join(dir, name);
+      try {
+        const st = lstatSync(full);
+        if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid) continue;
+        if (now - st.mtimeMs < LEGACY_PROBE_STALE_MS) continue;
+        const inner = readdirSync(full);
+        if (inner.length > 0 && !(inner.length === 1 && inner[0] === "probe")) continue;
+        rmSync(full, { recursive: true, force: true });
+      } catch {
+        // Gone already, or not ours to remove.
+      }
     }
   }
 }

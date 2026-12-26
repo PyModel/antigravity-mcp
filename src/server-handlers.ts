@@ -148,6 +148,8 @@ export interface ToolHandlerOptions {
   versionDrift?: VersionDriftMonitor;
   /** Optional per-connection notice consumer for multiplexed daemon clients (`AG-21`). */
   consumeHeaderNotice?: () => string | undefined;
+  /** Optional one-time stale bundled-skills notice for direct stdio connections. */
+  consumeSkillsNotice?: () => string | undefined;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   /** Explicit relative paths use the launch directory, even if MCP roots supply an omitted cwd. */
@@ -179,11 +181,15 @@ export function createToolHandler(
     isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text: string, delegationFailed = true): CallToolResult =>
     makeFailedToolResult(cfg, text, delegationFailed);
-  /** One-time header notices: a different version on disk first, then an npm update. */
+  /** One-time header notices: a different version on disk first, then npm update and stale skills. */
   const headerNotice = (): string | undefined =>
     options.consumeHeaderNotice
       ? options.consumeHeaderNotice()
-      : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
+      : [
+          options.versionDrift?.consumeHeaderNotice(),
+          options.updateMonitor?.consumeHeaderNotice(),
+          options.consumeSkillsNotice?.(),
+        ]
           .filter(Boolean)
           .join("; ") || undefined;
 
@@ -652,6 +658,7 @@ export function createToolHandler(
                     queueBlocker: dispatch.queueBlocker,
                     deduplicated: dispatch.deduplicated,
                     updateNotice,
+                    daemonMode: Boolean(options.daemonInfo),
                     redact: cfg.redact,
                   }),
                 },
@@ -668,6 +675,7 @@ export function createToolHandler(
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
                       updateNotice,
+                      daemonMode: Boolean(options.daemonInfo),
                       redact: cfg.redact,
                     }),
                   },
@@ -744,6 +752,7 @@ export function createToolHandler(
                   text: renderDetachedRun(fanout.record, nonce, {
                     deduplicated: fanout.deduplicated,
                     updateNotice,
+                    daemonMode: Boolean(options.daemonInfo),
                     redact: cfg.redact,
                   }),
                 },
@@ -763,6 +772,7 @@ export function createToolHandler(
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
                       updateNotice,
+                      daemonMode: Boolean(options.daemonInfo),
                       redact: cfg.redact,
                     }),
                   },
@@ -820,6 +830,7 @@ export function createToolHandler(
                   queueBlocker: dispatch.queueBlocker,
                   deduplicated: dispatch.deduplicated,
                   updateNotice,
+                  daemonMode: Boolean(options.daemonInfo),
                   redact: cfg.redact,
                 }),
               },
@@ -836,6 +847,7 @@ export function createToolHandler(
                   text: renderDetachedRun(saved, nonce, {
                     deduplicated: true,
                     updateNotice,
+                    daemonMode: Boolean(options.daemonInfo),
                     redact: cfg.redact,
                   }),
                 },

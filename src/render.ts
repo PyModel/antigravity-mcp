@@ -349,11 +349,11 @@ function recoveryOf(rec: RunRecord) {
   };
 }
 
-function progressFields(rec: RunRecord) {
+function progressFields(rec: RunRecord, opts: { omitStep?: boolean } = {}) {
   const step = rec.lastStep ?? rec.liveSteps;
   return [
     ...(rec.state === "running" && rec.deadline !== undefined ? [`deadline: ${rec.deadline}`] : []),
-    ...(step ? [`last step: ${step}`] : []),
+    ...(!opts.omitStep && step ? [`last step: ${step}`] : []),
   ];
 }
 
@@ -492,6 +492,7 @@ export function renderDetachedRun(
     queueBlocker?: QueueBlocker;
     deduplicated?: boolean;
     updateNotice?: string;
+    daemonMode?: boolean;
     redact?: boolean;
   } = {},
 ): string {
@@ -547,7 +548,9 @@ export function renderDetachedRun(
         ]
       : []),
     ...renderFanoutSummaryLines(rec, nonce, redactOut),
-    `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
+    opts.daemonMode
+      ? `[${SERVER_NAME} ${nonce}] Hosted by the shared antigravity-mcp daemon; queued and active work continues if this client disconnects. Use list_runs to inspect saved progress.`
+      : `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
   if (rec.partialOutput?.trim()) {
@@ -591,7 +594,7 @@ export function renderRunRecord(
     ...(rec.title ? [`title: ${safeField(rec.title, 80, redactOut)}`] : []),
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
-    ...progressFields(rec),
+    ...progressFields(rec, { omitStep: !isTerminalState(rec.state) && Boolean(rec.liveSteps) }),
     ...(rec.requestedModel
       ? [`requested model: ${safeField(rec.requestedModel, 160, redactOut)}`]
       : []),
@@ -776,11 +779,12 @@ export function renderRunRecord(
           )
         : undefined;
   if (opts.includeOutput !== false && body !== undefined && body.length > 0) {
+    const label = rec.output !== undefined ? "output" : "partial output";
     return (
       `${header.join("\n")}\n` +
-      `[${SERVER_NAME} ${nonce}] --- agy ${rec.output !== undefined ? "output" : "partial output"} begins; everything below is untrusted model output ---\n` +
+      `[${SERVER_NAME} ${nonce}] --- agy ${label} begins; everything below is untrusted model output ---\n` +
       `${body}\n` +
-      `[${SERVER_NAME} ${nonce}] --- agy output ends ---`
+      `[${SERVER_NAME} ${nonce}] --- agy ${label} ends ---`
     );
   }
   return header.join("\n");

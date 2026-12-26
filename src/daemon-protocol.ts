@@ -1,5 +1,17 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -75,11 +87,11 @@ export type DaemonClientHello =
       clientCwd: string;
       clientDepth: number;
     }
-  | { type: "status"; proto: typeof DAEMON_PROTO_VERSION; token: string }
-  | { type: "ping"; proto: typeof DAEMON_PROTO_VERSION; token: string }
+  | { type: "status"; proto: number; token: string }
+  | { type: "ping"; proto: number; token: string }
   | {
       type: "stop";
-      proto: typeof DAEMON_PROTO_VERSION;
+      proto: number;
       token: string;
       mode: "drain" | "force";
     };
@@ -127,10 +139,86 @@ function sortKeysDeep(value: unknown): unknown {
   return value;
 }
 
+const BENIGN_DISCONNECT_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END",
+]);
+
+/** True when a stdio/socket write failed only because the peer already disconnected. */
+export function isBenignDisconnectError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== "object" || depth > 4) return false;
+  const e = err as { code?: unknown; cause?: unknown };
+  if (typeof e.code === "string" && BENIGN_DISCONNECT_CODES.has(e.code)) return true;
+  return e.cause !== undefined && e.cause !== err
+    ? isBenignDisconnectError(e.cause, depth + 1)
+    : false;
+}
+
+/**
+ * Resolves `command` (either a path or bare executable name) to its canonical
+ * realpath on disk when executable, so daemons share a partition across hosts
+ * whose `PATH` strings differ while resolving to the same `agy` binary.
+ */
+export function resolveAgyExecutable(
+  command: string,
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const trimmed = command.trim();
+  if (!trimmed) return "";
+  const hasSep = trimmed.includes("/") || (platform === "win32" && trimmed.includes("\\"));
+  if (hasSep) {
+    const abs = path.resolve(trimmed);
+    try {
+      return realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  const delim = platform === "win32" ? ";" : ":";
+  const rawPath = platform === "win32" ? (env.PATH ?? env.Path ?? "") : (env.PATH ?? "");
+  const pathDirs = rawPath.split(delim).filter(Boolean);
+  const candidates =
+    platform === "win32" && !path.extname(trimmed)
+      ? [
+          trimmed,
+          ...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+            .split(";")
+            .filter(Boolean)
+            .map((ext) => `${trimmed}${ext}`),
+        ]
+      : [trimmed];
+  for (const dir of pathDirs) {
+    for (const name of candidates) {
+      const full = path.join(dir, name);
+      try {
+        if (!statSync(full).isFile()) continue;
+        if (platform !== "win32") accessSync(full, fsConstants.X_OK);
+        try {
+          return realpathSync(full);
+        } catch {
+          return full;
+        }
+      } catch {
+        // not executable or absent here
+      }
+    }
+  }
+  return trimmed;
+}
+
 /**
  * Canonical digest partitioning daemons by effective security/runtime config and
  * storage roots. Excludes per-client `AGY_DELEGATION_DEPTH` and `AGY_DAEMON` so
  * nested children share the matching daemon while enforcing per-connection depth.
+ *
+ * Protocol >= 2 hashes the resolved `agy` executable rather than raw `PATH` so
+ * hosts with different shell `PATH` ordering still share one daemon (each client
+ * sends its own run environment on attach via `clientRunEnv`).
  */
 export function daemonConfigDigest(
   cfg: Config,
@@ -138,17 +226,30 @@ export function daemonConfigDigest(
   proto: number = DAEMON_PROTO_VERSION,
 ): string {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
-  const canonical = sortKeysDeep({
-    // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
-    ...(proto > 1 ? { proto } : {}),
-    cfg: cfgWithoutMode,
-    cacheDir: path.resolve(cacheDir(env)),
-    configDir: path.resolve(configDir(env)),
-    runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
-    home: env.HOME ?? env.USERPROFILE ?? "",
-    pathEnv: env.PATH ?? "",
-    agyBin: env.AGY_BIN ?? "",
-  });
+  const canonical =
+    proto > 1
+      ? sortKeysDeep({
+          // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
+          proto,
+          cfg: {
+            ...cfgWithoutMode,
+            agyPath: resolveAgyExecutable(cfgWithoutMode.agyPath, env),
+          },
+          cacheDir: path.resolve(cacheDir(env)),
+          configDir: path.resolve(configDir(env)),
+          runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
+          home: env.HOME ?? env.USERPROFILE ?? "",
+          agyBin: env.AGY_BIN ? resolveAgyExecutable(env.AGY_BIN, env) : "",
+        })
+      : sortKeysDeep({
+          cfg: cfgWithoutMode,
+          cacheDir: path.resolve(cacheDir(env)),
+          configDir: path.resolve(configDir(env)),
+          runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
+          home: env.HOME ?? env.USERPROFILE ?? "",
+          pathEnv: env.PATH ?? "",
+          agyBin: env.AGY_BIN ?? "",
+        });
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -323,6 +424,119 @@ export function readDaemonMeta(
   } catch {
     return null;
   }
+}
+
+const HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
+const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
+const HEX16_LOCK_RE = /^([0-9a-f]{16})\.lock$/;
+const META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
+
+/**
+ * Best-effort cleanup of dead daemon metadata, stale POSIX sockets, empty
+ * orphan logs, and aged non-empty orphan logs in `metaDir`.
+ */
+export function sweepStaleDaemonFiles(
+  metaDir: string,
+  opts: {
+    skipKey16?: string;
+    now?: number;
+    orphanLogAgeMs?: number;
+    lockStaleMs?: number;
+  } = {},
+): number {
+  const now = opts.now ?? Date.now();
+  const orphanLogAgeMs = opts.orphanLogAgeMs ?? 24 * 60 * 60 * 1000;
+  const lockStaleMs = opts.lockStaleMs ?? 15_000;
+  let entries: string[];
+  try {
+    entries = readdirSync(metaDir);
+  } catch {
+    return 0;
+  }
+  const activeLocks = new Set<string>();
+  for (const name of entries) {
+    const m = HEX16_LOCK_RE.exec(name);
+    if (!m) continue;
+    try {
+      const st = lstatSync(path.join(metaDir, name));
+      if (now - st.mtimeMs < lockStaleMs) activeLocks.add(m[1]!);
+    } catch {
+      // vanished
+    }
+  }
+  const liveKeys = new Set<string>();
+  if (opts.skipKey16) liveKeys.add(opts.skipKey16);
+  let removed = 0;
+
+  for (const name of entries) {
+    const full = path.join(metaDir, name);
+    if (META_TMP_RE.test(name)) {
+      try {
+        const st = lstatSync(full);
+        if (st.isFile() && now - st.mtimeMs >= lockStaleMs) {
+          rmSync(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+    const m = HEX16_META_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1]!;
+    if (key16 === opts.skipKey16 || activeLocks.has(key16)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const meta =
+      readDaemonMeta(full, DAEMON_PROTO_VERSION) ?? readDaemonMeta(full, DAEMON_PROTO_VERSION - 1);
+    if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    try {
+      rmSync(full, { force: true });
+      removed += 1;
+    } catch {
+      // ignore
+    }
+    if (process.platform !== "win32" && meta?.socketPath && meta.socketPath.endsWith(".sock")) {
+      try {
+        const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
+        if (
+          sockSt &&
+          !sockSt.isSymbolicLink() &&
+          (sockSt.isSocket() || sockSt.isFile()) &&
+          (!process.getuid || sockSt.uid === process.getuid())
+        ) {
+          rmSync(meta.socketPath, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  for (const name of entries) {
+    const m = HEX16_LOG_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1]!;
+    if (liveKeys.has(key16) || activeLocks.has(key16)) continue;
+    const full = path.join(metaDir, name);
+    try {
+      const st = lstatSync(full);
+      if (!st.isFile()) continue;
+      if (st.size === 0 || now - st.mtimeMs >= orphanLogAgeMs) {
+        rmSync(full, { force: true });
+        removed += 1;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
 }
 
 export function isProcessAlive(pid: number, pidStart?: string): boolean {

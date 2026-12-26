@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
 import {
   serveStdio,
@@ -14,11 +14,13 @@ import {
   daemonPaths,
   ensureSafeOwnerDir,
   entryFileHash,
+  isBenignDisconnectError,
   isProcessAlive,
   MAX_CLIENT_ENV_BYTES,
   MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
+  sweepStaleDaemonFiles,
   verifyDaemonToken,
   writeDaemonMeta,
   writeNdjsonLine,
@@ -97,6 +99,11 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
   const pidStart = currentProcessStartToken();
 
   ensureSafeOwnerDir(paths.metaDir);
+  try {
+    sweepStaleDaemonFiles(paths.metaDir, { skipKey16: paths.key16 });
+  } catch {
+    // Best-effort sweep of dead daemon files from previous runs.
+  }
   const existing = readDaemonMeta(paths.metaFile);
   if (
     existing &&
@@ -194,6 +201,12 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
         } catch {
           // ignore
         }
+      }
+      // Remove empty logs on clean shutdown; keep non-empty logs for crash inspection.
+      try {
+        if (statSync(paths.logFile).size === 0) rmSync(paths.logFile, { force: true });
+      } catch {
+        // ignore
       }
     }
   };
@@ -534,7 +547,16 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
           [...sessions].some((s) => s !== client && s.drainingSince === undefined),
       };
       const transport = new StdioServerTransport(socket, socket);
-      const handle = serveStdio(
+      let handle: StdioServerHandle | undefined;
+      const onDetach = () => {
+        if (!clients.has(socket)) return;
+        clients.delete(socket);
+        sessions.delete(client);
+        lastBusyAt = Date.now();
+        void handle?.close().catch(() => {});
+        maybeStopIfIdleOrDrained();
+      };
+      handle = serveStdio(
         ({ era }) =>
           runtime.createMcpServer(era, {
             clientCwd,
@@ -547,7 +569,19 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
         {
           transport,
           onerror: (err) => {
-            console.error(`${SERVER_NAME} daemon transport error:`, err);
+            if (
+              disconnected ||
+              socket.destroyed ||
+              socket.writableEnded ||
+              isBenignDisconnectError(err)
+            ) {
+              disconnected = true;
+              onDetach();
+              if (!socket.destroyed) socket.destroy();
+              return;
+            }
+            const detail = err instanceof Error ? err.message : String(err);
+            console.error(`${SERVER_NAME} daemon transport error: ${detail}`);
           },
         },
       );
@@ -558,16 +592,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
       lastBusyAt = Date.now();
       socket.resume();
 
-      const onDetach = () => {
-        if (!clients.has(socket)) return;
-        clients.delete(socket);
-        sessions.delete(client);
-        lastBusyAt = Date.now();
-        void handle.close().catch(() => {});
-        maybeStopIfIdleOrDrained();
-      };
       socket.once("close", onDetach);
       socket.once("end", onDetach);
+      socket.once("error", onDetach);
     })();
   });
 
