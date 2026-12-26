@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.1](https://github.com/PyModel/antigravity-mcp/compare/v2.15.0...v2.15.1) (2026-12-26)
+
+### Bug Fixes
+
+* sign in to Antigravity from Pi without replacing the agy login ([#206](https://github.com/PyModel/antigravity-mcp/pull/206))
+
 ## [2.15.0](https://github.com/PyModel/antigravity-mcp/compare/v2.14.2...v2.15.0) (2026-12-26)
 
 ### Features

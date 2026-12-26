@@ -3,7 +3,7 @@ import type { Readable, Writable } from "node:stream";
 import { agyProcessOptions, signalAgyProcess } from "../agy-process.js";
 import { waitForEnd } from "./supervisor.js";
 import { prepareWorkspace } from "./workspace.js";
-import { PiError, PiCleanupError } from "./errors.js";
+import { AUTH_REQUIRED, PiError, PiCleanupError, SIGN_IN } from "./errors.js";
 
 type Row = Record<string, unknown>;
 type Child = ChildProcessByStdio<Writable, Readable, null>;
@@ -59,10 +59,18 @@ function connection(child: Child, signal: AbortSignal) {
       if (!frame) throw new PiError("No response from Antigravity.");
       if (frame.method === undefined) {
         if (frame.id !== id) throw new PiError("Unexpected ACP response ID.");
-        if ("error" in frame)
+        if ("error" in frame) {
+          // The code is safe to show. The message and data can quote private text.
+          const { code } = record(frame.error);
+          if (code === AUTH_REQUIRED) throw new PiError(SIGN_IN);
+          const suffix = Number.isSafeInteger(code) ? " (code " + String(code) + ")" : "";
           throw new PiError(
-            "Antigravity rejected " + method + ". Check the dedicated agy login and model access.",
+            "Antigravity rejected " +
+              method +
+              suffix +
+              ". Check your model access and agy version.",
           );
+        }
         return record(frame.result);
       }
       const body = record(frame.params);

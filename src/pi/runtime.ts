@@ -18,6 +18,7 @@ import { PiError, PiCleanupError, recoveryMessage, type CleanupIssue } from "./e
 import { checkedPrompt, transcript, type Host } from "./transcript.js";
 
 export { recoveryMessage };
+export { withSignIn } from "./login.js";
 
 const label = "Antigravity";
 const id = "antigravity";

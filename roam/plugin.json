@@ -1,7 +1,7 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "pymodel.antigravity",
-  "version": "2.15.0",
+  "version": "2.15.1",
   "title": "Antigravity",
   "description": "Use the models available to this device's Antigravity CLI account.",
   "requires": [

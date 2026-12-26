@@ -1,6 +1,11 @@
 /** Only fixed, provider-authored diagnostics may reach the host. */
 export class PiError extends Error {}
 
+/** The error code that the Agent Client Protocol reserves for a missing sign-in. */
+export const AUTH_REQUIRED = -32000;
+export const SIGN_IN =
+  "Antigravity is not signed in for Pi. In Pi CLI, run /login antigravity. On a Pi Roam host, run `npx -y @pymodel/antigravity-mcp pi-login`.";
+
 const recovery = {
   shutdown:
     "Could not confirm Antigravity shutdown. Inspect running processes. After confirming exit, remove the matching empty pi-shutdown- file in AGY_PI_HOME before retrying.",
