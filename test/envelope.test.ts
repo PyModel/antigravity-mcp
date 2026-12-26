@@ -82,6 +82,39 @@ describe("parseStreamEvents", () => {
     expect(parse({ ...base, num_turns: "0" }).malformed).toBe(true);
   });
 
+  it("keeps prior work when a blank terminal error is flushed at EOF", () => {
+    const first = parseStreamEvents(
+      JSON.stringify({
+        status: "SUCCESS",
+        conversation_id: "worked",
+        response: "partial answer",
+        num_turns: 2,
+        denied_actions: [{ action: "write", display_name: "Write" }],
+        structured_output: { saved: true },
+      }) + "\n",
+    );
+    const terminal = JSON.stringify({
+      event: "result",
+      result: { status: "ERROR", error: "HTTP 429", response: "  ", num_turns: 0 },
+    });
+    const buffered = parseStreamEvents(terminal, false, first);
+    expect(buffered).toMatchObject({ rest: terminal, duplicateResult: false });
+    expect(parseStreamEvents(buffered.rest, true, buffered)).toMatchObject({
+      rest: "",
+      duplicateResult: true,
+      malformed: true,
+      envelope: {
+        status: "ERROR",
+        error: "HTTP 429",
+        conversationId: "worked",
+        response: "partial answer",
+        numTurns: 2,
+        deniedActions: [{ action: "write", displayName: "Write" }],
+        structuredOutput: { saved: true },
+      },
+    });
+  });
+
   it("decodes init, step and result events and holds back a partial line", () => {
     const { events, rest } = parseStreamEvents(STREAM_NDJSON + '{"event":"par');
     expect(rest).toBe('{"event":"par');

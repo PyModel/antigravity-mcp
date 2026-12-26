@@ -103,6 +103,17 @@ it("reports a partial cleanup and finishes safely on the next run", () => {
   expect(legacyView()).toEqual({});
 });
 
+it("validates all candidates before removing any superseded record", () => {
+  const valid = interruptedClear("A");
+  const invalid = interruptedClear("B");
+  const original = readFileSync(valid, "utf8");
+  writeFileSync(invalid, '{"B":901}');
+
+  expect(() => prepareCooldownRollback(dir)).toThrow("Inconsistent cooldown file");
+  expect(readFileSync(valid, "utf8")).toBe(original);
+  expect(readFileSync(invalid, "utf8")).toBe('{"B":901}');
+});
+
 it("refuses to certify a cache that changed during cleanup", () => {
   interruptedClear("A");
   const unlink = vi.mocked(unlinkSync).getMockImplementation()!;
