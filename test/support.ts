@@ -146,7 +146,7 @@ export interface FakeAgyOptions {
   stderr?: string;
   exitCode?: number | null;
   spawnError?: NodeJS.ErrnoException;
-  /** Never exits — pair with a deadline, an abort signal, or a quota log. */
+  /** Never exits on its own. Ignores SIGTERM and exits on SIGKILL. */
   neverExit?: boolean;
   /** Exit only once this settles, so a test can hold a run open deterministically. */
   hold?: Promise<unknown>;
@@ -210,16 +210,21 @@ export function fakeAgy(plan: FakeAgyOptions | FakeAgyPlan = {}): FakeAgy {
     const logPath = valueOf(args, "--log-file");
     if (opts.log && logPath) writeFileSync(logPath, opts.log);
 
+    let killed: (() => void) | undefined;
     const process: AgyProcess = {
       stdout: () => stdoutFor(opts),
       stderr: () => opts.stderr ?? "",
       wait: async () => {
-        if (opts.neverExit) return new Promise<never>(() => {});
+        if (opts.neverExit)
+          return new Promise<{ code: null }>((resolve) => {
+            killed = () => resolve({ code: null });
+          });
         if (opts.hold) await opts.hold;
         return { code: opts.exitCode ?? 0, error: opts.spawnError };
       },
       kill: (signal) => {
         kills.push(signal);
+        if (signal === "SIGKILL") killed?.();
       },
     };
     return process;
@@ -317,6 +322,7 @@ export interface DelegatorOptions {
   /** Raw contents of the sessions cache file. */
   /** Stands in for `agy models`; throw from here to test a degraded resolution. */
   listing?: () => Promise<string>;
+  cooldowns?: CooldownRegistry;
   /** Resident-session processes, for the warm-session path. */
   spawnSession?: SpawnSession;
   /** The environment the delegator reads AGY_DELEGATION_DEPTH from. */
@@ -364,7 +370,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.gatePollMs !== undefined ? { gatePollMs: opts.gatePollMs } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },
-      cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
+      cooldowns: opts.cooldowns ?? new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has
       // its own tests with an explicit stub.
       snapshot: opts.snapshot ?? (async () => ({ method: "scan" as const, digest: "clean" })),

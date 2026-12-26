@@ -1,6 +1,6 @@
 import { listAgents, type Capabilities } from "./capabilities.js";
 import type { Config } from "./config.js";
-import type { ModelRegistry } from "./models.js";
+import type { ModelInfo, ModelRegistry } from "./models.js";
 import {
   exhaustedGroupFor,
   formatUntil,
@@ -11,7 +11,12 @@ import {
   versionAtLeast,
   type AccountQuota,
 } from "./account-quota.js";
-import { MIN_COOLDOWN_SEC, type CooldownRegistry } from "./quota.js";
+import {
+  formatDuration,
+  MIN_COOLDOWN_SEC,
+  type CooldownRegistry,
+  type QuotaObservation,
+} from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
@@ -19,6 +24,20 @@ const ACCOUNT_QUOTA_TTL_MS = 60_000;
 const ACCOUNT_QUOTA_ERROR_TTL_MS = 5_000;
 const AGENTS_TTL_MS = 60_000;
 const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
+/** The longest native metadata timeout is 30s for `agy models`. */
+const ROUTING_HANDOFF_MS = 30_000;
+
+interface QuotaFailure {
+  model: string;
+  resetSeconds?: number;
+  namesGroupLimit: boolean;
+  observation: QuotaObservation;
+}
+
+interface QuotaBudget {
+  signal?: AbortSignal;
+  remainingMs: () => number;
+}
 
 /**
  * Account-level inventory the Delegator consults before and after a run: the
@@ -26,7 +45,7 @@ const GROUP_LIMIT_RE = /\b(?:5-hour|five-hour|weekly)\s+(?:usage\s+)?limit\b/i;
  * and the per-model/per-group cooldowns derived from both.
  */
 export class QuotaInventory {
-  private quotaCache?: { value: AccountQuota; freshUntil: number };
+  private quotaCache?: { generation: number; value: AccountQuota; freshUntil: number };
   private quotaPending?: { generation: number; promise: Promise<AccountQuota> };
   private quotaGeneration = 0;
   private agentsCache?: { value: string[]; freshUntil: number };
@@ -62,10 +81,13 @@ export class QuotaInventory {
    */
   accountQuota(forceRefresh = false): Promise<AccountQuota> {
     if (forceRefresh) this.models.invalidate();
-    return this.fetchAccountQuota(forceRefresh);
+    return this.fetchAccountQuota(forceRefresh, "status");
   }
 
-  private fetchAccountQuota(forceRefresh: boolean): Promise<AccountQuota> {
+  private fetchAccountQuota(
+    forceRefresh: boolean,
+    source: "status" | "routing",
+  ): Promise<AccountQuota> {
     if (!this.deps.accountQuota && this.caps.notInstalled) {
       return Promise.resolve({ available: false, reason: "agy is not installed" });
     }
@@ -87,8 +109,8 @@ export class QuotaInventory {
           return this.lastAccountQuota() ?? value;
         }
         const ttlMs = value.available ? ACCOUNT_QUOTA_TTL_MS : ACCOUNT_QUOTA_ERROR_TTL_MS;
-        this.quotaCache = { value, freshUntil: this.now() + ttlMs };
-        await this.reconcileWithQuota(value);
+        this.quotaCache = { generation, value, freshUntil: this.now() + ttlMs };
+        await this.reconcileWithQuota(value, generation, source);
         return value;
       } finally {
         settled = true;
@@ -102,22 +124,34 @@ export class QuotaInventory {
   }
 
   /**
-   * Clears stale multi-minute cooldowns when fresh `agy usage` shows a model's
-   * quota group has refreshed to ~100%, while leaving short transient burst
-   * backoffs (<= MIN_COOLDOWN_SEC) intact until they expire or a call succeeds.
+   * A full account bucket clears old estimates. A short burst backoff or an
+   * explicit model reset stays in force until expiry or a successful call.
    */
-  private async reconcileWithQuota(quota: AccountQuota): Promise<void> {
+  private async reconcileWithQuota(
+    quota: AccountQuota,
+    generation: number,
+    source: "status" | "routing",
+  ): Promise<void> {
     if (!quota.available) return;
-    const active = this.cooldowns.active();
-    if (active.length === 0) return;
-    const available = await this.models.available();
-    if (!available) return;
+    const estimates = this.cooldowns.active("estimate");
+    // A status refresh also replaces the listing used by a pending routing handoff.
+    if (
+      !estimates.length &&
+      (source === "routing" || !this.cooldowns.active("model_backoff").length)
+    )
+      return;
+    const available =
+      source === "routing" ? this.models.settledListing() : await this.models.available();
+    if (!available || generation !== this.quotaGeneration) return;
     const full = new Set(fullQuotaModels(available, quota, this.now()));
-    const stale = active
+    const stale = estimates
       .filter((entry) => entry.secondsLeft > MIN_COOLDOWN_SEC && full.has(entry.model))
       .map((entry) => entry.model);
     if (stale.length > 0) {
-      this.cooldowns.clear(stale, { minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1000 });
+      this.cooldowns.clear(stale, {
+        keepModelBackoffs: true,
+        minUntilMs: this.now() + MIN_COOLDOWN_SEC * 1000,
+      });
     }
   }
 
@@ -133,12 +167,17 @@ export class QuotaInventory {
       : null;
   }
 
+  /** A prior snapshot can still be displayed while a refresh owns routing. */
+  private routingQuota(): AccountQuota | null {
+    return this.quotaCache?.generation === this.quotaGeneration ? this.lastAccountQuota() : null;
+  }
+
   private async cachedAccountQuota(forceRefresh = false): Promise<AccountQuota | undefined> {
     if (!this.deps.accountQuota && !versionAtLeast(this.caps.version, USAGE_MIN_VERSION)) {
       return undefined;
     }
     try {
-      return await this.fetchAccountQuota(forceRefresh);
+      return await this.fetchAccountQuota(forceRefresh, "routing");
     } catch {
       return undefined;
     }
@@ -159,7 +198,9 @@ export class QuotaInventory {
 
   /** Why `model` should be skipped right now (own cooldown or exhausted group), if at all. */
   async coolingFor(model: string): Promise<string | undefined> {
-    const available = await this.models.available();
+    const listed = await this.models.available();
+    const quota = listed ? await this.cachedAccountQuota() : undefined;
+    const available = this.models.settledListing();
     const row = available?.find((item) => item.id === model);
     const aliases = new Set([model]);
     if (row && available?.filter((item) => item.name === row.name).length === 1) {
@@ -167,9 +208,9 @@ export class QuotaInventory {
     }
     // The shared group comes first: it names the cause, and a model's own cooldown
     // is usually just that group's exhaustion recorded per model.
-    if (available) {
-      const quota = await this.cachedAccountQuota();
-      const exhausted = quota ? exhaustedGroupFor(model, available, quota, this.now()) : undefined;
+    // While a refresh runs, the last fresh answer still counts: it is what is known now.
+    if (available && quota && quota === this.lastAccountQuota()) {
+      const exhausted = exhaustedGroupFor(model, available, quota, this.now());
       if (exhausted) {
         const when =
           exhausted.resetSeconds !== undefined
@@ -178,39 +219,162 @@ export class QuotaInventory {
         return `shared quota group "${exhausted.groupName}" exhausted${when}`;
       }
     }
-    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
+    const longest = this.cooldowns.active("routing").find((entry) => aliases.has(entry.model));
     if (longest) {
-      const span = this.cooldowns.describe(longest.model);
+      const span = formatDuration(longest.secondsLeft);
       return `quota cooldown, ${formatUntil(longest.secondsLeft, this.now(), span)}`;
     }
     return undefined;
   }
 
-  /** Cools `model`, and its quota-group siblings when the group is exhausted or the error names a group limit. */
-  async recordQuotaCooldown(
+  resetTimes() {
+    return this.cooldowns.resetTimes();
+  }
+
+  observeQuota(): QuotaObservation {
+    return this.cooldowns.observe();
+  }
+
+  /** Block this model locally before a plan checks whether the workspace changed. */
+  beginQuotaCooldown(
     model: string,
     resetSeconds: number | undefined,
     errorMessage: string,
+    observation = this.observeQuota(),
+    defer = false,
+  ) {
+    const publish = this.cooldowns.set(
+      model,
+      resetSeconds ?? MIN_COOLDOWN_SEC,
+      "model_backoff",
+      observation,
+      defer,
+    );
+    const failure = {
+      model,
+      resetSeconds,
+      namesGroupLimit: GROUP_LIMIT_RE.test(errorMessage),
+      observation,
+    };
+    return { publish, refresh: (budget?: QuotaBudget) => this.refreshCooldowns(failure, budget) };
+  }
+
+  recordQuotaCooldown(
+    model: string,
+    resetSeconds: number | undefined,
+    errorMessage: string,
+    budget?: QuotaBudget,
+    observation = this.observeQuota(),
   ): Promise<void> {
-    // Apply an immediate short provisional cooldown synchronously before awaiting
-    // `agy usage` so concurrent requests cannot stampede into the throttled model.
-    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC);
-    const available = await this.models.available();
-    const quota = available ? await this.cachedAccountQuota(true) : undefined;
+    return this.beginQuotaCooldown(model, resetSeconds, errorMessage, observation).refresh(budget);
+  }
+
+  private async refreshCooldowns(failure: QuotaFailure, budget?: QuotaBudget): Promise<void> {
+    const { signal, remainingMs } = budget ?? {};
+    const expired = () => signal?.aborted || (remainingMs && remainingMs() <= 0);
+    if (expired()) return;
+    const stopped = Symbol();
+    let stop!: () => void;
+    const cutoff = new Promise<typeof stopped>((resolve) => {
+      stop = () => resolve(stopped);
+    });
+    signal?.addEventListener("abort", stop, { once: true });
+    const timer = remainingMs
+      ? setTimeout(stop, Math.min(remainingMs(), 2_147_483_647))
+      : undefined;
+    try {
+      const listing = this.models.available({ restartOnInvalidation: false });
+      const available = await Promise.race([listing, cutoff]);
+      if (available !== stopped && !expired()) {
+        const usage = available
+          ? this.newestQuota(this.cachedAccountQuota(true))
+          : { quota: undefined };
+        const answer = await Promise.race([usage, cutoff]);
+        if (answer !== stopped && !expired()) {
+          if (answer) this.publishCooldowns(failure, answer.quota, "attempt");
+          return;
+        }
+      }
+      void this.finishRouting(failure, listing);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  /** The usage read that counts now: the one under way, or else its fresh answer. */
+  private currentRead(): Promise<AccountQuota> | AccountQuota | null {
+    return this.quotaPending?.promise ?? this.routingQuota();
+  }
+
+  /**
+   * The answer of `read`, or of the read that replaced it meanwhile: a second failure starts
+   * a read of its own, which counts for the first one too. Undefined once invalidated.
+   */
+  private async newestQuota(
+    read: Promise<AccountQuota | undefined> | AccountQuota | null,
+  ): Promise<{ quota?: AccountQuota } | undefined> {
+    while (read) {
+      const generation = this.quotaGeneration;
+      const quota = await Promise.resolve(read).catch(() => undefined);
+      if (generation === this.quotaGeneration) return { quota };
+      read = this.currentRead();
+    }
+    return undefined;
+  }
+
+  /** Routing owns already-issued reads after the request stops waiting. */
+  private async finishRouting(
+    failure: QuotaFailure,
+    listing: Promise<ModelInfo[] | null>,
+  ): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      // Never start another probe. A newer status refresh may have superseded
+      // this attempt's usage read, or supplied it while listing was pending.
+      const usage = this.currentRead();
+      if (!usage) return;
+      const result = await Promise.race([
+        Promise.all([this.newestQuota(usage), listing]),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), ROUTING_HANDOFF_MS).unref();
+        }),
+      ]);
+      const answer = result?.[0];
+      if (answer) this.publishCooldowns(failure, answer.quota, "handoff");
+    } catch {
+      // The original failure is final. A failed shared read leaves its direct backoff intact.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private publishCooldowns(
+    { model, resetSeconds, namesGroupLimit, observation }: QuotaFailure,
+    quota: AccountQuota | undefined,
+    source: "attempt" | "handoff",
+  ): void {
+    if (quota?.available && quota !== this.routingQuota()) return;
+    // A concurrent status refresh may have replaced the original listing.
+    const available = this.models.settledListing();
+    const evaluatedAt = this.now();
     const group =
       available && quota?.available
-        ? groupSiblingsFor(model, available, quota, this.now())
+        ? groupSiblingsFor(model, available, quota, evaluatedAt)
         : undefined;
-    // A 429 without a reset time while `agy usage` reports every group at ~100%
-    // is a transient burst/RPM limit, not bucket exhaustion: keep the brief
-    // single-model backoff instead of locking all group siblings for 15 minutes (I16).
-    if (group && !group.exhausted && group.full && resetSeconds === undefined) {
-      return;
-    }
-    if (resetSeconds === undefined) this.cooldowns.set(model, undefined);
-    if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
+    // No reset and full quota mean a burst/RPM limit. Keep the brief direct backoff (I16).
+    if (group && !group.exhausted && group.full && resetSeconds === undefined) return;
+    if (source === "attempt" && resetSeconds === undefined)
+      this.cooldowns.set(model, undefined, "estimate", observation);
+    if (group && (group.exhausted || namesGroupLimit)) {
       const duration = resetSeconds ?? group.resetSeconds;
-      for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
+      // Group seconds come from an absolute reset evaluated after the probe.
+      const origin =
+        resetSeconds === undefined && group.resetSeconds !== undefined
+          ? { ...observation, at: evaluatedAt }
+          : observation;
+      for (const sibling of group.siblings)
+        this.cooldowns.set(sibling, duration, "estimate", origin);
     }
   }
 }

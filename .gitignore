@@ -12,6 +12,7 @@ package/
 !.agents/plugins/marketplace.json
 docs/*
 !docs/multi-client-support.md
+!docs/pi.md
 !docs/research/
 !docs/audits/
 !docs/upstream/

@@ -331,6 +331,63 @@ describe("scripts/run-ci-tests.mjs", () => {
     15_000,
   );
 
+  it("removes forwarders when spawn rejects its arguments synchronously", async () => {
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    const listeners = () => signals.map((signal) => process.listeners(signal));
+    const before = listeners();
+    await expect(runWithWatchdog({ command: "invalid\0command" })).rejects.toMatchObject({
+      code: "ERR_INVALID_ARG_VALUE",
+    });
+    expect(listeners()).toEqual(before);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "handles SIGTERM during child launch before spawn returns",
+    async () => {
+      // Deliver the signal inside an isolated watchdog process at the first
+      // instant its child can be running, independent of scheduler timing.
+      const dir = tempDir("agy-watchdog-launch-");
+      const preload = path.join(dir, "signal-at-launch.mjs");
+      writeFileSync(
+        preload,
+        [
+          'import { ChildProcess } from "node:child_process";',
+          "const spawn = ChildProcess.prototype.spawn;",
+          "ChildProcess.prototype.spawn = function (options) {",
+          "  ChildProcess.prototype.spawn = spawn;",
+          "  const result = spawn.call(this, options);",
+          '  process.kill(process.pid, "SIGTERM");',
+          "  return result;",
+          "};",
+        ].join("\n"),
+      );
+      const runner = spawn(
+        process.execPath,
+        [
+          "--import",
+          preload,
+          path.join(REPO_ROOT, "scripts", "run-ci-tests.mjs"),
+          "--command",
+          process.execPath,
+          "--",
+          "-e",
+          "setTimeout(() => {}, 1000)",
+        ],
+        { stdio: ["ignore", "ignore", "pipe"], detached: true },
+      );
+      let stderr = "";
+      runner.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      const result = await new Promise((resolve, reject) => {
+        runner.once("error", reject);
+        runner.once("close", (code, signal) => resolve({ code, signal }));
+      });
+      expect(result).toEqual({ code: 143, signal: null });
+      expect(stderr).toContain("Received SIGTERM");
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "external SIGTERM escalates to SIGKILL after graceMs before settling with exit code 143",
     async () => {

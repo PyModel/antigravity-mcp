@@ -16,7 +16,7 @@
  */
 import { redact } from "./egress.js";
 import { applyBriefPrecedence, assertPromptIsSendable, truncate } from "./runner-args.js";
-import type { AgyUsage } from "./envelope.js";
+import type { AgyUsage, DeniedAction } from "./envelope.js";
 import { isZeroTurnFailure, type Delegation } from "./delegation-types.js";
 import { AbortError } from "./concurrency.js";
 import { AgyFailure, InvalidRequestError, markNotStarted } from "./failure.js";
@@ -502,6 +502,7 @@ interface SteerFailure {
   usageKnown?: boolean;
   numTurns?: number;
   attempts?: string[];
+  deniedActions?: DeniedAction[];
   finishedReason?: string;
   treeKillUnconfirmed?: boolean;
   partialOutput?: string;
@@ -587,6 +588,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
           acc.usageKnown !== false && (unsent || (attempt.usageKnown === true && !!attempt.usage)),
         numTurns: acc.numTurns + (attempt.numTurns ?? 0),
         attempts: [...acc.attempts, ...(attempt.attempts ?? [])],
+        deniedActions: [...acc.deniedActions, ...(attempt.deniedActions ?? [])],
       };
       const reason = o.signal.aborted
         ? "the run was cancelled during the steering turn"
@@ -622,6 +624,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
         ...acc,
         usage: addUsage(acc.usage, next.usage),
         usageKnown: acc.usageKnown !== false && next.usageKnown !== false,
+        deniedActions: [...acc.deniedActions, ...next.deniedActions],
         note: noted(lost),
       };
       break;

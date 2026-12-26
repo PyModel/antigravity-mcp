@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { formatCliHelp, runUpdateCli } from "./cli-update.js";
+import { prepareCooldownRollback } from "./cooldown-store.js";
 import { loadConfig } from "./config.js";
 import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemon-client.js";
 import { FileFaultLog, faultsFile } from "./fault-log.js";
@@ -43,6 +44,18 @@ async function main(): Promise<void> {
     }
     if (cmd === "--help" || cmd === "-h") {
       console.log(formatCliHelp(VERSION));
+      return;
+    }
+    if (cmd === "prepare-rollback" && rest.length === 0) {
+      try {
+        const removed = prepareCooldownRollback();
+        console.log(`Quota cache prepared for rollback. Cleared records removed: ${removed}.`);
+      } catch {
+        console.error(
+          "Cannot verify the quota cache. Stop all bridges, check cache access and integrity, and retry before downgrading.",
+        );
+        process.exitCode = 1;
+      }
       return;
     }
     if (cmd === "update") {

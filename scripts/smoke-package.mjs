@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -63,6 +64,15 @@ try {
   assert.equal(packed?.id, `${pkg.name}@${pkg.version}`, "unexpected npm pack result");
   for (const file of [
     "dist/index.js",
+    "dist/pi-runtime.js",
+    "pi/extension.mjs",
+    "roam/README.md",
+    "roam/plugin.json",
+    "roam/contract.ts",
+    "roam/server.ts",
+    "roam/worker.ts",
+    "roam/web.tsx",
+    "docs/pi.md",
     "README.md",
     "AGENTS.md",
     "docs/multi-client-support.md",
@@ -191,6 +201,27 @@ try {
     project,
   ).trim();
   assert.equal(launcherVersion, pkg.version);
+
+  // A released bridge reads the JSON even when interrupted cleanup left a
+  // clear marker. Exercise the offline command against an isolated cache.
+  const bin = path.join(project, "node_modules", ".bin", primaryBin);
+  const records = path.join(temp, "rollback", primaryBin, "cooldowns.d");
+  const rollbackEnv = { ...env, XDG_CACHE_HOME: path.join(temp, "rollback") };
+  const modelHash = createHash("sha256").update("example").digest("hex");
+  const obsolete = path.join(records, `${modelHash}.+900.json`);
+  mkdirSync(records, { recursive: true });
+  writeFileSync(path.join(records, `${modelHash}-a-0-${"a".repeat(32)}`), "");
+  writeFileSync(obsolete, '{"example":900}');
+  assert.throws(() => run(bin, ["prepare-rollback", "--unexpected"], project, rollbackEnv), {
+    status: 2,
+  });
+  assert.ok(existsSync(obsolete));
+  assert.match(run(bin, ["prepare-rollback"], project, rollbackEnv), /removed: 1/);
+  assert.ok(!existsSync(obsolete));
+  assert.match(run(bin, ["prepare-rollback"], project, rollbackEnv), /removed: 0/);
+  writeFileSync(obsolete, "invalid");
+  assert.throws(() => run(bin, ["prepare-rollback"], project, rollbackEnv), { status: 1 });
+  assert.equal(readFileSync(obsolete, "utf8"), "invalid");
 
   const connectTransport = async (mcpClient, command) => {
     const transport = new StdioClientTransport({

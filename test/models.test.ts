@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -308,6 +308,35 @@ describe("current account inventory contract", () => {
 });
 
 describe("inventory refresh", () => {
+  it("reads a settled zero-TTL listing during refresh and drops it on invalidation", async () => {
+    let finishRefresh!: (listing: string) => void;
+    const list = vi
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce(LISTING)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+    const registry = new ModelRegistry(list, { ttlMs: 0 });
+
+    const first = await registry.available();
+    expect(first?.map(({ id }) => id)).toContain("gemini-3.8-flash-high");
+    expect(registry.settledListing()).toEqual(first);
+    expect(list).toHaveBeenCalledOnce();
+
+    const refresh = registry.available({ restartOnInvalidation: false });
+    expect(registry.settledListing()).toEqual(first);
+    registry.invalidate();
+    expect(registry.settledListing()).toBeNull();
+
+    finishRefresh(GEMINI4_LISTING);
+    await expect(refresh).resolves.toBeNull();
+    expect(registry.settledListing()).toBeNull();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes a successful listing after its TTL so account changes become visible", async () => {
     let now = 0;
     let calls = 0;

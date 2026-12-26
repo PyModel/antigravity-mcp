@@ -1,5 +1,14 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -28,6 +37,40 @@ describe("FileCooldownStore", () => {
     try {
       new FileCooldownStore(dir).save({ Flash: 123 }, 0);
       expect(new FileCooldownStore(dir).load()).toEqual({ Flash: 123 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("allows a rolled-back bridge to clear direct resets without confusing equal estimates", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      const writer = new FileCooldownStore(dir);
+      const records = path.join(dir, "cooldowns.d");
+      const expiry = 900_000;
+      writer.record("Flash", expiry, 0, "estimate");
+      writer.record("Flash", expiry, 0, "model_backoff");
+      writer.record("Pro", expiry, 0, "model_backoff");
+      // v2.14.2 selects records by the hash of the unmodified model ID
+      // and parses the numeric part of the filename for expiration.
+      const hash = createHash("sha256").update("Flash").digest("hex");
+      const matching = () =>
+        readdirSync(records).filter(
+          (file) => file.startsWith(hash + ".") && /^[a-f0-9]{64}\.[\d.e+-]+\.json$/.test(file),
+        );
+      expect(matching()).toHaveLength(2);
+      for (const file of matching()) {
+        expect(Number(file.slice(65, -5))).toBe(expiry);
+        expect(JSON.parse(readFileSync(path.join(records, file), "utf8"))).toEqual({
+          Flash: expiry,
+        });
+      }
+      writer.clear(["Flash"], { keepModelBackoffs: true });
+      expect(matching()).toHaveLength(1);
+      expect(writer.load()).toEqual({ Flash: expiry, Pro: expiry });
+      for (const file of matching()) rmSync(path.join(records, file));
+      expect(writer.load()).toEqual({ Pro: expiry });
+      expect(new FileCooldownStore(dir).load()).toEqual({ Pro: expiry });
     } finally {
       cleanup();
     }
@@ -216,6 +259,48 @@ describe("FileCooldownStore across writers", () => {
 });
 
 describe("CooldownRegistry over a file store", () => {
+  it("never restores a peer's cleared cooldown when a different model fails", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      const open = () => new CooldownRegistry(new FileCooldownStore(dir), () => 0);
+      const a = open();
+      const b = open();
+      a.set("Flash", 600);
+      expect(b.cooling("Flash")).toBe(true);
+      b.clear(["Flash"]);
+      expect(open().cooling("Flash")).toBe(false);
+      a.set("Pro", 120);
+      expect(open().active()).toEqual([{ model: "Pro", secondsLeft: 120 }]);
+      expect(a.cooling("Flash")).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps failed writes local until recovery, then honors clears from another writer", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      let writable = false;
+      const writer = new FileCooldownStore(dir, undefined, {
+        rename: (from, to) => {
+          if (!writable) throw new Error("cache unavailable");
+          renameSync(from, to);
+        },
+      });
+      const peer = new FileCooldownStore(dir);
+      writer.save({ Flash: 600 }, 0);
+      expect(writer.load()).toEqual({ Flash: 600 });
+      expect(peer.load()).toEqual({});
+      writable = true;
+      writer.save({ Pro: 120 }, 0);
+      expect(peer.load()).toEqual({ Flash: 600, Pro: 120 });
+      peer.clear(["Flash"]);
+      expect(writer.load()).toEqual({ Pro: 120 });
+    } finally {
+      cleanup();
+    }
+  });
+
   it("survives a restart: a second registry sees the first one's cooldown", () => {
     const { dir, cleanup } = scratch();
     try {
@@ -257,5 +342,62 @@ describe("CooldownRegistry over a file store", () => {
       { model: "Long", secondsLeft: 3600 },
       { model: "Short", secondsLeft: 60 },
     ]);
+  });
+});
+
+describe("clearing unpublished cooldowns", () => {
+  it.each(["load", "flush", "rename"])("honors another client's clear before %s", (when) => {
+    const { dir, cleanup } = scratch();
+    try {
+      const peer = new FileCooldownStore(dir);
+      let writable = false;
+      const writer = new FileCooldownStore(dir, undefined, {
+        rename: (from, to) => {
+          if (!writable) throw new Error("busy");
+          if (when === "rename") peer.clear(["Flash"]);
+          renameSync(from, to);
+        },
+      });
+      writer.record("Flash", 600, 0, "model_backoff");
+      expect(writer.load()).toEqual({ Flash: 600 });
+      expect(peer.load()).toEqual({});
+      if (when !== "rename") peer.clear(["Flash"]);
+      if (when === "load") expect(writer.load()).toEqual({});
+      writable = true;
+      writer.save({}, 0);
+      expect(writer.load()).toEqual({});
+      expect(new FileCooldownStore(dir).load()).toEqual({});
+      peer.record("Flash", 600, 0, "model_backoff");
+      expect(writer.load()).toEqual({ Flash: 600 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("applies matching clears across failed writes and keeps protected sources and expiries", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      let writable = false;
+      const writer = new FileCooldownStore(dir, undefined, {
+        rename: (from, to) => {
+          if (!writable) throw new Error("busy");
+          renameSync(from, to);
+        },
+      });
+      const peer = new FileCooldownStore(dir);
+      writer.record("Flash", 700, 0, "model_backoff");
+      writer.record("Flash", 900, 0, "estimate");
+      writer.save({ Pro: 200, Other: 800 }, 0);
+      writer.save({ Pro: 900 }, 0);
+      peer.clear(["Flash", "Pro"], { minUntilMs: 200, keepModelBackoffs: true });
+      peer.clear(["Flash", "Pro"], { minUntilMs: 1000 });
+      const expected = { Flash: 700, Pro: 200, Other: 800 };
+      expect(writer.load()).toEqual(expected);
+      writable = true;
+      writer.save({}, 0);
+      expect(new FileCooldownStore(dir).load()).toEqual(expected);
+    } finally {
+      cleanup();
+    }
   });
 });

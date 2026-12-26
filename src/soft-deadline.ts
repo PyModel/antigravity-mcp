@@ -3,7 +3,7 @@
  * interrupt steering helpers (`AG-11` / `E27`).
  */
 import type { Delegation } from "./delegation-types.js";
-import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
+import { EMPTY_USAGE, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { truncate } from "./runner-args.js";
 import { addUsage, STEERED_INTERRUPT } from "./steering.js";
 import type { ToolDef } from "./tools.js";
@@ -96,8 +96,10 @@ export function mergeFailedWrapUp(first: Delegation, err: unknown, reason: strin
   const usageKnown = top?.usageKnown ?? inner?.usageKnown;
   const numTurns = top?.numTurns ?? inner?.numTurns ?? 0;
   const attempts = top?.attempts ?? inner?.attempts ?? [];
+  const deniedActions = top?.deniedActions ?? inner?.deniedActions ?? [];
   return {
     ...first,
+    deniedActions: [...first.deniedActions, ...deniedActions],
     ...(usage ? { usage: addUsage(first.usage, usage) } : {}),
     usageKnown:
       first.usageKnown !== false && usageKnown !== false && (usage !== undefined || numTurns === 0),
@@ -116,6 +118,7 @@ export interface InterruptedTurnError {
   usageKnown?: boolean;
   numTurns?: number;
   attempts?: string[];
+  deniedActions?: DeniedAction[];
   treeKillUnconfirmed?: boolean;
   model?: string;
   cause?: InterruptedTurnError;
@@ -164,7 +167,7 @@ export function extractInterruptedTurn(
       sessionId,
       timedOut: false,
       finishedReason: STEERED_INTERRUPT,
-      deniedActions: [],
+      deniedActions: top?.deniedActions ?? inner?.deniedActions ?? [],
       usage,
       usageKnown,
       numTurns,

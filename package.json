@@ -12,6 +12,12 @@
   },
   "files": [
     "dist",
+    "pi/extension.mjs",
+    "roam/README.md",
+    "roam/*.ts",
+    "roam/*.tsx",
+    "roam/plugin.json",
+    "docs/pi.md",
     "hooks",
     "types",
     "skills",
@@ -30,7 +36,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --external:@modelcontextprotocol/server --external:@modelcontextprotocol/core --external:zod --outfile=dist/index.js",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --external:@modelcontextprotocol/server --external:@modelcontextprotocol/core --external:zod --outfile=dist/index.js && esbuild src/pi/runtime.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/pi-runtime.js",
     "build:plugin-runtime": "node scripts/build-plugin-runtime.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -46,7 +52,8 @@
     "test:mod": "node scripts/test-claude-mod.mjs",
     "test:agy-contract": "node scripts/check-agy-contract.mjs",
     "sync:agy-changelog": "node scripts/sync-agy-changelog.mjs",
-    "install-skills": "node scripts/install-skills.mjs"
+    "install-skills": "node scripts/install-skills.mjs",
+    "test:pi-hosts": "node scripts/smoke-pi-hosts.mjs"
   },
   "keywords": [
     "mcp",
@@ -57,7 +64,9 @@
     "antigravity",
     "agy",
     "gemini",
-    "delegation"
+    "delegation",
+    "pi-roam-plugin",
+    "pi-package"
   ],
   "author": "elkaix (https://github.com/elkaix)",
   "repository": {
@@ -72,6 +81,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
+    "@earendil-works/pi-ai": "1.12.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",
@@ -89,5 +99,27 @@
     "darwin",
     "linux",
     "win32"
-  ]
+  ],
+  "pi": {
+    "extensions": [
+      "./pi/extension.mjs"
+    ]
+  },
+  "chord": {
+    "plugins": [
+      "roam"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-roam": "^1.12.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-roam": {
+      "optional": true
+    }
+  }
 }
