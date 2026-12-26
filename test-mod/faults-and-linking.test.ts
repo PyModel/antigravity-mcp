@@ -93,6 +93,30 @@ test("tool.call captures run_id from structuredContent on failed delegation with
   await pane.unmount();
 });
 
+test("a refused call shows its own reason, not a record mismatch", async ($, on) => {
+  const { clock } = stubSession(on, {
+    status: () => snapshot({ activeRuns: [], recentRuns: [] }),
+  });
+  const reason = "Bridge is draining for a restart";
+  on("tool.call", () => ({
+    isError: true,
+    result: {
+      content: [{ type: "text", text: reason }],
+      structuredContent: { complete: false, reason: "draining", record_text: reason },
+    },
+  }));
+
+  await $.session.start({ surface: "terminal", isInteractive: true, cwd: "/work" });
+  await $.tool.call({ tool: PLUGIN_DELEGATE, tool_use_id: "toolu_drain_1", prompt: "do it" });
+  await clock.advance(300);
+
+  const pane = await $.ui.mount(paneProps(110, 30));
+  const out = (await texts(pane)).join(" ");
+  expect(out).toContain("Bridge is draining");
+  expect(out).not.toContain("mismatch");
+  await pane.unmount();
+});
+
 test("AG-07: unavailable server faults persist in $.store and surface in /agy", async ($, on) => {
   const { saved } = stubSession(on, {
     connectResult: { isConnected: false, status: "failed", error: "connection refused" },

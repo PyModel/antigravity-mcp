@@ -11,8 +11,8 @@ interface Reply {
   isError?: boolean;
 }
 
-function bridge(response: FakeAgyOptions) {
-  const { delegator, cfg } = makeDelegator({ spawn: fakeAgy(response).spawn });
+function bridge(response: FakeAgyOptions, env: Record<string, string> = {}) {
+  const { delegator, cfg } = makeDelegator({ spawn: fakeAgy(response).spawn, env });
   const call = async (name: string, args: Record<string, unknown>) =>
     (await createToolHandler(toolNamed(name), cfg, delegator)(args)) as Reply;
   return { delegator, call };
@@ -90,6 +90,40 @@ describe("replies for hosts that read only structuredContent", () => {
       expect(seenByModel(reply)).toContain("finished answer");
       const brief = await call("get_run", { run_ids, include_output: false });
       expect(seenByModel(brief)).not.toContain("finished answer");
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it("hides secrets and cuts long output in the copy too", async () => {
+    const secret = "ghp_" + "a1B2".repeat(9);
+    const { delegator, call } = bridge({
+      envelope: {
+        response: secret + " " + "x".repeat(500_000),
+        status: "ERROR",
+        error: "upstream broke",
+      },
+      exitCode: 1,
+    });
+    try {
+      const reply = await call("delegate", { prompt: "test", cwd });
+      expect(reply.structuredContent?.record_text).toBe(reply.content[0]!.text);
+      expect(seenByModel(reply)).toContain("untrusted partial output begins");
+      expect(seenByModel(reply)).not.toContain(secret);
+      expect(seenByModel(reply).length).toBeLessThan(400_000);
+    } finally {
+      delegator.shutdown();
+    }
+  });
+
+  it.each([
+    ["cancel_run", { all: true }],
+    ["steer_run", { all_active: true, message: "stop" }],
+  ])("keeps the explanation of %s", async (tool, args) => {
+    const { delegator, call } = bridge({ envelope: { response: "unused" } });
+    try {
+      const reply = await call(tool, args);
+      expect(reply.structuredContent?.record_text).toBe(reply.content[0]!.text);
     } finally {
       delegator.shutdown();
     }

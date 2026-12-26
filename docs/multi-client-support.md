@@ -237,8 +237,9 @@ example deliberately bounds execution to 61 minutes. Progress does not extend it
   `tools.antigravity.delegate({ ... })`. Set `"codemode": false` in the server entry to
   list them as direct tools, such as `antigravity_delegate`.
 - **Structured replies:** in Code Mode a reply with structured data reaches the agent as that data
-  only. Its `record_text` field holds the full text: the answer or partial answer, warnings and error.
-  A finished JSON answer is in `result`.
+  only. For runs and bulk actions, its `record_text` field holds the full text: the answer or partial
+  answer, warnings and error. A direct JSON answer has no `record_text`: the answer is in `result`, and
+  other fields, such as `resumed`, report its state.
 - **Working directory:** keep `pool` off, which is the default for a local server. A shared server
   runs in one fixed folder, so a call without `cwd` works in that folder and not in your project.
 - **Protocol:** keep the default `protocol: "auto"`. The bridge supports `2026-07-28` and the older
