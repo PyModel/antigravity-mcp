@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline ACP peer for the unit, CLI and Roam integration suites.
 import { createInterface } from "node:readline";
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -111,7 +111,11 @@ for await (const line of createInterface({ input: process.stdin })) {
           "\n⚠ API error (attempt 1): UNAVAILABLE (code 503): No capacity available for model model-high on the server\n\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
         );
       else if (prompt.includes("pi-echo")) message(prompt);
-      else if (prompt.includes("pi-config")) message(model + " " + effort);
+      else if (prompt.includes("pi-peer")) {
+        // Another client could not confirm its shutdown while this one was answering.
+        writeFileSync(join(home, "pi-shutdown-f6116ecb-f888-47f9-898e-fb1129814c20"), "");
+        message("paid answer");
+      } else if (prompt.includes("pi-config")) message(model + " " + effort);
       else if (prompt.includes("pi-split")) {
         message("ghp_");
         message("a".repeat(36));

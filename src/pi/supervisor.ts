@@ -15,13 +15,28 @@ import { PiCleanupError } from "./errors.js";
 
 const MAX_BYTES = 96;
 
-function startHash(pid: number): string | undefined {
+/** The start of a running process, "gone" for one that ended, undefined when unknown. */
+function startToken(pid: number): string | undefined {
   if (process.platform !== "darwin" && process.platform !== "linux") return;
-  const start = readProcessStartToken(pid, {
-    requireRunning: true,
-    env: { PATH: "/usr/bin:/bin" },
-  });
+  return readProcessStartToken(pid, { requireRunning: true, env: { PATH: "/usr/bin:/bin" } });
+}
+
+function startHash(pid: number): string | undefined {
+  const start = startToken(pid);
   if (start && start !== "gone") return createHash("sha256").update(start).digest("hex");
+}
+
+/**
+ * Waits, without the event loop, until the system says that a process has ended. For an
+ * `exit` hook, which gets no `close` event any more. False when that stays unknown.
+ */
+export function waitForEnd(pid: number, timeoutMs = 500): boolean {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (const end = Date.now() + timeoutMs; ; Atomics.wait(pause, 0, 0, 10)) {
+    const start = startToken(pid);
+    if (start === "gone") return true;
+    if (start === undefined || Date.now() >= end) return false;
+  }
 }
 
 let ownStart: string | undefined;

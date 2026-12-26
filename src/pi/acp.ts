@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { agyProcessOptions, signalAgyProcess } from "../agy-process.js";
+import { waitForEnd } from "./supervisor.js";
 import { prepareWorkspace } from "./workspace.js";
 import { PiError, PiCleanupError } from "./errors.js";
 
@@ -104,16 +105,26 @@ async function converse<T>(
   const sessionId = inventory.sessionId;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512)
     throw new PiError("Missing ACP session ID.");
-  workspace.checkAgent();
+  const check = () => {
+    workspace.checkAgent();
+    workspace.checkPeers();
+  };
+  check();
+  let answered = false;
   const result = await run({
     inventory,
     set: (configId, value) => rpc("session/set_config_option", { sessionId, configId, value }),
-    prompt: (text, events) => {
-      workspace.checkAgent();
-      return rpc("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, events);
+    prompt: async (text, events) => {
+      check();
+      const prompt = [{ type: "text", text }];
+      const answer = await rpc("session/prompt", { sessionId, prompt }, events);
+      answered = true;
+      return answer;
     },
   });
   workspace.checkAgent();
+  // A peer's incident blocks the next turn. It says nothing about an answer already paid for.
+  if (!answered) workspace.checkPeers();
   return result;
 }
 
@@ -122,7 +133,7 @@ async function transport<T>(
   signal: AbortSignal,
   run: (session: Session) => Promise<T>,
 ) {
-  workspace.beforeSpawn();
+  workspace.checkPeers();
   const child = spawn(process.env.AGY_PATH || "agy", workspace.args, {
     cwd: workspace.cwd,
     env: workspace.env,
@@ -141,17 +152,20 @@ async function transport<T>(
   });
   const stop = () => signalAgyProcess(child, "SIGKILL");
   const onExit = () => {
-    if (!child.pid) return;
-    workspace.unconfirmed();
     stop();
+    if (child.pid && !waitForEnd(child.pid)) workspace.unconfirmed();
+    try {
+      workspace.dispose();
+    } catch {
+      // Nobody is left to tell. A marker of an unconfirmed stop stays for the next client.
+    }
   };
   process.once("exit", onExit);
   try {
     return await Promise.race([converse(child, workspace, signal, run), failed]);
   } finally {
     signal.removeEventListener("abort", abort!);
-    const signalled = stop();
-    if (child.pid && !signalled) workspace.unconfirmed();
+    let signalled = stop();
     child.stdin.destroy();
     child.stdout.destroy();
     let timer: NodeJS.Timeout | undefined;
@@ -162,6 +176,9 @@ async function transport<T>(
       }),
     ]);
     clearTimeout(timer);
+    // macOS refuses to signal a group whose leader has exited but is not reaped yet. Ask
+    // again after the reaping. The reservation file blocks the login if this host dies first.
+    if (stopped) signalled ||= stop();
     process.removeListener("exit", onExit);
     if (child.pid && (!signalled || !stopped)) {
       child.unref();

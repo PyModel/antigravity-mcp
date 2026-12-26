@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +16,7 @@ import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discoverModels, shutdownWarning } from "../src/pi/runtime.js";
 import { shutdownGuard } from "../src/pi/shutdown.js";
+import { waitForEnd } from "../src/pi/supervisor.js";
 import { readProcessStartToken } from "../src/process-identity.js";
 
 let home: string;
@@ -93,6 +102,65 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       },
       15_000,
     );
+
+    const stub = (script: string) => {
+      const file = join(home, "agy.sh");
+      writeFileSync(file, "#!/bin/sh\n" + script + "\n", { mode: 0o755 });
+      vi.stubEnv("AGY_PATH", file);
+    };
+    const markers = () => readdirSync(home).filter((file) => file.startsWith("pi-shutdown-"));
+
+    // The kernel can refuse to signal a process that has exited and is not reaped yet.
+    it("keeps the login usable when agy exits at once", async () => {
+      stub("exit 1");
+      for (let i = 0; i < 10; i++) {
+        await expect(discoverModels()).rejects.not.toThrow(/shutdown/i);
+        expect(markers()).toEqual([]);
+      }
+    });
+
+    it("stops agy and removes the private files when the host exits during a session", async () => {
+      const entry = join(home, "runtime.mjs");
+      const pidFile = join(home, "pid");
+      const temp = join(home, "temp");
+      mkdirSync(temp);
+      stub(`echo $$ > '${pidFile}'\nexec sleep 60`);
+      await build({
+        entryPoints: [resolve("src/pi/runtime.ts")],
+        outfile: entry,
+        bundle: true,
+        platform: "node",
+        format: "esm",
+        logLevel: "silent",
+      });
+      const code = `
+      import { existsSync, readFileSync } from "node:fs";
+      import { discoverModels } from ${JSON.stringify(pathToFileURL(entry).href)};
+      discoverModels().catch(() => {});
+      const file = ${JSON.stringify(pidFile)};
+      setInterval(() => existsSync(file) && readFileSync(file, "utf8").trim() && process.exit(0), 20);
+    `;
+      const host = spawn(process.execPath, ["--input-type=module", "-e", code], {
+        env: { ...process.env, TMPDIR: temp },
+        stdio: ["ignore", "inherit", "inherit"],
+        timeout: 10_000,
+      });
+      expect(await once(host, "exit")).toEqual([0, null]);
+      expect(markers()).toEqual([]);
+      expect(readdirSync(temp)).toEqual([]);
+      const agy = Number(readFileSync(pidFile, "utf8"));
+      await vi.waitFor(() => expect(() => process.kill(agy, 0)).toThrow(/ESRCH/));
+    }, 15_000);
+
+    it("does not take a process that still runs for one that ended", async () => {
+      const child = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+      const exit = once(child, "exit");
+      expect(waitForEnd(child.pid!, 50)).toBe(false);
+      child.kill("SIGKILL");
+      // Not reaped yet: the event loop has not run since.
+      expect(waitForEnd(child.pid!, 2_000)).toBe(true);
+      await exit;
+    });
 
     it("refuses an ownerless reservation, even if a different client exits cleanly", async () => {
       const active = shutdownGuard(home);

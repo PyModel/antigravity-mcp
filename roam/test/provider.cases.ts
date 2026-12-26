@@ -281,10 +281,14 @@ function failCleanup(t: TestContext, only?: "shutdown" | "directory") {
   const remove = fs.rmSync;
   // Finish both real operations before simulating the two failures.
   t.mock.method(process, "kill", (pid: number, signal: NodeJS.Signals | number) => {
-    const result = kill(pid, signal);
-    if (only !== "directory" && pid < 0 && signal === "SIGKILL")
-      throw new Error("private process details");
-    return result;
+    if (only === "directory" || pid >= 0 || signal !== "SIGKILL") return kill(pid, signal);
+    try {
+      kill(pid, signal);
+    } catch {
+      // The group is already gone.
+    }
+    // The system never confirms it, however often it is asked.
+    throw new Error("private process details");
   });
   t.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
     remove(path, options);

@@ -63,6 +63,7 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
       });
       return false;
     });
+    vi.mocked(agy.signalAgyProcess).mockReturnValue(false);
     await expect(discoverModels()).rejects.toThrow(shutdown);
     const markers = readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"));
     expect(markers).toHaveLength(1);
@@ -120,6 +121,7 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
         }
         return false;
       });
+      vi.mocked(agy.signalAgyProcess).mockReturnValue(false);
       await expect(discoverModels()).rejects.toThrow(shutdown);
       expect(shutdownWarning()?.issues).toEqual(["shutdown"]);
       expect(readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"))).toHaveLength(1);
@@ -158,6 +160,7 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
         if (cancel) controller.abort(new Error("private cancellation details"));
         return !unconfirmed && signalled;
       });
+      vi.mocked(agy.signalAgyProcess).mockReturnValue(!unconfirmed);
       if (leftover) {
         vi.mocked(rmSync).mockImplementationOnce((path, options) => {
           remove(path, options);
@@ -179,6 +182,7 @@ describe.skipIf(process.platform === "win32")("Pi session cleanup", () => {
         errorMessage: [unconfirmed && shutdown, leftover && disposal].filter(Boolean).join(" "),
       });
       expect(ai.isRetryableAssistantError(result)).toBe(false);
+      vi.mocked(agy.signalAgyProcess).mockRestore();
       if (unconfirmed) {
         await expect(discoverModels()).rejects.toThrow(result.errorMessage);
         const markers = readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"));

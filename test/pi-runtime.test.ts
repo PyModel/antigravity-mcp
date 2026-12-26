@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import * as ai from "@earendil-works/pi-ai";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createProvider, discoverModels } from "../src/pi/runtime.js";
@@ -210,6 +210,17 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
     expect(result).toMatchObject({ stopReason: "error", content: [] });
     expect(ai.isRetryableAssistantError(result)).toBe(false);
     expect(result.errorMessage).not.toMatch(/sensitive diagnostic|private thought|file-contents/);
+    // A process that ended by itself is a confirmed shutdown: the login stays usable.
+    expect(result.errorMessage).not.toMatch(/shutdown/i);
+    expect(readdirSync(home).filter((name) => name.startsWith("pi-shutdown-"))).toEqual([]);
+  });
+  it("delivers a finished answer when another client's shutdown failed meanwhile", async () => {
+    expect(await run("pi-peer").result()).toMatchObject({
+      stopReason: "stop",
+      content: [{ type: "text", text: "paid answer" }],
+    });
+    // The next turn is blocked, before agy starts.
+    expect((await run("pi-smoke").result()).errorMessage).toMatch(/shutdown/);
   });
   it("bounds latency, distinguishes cancellation and closes the session", async () => {
     const ctrl = new AbortController();

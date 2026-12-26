@@ -220,10 +220,10 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
       env: envVars,
       checkAgent: () => {
         checkSettings(home, false);
-        checkShutdown(home);
         checkLog(log, original);
       },
-      beforeSpawn: () => checkShutdown(home),
+      /** Throws while another client's shutdown is unresolved. */
+      checkPeers: () => checkShutdown(home),
       unconfirmed: guard.unconfirmed,
       dispose: () => {
         try {
