@@ -19,16 +19,13 @@ This independent integration uses the unmodified CLI. Google has not certified i
 
 ## Pi CLI
 
-Use Pi 1.12.0 with Node.js 22.19 or later. Use Node.js 24 or later for the repository build.
-The instructions below use a local checkout. The provider requires the `agy acp` command and
+Use Pi 1.12.0 with Node.js 22.19 or later. The provider requires the `agy acp` command and
 its model configuration options. If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable
 path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
 
-1. Build from the repository root and create a private login directory.
+1. Create a private login directory.
 
    ```sh
-   npm ci
-   npm run build
    export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
    mkdir -p -m 700 "$AGY_PI_HOME"
    ```
@@ -45,15 +42,18 @@ path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
    If the dedicated file exists, check that it contains this setting. The adapter rejects invalid
    settings and leaves existing files unchanged.
 
-3. Load the package and list this account's current models.
+3. Install the package and list this account's current models.
 
    ```sh
-   pi -e "$PWD" --list-models antigravity
-   pi -e "$PWD" --model "antigravity/<id>"
+   pi install npm:@pymodel/antigravity-mcp
+   pi --list-models antigravity
+   pi --model "antigravity/<id>"
    ```
 
-   Replace `<id>` with a listed ID. For persistent loading run `pi install "$PWD"`, then restart Pi
-   and use `/model`. Run `/reload` after changing the login. Offline startup skips discovery.
+   Replace `<id>` with a listed ID, or restart Pi and use `/model`. To try the package without
+   installing it, use `pi -e npm:@pymodel/antigravity-mcp`. For a local build with Node.js 24 or
+   later, run `npm ci` and `npm run build` in the repository root, then `pi install "$PWD"`.
+   Run `/reload` after changing the login. Offline startup skips discovery.
    Missing models never cause this adapter to substitute another model or effort.
 
 ## Pi Roam
@@ -63,7 +63,8 @@ Use a single-user Pi. Only the owner can create the provider. Granting another p
 on that Pi blocks new provider requests. The server and worker need the same dedicated local account.
 
 For separate MCP delegation, use a trusted machine's `~/.config/pi/mcp.json` or enable the project's
-`.pi/mcp.json` in Roam. Example for a local build on that machine
+`.pi/mcp.json` in Roam. This example uses a local build on that machine. For the npm package, set
+`command` to the absolute path of `npx` and `args` to `["-y", "@pymodel/antigravity-mcp"]`.
 
 ```json
 {

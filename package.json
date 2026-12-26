@@ -103,7 +103,8 @@
   "pi": {
     "extensions": [
       "./pi/extension.mjs"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/PyModel/antigravity-mcp/main/assets/banner.png"
   },
   "chord": {
     "plugins": [

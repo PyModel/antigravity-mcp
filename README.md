@@ -21,7 +21,7 @@
 
 **Connect your coding agent to Antigravity models for research, code review, and implementation.** Use Pi, OpenCode, Codex, Claude Code, or another client that can launch a local MCP stdio server. Your host keeps its own model and workflow; delegated work runs through the authenticated Antigravity CLI (`agy`).
 
-**Pi CLI and Pi Roam** also support [full-turn Antigravity consultations](docs/pi.md) in their model pickers. Use a dedicated private login (`AGY_PI_HOME`) for text questions. Use MCP delegation for project work.
+**Pi CLI and Pi Roam** also support [full-turn Antigravity consultations](docs/pi.md) in their model pickers. [Install them](#pi-cli-and-pi-roam) with one command each. Use a dedicated private login (`AGY_PI_HOME`) for text questions. Use MCP delegation for project work.
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
@@ -217,6 +217,72 @@ The Claude Code plugin ships a native mod (`hooks/hooks.json`, `hooks/register.j
 - **`/agy` AGY Monitor pane (alias `/antigravity`, optional `full` / `refresh`):** Opens a semantic-color run monitor with a filterable Runs home (`a` Active, `t` Attention, `c` Completed, `[` / `]` pagination) displaying caller-supplied `title` names (or word-boundary prompt names), selected-run views (`1` Activity, `2` Output with follow/pause `v` and exact new-line counts, `3` Files with path copy, `d` Details with captured prompt, ids, paths, events, and read-only bridge/default-model info - ask Claude to change the default model), `s` view search, `x` Stop (`y`/`n` confirm), `b` Back on narrow panes, and `h` Help (`Esc` returns keyboard focus to the composer without closing the pane). Falls back to plain text in headless/`claude -p` runs. `/agy` only opens the monitor; it never dispatches a task. To delegate, ask Claude in a normal message (for example "use agy to fix the failing test", optionally naming a model such as "use agy opus 5.5 high"); the bundled skills route that request to `delegate` automatically.
 - **Zero-spawn polling & `/config` toggles:** Polls read-only `agy_status({ detail: "live" })` every `2 s` while work is active and every `10 s` while the monitor is open and idle (stopping when closed and idle, backing off up to `30 s` on errors, and pausing on `session.stop`). Toggle surfaces individually in Claude Code's plugin `/config` (`show_live_bar`, `show_spinner_badge`, `show_result_footer`, `motion`; the live bar and the tool footers are on by default, the spinner badge is off because the line above the prompt already carries the aggregate). `motion` (on by default) adds a small braille spinner and a soft shimmer to running work only: the selected running run's title in the monitor, `AGY` on the line above the prompt, and running tool rows (paused while the monitor is open). It is paused for screen readers and on Desktop/VS Code, and no redraw timer runs when nothing is running; turn it off for fully static text.
 - **Compatibility:** Requires Claude Code `2.1.287+` (Desktop `2.1.286+`, VS Code `2.1.299+`). Older Claude Code versions (`2.0.15+`), `--bare` / `-p`, enterprise `allowManagedModsOnly`, and Codex/Pi/OpenCode degrade cleanly with full MCP tool and skill functionality.
+
+### Pi CLI and Pi Roam
+
+There are two integrations. You can use one or both.
+
+| You want                                             | Install                                                              | Works in        |
+| ---------------------------------------------------- | -------------------------------------------------------------------- | --------------- |
+| Pi delegates project work, with files and tools      | [MCP tools](#mcp-tools-for-project-work)                             | Pi CLI, Pi Roam |
+| Antigravity in the model picker, for text-only turns | [Pi CLI picker](#pi-cli-picker) or [Pi Roam plugin](#pi-roam-plugin) | Pi CLI, Pi Roam |
+
+Tested with Pi CLI and Pi Roam 1.12.0. The model picker needs `@pymodel/antigravity-mcp` 2.15.0 or later. If you do not have the hosts yet, use the official installers:
+
+```bash
+curl -fsSL https://pi.dev/install.sh | sh        # Pi CLI (the npm package needs Node.js 22.19+)
+curl -fsSL https://pi.dev/roam/install.sh | sh   # Pi Roam, alpha (the npm package needs Node.js 26.15.1+)
+```
+
+#### MCP tools for project work
+
+These tools use your normal `agy` login. Register the server in Pi CLI, then check the connection:
+
+```bash
+pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
+pi mcp list
+```
+
+Then add `"timeout": 3660` (seconds) to the `antigravity` entry in `~/.pi/agent/mcp.json`, because the default of 60 seconds can stop a long delegation. For Pi Roam, put the server in `~/.config/pi/mcp.json` on the machine where the agents work. See the [Pi guide](docs/pi.md#pi-roam) for an example.
+
+#### Sign in for the model picker
+
+The picker uses a private login directory that is separate from your normal `agy` profile. Do this once. Pi CLI and Pi Roam share it:
+
+```bash
+export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
+mkdir -p -m 700 "$AGY_PI_HOME"
+agy acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
+```
+
+#### Pi CLI picker
+
+```bash
+pi install npm:@pymodel/antigravity-mcp
+pi --list-models antigravity
+```
+
+Restart Pi, then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
+
+#### Pi Roam plugin
+
+Use this only on a Pi that no other person can access. Start Pi Roam, then install the plugin:
+
+```bash
+pi-roam
+pi-roam plugin install npm:@pymodel/antigravity-mcp
+```
+
+Or open **Plugins → Add plugin** and enter `npm:@pymodel/antigravity-mcp`. Then open **Settings → + New → Model provider → Antigravity** and choose **Make**. To update, run `pi-roam plugin update npm:@pymodel/antigravity-mcp`.
+
+If Pi Roam answers `npm isn't available to this Pi`, its own Node.js has no `npm`. An `npm` on your `PATH` does not help. Install the package yourself and give Pi Roam the folder:
+
+```bash
+npm install -g @pymodel/antigravity-mcp
+pi-roam plugin install "$(npm root -g)/@pymodel/antigravity-mcp"
+```
+
+If `agy` is not on the `PATH` of the host, set `AGY_PATH` to its absolute path before you start Pi or Pi Roam. Read [Antigravity in Pi](docs/pi.md) for privacy, limits and recovery, and the [Pi Roam plugin guide](roam/README.md) for access rules.
 
 ### Build
 
