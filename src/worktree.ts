@@ -13,6 +13,7 @@ import {
   listGitConfig,
   safeContentGit,
   safeGitEnv,
+  submodulesIn,
 } from "./git-safe.js";
 
 const exec = promisify(execFile);
@@ -149,38 +150,6 @@ function gitStdout(cwd: string, args: readonly string[]): Promise<string | undef
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       resolve(code === 0 && signal === null ? Buffer.concat(chunks).toString("utf8") : undefined);
-    });
-  });
-}
-
-/** The submodule folders in the index of `root`, or undefined when git fails. */
-function submodulesIn(root: string): Promise<string[] | undefined> {
-  return new Promise((resolve) => {
-    const found: string[] = [];
-    let rest = "";
-    const child = spawn("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
-      cwd: root,
-      env: safeGitEnv(),
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
-    timer.unref();
-    // Filtered as it streams: the index of a large repository can pass any buffer limit.
-    child.stdout.setEncoding("utf8").on("data", (text: string) => {
-      const fields = (rest + text).split("\0");
-      rest = fields.pop()!;
-      for (const field of fields) {
-        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("\t") + 1));
-      }
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      resolve(undefined);
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      resolve(code === 0 && signal === null ? found : undefined);
     });
   });
 }
@@ -446,6 +415,7 @@ async function gitSnapshot(
     const [{ stdout: top }, git, budget] = await Promise.all([
       exec("git", ["rev-parse", "--show-toplevel"], {
         cwd,
+        env: safeGitEnv(),
         timeout: GIT_TIMEOUT_MS,
         windowsHide: true,
       }),
@@ -466,6 +436,7 @@ async function gitSnapshot(
     const [head, statusOut, headDiff, submodules] = await Promise.all([
       exec("git", ["rev-parse", "HEAD"], {
         cwd: root,
+        env: safeGitEnv(),
         timeout: GIT_TIMEOUT_MS,
         windowsHide: true,
       })

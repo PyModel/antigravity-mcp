@@ -1,3 +1,4 @@
+import { canonical } from "./egress.js";
 import path from "node:path";
 import type { Capabilities } from "./capabilities.js";
 import {
@@ -344,6 +345,8 @@ export interface PreparedDispatch {
   idleStallSec: number | undefined;
   queueWaitSec: number | undefined;
   fingerprint: string;
+  /** What earlier releases saved for the same request: they hashed `cwd` as it was spelled. */
+  legacyFingerprint: string;
 }
 
 /** Validates prompt/confinement constraints and derives scheduling metadata for a dispatch. */
@@ -422,16 +425,19 @@ export function prepareDispatchPlan(
   const maxCacheReadTokens = req.maxCacheReadTokens ?? cfg.maxCacheReadTokensPerRun;
   const idleStallSec = req.idleTimeoutSec ?? cfg.idleStallSec;
   const queueWaitSec = req.maxQueueWaitSec ?? cfg.maxQueueWaitSec;
-  const fingerprint = computeRunFingerprint({
-    request: req,
-    tool: req.tool.name,
-    cwd: req.cwd,
-    lane,
-    prompt: rawPrompt,
-    conversationId: req.conversationId,
-    writePaths: req.writePaths,
-    outputPath: outputTarget,
-  });
+  const fingerprintIn = (cwd: string) =>
+    computeRunFingerprint({
+      request: req,
+      tool: req.tool.name,
+      cwd,
+      lane,
+      prompt: rawPrompt,
+      conversationId: req.conversationId,
+      writePaths: req.writePaths,
+      outputPath: outputTarget,
+    });
+  const fingerprint = fingerprintIn(canonical(req.cwd));
+  const legacyFingerprint = fingerprintIn(req.cwd);
   return {
     plan,
     roots,
@@ -450,6 +456,7 @@ export function prepareDispatchPlan(
     idleStallSec,
     queueWaitSec,
     fingerprint,
+    legacyFingerprint,
   };
 }
 

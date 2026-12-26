@@ -29,7 +29,7 @@ export function changedCount(summary: WriteSummary): string {
   return `${summary.totalChanged}${summary.reason ? "+" : ""}`;
 }
 
-function formatChangedFile(f: ChangedFile): string {
+function formatChangedFile(f: ChangedFile, redactOutput: boolean): string {
   const code =
     f.status === "added"
       ? "A"
@@ -45,7 +45,7 @@ function formatChangedFile(f: ChangedFile): string {
       : f.status === "deleted"
         ? `was sha256:${shortHash(f.beforeHash)}`
         : `sha256:${shortHash(f.beforeHash)} -> ${shortHash(f.afterHash)}`;
-  return `  ${code} ${headerSafe(f.path, 300)}${tag} (${hashes})`;
+  return `  ${code} ${safeField(f.path, 300, redactOutput)}${tag} (${hashes})`;
 }
 
 function renderGitTruthLines(git: GitTruthSummary, redactOutput = true): string[] {
@@ -162,7 +162,7 @@ export function renderWriteSummaryLines(
     "write summary: every file changed under the run's roots while it ran, by any process " +
       `(not attributed to the run)${ignoredCount ? `; ${ignoredCount} gitignored listed last` : ""}`,
     `changed files (${summary.totalChanged}${noteParts.length ? `, ${noteParts.join("; ")}` : ""}):`,
-    ...summary.changedFiles.slice(0, maxShown).map(formatChangedFile),
+    ...summary.changedFiles.slice(0, maxShown).map((f) => formatChangedFile(f, redactOutput)),
   );
   const shown = Math.min(summary.changedFiles.length, maxShown);
   const total = Math.max(summary.totalChanged, summary.changedFiles.length);

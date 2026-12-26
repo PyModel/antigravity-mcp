@@ -83,6 +83,8 @@ export interface FileManifest {
   gitignoredSkipped?: boolean;
   /** Where git's hooks and configuration were read from; the next scan looks there again. */
   control?: ControlTarget[];
+  /** The top folders of the repositories that the roots are in. */
+  repositories?: string[];
   /** Dependency and build folders at the top of a root, which the walk leaves out. */
   unscannedDirs?: string[];
 }
@@ -416,7 +418,8 @@ export async function captureFileManifest(
     });
     const earlier = { targets: opts.previous?.control ?? [] };
     const scan = mergeControl([earlier, ...own, ...nested]);
-    return { targets: scan.targets, ...(await readControl(scan)) };
+    const repositories = own.flatMap((scan) => scan.top ?? []);
+    return { targets: scan.targets, repositories, ...(await readControl(scan)) };
   };
   const controlScan = scanControl();
   controlScan.catch(() => {});
@@ -458,6 +461,7 @@ export async function captureFileManifest(
     startedAt,
     files,
     control: control.targets,
+    repositories: control.repositories,
     ...(incompleteReason ? { incompleteReason } : {}),
     ...(unlistedDirs.size ? { unlistedDirs } : {}),
     scannedRoots: activeRoots,
@@ -630,12 +634,18 @@ function doubtAbout(before: FileManifest, after: FileManifest, unknown: number) 
   const was = before.unlistedDirs ?? new Set<string>();
   const is = after.unlistedDirs ?? new Set<string>();
   const locked = [...new Set([...was, ...is])].filter((dir) => was.has(dir) !== is.has(dir));
+  const around = (after.repositories ?? []).some(
+    (top) =>
+      !before.repositories?.includes(top) &&
+      !before.roots.some((root) => isEqualOrInside(top, root)),
+  );
   const reasons = [
     before.incompleteReason ?? after.incompleteReason,
     unknown && `${unknown} file(s) could not be checked after the run`,
     locked.length && `${locked.length} folder(s) could not be listed before or after the run`,
     after.unseenTargets &&
       `${after.unseenTargets} root(s) now lead to a file that was not looked at before the run`,
+    around && "the workspace now belongs to another git repository, whose hooks are not listed",
   ];
   return reasons.filter(Boolean).join("; ") || undefined;
 }

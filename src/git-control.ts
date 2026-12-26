@@ -5,11 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { isEqualOrInside, isStrictlyInside, type WriteConfinementSpec } from "./confine.js";
 import { canonical } from "./egress.js";
+import { repositoryOf } from "./git-repository.js";
 import {
   askGit,
+  gitEnv,
   isRepositoryScope,
   listGitConfig,
   parseConfigEntry,
+  submodulesIn,
   type GitAnswer,
   type GitConfigEntry,
 } from "./git-safe.js";
@@ -30,6 +33,8 @@ const MAX_MODULE_DEPTH = 12;
  * Past this many submodules one lock covers the whole folder of their repositories.
  */
 const MAX_MODULE_LOCKS = 100;
+/** Checked-out submodules whose own `.git` is locked: one lock each, or a handful. */
+const MAX_CHECKOUT_LOCKS = 700;
 const CONCURRENCY = 16;
 const UNREADABLE = "a git hook or configuration could not be read";
 
@@ -41,6 +46,8 @@ export interface ControlTarget {
    */
   kind: "file" | "config" | "dir" | "pointer";
   expected?: string;
+  /** A `config` that git copies from one of these is routine as long as it says the same. */
+  copyOf?: string[];
   /** Reported, but not denied to a confined write run. */
   unlocked?: true;
   /** The folder around `path` that is locked in its place. */
@@ -49,6 +56,8 @@ export interface ControlTarget {
 
 export interface ControlScan {
   targets: ControlTarget[];
+  /** The top folder of the repository that the workspace is in. */
+  top?: string;
   /** Why `targets` may miss a path. */
   unknown?: string;
   /** The user's own configuration names a hooks folder that every repository has for itself. */
@@ -218,26 +227,27 @@ async function dotGitTargets(dotGit: string, view: View): Promise<ControlTarget[
     const pointer = path.join(admin, "commondir");
     targets.push(
       { path: pointer, kind: "pointer", expected: commonDir, unlocked: true },
-      { path: path.join(admin, "config.worktree"), kind: "config", unlocked: true },
+      {
+        path: path.join(admin, "config.worktree"),
+        kind: "config",
+        // Never from one that is compared here too: two planted files could vouch for each other.
+        copyOf: [...new Set([commonDir, gitDir])]
+          .filter((dir) => dir !== admin)
+          .map((dir) => path.join(dir, "config.worktree")),
+        unlocked: true,
+      },
     );
     if (admin !== gitDir) await addModules(path.join(admin, "modules"), true);
   }
   return targets;
 }
 
-async function nearestDotGit(root: string): Promise<string | undefined> {
-  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
-    const candidate = path.join(dir, ".git");
-    if (await lstat(candidate).catch(() => undefined)) return candidate;
-    if (dir === path.dirname(dir)) return undefined;
-  }
-}
-
 const expandHome = (value: string): string =>
   value === "~" || value.startsWith("~/") ? path.join(os.homedir(), value.slice(1)) : value;
 
 /** The files git reads the user's own configuration from, also when they do not exist yet. */
-function userConfigFiles(env: NodeJS.ProcessEnv = process.env): string[] {
+function userConfigFiles(): string[] {
+  const env = gitEnv();
   if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
   const xdg = env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   return [path.join(os.homedir(), ".gitconfig"), path.join(xdg, "git", "config")];
@@ -359,23 +369,24 @@ export function hasRelativeHooks(listing: GitAnswer<GitConfigEntry[]>): boolean 
   return value !== undefined && !path.isAbsolute(value) && !/^(?:~|%\()/.test(value);
 }
 
-/** The control targets of the repository that holds `root`, whose configuration is `listing`. */
+/** The control targets of the repository that holds `workspace`, whose configuration is `listing`. */
 export async function repoControl(
-  root: string,
+  workspace: string,
   listing?: Promise<GitAnswer<GitConfigEntry[]>>,
 ): Promise<ControlScan> {
-  const dotGit = await nearestDotGit(root);
-  const top = dotGit ? path.dirname(dotGit) : path.resolve(root);
+  const { found, root } = await repositoryOf(workspace);
+  const top = found?.top ?? root;
   const config = await (listing ?? listGitConfig(top));
   const relativeHooks = hasRelativeHooks(config);
   const shared = relativeHooks ? { relativeHooks } : {};
-  if (!dotGit) return { targets: [], ...shared };
+  if (!found) return { targets: [], ...shared };
   const doubt = new Doubt();
   const view = { root, relativeHooks, doubt };
-  const targets = await dotGitTargets(dotGit, view);
+  const targets = await dotGitTargets(found.dotGit, view);
   targets.push(...(await configuredTargets(doubt.answered(config) ?? [], top, top, view)));
   return {
     targets: distinct(targets),
+    top,
     ...(doubt.reason ? { unknown: doubt.reason } : {}),
     ...shared,
   };
@@ -431,24 +442,36 @@ function lastingEntries(raw: string): string[] {
   });
 }
 
+/** `git worktree add` leaves these out of the `config.worktree` that it copies. */
+const isLeftOut = (entry: string): boolean =>
+  ["core.bare", "core.worktree"].includes(parseConfigEntry(entry).key);
+
 const configStates = new Map<string, string>();
 const MAX_CONFIG_STATES = 200;
 
 /**
  * What a git configuration says, without the entries that {@link lastingEntries}
  * drops. Git itself parses it, so nothing that only looks like a branch entry gets
- * through. Undefined when git did not answer.
+ * through. `asCopied` gives the state of the copy that a new worktree gets. Undefined
+ * when git did not answer.
  */
-export async function gitConfigState(content: Buffer): Promise<string | undefined> {
+export async function gitConfigState(
+  content: Buffer,
+  asCopied = false,
+): Promise<string | undefined> {
   const raw = sha256(content);
-  const known = configStates.get(raw);
+  const key = `${raw}:${asCopied}`;
+  const known = configStates.get(key);
   if (known) return known;
   const args = ["config", "-f", "-", "--no-includes", "--list", "-z"];
   const listed = await askGit(os.tmpdir(), args, content);
   if (listed === "timeout") return undefined;
-  const state = listed === "error" ? `raw:${raw}` : sha256(lastingEntries(listed).join("\0"));
+  // Not kept: the environment of one session can be the reason, and others share the map.
+  if (listed === "error") return `raw:${raw}`;
+  const entries = lastingEntries(listed).filter((entry) => !(asCopied && isLeftOut(entry)));
+  const state = sha256(entries.join("\0"));
   if (configStates.size >= MAX_CONFIG_STATES) configStates.clear();
-  configStates.set(raw, state);
+  configStates.set(key, state);
   return state;
 }
 
@@ -469,6 +492,17 @@ export interface ControlFile {
   doubt?: string;
 }
 
+/** True when `state` is that of a copy which git makes from one of `sources`. */
+async function isCopy(state: string, sources: readonly string[]): Promise<boolean> {
+  for (const source of sources) {
+    const read = await readRegular(source);
+    if (read === "unreadable" || !read?.content) continue;
+    if (state === (await gitConfigState(read.content))) return true;
+    if (state === (await gitConfigState(read.content, true))) return true;
+  }
+  return false;
+}
+
 export async function readControlFile(target: ControlTarget): Promise<ControlFile | undefined> {
   const link = await lstat(target.path).catch(() => undefined);
   if (!link) return undefined;
@@ -484,6 +518,7 @@ export async function readControlFile(target: ControlTarget): Promise<ControlFil
     if (target.kind === "config") {
       state = await gitConfigState(file.content);
       if (state === undefined) doubt = "git did not answer in time about a configuration file";
+      else if (target.copyOf && (await isCopy(state, target.copyOf))) state = ROUTINE;
     } else if (target.kind === "pointer") {
       const leadsTo = path.resolve(path.dirname(target.path), file.content.toString().trim());
       if (leadsTo === target.expected) state = ROUTINE;
@@ -588,6 +623,45 @@ export interface ControlLock {
 }
 
 /**
+ * The control targets behind the `.git` of every checked-out submodule: the file that points
+ * into the repository around it, or a git directory of its own that was never moved there.
+ * `known` holds the paths that the scan of that repository found.
+ */
+async function checkoutControl(
+  workspace: string,
+  known: ReadonlySet<string>,
+): Promise<ControlScan> {
+  const doubt = new Doubt();
+  const visit = async (top: string, relative: boolean, depth: number): Promise<ControlTarget[]> => {
+    if (!(await lstat(path.join(top, ".gitmodules")).catch(() => undefined))) return [];
+    const modules = await submodulesIn(top);
+    if (!modules) doubt.note("git did not list the submodules");
+    if (depth > MAX_MODULE_DEPTH) doubt.note("git submodules are nested too deep");
+    if (!modules || depth > MAX_MODULE_DEPTH) return [];
+    if (modules.length > MAX_CHECKOUT_LOCKS) doubt.note("too many git submodules");
+    const found = await inBatches(modules.slice(0, MAX_CHECKOUT_LOCKS), async (module) => {
+      const own = path.join(top, module);
+      const dotGit = path.join(own, ".git");
+      if (!(await lstat(dotGit).catch(() => undefined))) return [];
+      const scan = await nestedControl(dotGit, relative);
+      if (scan.unknown) doubt.note(scan.unknown);
+      const added = scan.targets.filter((target) => !known.has(target.path));
+      return [...added, ...(await visit(own, relative, depth + 1))];
+    });
+    return found.flat();
+  };
+  const { found } = await repositoryOf(workspace);
+  // A bare repository has no working tree, so no submodule in it either.
+  if (!found || found.dotGit === found.top) return { targets: [] };
+  const targets = await visit(found.top, hasRelativeHooks(await listGitConfig(found.top)), 0);
+  if (targets.length > MAX_CHECKOUT_LOCKS) doubt.note("too many git submodules");
+  return {
+    targets: targets.slice(0, MAX_CHECKOUT_LOCKS),
+    ...(doubt.reason ? { unknown: doubt.reason } : {}),
+  };
+}
+
+/**
  * The control paths of `roots`, with the files that links among them lead to. One
  * that the caller named in `write_paths` is meant to be written, so it stays open,
  * but nothing beside it does.
@@ -596,7 +670,10 @@ export async function controlLock(
   roots: readonly string[],
   writePaths: readonly string[] = [],
 ): Promise<ControlLock> {
-  const scan = mergeControl(await Promise.all(roots.map((root) => repoControl(root))));
+  const repos = await Promise.all(roots.map((root) => repoControl(root)));
+  const known = new Set(repos.flatMap((repo) => repo.targets.map((target) => target.path)));
+  const checkouts = await Promise.all(roots.map((root) => checkoutControl(root, known)));
+  const scan = mergeControl([...repos, ...checkouts]);
   const doubt = new Doubt();
   if (scan.unknown) doubt.note(scan.unknown);
   const locked = new Set<string>();

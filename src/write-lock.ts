@@ -4,7 +4,7 @@ import { pathsOverlap } from "./concurrency.js";
 import type { WriteLockMode } from "./config.js";
 import type { WriteConfinementPlan } from "./delegation-policy.js";
 import { canonical } from "./egress.js";
-import { startGit } from "./git-safe.js";
+import { safeGitEnv, startGit } from "./git-safe.js";
 
 const GIT_TOPLEVEL_TIMEOUT_MS = 2_000;
 /**
@@ -59,6 +59,7 @@ function probeToplevel(dir: string, signal?: AbortSignal): Promise<string | unde
         cwd: dir,
         timeout: GIT_TOPLEVEL_TIMEOUT_MS,
         windowsHide: true,
+        env: safeGitEnv(),
         ...(signal ? { signal } : {}),
       },
       (err, stdout) => {

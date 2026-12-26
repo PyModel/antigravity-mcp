@@ -127,6 +127,7 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   idempotencyKey?: string;
   retryFailed?: boolean;
   fingerprint?: string;
+  legacyFingerprint?: string;
   lane: Lane;
   allowDuplicate?: boolean;
   fanoutParent?: boolean;
@@ -148,7 +149,8 @@ export function resolveDuplicate<H extends { record: RunRecord }>(opts: {
   if (opts.idempotencyKey) {
     const role = opts.fanoutParent === true;
     const assertCompatible = (matched: RunRecord) => {
-      if (opts.fingerprint && matched.fingerprint && matched.fingerprint !== opts.fingerprint) {
+      const accepted = [undefined, opts.fingerprint, opts.legacyFingerprint];
+      if (opts.fingerprint && !accepted.includes(matched.fingerprint)) {
         throw new InvalidRequestError(
           `idempotency_key "${opts.idempotencyKey}" is already bound to run ${matched.runId} ` +
             `(${matched.tool} in ${matched.cwd}) with different arguments. Pass a distinct ` +

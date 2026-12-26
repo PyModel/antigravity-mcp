@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -398,6 +398,62 @@ describe("observed cancellation", () => {
     } finally {
       await runs.cancel({ runId: h.runId });
     }
+  });
+  it.skipIf(process.platform === "win32")(
+    "refuses a second copy that names the workspace through a link",
+    async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-same-work-")));
+      const [real, link] = [join(dir, "real"), join(dir, "link")];
+      mkdirSync(real);
+      symlinkSync(real, link);
+      const agy = fakeAgy({ neverExit: true });
+      const { cfg, delegator } = makeDelegator({ spawn: agy.spawn });
+      const write = (cwd: string) =>
+        createToolHandler(
+          toolNamed("delegate"),
+          cfg,
+          delegator,
+        )({ prompt: "write it", write: true, background: true, cwd });
+      try {
+        await write(real);
+        const second = JSON.stringify(await write(link));
+        expect(second).toContain("Duplicate write run already");
+      } finally {
+        delegator.shutdown();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+  it("asks git about a resumed run only in the environment of the session", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-resume-env-")));
+    const [bridge, session] = [join(dir, "bridge.log"), join(dir, "session.log")];
+    const env = { ...(process.env as Record<string, string>), GIT_TRACE: session };
+    vi.stubEnv("GIT_TRACE", bridge);
+    const store = new MemoryRunStore();
+    const gitBefore = { root: process.cwd(), branch: "main", beforeHead: "0".repeat(40) };
+    store.save(record({ state: "interrupted", partialOutput: "half", gitBefore }));
+    const { delegator } = makeDelegator({
+      spawn: fakeAgy({ answer: "rest" }).spawn,
+      runStore: store,
+    });
+    try {
+      await delegator.resumeRun({ runId: "run_saved", client: { env } }).catch(() => {});
+      expect(existsSync(session)).toBe(true);
+      expect(existsSync(bridge)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      delegator.shutdown();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("still knows a saved run by the fingerprint of an earlier release", () => {
+    const store = new MemoryRunStore();
+    store.save(record({ idempotencyKey: "first", fingerprint: "spelled:v2:exec" }));
+    const runs = new RunManager(store);
+    const again = { lane: "write", idempotencyKey: "first", fingerprint: "real:v2:exec" } as const;
+    const legacyFingerprint = "spelled:v2:exec";
+    expect(runs.checkDuplicate({ ...again, legacyFingerprint })?.kind).toBe("reuse-saved");
+    expect(() => runs.checkDuplicate(again)).toThrow(/already bound to run/);
   });
   it("refuses the next attempt of a failed write while the same work runs under another key", async () => {
     const runs = new RunManager();

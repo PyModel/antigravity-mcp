@@ -185,6 +185,7 @@ export class RunManager {
     idempotencyKey?: string;
     retryFailed?: boolean;
     fingerprint?: string;
+    legacyFingerprint?: string;
     lane: Lane;
     allowDuplicate?: boolean;
     /** Replay only a delegate_many parent (true) or only a single delegation (default). */
