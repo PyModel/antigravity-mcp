@@ -322,6 +322,7 @@ export interface DelegatorOptions {
   /** Raw contents of the sessions cache file. */
   /** Stands in for `agy models`; throw from here to test a degraded resolution. */
   listing?: () => Promise<string>;
+  cooldowns?: CooldownRegistry;
   /** Resident-session processes, for the warm-session path. */
   spawnSession?: SpawnSession;
   /** The environment the delegator reads AGY_DELEGATION_DEPTH from. */
@@ -369,7 +370,7 @@ export function makeDelegator(opts: DelegatorOptions = {}): { cfg: Config; deleg
       ...(opts.gatePollMs !== undefined ? { gatePollMs: opts.gatePollMs } : {}),
       listAgents: async () => [],
       timing: { ...FAST_TIMING, ...opts.timing },
-      cooldowns: new CooldownRegistry(new MemoryCooldownStore(), opts.now),
+      cooldowns: opts.cooldowns ?? new CooldownRegistry(new MemoryCooldownStore(), opts.now),
       // No real filesystem in unit tests: the read-only-violation watcher has
       // its own tests with an explicit stub.
       snapshot: opts.snapshot ?? (async () => ({ method: "scan" as const, digest: "clean" })),

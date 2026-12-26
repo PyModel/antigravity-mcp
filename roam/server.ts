@@ -79,29 +79,36 @@ function discoveryError(warning: string) {
 }
 
 export default defineFacet((host, self) => {
+  // Chord drops the catalog when the last reader leaves. Keep only the safe warning for this host.
+  let recovery: ReturnType<typeof cleanupWarning>;
   host.serve(Catalog, (_params, object) => {
     // RolePersons always includes the machine owner, plus anyone with access anywhere on this Pi.
     const people = object.get(RolePersons, entirePi).persons;
-    const snapshot = object.writable<Snapshot>(unavailable());
+    const snapshot = object.writable<Snapshot>(unavailable(recovery?.message));
     const sources = [people, snapshot] as const;
     let pending: Promise<void> | undefined;
 
     async function discover(signal?: AbortSignal) {
       if (people.value.length !== 1) return;
-      let next = unavailable();
+      let models: Model<Api>[] = [];
+      let warning: ReturnType<typeof cleanupWarning>;
       try {
-        const models: Model<Api>[] = await discoverModels(signal);
-        if (models.length > 0)
-          next = {
-            models,
-            status: { refreshedAt: { kind: "refreshed", at: epochNow() }, warning: "" },
-          };
+        models = await discoverModels(signal);
       } catch (error) {
-        next = unavailable(cleanupWarning(error));
+        warning = cleanupWarning(error, recovery?.issues);
       }
       // A cancelled refresh must still invalidate stale models on a failed shutdown.
-      if (!next.status.warning) signal?.throwIfAborted();
-      snapshot.set(people.value.length === 1 ? next : unavailable());
+      if (!warning) signal?.throwIfAborted();
+      if (people.value.length !== 1 || !models.length) {
+        recovery = warning ?? recovery;
+        snapshot.set(unavailable(recovery?.message));
+        return;
+      }
+      recovery = undefined;
+      snapshot.set({
+        models,
+        status: { refreshedAt: { kind: "refreshed", at: epochNow() }, warning: "" },
+      });
     }
 
     function refresh(signal?: AbortSignal) {
@@ -111,10 +118,13 @@ export default defineFacet((host, self) => {
       });
       return pending;
     }
-    object.open(
-      (ctx) => refresh(ctx.abortSignal),
-      () => {},
-    );
+    // Reopening settings must show the warning before another process starts.
+    if (!recovery) {
+      object.open(
+        (ctx) => refresh(ctx.abortSignal),
+        () => {},
+      );
+    }
     return {
       rows: modelRows(
         object,

@@ -36,6 +36,7 @@ export interface WarmAttemptContext {
   attempts: string[];
   onSessionId: (id: string) => void;
   finish: (partial: Omit<Delegation, "redactions" | "truncatedFrom">) => Delegation;
+  observeQuota: () => void;
   recordQuotaCooldown: (
     model: string,
     resetSeconds: number | undefined,
@@ -69,6 +70,7 @@ export async function runWarmAttempt(
     const envelope = await ctx.warm.turn(conversationId, req.cwd, prompt, {
       timeoutMs: req.timeoutSec * 1000,
       remainingMs: ctx.remainingMs,
+      onBeforeSettlement: ctx.observeQuota,
       ...(ctx.env ? { env: ctx.env } : {}),
       ...(req.client?.env ? { baseEnv: req.client.env } : {}),
       dirs,

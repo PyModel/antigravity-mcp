@@ -158,9 +158,7 @@ async function transport<T>(
     process.removeListener("exit", stop);
     if (child.pid && (!signalled || !stopped)) {
       child.unref();
-      throw new PiCleanupError(
-        "Could not confirm Antigravity shutdown. Inspect running processes before retrying.",
-      );
+      throw new PiCleanupError(["shutdown"]);
     }
   }
 }
@@ -186,7 +184,7 @@ export async function withSession<T>(
     } catch (error) {
       // Only combine provider-authored cleanup diagnostics. Other errors can contain private data.
       if (shutdownFailure && error instanceof PiCleanupError)
-        throw new PiCleanupError(`${shutdownFailure.message} ${error.message}`);
+        throw new PiCleanupError([...shutdownFailure.issues, ...error.issues]);
       throw error;
     }
   }

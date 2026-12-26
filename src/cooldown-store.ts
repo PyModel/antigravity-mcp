@@ -8,10 +8,11 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { CooldownClearOptions, CooldownSource, CooldownStore } from "./quota.js";
+import { CooldownClears, type CooldownGuard, modelHash } from "./cooldown-clears.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
 export interface RenameAtomicOptions {
@@ -90,7 +91,7 @@ function parseRecordUntil(file: string): number | undefined {
 // A leading plus marks a direct reset without changing the numeric value.
 // This leaves a distinct immutable file for an estimate with the same expiry.
 function recordKey(model: string, source: CooldownSource): string {
-  const hash = createHash("sha256").update(model).digest("hex");
+  const hash = modelHash(model);
   return source === "model_backoff" ? hash + ".+" : hash + ".";
 }
 
@@ -132,7 +133,11 @@ function merge(a: Record<string, number>, b: Record<string, number>): Record<str
 export class FileCooldownStore implements CooldownStore {
   private readonly readDirs: string[];
   private readonly recordsDir: string;
-  private readonly pending = new Map<string, { model: string; until: number }>();
+  private readonly clears: CooldownClears;
+  private readonly pending = new Map<
+    string,
+    { model: string; until: number; source: CooldownSource; guard: CooldownGuard }
+  >();
   private readonly fileCache = new Map<string, CachedCooldownFile>();
   private cachedDisk: Record<string, number> | undefined;
 
@@ -145,6 +150,7 @@ export class FileCooldownStore implements CooldownStore {
     const previousDir = legacyDir ?? (dir === undefined ? legacyCacheDir() : undefined);
     this.readDirs = [...new Set([currentDir, ...(previousDir === undefined ? [] : [previousDir])])];
     this.recordsDir = path.join(currentDir, "cooldowns.d");
+    this.clears = new CooldownClears(path.join(currentDir, "cooldown-clears.d"));
   }
 
   private read(file: string): Record<string, number> {
@@ -248,7 +254,17 @@ export class FileCooldownStore implements CooldownStore {
     return entries;
   }
 
+  observe(): CooldownGuard {
+    return this.clears.observe();
+  }
+
+  private discardCleared(): void {
+    for (const [file, { model, until, source, guard }] of this.pending)
+      if (!guard(model, until, source)) this.pending.delete(file);
+  }
+
   load(): Record<string, number> {
+    this.discardCleared();
     const entries = { ...this.fromDisk() };
     for (const { model, until } of this.pending.values()) {
       if (until > (entries[model] ?? 0)) entries[model] = until;
@@ -256,26 +272,40 @@ export class FileCooldownStore implements CooldownStore {
     return entries;
   }
 
-  record(model: string, until: number, now: number, source: CooldownSource): void {
-    this.queue(model, until, source);
+  record(
+    model: string,
+    until: number,
+    now: number,
+    source: CooldownSource,
+    guard?: CooldownGuard,
+  ): void {
+    this.queue(model, until, source, guard);
     this.flush(now);
   }
 
   save(entries: Record<string, number>, now: number): void {
-    for (const [model, until] of Object.entries(entries)) this.queue(model, until, "estimate");
+    const guard = this.observe();
+    for (const [model, until] of Object.entries(entries))
+      this.queue(model, until, "estimate", guard);
     this.flush(now);
   }
 
-  private queue(model: string, until: number, source: CooldownSource): void {
-    const key = recordKey(model, source);
-    if (Number.isFinite(until) && until > (this.pending.get(key)?.until ?? 0)) {
-      this.pending.set(key, { model, until });
-    }
+  private queue(
+    model: string,
+    until: number,
+    source: CooldownSource,
+    guard = this.observe(),
+  ): void {
+    if (!Number.isFinite(until) || until <= 0 || !guard(model, until, source)) return;
+    // A selective peer clear can discard a long estimate but leave a shorter one.
+    const file = `${recordKey(model, source)}${until}.json`;
+    this.pending.set(file, { model, until, source, guard });
   }
 
   private flush(now: number): void {
-    for (const [key, entry] of this.pending) {
-      if (entry.until <= now) this.pending.delete(key);
+    this.discardCleared();
+    for (const [file, entry] of this.pending) {
+      if (entry.until <= now) this.pending.delete(file);
     }
     try {
       mkdirSync(this.recordsDir, { recursive: true, mode: 0o700 });
@@ -283,8 +313,8 @@ export class FileCooldownStore implements CooldownStore {
       return; // A read-only cache dir degrades to in-process cooldowns; not fatal.
     }
     // Once published, only disk owns the record. A peer can clear it at any time.
-    for (const [key, { model, until }] of this.pending) {
-      if (this.write(key, model, until)) this.pending.delete(key);
+    for (const [file, { model, until, source, guard }] of this.pending) {
+      if (this.write(file, model, until, source, guard)) this.pending.delete(file);
     }
     for (const file of this.records()) {
       const fullPath = path.join(this.recordsDir, file);
@@ -308,16 +338,35 @@ export class FileCooldownStore implements CooldownStore {
     }
   }
 
-  clear(models: readonly string[], opts?: CooldownClearOptions): void {
+  clear(models: readonly string[], opts?: CooldownClearOptions, now?: number): void {
     if (models.length === 0) return;
+    this.clears.clear(models, opts, now);
     const min = opts?.minUntilMs;
     const keys = new Set<string>();
     for (const model of models) {
       keys.add(recordKey(model, "estimate"));
       if (!opts?.keepModelBackoffs) keys.add(recordKey(model, "model_backoff"));
     }
-    for (const key of keys) {
-      if (min === undefined || (this.pending.get(key)?.until ?? 0) > min) this.pending.delete(key);
+    this.discardCleared();
+    // Invalidate staged writes before scanning published files. A rename that
+    // wins the race is visible in the second pass. One that loses cannot commit.
+    let staged: string[] = [];
+    try {
+      staged = readdirSync(this.recordsDir);
+    } catch {
+      return;
+    }
+    for (const tmp of staged) {
+      const match = /^(.+\.json)\.\d+\.[0-9a-f-]{36}\.tmp$/.exec(tmp);
+      if (!match) continue;
+      const key = RECORD_FILE_RE.exec(match[1]!)?.[1];
+      if (!key || !keys.has(key)) continue;
+      if (min !== undefined && !((parseRecordUntil(match[1]!) ?? 0) > min)) continue;
+      try {
+        rmSync(path.join(this.recordsDir, tmp), { force: true });
+      } catch {
+        // The writer may have already committed.
+      }
     }
     for (const file of this.records()) {
       const key = RECORD_FILE_RE.exec(file)?.[1];
@@ -342,8 +391,14 @@ export class FileCooldownStore implements CooldownStore {
     }
   }
 
-  private write(key: string, model: string, until: number): boolean {
-    const file = path.join(this.recordsDir, `${key}${until}.json`);
+  private write(
+    name: string,
+    model: string,
+    until: number,
+    source: CooldownSource,
+    guard: CooldownGuard,
+  ): boolean {
+    const file = path.join(this.recordsDir, name);
     if (existsSync(file)) return true;
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
     try {
@@ -352,6 +407,10 @@ export class FileCooldownStore implements CooldownStore {
         mode: 0o600,
         flag: "wx",
       });
+      if (!guard(model, until, source)) {
+        rmSync(tmp, { force: true });
+        return true;
+      }
       renameAtomicSync(tmp, file, this.renameOpts);
       this.cachedDisk = undefined;
       return true;

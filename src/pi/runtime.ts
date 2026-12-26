@@ -12,7 +12,7 @@ import type {
 import { redact } from "../egress.js";
 import { withSession, record } from "./acp.js";
 import { catalog, select } from "./catalog.js";
-import { PiError, PiCleanupError } from "./errors.js";
+import { PiError, PiCleanupError, recoveryMessage, type CleanupIssue } from "./errors.js";
 import { checkedPrompt, transcript, type Host } from "./transcript.js";
 
 const label = "Antigravity";
@@ -34,8 +34,10 @@ function diagnostic(error: unknown, signal: AbortSignal) {
 }
 
 /** Roam may publish these fixed recovery instructions, but no other CLI or system errors. */
-export function cleanupWarning(error: unknown): string {
-  return error instanceof PiCleanupError ? error.message : "";
+export function cleanupWarning(error: unknown, previous: readonly CleanupIssue[] = []) {
+  if (!(error instanceof PiCleanupError)) return undefined;
+  const issues = [...new Set([...previous, ...error.issues])];
+  return { issues, message: recoveryMessage(issues) };
 }
 
 export async function discoverModels(parent?: AbortSignal): Promise<Model<Api>[]> {

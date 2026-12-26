@@ -1,4 +1,4 @@
-import { parseEnvelope } from "./envelope.js";
+import { parseEnvelope, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { OutputLimitError } from "./failure.js";
 import type { LogTail } from "./logtail.js";
 import { detectQuota, type QuotaError } from "./quota.js";
@@ -7,6 +7,24 @@ import type { SessionProcess } from "./warm.js";
 
 export function appendWarmLog(log: string, chunk: string): string {
   return appendTail(log, chunk, 256 * 1024).text;
+}
+
+/** The turn ran out of time. The session is gone; `text` is what it streamed. */
+export class WarmTimeout extends Error {
+  readonly finishedReason = "print_timeout";
+  conversationId?: string;
+  numTurns?: number;
+  deniedActions?: DeniedAction[];
+  constructor(
+    readonly text: string,
+    readonly usage?: AgyUsage,
+    readonly stderr?: string,
+    readonly log?: string,
+    readonly steps?: number,
+  ) {
+    super("resident agy session exceeded the turn timeout");
+    this.name = "WarmTimeout";
+  }
 }
 
 /** Native wait() settles after both pipes drain. Synchronous adapters omit it. */

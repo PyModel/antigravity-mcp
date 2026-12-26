@@ -167,6 +167,7 @@ export interface RunTiming {
 }
 
 export interface RunnerDeps {
+  onBeforeSettlement?: () => void;
   /** Time left on the enclosing run, including earlier attempts. */
   remainingMs?: () => number;
   spawn?: SpawnAgy;
@@ -498,6 +499,7 @@ export async function runAgy(
       const stopChild = () => {
         if (stopping || settled) return;
         stopping = true;
+        deps.onBeforeSettlement?.();
         clearInterval(poller);
         if (proc.kill("SIGTERM") === false) treeKillUnconfirmed = true;
         timers.push(
@@ -582,6 +584,7 @@ export async function runAgy(
       const finish = (code: number | null, error?: NodeJS.ErrnoException) => {
         if (settled) return;
         settled = true;
+        if (!stopping) deps.onBeforeSettlement?.();
         clearInterval(poller);
         for (const timer of timers) clearTimeout(timer);
         const limit = outputLimitOf(proc);

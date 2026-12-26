@@ -179,7 +179,7 @@ function removeWorkspace(root: string) {
   try {
     rmSync(root, { recursive: true, force: true });
   } catch {
-    throw new PiCleanupError("Cannot remove the private agy session directory.");
+    throw new PiCleanupError(["directory"]);
   }
 }
 

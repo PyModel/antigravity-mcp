@@ -371,3 +371,134 @@ describe("model reset evidence", () => {
     expect((await delegator.run(request)).model).toBe(pro);
   });
 });
+
+it.each(["memory", "file"])(
+  "a success during shutdown supersedes a late warm reset in %s",
+  async (kind) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "late-reset-"));
+    dirs.push(dir);
+    const now = () => 1_000_000;
+    const open = () => new CooldownRegistry(new FileCooldownStore(dir), now);
+    const cooldowns = kind === "file" ? open() : new CooldownRegistry(undefined, now);
+    const peer = kind === "file" ? open() : cooldowns;
+    const cold = fakeAgy({ envelope: { response: "first", conversationId: "conv-1" } });
+    let stopping!: () => void;
+    const started = new Promise<void>((resolve) => {
+      stopping = resolve;
+    });
+    let close!: () => void;
+    const done = new Promise<void>((resolve) => {
+      close = resolve;
+    });
+    const { delegator } = makeDelegator({
+      cfg: { warmSessions: true },
+      spawn: cold.spawn,
+      accountQuota: fullQuota,
+      cooldowns,
+      now,
+      spawnSession: (_file, args) => ({
+        write: () => writeFileSync(valueOf(args, "--log-file")!, LOG_429 + "\n"),
+        onData: () => {},
+        onExit: () => {},
+        kill: () => {
+          stopping();
+          return true;
+        },
+        wait: () => done,
+        stderr: () => "HTTP 429. Resets in 600s",
+      }),
+    });
+    live.push(delegator);
+    const { delegator: other } = makeDelegator({ spawn: cold.spawn, now, cooldowns: peer });
+    live.push(other);
+    await delegator.run(request);
+    const turn = delegator
+      .run({
+        ...request,
+        tool: toolNamed("follow_up"),
+        args: { session_id: "conv-1", question: "more?" },
+        conversationId: "conv-1",
+      })
+      .catch((error) => error);
+    await started;
+    try {
+      expect((await other.run({ ...request, model: flash })).model).toBe(flash);
+    } finally {
+      close();
+    }
+    expect(await turn).toMatchObject({
+      name: "NotRepeatedError",
+      cause: { name: "QuotaError", resetSeconds: 600 },
+    });
+    expect(cold.runs).toHaveLength(2);
+    expect(delegator.status().cooldowns).toEqual([]);
+    expect(peer.active()).toEqual([]);
+  },
+);
+
+it.each(["idle", "quota"])(
+  "a cold %s stop cannot undo a successful clear during shutdown",
+  async (reason) => {
+    const cooldowns = new CooldownRegistry(undefined, () => 1_000_000);
+    const cold = fakeAgy({ log: "HTTP 429\n", neverExit: true });
+    const { delegator } = makeDelegator({
+      cooldowns,
+      now: () => 1_000_000,
+      timing: { idleStallMs: 15, quotaStallMs: reason === "idle" ? 60_000 : 0 },
+      spawn: (...args) => {
+        const proc = cold.spawn(...args);
+        return {
+          ...proc,
+          kill(signal) {
+            if (signal === "SIGTERM") cooldowns.clear([flash]);
+            return proc.kill(signal);
+          },
+        };
+      },
+    });
+    live.push(delegator);
+    await expect(delegator.run({ ...request, model: flash })).rejects.toThrow(/429/);
+    expect(cold.kills).toContain("SIGTERM");
+    expect(cooldowns.active()).toEqual([]);
+  },
+);
+
+it("does not subtract probe time twice or undo a success while awaiting usage", async () => {
+  let time = 1_000_000;
+  const now = () => time;
+  const cooldowns = new CooldownRegistry(undefined, now);
+  const inventory = new QuotaInventory(
+    testConfig,
+    fullCaps,
+    new ModelRegistry(async () => LISTING),
+    cooldowns,
+    {
+      now,
+      accountQuota: async () => {
+        time += 10_000;
+        cooldowns.clear([flash]);
+        return {
+          available: true,
+          groups: [
+            {
+              name: "Gemini",
+              description: "Models within this group: Gemini 3.8 Flash, Gemini 3.1 Pro.",
+              buckets: [
+                {
+                  name: "5h",
+                  window: "5h",
+                  remainingFraction: 0,
+                  disabled: false,
+                  resetTime: new Date(time + 600_000).toISOString(),
+                },
+              ],
+            },
+          ],
+        };
+      },
+    },
+  );
+  await inventory.recordQuotaCooldown(flash, undefined, "HTTP 429");
+  expect(cooldowns.cooling(flash)).toBe(false);
+  expect(cooldowns.active().find((row) => row.model === pro)?.secondsLeft).toBe(600);
+});

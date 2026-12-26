@@ -21,7 +21,7 @@ import { runWarmAttempt } from "./delegation-warm.js";
 import { AgyFailure, markNotStarted } from "./failure.js";
 import { effortFromModel, type LiveRunTracker } from "./live-runs.js";
 import type { Effort, ModelRegistry } from "./models.js";
-import { formatDuration, QuotaError } from "./quota.js";
+import { formatDuration, QuotaError, type QuotaObservation } from "./quota.js";
 import type { Route } from "./routing.js";
 import { runAgy, type AgyProcess } from "./runner.js";
 import { modeFor } from "./tools.js";
@@ -91,7 +91,8 @@ async function runOnce(
   note: string | undefined,
   runId: string,
   onSessionId: (id: string) => void,
-  writeConfinement?: WriteConfinementSpec,
+  writeConfinement: WriteConfinementSpec | undefined,
+  onBeforeSettlement: () => void,
   onUpstreamAlive?: () => void,
   onChildSpawn?: (info: { pid: number; pgid?: number; logPath: string }) => void,
   onScrubbedOutput?: (text: string) => void,
@@ -114,6 +115,7 @@ async function runOnce(
     host.caps,
     {
       spawn: host.deps.spawn,
+      onBeforeSettlement,
       confinement: host.deps.confinement,
       timing: host.deps.timing,
       remainingMs: () => deadline.remainingMs(),
@@ -189,11 +191,23 @@ async function runAttemptLoop(
   const recordFailedSpend = (model: string | undefined, err: unknown, id?: string, tool?: string) =>
     recordFailedAttemptSpend(host.ledger, model, err, id, tool);
 
+  // Observe each attempt before shutdown drains, log collection or
+  // filesystem checks can let another successful run clear the same model.
+  let observation: QuotaObservation | undefined;
+  const observeQuota = () => {
+    observation ??= host.inventory.observeQuota();
+  };
   const recordQuotaCooldown = (model: string, reset: number | undefined, message: string) =>
-    host.inventory.recordQuotaCooldown(model, reset, message, {
-      signal: req.signal,
-      remainingMs: () => deadline.remainingMs(),
-    });
+    host.inventory.recordQuotaCooldown(
+      model,
+      reset,
+      message,
+      {
+        signal: req.signal,
+        remainingMs: () => deadline.remainingMs(),
+      },
+      observation,
+    );
 
   if (warmEligible(host, req)) {
     const knownModel = host.lookupConversationModel(req.conversationId);
@@ -215,6 +229,7 @@ async function runAttemptLoop(
         attempts,
         onSessionId,
         finish: (partial) => finishDelegation(host.cfg, partial, onScrubbedOutput),
+        observeQuota,
         recordQuotaCooldown,
         recordFailedSpend,
       });
@@ -267,6 +282,7 @@ async function runAttemptLoop(
         }
         if (retrying) attempts[attempts.length - 1] += "; retried once";
         started = true;
+        observation = undefined;
         const result = await runOnce(
           host,
           remaining,
@@ -279,6 +295,7 @@ async function runAttemptLoop(
           runId,
           onSessionId,
           writeConfinement,
+          observeQuota,
           () => host.upstream.recordHealthy(),
           onChildSpawn,
           onScrubbedOutput,

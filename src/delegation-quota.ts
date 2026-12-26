@@ -11,7 +11,7 @@ import {
   versionAtLeast,
   type AccountQuota,
 } from "./account-quota.js";
-import { MIN_COOLDOWN_SEC, type CooldownRegistry } from "./quota.js";
+import { MIN_COOLDOWN_SEC, type CooldownRegistry, type QuotaObservation } from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
@@ -188,16 +188,21 @@ export class QuotaInventory {
     return undefined;
   }
 
+  observeQuota(): QuotaObservation {
+    return this.cooldowns.observe();
+  }
+
   /** Cools `model`, and its quota-group siblings when the group is exhausted or the error names a group limit. */
   async recordQuotaCooldown(
     model: string,
     resetSeconds: number | undefined,
     errorMessage: string,
     budget?: { signal?: AbortSignal; remainingMs: () => number },
+    observation = this.observeQuota(),
   ): Promise<void> {
     // Block concurrent launches before awaiting usage. A full shared bucket
     // cannot override the reset time in the model's own terminal 429.
-    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC, "model_backoff");
+    this.cooldowns.set(model, resetSeconds ?? MIN_COOLDOWN_SEC, "model_backoff", observation);
     const { signal, remainingMs } = budget ?? {};
     const expired = () => signal?.aborted || (remainingMs && remainingMs() <= 0);
     if (expired()) return;
@@ -220,9 +225,10 @@ export class QuotaInventory {
         ? await Promise.race([this.cachedAccountQuota(true), cutoff])
         : undefined;
       if (quota === stopped || expired()) return;
+      const evaluatedAt = this.now();
       const group =
         available && quota?.available
-          ? groupSiblingsFor(model, available, quota, this.now())
+          ? groupSiblingsFor(model, available, quota, evaluatedAt)
           : undefined;
       // A 429 without a reset time while `agy usage` reports every group at ~100%
       // is a transient burst/RPM limit, not bucket exhaustion: keep the brief
@@ -230,10 +236,16 @@ export class QuotaInventory {
       if (group && !group.exhausted && group.full && resetSeconds === undefined) {
         return;
       }
-      if (resetSeconds === undefined) this.cooldowns.set(model, undefined);
+      if (resetSeconds === undefined) this.cooldowns.set(model, undefined, "estimate", observation);
       if (group && (group.exhausted || GROUP_LIMIT_RE.test(errorMessage))) {
         const duration = resetSeconds ?? group.resetSeconds;
-        for (const sibling of group.siblings) this.cooldowns.set(sibling, duration);
+        // Group seconds come from an absolute reset evaluated after the probe.
+        const origin =
+          resetSeconds === undefined && group.resetSeconds !== undefined
+            ? { ...observation, at: evaluatedAt }
+            : observation;
+        for (const sibling of group.siblings)
+          this.cooldowns.set(sibling, duration, "estimate", origin);
       }
     } finally {
       clearTimeout(timer);

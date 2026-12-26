@@ -26,14 +26,8 @@ import {
 } from "./failure.js";
 import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
 import { LogTail } from "./logtail.js";
-import { appendWarmLog, waitForResident, WarmQuotaDrain } from "./warm-stop.js";
-import {
-  EMPTY_USAGE,
-  parseStreamEvents,
-  type AgyEnvelope,
-  type AgyUsage,
-  type DeniedAction,
-} from "./envelope.js";
+import { appendWarmLog, waitForResident, WarmQuotaDrain, WarmTimeout } from "./warm-stop.js";
+import { EMPTY_USAGE, parseStreamEvents, type AgyEnvelope, type AgyUsage } from "./envelope.js";
 
 const MAX_WARM_STDERR_CHARS = 256 * 1024;
 
@@ -199,7 +193,6 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   };
 };
 
-/** The driver could not answer this turn; the caller should run cold instead. */
 /** Order and spelling of roots/writable dirs do not change what a sandbox confines. */
 function confinementKey(roots: string[] | undefined, opts?: ReadOnlyWrapOptions): string {
   return JSON.stringify({
@@ -209,6 +202,9 @@ function confinementKey(roots: string[] | undefined, opts?: ReadOnlyWrapOptions)
   });
 }
 
+export { WarmTimeout };
+
+/** The driver could not answer this turn; the caller should run cold instead. */
 export class WarmUnavailable extends Error {
   constructor(reason: string) {
     super(reason);
@@ -216,7 +212,6 @@ export class WarmUnavailable extends Error {
   }
 }
 
-/** The turn ran out of time. The session is gone; `text` is what it streamed. */
 /**
  * The turn was already sent to agy and then interrupted, so nobody knows whether
  * it ran.
@@ -235,23 +230,6 @@ export class WarmTurnUncertain extends AgyFailure {
         `the conversation before re-sending.`,
     );
     this.name = "WarmTurnUncertain";
-  }
-}
-
-export class WarmTimeout extends Error {
-  readonly finishedReason = "print_timeout";
-  conversationId?: string;
-  numTurns?: number;
-  deniedActions?: DeniedAction[];
-  constructor(
-    readonly text: string,
-    readonly usage?: AgyUsage,
-    readonly stderr?: string,
-    readonly log?: string,
-    readonly steps?: number,
-  ) {
-    super("resident agy session exceeded the turn timeout");
-    this.name = "WarmTimeout";
   }
 }
 
@@ -321,6 +299,7 @@ export interface WarmStats {
 }
 
 export interface TurnOptions {
+  onBeforeSettlement?: () => void;
   /** How long the turn may take; the session is dropped when it elapses. */
   timeoutMs: number;
   remainingMs?: () => number;
@@ -520,6 +499,7 @@ export class WarmSessions {
     try {
       const envelope = await new Promise<AgyEnvelope>((rawResolve, rawReject) => {
         const resolve = (env: AgyEnvelope) => {
+          opts.onBeforeSettlement?.();
           capturedText = session.pending?.text ?? "";
           capturedSteps = session.pending?.steps ?? 0;
           clearWait();
@@ -583,6 +563,7 @@ export class WarmSessions {
                 quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
                 const info = detectQuota(turnLog) ?? {};
+                opts.onBeforeSettlement?.();
                 session.quotaDrain = new WarmQuotaDrain(
                   session.buffer,
                   MAX_RAW_OUTPUT_BYTES - session.outputBytes,
@@ -617,6 +598,7 @@ export class WarmSessions {
         poller.unref?.();
         deadline = setTimeout(
           () => {
+            opts.onBeforeSettlement?.();
             this.drop(
               session,
               "turn timed out",

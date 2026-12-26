@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import childProcess, { type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { access, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
@@ -238,21 +239,27 @@ test("failed discovery clears the picker until an admin refreshes", async (t) =>
   });
 });
 
-test("startup and refresh show both cleanup warnings without private errors", async (t) => {
+const warning =
+  "Could not confirm Antigravity shutdown. Inspect running processes before retrying. " +
+  "Cannot remove the private agy session directory.";
+
+function failCleanup(t: TestContext, only?: "shutdown" | "directory") {
   const kill = process.kill;
   const remove = fs.rmSync;
-  const warning =
-    "Could not confirm Antigravity shutdown. Inspect running processes before retrying. " +
-    "Cannot remove the private agy session directory.";
   // Finish both real operations before simulating the two failures.
   t.mock.method(process, "kill", (pid: number, signal: NodeJS.Signals | number) => {
     const result = kill(pid, signal);
-    if (pid < 0 && signal === "SIGKILL") throw new Error("private process details");
+    if (only !== "directory" && pid < 0 && signal === "SIGKILL")
+      throw new Error("private process details");
     return result;
   });
   t.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
     remove(path, options);
-    if (typeof path === "string" && path.startsWith(join(tmpdir(), "agy-pi-")))
+    if (
+      only !== "shutdown" &&
+      typeof path === "string" &&
+      path.startsWith(join(tmpdir(), "agy-pi-"))
+    )
       throw new Error("private path " + path);
   });
   syncBuiltinESMExports();
@@ -261,6 +268,30 @@ test("startup and refresh show both cleanup warnings without private errors", as
     syncBuiltinESMExports();
   };
   t.after(restore);
+  return restore;
+}
+
+test("each recovery action appears once across successive discovery failures", async (t) => {
+  const { server, workspace, provider, maker } = await setup(t);
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    for (const only of ["directory", "shutdown", undefined] as const) {
+      const restore = failCleanup(t, only);
+      try {
+        await assert.rejects(ref.refreshModels!({}, ctx), /private agy session directory/);
+      } finally {
+        restore();
+      }
+    }
+    assert.deepEqual(ref.info.value.catalog, {
+      kind: "failed",
+      message: messages.message("cleanup", warning),
+      details: "",
+    });
+  });
+});
+
+test("startup and refresh show both cleanup warnings without private errors", async (t) => {
+  const restore = failCleanup(t);
   const { server, workspace, provider, maker, agent } = await setup(t);
   await server.holding(maker, workspace, provider, async (ref, ctx) => {
     function checkFailure() {
@@ -289,5 +320,82 @@ test("startup and refresh show both cleanup warnings without private errors", as
     await ref.refreshModels!({}, ctx);
     assert.equal(ref.info.value.catalog.kind, "listed");
     assert.equal(ref.models.value.rows.length, 2);
+  });
+});
+
+test("sharing during refresh hides cleanup warnings until the owner is alone again", async (t) => {
+  const { server, workspace, provider, maker, agent } = await setup(t);
+  const reader = await person(server, { name: "Reader" }, context);
+  const party = { kind: "person" as const, person: reader.person };
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    assert.equal(ref.models.value.rows.length, 2);
+    // Hold the fixture's first ACP reply until the role change reaches this live catalog.
+    const paused = Promise.withResolvers<() => void>();
+    const spawn = childProcess.spawn;
+    t.mock.method(childProcess, "spawn", (file: string, args: string[], options: SpawnOptions) => {
+      const child = spawn(file, args, options);
+      if (file === process.env.AGY_PATH)
+        child.once("spawn", () => {
+          const stream = child.stdout!.pause();
+          paused.resolve(() => stream.resume());
+        });
+      return child;
+    });
+    const restore = failCleanup(t);
+    const refresh = assert.rejects(ref.refreshModels!({}, ctx), /single-user/);
+    const resume = await Promise.race([
+      paused.promise,
+      refresh.then(() => assert.fail("refresh finished before the fixture started")),
+    ]);
+    try {
+      await server.role(workspace, provider, party, "viewer");
+      assert.equal(ref.modelsRefreshedAt.value.kind, "none");
+    } finally {
+      resume();
+    }
+    await refresh;
+    restore();
+    await server.holding(reader, workspace, provider, async (shared) => {
+      assert.deepEqual(shared.info.value.catalog, {
+        kind: "failed",
+        message: messages.message("personal"),
+        details: "",
+      });
+      assert.deepEqual(shared.models.value.rows, []);
+    });
+    await server.holding(agent, workspace, provider, async (worker, scope) => {
+      await assert.rejects(worker.authorize!({}, scope), /single-user/);
+      await server.role(workspace, provider, party, undefined);
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+    });
+    assert.deepEqual(ref.models.value.rows, []);
+  });
+  // Reopen after the last holder leaves. Chord can discard the catalog between visits.
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    assert.deepEqual(ref.info.value.catalog, {
+      kind: "failed",
+      message: messages.message("cleanup", warning),
+      details: "",
+    });
+    assert.deepEqual(ref.models.value.rows, []);
+    const original = process.env.AGY_PATH!;
+    try {
+      // No child starts. A directory-only failure must not erase the earlier shutdown warning.
+      process.env.AGY_PATH = join(root, "missing-agy");
+      const restore = failCleanup(t);
+      await assert.rejects(
+        ref.refreshModels!({}, ctx),
+        /Inspect running processes.*private agy session directory/,
+      );
+      restore();
+    } finally {
+      process.env.AGY_PATH = original;
+    }
+    await ref.refreshModels!({}, ctx);
+    assert.equal(ref.info.value.catalog.kind, "listed");
+    assert.equal(ref.models.value.rows.length, 2);
+    await server.holding(agent, workspace, provider, async (worker, scope) => {
+      await worker.authorize!({}, scope);
+    });
   });
 });
