@@ -35,8 +35,9 @@ path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
    `pi install "$PWD"`.
 
 2. Run `/login antigravity` and choose **Sign in with Google**. Pi opens the browser.
-   After you sign in, paste the authorization code in Pi. You can also run `npx -y @pymodel/antigravity-mcp pi-login` in a terminal. After that
-   command, run `/reload` in an open Pi.
+   After you sign in, paste the authorization code in Pi. This needs version 2.15.1 or later.
+   You can also run `npx -y @pymodel/antigravity-mcp pi-login` in a terminal. After that command,
+   run `/reload` in an open Pi.
 
 3. Select a model with `/model`. From a shell, list the models or start with one.
 
@@ -45,6 +46,7 @@ path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
    pi --model "antigravity/<id>"
    ```
 
+   If you did not install the package, add `-e npm:@pymodel/antigravity-mcp` to each command.
    Offline startup skips discovery.
    Missing models never cause this adapter to substitute another model or effort.
 
@@ -63,7 +65,8 @@ both logins can be the same one.
 
 Do not run `agy acp --login --gemini-dir` yourself, as the 2.15.0 guide told you to. On macOS that
 command replaces your normal `agy` login, and the picker cannot read the result. If you ran it, check
-your normal account with `agy login --status`, then sign in again with step 2.
+your normal account with `agy login --status`. If the account is wrong, run `agy login` to restore it.
+Then use step 2 for the separate Pi sign-in.
 
 Pi's `/logout` removes only Pi's own record of the sign-in. To sign out on macOS, close all Pi clients
 and delete `antigravity-cli/antigravity-oauth-token` in the private directory.

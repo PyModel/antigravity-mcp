@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Offline ACP peer for the unit, CLI and Roam integration suites.
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,14 @@ const token = join(home, "antigravity-cli", "antigravity-oauth-token");
 if (args.includes("--login")) {
   writeFileSync(join(home, "login-env.json"), JSON.stringify(process.env));
   if (existsSync(join(home, "no-link"))) process.exit(1);
+  if (existsSync(join(home, "helper"))) {
+    // A wrapper that leaves a helper behind, which holds the output open.
+    const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: ["ignore", "inherit", "ignore"],
+    });
+    writeFileSync(join(home, "helper-pid"), String(helper.pid));
+    process.stdout.write("https://accounts.example/auth?state=1\n", () => process.exit(0));
+  }
   process.stdout.write(
     "Open this link:\n\n  https://accounts.example/auth?state=1\n\nThen paste the code:\n",
   );

@@ -90,6 +90,42 @@ describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it("stops a helper that outlives the agy leader", async () => {
+    writeFileSync(join(home, "helper"), "");
+    const dialog = new AbortController();
+    const { result } = login(() => {
+      setTimeout(() => dialog.abort(), 200);
+      return new Promise(() => {});
+    }, dialog.signal);
+    await expect(result).rejects.toThrow(/^Login cancelled$/);
+    const pid = Number(readFileSync(join(home, "helper-pid"), "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("cleans up when the host exits during the sign-in", async () => {
+    const before = process.listeners("exit");
+    const dialog = new AbortController();
+    const { result } = login(() => {
+      const added = process.listeners("exit").filter((listener) => !before.includes(listener));
+      expect(added).toHaveLength(1);
+      expect(leftovers()).toHaveLength(1);
+      added[0]!(0);
+      expect(leftovers()).toEqual([]);
+      dialog.abort();
+      return new Promise(() => {});
+    }, dialog.signal);
+    await expect(result).rejects.toThrow(/^Login cancelled$/);
+    expect(process.listeners("exit")).toEqual(before);
+  });
+
+  it("does not show the path of an unusable temporary directory", async () => {
+    vi.stubEnv("TMPDIR", join(home, "signed-out"));
+    const error = await login(vi.fn()).result.catch((reason: Error) => reason);
+    expect(String(error)).toMatch(/Check the temporary directory/);
+    expect(String(error)).not.toContain(root);
+  });
+
   it("explains a missing link and a missing executable", async () => {
     writeFileSync(join(home, "no-link"), "");
     const prompt = vi.fn();

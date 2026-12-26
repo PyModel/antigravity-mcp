@@ -191,8 +191,10 @@ function removeWorkspace(root: string) {
 export function prepareLogin(env: NodeJS.ProcessEnv, options: { opensBrowser: boolean }) {
   const home = loginHome(env);
   checkSettings(home, true);
-  const root = mkdtempSync(join(tmpdir(), "agy-pi-login-"));
+  let created: string | undefined;
   try {
+    const root = mkdtempSync(join(tmpdir(), "agy-pi-login-"));
+    created = root;
     const cwd = join(root, "workspace");
     mkdirSync(cwd, { mode: 0o700 });
     const child = childEnv(env, root);
@@ -212,7 +214,7 @@ export function prepareLogin(env: NodeJS.ProcessEnv, options: { opensBrowser: bo
       dispose: () => removeWorkspace(root),
     };
   } catch (error) {
-    removeWorkspace(root);
+    if (created) removeWorkspace(created);
     if (error instanceof PiError) throw error;
     throw new PiError("Cannot prepare a private agy sign-in. Check the temporary directory.");
   }

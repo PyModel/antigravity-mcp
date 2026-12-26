@@ -44,6 +44,17 @@ async function signIn(ui: ProviderAuthInteraction): Promise<void> {
       child.once("close", resolve);
       child.once("error", () => reject(new PiError(START)));
     });
+    // The leader can exit before a helper that it started, so always signal the group.
+    const stop = () => child.pid && signalAgyProcess(child, "SIGKILL");
+    const onExit = () => {
+      stop();
+      try {
+        login.dispose();
+      } catch {
+        // Nobody is left to tell. The directory holds no token.
+      }
+    };
+    process.once("exit", onExit);
     child.stdin.on("error", () => {}); // The exit code reports a process that stopped reading.
     const finished = new AbortController();
     const stopped = new Promise<never>((_, reject) => {
@@ -78,15 +89,16 @@ async function signIn(ui: ProviderAuthInteraction): Promise<void> {
       if ((await within(60_000, closed)) !== 0) refuse();
     } finally {
       finished.abort();
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
-        signalAgyProcess(child, "SIGKILL");
-        // `within` no longer waits after a cancellation. agy must stop before its directory goes.
-        let timer: NodeJS.Timeout | undefined;
-        const late = new Promise((resolve) => (timer = setTimeout(resolve, 2000)));
-        await Promise.race([closed.catch(() => {}), late]);
-        clearTimeout(timer);
-        child.unref();
-      }
+      stop();
+      child.stdin.destroy();
+      child.stdout.destroy();
+      // `within` no longer waits after a cancellation. agy must stop before its directory goes.
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise((resolve) => (timer = setTimeout(resolve, 2000)));
+      await Promise.race([closed.catch(() => {}), late]);
+      clearTimeout(timer);
+      process.removeListener("exit", onExit);
+      child.unref();
     }
   } finally {
     login.dispose();
