@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline ACP peer for the unit, CLI and Roam integration suites.
 import { createInterface } from "node:readline";
-import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -14,6 +14,20 @@ assert.equal(
   "strict",
 );
 assert.equal(process.env.FAKE_SECRET, undefined);
+const token = join(home, "antigravity-cli", "antigravity-oauth-token");
+if (args.includes("--login")) {
+  writeFileSync(join(home, "login-env.json"), JSON.stringify(process.env));
+  if (existsSync(join(home, "no-link"))) process.exit(1);
+  process.stdout.write(
+    "Open this link:\n\n  https://accounts.example/auth?state=1\n\nThen paste the code:\n",
+  );
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (line !== "good-code") process.exit(1);
+    writeFileSync(token, "fixture", { mode: 0o600 });
+    process.exit(0);
+  }
+  process.exit(1);
+}
 const sessionId = "fixture";
 let model = "gemini-4-neon";
 let effort = "high";
@@ -48,6 +62,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     assert.equal(realpathSync(params.cwd), realpathSync(process.cwd()));
     assert.deepEqual(params.mcpServers, []);
+    if (existsSync(join(home, "signed-out")) && !existsSync(token)) {
+      print({ id, error: { code: -32000, message: "sensitive diagnostic" } });
+      continue;
+    }
     reply({
       sessionId,
       ...config(),
