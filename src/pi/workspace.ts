@@ -11,7 +11,7 @@ import {
   type Stats,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { canonical } from "../egress.js";
 import { PiError, PiCleanupError } from "./errors.js";
 import { checkShutdown, shutdownGuard } from "./shutdown.js";
@@ -183,6 +183,58 @@ function removeWorkspace(root: string) {
   }
 }
 
+/** Remove the private directory, then the reservation. A failed stop keeps its marker. */
+function release(root: string, guard: ReturnType<typeof shutdownGuard>) {
+  try {
+    removeWorkspace(root);
+  } catch {
+    throw new PiCleanupError(["directory", ...guard.release(true)]);
+  }
+  const issues = guard.release(false);
+  if (issues.length) throw new PiCleanupError(issues);
+}
+
+/**
+ * Sign in with the environment that the sessions use. agy prefers the system credential store to
+ * --gemini-dir. With the user's HOME on macOS, a sign-in would replace the ordinary agy login, and
+ * no session could read it.
+ */
+export function prepareLogin(env: NodeJS.ProcessEnv, options: { opensBrowser: boolean }) {
+  const home = loginHome(env);
+  checkSettings(home, true);
+  // An earlier agy that may still run shares this login. Resolve that first.
+  checkShutdown(home);
+  let created: string | undefined;
+  try {
+    const root = mkdtempSync(join(tmpdir(), "agy-pi-login-"));
+    created = root;
+    const cwd = join(root, "workspace");
+    mkdirSync(cwd, { mode: 0o700 });
+    const child = childEnv(env, root);
+    if (!options.opensBrowser && process.platform !== "win32") {
+      // The host opens the link. Without these, agy opens the same page a second time.
+      const bin = join(root, "bin");
+      mkdirSync(bin, { mode: 0o700 });
+      for (const name of ["open", "xdg-open"])
+        writeFileSync(join(bin, name), "#!/bin/sh\n", { flag: "wx", mode: 0o700 });
+      child.PATH = [bin, child.PATH].filter(Boolean).join(delimiter);
+    }
+    const guard = shutdownGuard(home);
+    return {
+      command: env.AGY_PATH || "agy",
+      args: ["acp", "--login", "--gemini-dir", home, "--app-data-dir", APP_DIR],
+      cwd,
+      env: child,
+      unconfirmed: guard.unconfirmed,
+      dispose: () => release(root, guard),
+    };
+  } catch (error) {
+    if (created) removeWorkspace(created);
+    if (error instanceof PiError) throw error;
+    throw new PiError("Cannot prepare a private agy sign-in. Check the temporary directory.");
+  }
+}
+
 export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
   let session: string | undefined;
   try {
@@ -225,15 +277,7 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
       /** Throws while another client's shutdown is unresolved. */
       checkPeers: () => checkShutdown(home),
       unconfirmed: guard.unconfirmed,
-      dispose: () => {
-        try {
-          removeWorkspace(root);
-        } catch {
-          throw new PiCleanupError(["directory", ...guard.release(true)]);
-        }
-        const issues = guard.release(false);
-        if (issues.length) throw new PiCleanupError(issues);
-      },
+      dispose: () => release(root, guard),
     };
   } catch (error) {
     if (session) removeWorkspace(session);

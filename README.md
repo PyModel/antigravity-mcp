@@ -227,7 +227,7 @@ There are two integrations. You can use one or both.
 | Pi delegates project work, with files and tools      | [MCP tools](#mcp-tools-for-project-work)                             | Pi CLI, Pi Roam |
 | Antigravity in the model picker, for text-only turns | [Pi CLI picker](#pi-cli-picker) or [Pi Roam plugin](#pi-roam-plugin) | Pi CLI, Pi Roam |
 
-Tested with Pi CLI and Pi Roam 1.12.0. The model picker needs `@pymodel/antigravity-mcp` 2.15.0 or later. If you do not have the hosts yet, use the official installers:
+Tested with Pi CLI and Pi Roam 1.12.0. The model picker needs `@pymodel/antigravity-mcp` 2.15.1 or later. Update an older version first, because its sign-in does not work on macOS. If you do not have the hosts yet, use the official installers:
 
 ```bash
 curl -fsSL https://pi.dev/install.sh | sh        # Pi CLI (the npm package needs Node.js 22.19+)
@@ -243,26 +243,24 @@ pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
 pi mcp list
 ```
 
-Then add `"timeout": 3660` (seconds) to the `antigravity` entry in `~/.pi/agent/mcp.json`, because the default of 60 seconds can stop a long delegation. For Pi Roam, put the server in `~/.config/pi/mcp.json` on the machine where the agents work. See the [Pi guide](docs/pi.md#pi-roam) for an example.
+Then add `"timeout": 3660` (seconds) to the `antigravity` entry in `~/.pi/agent/mcp.json`, because the default of 60 seconds can stop a long delegation. Pi Roam does not read that file. Put the server in `~/.config/pi/mcp.json` on the machine where the agents work. The [Pi guide](docs/pi.md#pi-roam) has the exact file.
 
 #### Sign in for the model picker
 
-The picker uses a private login directory that is separate from your normal `agy` profile. Do this once. Pi CLI and Pi Roam share it:
+The picker has its own sign-in. Do this once for each machine. Pi CLI and Pi Roam share it:
 
-```bash
-export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
-mkdir -p -m 700 "$AGY_PI_HOME"
-agy acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
-```
+- In Pi CLI, [install the package](#pi-cli-picker), then run `/login antigravity` and choose **Sign in with Google**.
+- On a Pi Roam host, run `npx -y @pymodel/antigravity-mcp pi-login` in a terminal.
+
+Open the link, sign in with Google, then paste the authorization code. Do not run `agy acp --login` yourself for this. On macOS that command replaces your normal `agy` login, and the picker cannot use the result. If you ran it, see [how to recover](docs/pi.md#where-the-login-lives).
 
 #### Pi CLI picker
 
 ```bash
 pi install npm:@pymodel/antigravity-mcp
-pi --list-models antigravity
 ```
 
-Restart Pi, then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
+Restart Pi and run `/login antigravity`. Then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
 
 #### Pi Roam plugin
 

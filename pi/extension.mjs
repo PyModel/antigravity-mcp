@@ -1,5 +1,5 @@
 import * as ai from "@earendil-works/pi-ai";
-import { createProvider, discoverModels } from "../dist/pi-runtime.js";
+import { createProvider, discoverModels, withSignIn } from "../dist/pi-runtime.js";
 
 export default async function antigravity(pi) {
   let models;
@@ -9,7 +9,7 @@ export default async function antigravity(pi) {
   } catch (error) {
     failure = error.message;
   }
-  const provider = createProvider(ai, models);
+  const provider = withSignIn(createProvider(ai, models));
   pi.registerProvider(provider);
   pi.on("session_start", (_, ctx) => {
     if (failure && !provider.getModels().length) ctx.ui.notify(failure, "warning");

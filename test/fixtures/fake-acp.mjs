@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 // Offline ACP peer for the unit, CLI and Roam integration suites.
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -14,6 +22,32 @@ assert.equal(
   "strict",
 );
 assert.equal(process.env.FAKE_SECRET, undefined);
+const token = join(home, "antigravity-cli", "antigravity-oauth-token");
+if (args.includes("--login")) {
+  writeFileSync(join(home, "login-env.json"), JSON.stringify(process.env));
+  if (existsSync(join(home, "no-link"))) {
+    closeSync(1); // The output can close before the host sees the exit.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    process.exit(1);
+  }
+  if (existsSync(join(home, "helper"))) {
+    // A wrapper that leaves a helper behind, which holds the output open.
+    const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: ["ignore", "inherit", "ignore"],
+    });
+    writeFileSync(join(home, "helper-pid"), String(helper.pid));
+    process.stdout.write("https://accounts.example/auth?state=1\n", () => process.exit(0));
+  }
+  process.stdout.write(
+    "Open this link:\n\n  https://accounts.example/auth?state=1\n\nThen paste the code:\n",
+  );
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (line !== "good-code") process.exit(1);
+    writeFileSync(token, "fixture", { mode: 0o600 });
+    process.exit(0);
+  }
+  process.exit(1);
+}
 const sessionId = "fixture";
 let model = "gemini-4-neon";
 let effort = "high";
@@ -48,6 +82,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     assert.equal(realpathSync(params.cwd), realpathSync(process.cwd()));
     assert.deepEqual(params.mcpServers, []);
+    if (existsSync(join(home, "signed-out")) && !existsSync(token)) {
+      print({ id, error: { code: -32000, message: "sensitive diagnostic" } });
+      continue;
+    }
     reply({
       sessionId,
       ...config(),

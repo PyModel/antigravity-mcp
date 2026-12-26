@@ -7,6 +7,7 @@ import { loadConfig } from "./config.js";
 import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemon-client.js";
 import { FileFaultLog, faultsFile } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { terminalSignIn } from "./pi/login.js";
 import { createServerRuntime, VERSION } from "./server.js";
 
 const ENTRY_PATH = fileURLToPath(import.meta.url);
@@ -60,6 +61,10 @@ async function main(): Promise<void> {
     }
     if (cmd === "update") {
       process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
+      return;
+    }
+    if (cmd === "pi-login" && rest.length === 0) {
+      process.exitCode = await terminalSignIn();
       return;
     }
     if (cmd === "daemon") {

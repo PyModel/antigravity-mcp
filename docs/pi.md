@@ -21,40 +21,62 @@ This independent integration uses the unmodified CLI. Google has not certified i
 
 Use Pi 1.12.0 with Node.js 22.19 or later. The provider requires the `agy acp` command and
 its model configuration options. If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable
-path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
+path before login. If `AGY_PATH` is a wrapper script, it must start `agy` with `exec`, so that Pi can
+stop it. Check `"${AGY_PATH:-agy}" acp --help` first.
 
-1. Create a private login directory.
-
-   ```sh
-   export AGY_PI_HOME="$HOME/.local/share/antigravity-mcp/pi"
-   mkdir -p -m 700 "$AGY_PI_HOME"
-   ```
-
-2. Sign in through Antigravity for this profile.
-
-   ```sh
-   "${AGY_PATH:-agy}" acp --login --gemini-dir "$AGY_PI_HOME" --app-data-dir antigravity-cli
-   ```
-
-   Both hosts use that default directory. For a different directory, set the same absolute
-   `AGY_PI_HOME` in each host. Do not point it at your normal Gemini profile. The adapter creates
-   `antigravity-cli/settings.json` with `"toolPermission": "strict"` when absent.
-   If the dedicated file exists, check that it contains this setting. The adapter rejects invalid
-   settings and leaves existing files unchanged.
-
-3. Install the package and list this account's current models.
+1. Install the package and start Pi.
 
    ```sh
    pi install npm:@pymodel/antigravity-mcp
+   pi
+   ```
+
+   To try the package without installing it, use `pi -e npm:@pymodel/antigravity-mcp`. For a local
+   build with Node.js 24 or later, run `npm ci` and `npm run build` in the repository root, then
+   `pi install "$PWD"`.
+
+2. Run `/login antigravity` and choose **Sign in with Google**. Pi opens the browser.
+   After you sign in, paste the authorization code in Pi. This needs version 2.15.1 or later.
+   You can also run `npx -y @pymodel/antigravity-mcp pi-login` in a terminal. After that command,
+   run `/reload` in an open Pi.
+
+3. Select a model with `/model`. From a shell, list the models or start with one.
+
+   ```sh
    pi --list-models antigravity
    pi --model "antigravity/<id>"
    ```
 
-   Replace `<id>` with a listed ID, or restart Pi and use `/model`. To try the package without
-   installing it, use `pi -e npm:@pymodel/antigravity-mcp`. For a local build with Node.js 24 or
-   later, run `npm ci` and `npm run build` in the repository root, then `pi install "$PWD"`.
-   Run `/reload` after changing the login. Offline startup skips discovery.
+   If you did not install the package, load it in each command.
+
+   ```sh
+   pi -e npm:@pymodel/antigravity-mcp --list-models antigravity
+   pi -e npm:@pymodel/antigravity-mcp --model "antigravity/<id>"
+   ```
+
+   Offline startup skips discovery.
    Missing models never cause this adapter to substitute another model or effort.
+
+### Where the login lives
+
+Both hosts use the private directory `~/.local/share/antigravity-mcp/pi`. The sign-in creates it.
+For a different directory, set the same absolute `AGY_PI_HOME` in each host and for `pi-login`.
+Do not point it at your normal Gemini profile. The adapter creates `antigravity-cli/settings.json`
+with `"toolPermission": "strict"` when absent. If the dedicated file exists, check that it contains
+this setting. The adapter rejects invalid settings and leaves existing files unchanged.
+
+The sign-in and each session run `agy` with their own temporary home directory. They share only the
+private directory above. On macOS, `agy` then cannot reach your Keychain and keeps the token there. Your normal `agy` login
+stays unchanged. On Linux and Windows, `agy` can use the system credential store of your user, so
+both logins can be the same one.
+
+Do not run `agy acp --login --gemini-dir` yourself, as the 2.15.0 guide told you to. On macOS that
+command replaces your normal `agy` login, and the picker cannot read the result. If you ran it, check
+your normal account with `agy login --status`. If the account is wrong, run `agy login` to restore it.
+Then use step 2 for the separate Pi sign-in.
+
+Pi's `/logout` removes only Pi's own record of the sign-in. To sign out on macOS, close all Pi clients
+and delete `antigravity-cli/antigravity-oauth-token` in the private directory.
 
 ## Pi Roam
 
@@ -63,22 +85,25 @@ Use a single-user Pi. Only the owner can create the provider. Granting another p
 on that Pi blocks new provider requests. The server and worker need the same dedicated local account.
 
 For separate MCP delegation, use a trusted machine's `~/.config/pi/mcp.json` or enable the project's
-`.pi/mcp.json` in Roam. This example uses a local build on that machine. For the npm package, set
-`command` to the absolute path of `npx` and `args` to `["-y", "@pymodel/antigravity-mcp"]`.
+`.pi/mcp.json` in Roam. Roam does not read the Pi CLI file `~/.pi/agent/mcp.json`. This example uses
+the package from `npm install -g @pymodel/antigravity-mcp`. The desktop app does not load your shell
+profile, so give absolute paths. Print them with `command -v node`, `npm root -g` and `command -v agy`.
 
 ```json
 {
   "mcpServers": {
     "antigravity": {
       "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/antigravity-mcp/dist/index.js"],
-      "cwd": "/absolute/path/to/project"
+      "args": ["/absolute/path/to/node_modules/@pymodel/antigravity-mcp/dist/index.js"],
+      "env": { "AGY_PATH": "/absolute/path/to/agy" },
+      "timeout": 3660
     }
   }
 }
 ```
 
-Use absolute paths and restrict access to the account owner. The MCP process uses the machine's
+The `timeout` is in seconds. The default can stop a long delegation. Ask the agent to pass an explicit
+`cwd` for each task. Restrict access to the account owner. The MCP process uses the machine's
 ordinary `agy` login. Prefer asynchronous calls for long tasks and use `get_run` to check the result.
 See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
 
@@ -120,7 +145,7 @@ through `/proc` or `/usr/sbin/lsof`. This detects a stopped worker even if its h
 Use one Pi process at a time on other platforms, or if the host restricts these checks.
 Wait for the active client to finish and remove its own marker before starting another client.
 
-These markers block discovery and turns for every Pi client using this directory.
+These markers block discovery, turns and new sign-ins for every Pi client using this directory.
 
 - An **empty** marker means the adapter could not confirm that `agy acp` stopped. A `.directory` suffix
   also indicates a temporary directory cleanup failure.
