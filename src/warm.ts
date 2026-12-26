@@ -24,9 +24,15 @@ import {
   parseAgyError,
   SIGN_IN_ADVICE,
 } from "./failure.js";
-import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
+import { detectQuota, QUOTA_RE, QuotaError, QuotaResetTimes } from "./quota.js";
 import { LogTail } from "./logtail.js";
-import { appendWarmLog, waitForResident, WarmQuotaDrain, WarmTimeout } from "./warm-stop.js";
+import {
+  appendWarmLog,
+  observeWarmStderr,
+  waitForResident,
+  WarmQuotaDrain,
+  WarmTimeout,
+} from "./warm-stop.js";
 import { EMPTY_USAGE, parseStreamEvents, type AgyEnvelope, type AgyUsage } from "./envelope.js";
 
 const MAX_WARM_STDERR_CHARS = 256 * 1024;
@@ -60,6 +66,7 @@ export interface SessionProcess {
   kill(signal: NodeJS.Signals): boolean | void;
   /** Bounded stderr tail captured since the last `clearStderr()` call. */
   stderr?(): string;
+  stderrDropped?(): number;
   clearStderr?(): void;
   /** Actual process/pipe termination, when supplied by the native adapter. */
   wait?(): Promise<void>;
@@ -99,6 +106,12 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   const decoder = new StringDecoder("utf8");
   const errDecoder = new StringDecoder("utf8");
   let errBuf = "";
+  let errDropped = 0;
+  const appendStderr = (chunk: string) => {
+    const { text, dropped } = appendTail(errBuf, chunk, MAX_WARM_STDERR_CHARS);
+    errBuf = text;
+    errDropped += dropped;
+  };
   let exitInfo: SessionExitInfo = {};
   let onStdout: ((chunk: string) => void) | undefined;
   let writeErr: Error | undefined;
@@ -111,7 +124,7 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
     let fallback: NodeJS.Timeout | undefined;
     const finish = () => {
       flushStdout();
-      errBuf = appendTail(errBuf, errDecoder.end(), MAX_WARM_STDERR_CHARS).text;
+      appendStderr(errDecoder.end());
       if (writeErr) exitInfo = { ...exitInfo, writeError: writeErr };
       resolve();
     };
@@ -147,9 +160,7 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
   child.stderr?.on("error", () => {});
   // Drain stderr into a bounded tail so an unread pipe never stalls agy while
   // still retaining AGY_ERROR / diagnostic text when a warm turn fails.
-  child.stderr?.on("data", (d: Buffer) => {
-    errBuf = appendTail(errBuf, errDecoder.write(d), MAX_WARM_STDERR_CHARS).text;
-  });
+  child.stderr?.on("data", (d: Buffer) => appendStderr(errDecoder.write(d)));
   return {
     asyncWrite: true,
     write: (line, onSettled) => {
@@ -185,8 +196,10 @@ export const spawnSessionProcess: SpawnSession = (file, args, opts) => {
       void done.then(() => cb(exitInfo));
     },
     stderr: () => errBuf,
+    stderrDropped: () => errDropped,
     clearStderr: () => {
       errBuf = "";
+      errDropped = 0;
     },
     wait: () => done,
     kill: (signal) => signalAgyProcess(child, signal),
@@ -300,6 +313,7 @@ export interface WarmStats {
 
 export interface TurnOptions {
   onBeforeSettlement?: () => void;
+  resetTimes?: QuotaResetTimes;
   /** How long the turn may take; the session is dropped when it elapses. */
   timeoutMs: number;
   remainingMs?: () => number;
@@ -466,6 +480,7 @@ export class WarmSessions {
     let deadline: NodeJS.Timeout | undefined;
     let poller: NodeJS.Timeout | undefined;
     let turnLog = "";
+    const resetTimes = opts.resetTimes ?? new QuotaResetTimes();
     let capturedText = "";
     let capturedSteps = 0;
     const clearWait = () => {
@@ -500,6 +515,7 @@ export class WarmSessions {
       const envelope = await new Promise<AgyEnvelope>((rawResolve, rawReject) => {
         const resolve = (env: AgyEnvelope) => {
           opts.onBeforeSettlement?.();
+          resetTimes.observeTerminal();
           capturedText = session.pending?.text ?? "";
           capturedSteps = session.pending?.steps ?? 0;
           clearWait();
@@ -530,7 +546,7 @@ export class WarmSessions {
           if (polling || session.pending !== pending) return;
           polling = true;
           try {
-            const stderrNow = session.proc.stderr?.() ?? "";
+            const stderrNow = observeWarmStderr(session.proc, resetTimes);
             if (!pending.text && INTERACTIVE_AUTH_PROMPT_RE.test(stderrNow)) {
               this.drop(
                 session,
@@ -549,6 +565,7 @@ export class WarmSessions {
             if (session.logTail) {
               const appended = await session.logTail.read();
               if (appended) {
+                resetTimes.observeLog(appended);
                 turnLog = appendWarmLog(turnLog, appended);
                 if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
                   quotaStall = { at: Date.now(), steps: pending.steps };
@@ -556,17 +573,17 @@ export class WarmSessions {
               }
               if (session.pending !== pending) return;
               if (quotaStall && pending.steps > quotaStall.steps) quotaStall = undefined;
-              const reset = quotaStall ? detectQuota(turnLog)?.resetSeconds : undefined;
-              const resetPastDeadline =
-                reset !== undefined && Date.now() + reset * 1000 > turnDeadline;
+              const resetPastDeadline = resetTimes.logResetPast(turnDeadline);
               const stalled =
                 quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
-                const info = detectQuota(turnLog) ?? {};
+                const info = detectQuota(turnLog, "", "", resetTimes) ?? {};
                 opts.onBeforeSettlement?.();
+                observeWarmStderr(session.proc, resetTimes);
                 session.quotaDrain = new WarmQuotaDrain(
                   session.buffer,
                   MAX_RAW_OUTPUT_BYTES - session.outputBytes,
+                  resetTimes,
                 );
                 this.drop(
                   session,
@@ -599,18 +616,13 @@ export class WarmSessions {
         deadline = setTimeout(
           () => {
             opts.onBeforeSettlement?.();
+            const stderr = observeWarmStderr(session.proc, resetTimes);
             this.drop(
               session,
               "turn timed out",
               false,
               Object.assign(
-                new WarmTimeout(
-                  pending.text,
-                  pending.usage,
-                  session.proc.stderr?.() ?? "",
-                  turnLog,
-                  pending.steps,
-                ),
+                new WarmTimeout(pending.text, pending.usage, stderr, turnLog, pending.steps),
                 { conversationId: session.key },
               ),
             );
@@ -645,10 +657,12 @@ export class WarmSessions {
           );
         }
       });
-      const turnStderr = session.proc.stderr?.() ?? "";
+      const turnStderr = observeWarmStderr(session.proc, resetTimes);
       if (session.logTail) {
         try {
-          turnLog = appendWarmLog(turnLog, await session.logTail.read());
+          const appended = await session.logTail.read();
+          resetTimes.observeLog(appended);
+          turnLog = appendWarmLog(turnLog, appended);
         } catch (err) {
           if (err instanceof OutputLimitError) {
             this.drop(session, "run log limit exceeded");

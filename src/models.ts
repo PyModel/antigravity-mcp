@@ -288,7 +288,12 @@ export class ModelRegistry {
     this.generation++;
   }
 
-  async available(): Promise<ModelInfo[] | null> {
+  /** The last settled listing, even at zero TTL. Invalidation clears it without a new probe. */
+  settledListing(): ModelInfo[] | null {
+    return this.listing;
+  }
+
+  async available(options: { restartOnInvalidation?: boolean } = {}): Promise<ModelInfo[] | null> {
     const now = this.cache.now ?? Date.now;
     if (this.listing && now() < this.freshUntil) return this.listing;
     // Cache the promise so concurrent first calls share one fetch.
@@ -319,6 +324,8 @@ export class ModelRegistry {
     // fetching again would spawn a third `agy models` for one call.
     if (generation !== this.generation) {
       if (!this.pending && this.settledGeneration === this.generation) return this.listing;
+      // A bounded reader may already have returned to its caller.
+      if (options.restartOnInvalidation === false) return null;
       return this.available();
     }
     if (this.pending === pending) this.pending = null;

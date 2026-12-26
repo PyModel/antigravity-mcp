@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { CooldownRegistry } from "../src/quota.js";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) };
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync), writeFileSync: vi.fn(fs.writeFileSync) };
 });
 
 let dir: string;
@@ -16,6 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.mocked(writeFileSync).mockReset();
+  vi.mocked(readFileSync).mockReset();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -63,4 +64,106 @@ it("compacts superseded refreshes without losing a stalled writer's clear", () =
   other.clear(["Flash"]);
   expect(readdirSync(join(dir, "cooldown-clears.d"))).toHaveLength(1);
   expect(writer.active()).toEqual([]);
+});
+
+it.each(["staged", "published", "replaced"])(
+  "preserves a fresh %s reset during the clear that its writer observed",
+  (phase) => {
+    const owner = new FileCooldownStore(dir);
+    const peer = new FileCooldownStore(dir);
+    let finishRename: (() => void) | undefined;
+    const writer = new FileCooldownStore(dir, undefined, {
+      rename(from, to) {
+        if (phase === "staged") finishRename = () => renameSync(from, to);
+        else renameSync(from, to);
+      },
+    });
+    const write = vi.mocked(writeFileSync).getMockImplementation()!;
+    owner.record("Flash", 500, 0, "estimate");
+    if (phase === "replaced") owner.record("Flash", 900, 0, "model_backoff");
+    vi.mocked(writeFileSync).mockImplementationOnce((...args) => {
+      write(...args);
+      writer.record("Flash", 900, 0, "model_backoff");
+    });
+    owner.clear(["Flash"]);
+    if (phase === "staged") expect(finishRename).toBeDefined();
+    finishRename?.();
+    expect(peer.load()).toEqual({ Flash: 900 });
+    owner.clear(["Flash"]);
+    expect(writer.load()).toEqual({});
+  },
+);
+
+it.each(["staged", "published"])(
+  "honors a peer clear when its sweep cannot read the %s record",
+  (phase) => {
+    const owner = new FileCooldownStore(dir);
+    const peer = new FileCooldownStore(dir);
+    const clear = () => {
+      vi.mocked(readFileSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("unavailable"), { code: "EACCES" });
+      });
+      owner.clear(["Flash"]);
+    };
+    owner.clear(["Flash"]);
+    const writer = new FileCooldownStore(dir, undefined, {
+      rename(from, to) {
+        if (phase === "staged") clear();
+        renameSync(from, to);
+      },
+    });
+    writer.record("Flash", 900, 0, "model_backoff");
+    if (phase === "published") {
+      expect(peer.load()).toEqual({ Flash: 900 });
+      clear();
+    }
+    expect(new FileCooldownStore(dir).load()).toEqual({});
+    expect(peer.load()).toEqual({});
+    expect(writer.load()).toEqual({});
+    new FileCooldownStore(dir).record("Flash", 900, 0, "model_backoff");
+    expect(peer.load()).toEqual({ Flash: 900 });
+  },
+);
+
+it("keeps a fresh observation when a later clear finishes between the two sweeps", () => {
+  const owner = new FileCooldownStore(dir);
+  const next = new FileCooldownStore(dir);
+  owner.clear(["Flash"]);
+  const read = vi.mocked(readFileSync).getMockImplementation()!;
+  const writer = new FileCooldownStore(dir, undefined, {
+    rename(from, to) {
+      vi.mocked(readFileSync).mockImplementationOnce((...args) => {
+        next.clear(["Flash"]);
+        next.record("Flash", 900, 0, "model_backoff");
+        return read(...args);
+      });
+      owner.clear(["Flash"]);
+      renameSync(from, to);
+    },
+  });
+  writer.record("Flash", 900, 0, "model_backoff");
+  expect(new FileCooldownStore(dir).load()).toEqual({ Flash: 900 });
+});
+
+it("keeps the legacy reader's numeric fallback for both sources after a clear", () => {
+  const writer = new FileCooldownStore(dir);
+  writer.clear(["Flash"]);
+  writer.record("Flash", 900, 0, "model_backoff");
+  writer.record("Flash", 900, 0, "estimate");
+  const records = join(dir, "cooldowns.d");
+  // v2.14.2 first filters names, then falls back to numeric payload entries
+  // when its filename parser doesn't understand a generation suffix.
+  const files = readdirSync(records).filter((file) => /^[a-f0-9]{64}\.[\d.e+-]+\.json$/.test(file));
+  expect(files).toHaveLength(2);
+  for (const file of files) {
+    const entries = Object.entries(JSON.parse(readFileSync(join(records, file), "utf8"))).filter(
+      ([, value]) => Number.isFinite(value),
+    );
+    expect(entries).toEqual([["Flash", 900]]);
+  }
+  writer.clear(["Flash"], { keepModelBackoffs: true });
+  expect(readdirSync(records)).toHaveLength(1);
+  expect(writer.load()).toEqual({ Flash: 900 });
+  writer.save({}, 900);
+  expect(readdirSync(records)).toHaveLength(0);
 });

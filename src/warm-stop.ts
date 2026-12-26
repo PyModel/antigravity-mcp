@@ -1,12 +1,18 @@
 import { parseEnvelope, type AgyUsage, type DeniedAction } from "./envelope.js";
 import { OutputLimitError } from "./failure.js";
 import type { LogTail } from "./logtail.js";
-import { detectQuota, type QuotaError } from "./quota.js";
+import { detectQuota, type QuotaError, type QuotaResetTimes } from "./quota.js";
 import { appendTail } from "./runner-args.js";
 import type { SessionProcess } from "./warm.js";
 
 export function appendWarmLog(log: string, chunk: string): string {
   return appendTail(log, chunk, 256 * 1024).text;
+}
+
+export function observeWarmStderr(proc: SessionProcess, times: QuotaResetTimes): string {
+  const text = proc.stderr?.() ?? "";
+  times.observeStderr(text, proc.stderrDropped?.());
+  return text;
 }
 
 /** The turn ran out of time. The session is gone; `text` is what it streamed. */
@@ -47,14 +53,36 @@ export async function waitForResident(proc: SessionProcess, timeoutMs: number): 
 
 /** Drain only for reset evidence. A stopped turn cannot resolve or be replayed. */
 export class WarmQuotaDrain {
+  private terminalError?: string;
+  private fragmentAt: number;
+
   constructor(
     private stdout: string,
     private remainingBytes: number,
-  ) {}
+    private readonly times: QuotaResetTimes,
+  ) {
+    this.fragmentAt = times.now();
+  }
+
+  private readResult(text: string, at: number): void {
+    const envelope = parseEnvelope(text);
+    if (!envelope) return;
+    this.terminalError = envelope.error;
+    this.times.observeTerminal(at);
+  }
 
   append(chunk: string): void {
     this.remainingBytes -= Buffer.byteLength(chunk);
-    if (this.remainingBytes >= 0) this.stdout += chunk;
+    if (this.remainingBytes < 0) return;
+    const at = this.times.now();
+    const end = chunk.lastIndexOf("\n");
+    if (end < 0) {
+      this.stdout += chunk;
+    } else {
+      this.readResult(this.stdout + chunk.slice(0, end), at);
+      this.stdout = chunk.slice(end + 1);
+    }
+    this.fragmentAt = at;
   }
 
   async finish(
@@ -66,13 +94,18 @@ export class WarmQuotaDrain {
     if (!(await waitForResident(session.proc, timeoutMs))) {
       Object.assign(failure, { treeKillUnconfirmed: true });
     }
+    const stderr = observeWarmStderr(session.proc, this.times);
     try {
-      if (session.logTail) log = appendWarmLog(log, await session.logTail.flush());
+      if (session.logTail) {
+        const appended = await session.logTail.flush();
+        this.times.observeLog(appended);
+        log = appendWarmLog(log, appended);
+      }
     } catch (error) {
       // A capped log can still have a valid reset on stderr or in the result.
       if (!(error instanceof OutputLimitError)) throw error;
     }
-    const envelope = parseEnvelope(this.stdout);
-    return failure.withReset(detectQuota(log, session.proc.stderr?.(), envelope?.error));
+    this.readResult(this.stdout, this.fragmentAt);
+    return failure.withReset(detectQuota(log, stderr, this.terminalError, this.times));
   }
 }

@@ -29,7 +29,35 @@ function parse(name: string): Marker | undefined {
   };
 }
 
-export type CooldownGuard = (model: string, until: number, source: CooldownSource) => boolean;
+/** The original observation's matching clear IDs, or undefined if a newer clear intervened. */
+export type CooldownGuard = (
+  model: string,
+  until: number,
+  source: CooldownSource,
+) => string[] | undefined;
+
+export class ClearSnapshot {
+  private readonly byModel = new Map<string, Marker[]>();
+
+  constructor(names: Set<string>) {
+    for (const name of names) {
+      const marker = parse(name);
+      if (!marker) continue;
+      const group = this.byModel.get(marker.hash);
+      if (group) group.push(marker);
+      else this.byModel.set(marker.hash, [marker]);
+    }
+  }
+
+  matching(hash: string, until: number, source: CooldownSource): string[] {
+    const ids: string[] = [];
+    for (const marker of this.byModel.get(hash) ?? []) {
+      if (until > marker.min && (!marker.estimatesOnly || source === "estimate"))
+        ids.push(marker.id);
+    }
+    return ids.sort();
+  }
+}
 
 /** A snapshot predating a matching clear cannot publish or restore a cooldown. */
 export class CooldownClears {
@@ -48,17 +76,17 @@ export class CooldownClears {
     return new Set(this.local);
   }
 
+  snapshot(): ClearSnapshot {
+    return new ClearSnapshot(this.markers());
+  }
+
   observe(): CooldownGuard {
-    const seen = this.markers();
+    const seen = this.snapshot();
     return (model, until, source) => {
       const hash = modelHash(model);
-      for (const name of this.markers()) {
-        if (!name.startsWith(hash) || seen.has(name)) continue;
-        const marker = parse(name);
-        if (marker && until > marker.min && (!marker.estimatesOnly || source === "estimate"))
-          return false;
-      }
-      return true;
+      const ids = seen.matching(hash, until, source);
+      const current = this.snapshot().matching(hash, until, source);
+      return current.every((id) => ids.includes(id)) ? ids : undefined;
     };
   }
 

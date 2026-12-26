@@ -9,7 +9,7 @@ import {
   reportsPrintTimeout,
   type OutputLimitError,
 } from "./failure.js";
-import { detectQuota, QuotaError } from "./quota.js";
+import { detectQuota, QuotaError, type QuotaResetTimes } from "./quota.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { RunRequest, RunResult } from "./runner.js";
 
@@ -27,6 +27,7 @@ export interface SettleRunInput {
   spent: AgyUsage | undefined;
   conversationId: string | undefined;
   trailingLog: string;
+  resetTimes: QuotaResetTimes;
   timedOut: boolean;
   tokenBudgetExceeded: boolean;
   budgetHit: "tokens" | "cache_read" | undefined;
@@ -70,7 +71,8 @@ export function settleRunResult(input: SettleRunInput): RunResult {
   } = input;
   let { timedOut } = input;
   const { earlyQuotaFailure } = input;
-  const terminalQuota = () => detectQuota(trailingLog, finished.stderr, envelope?.error);
+  const terminalQuota = () =>
+    detectQuota(trailingLog, finished.stderr, envelope?.error, input.resetTimes);
   const details = parseAgyError(finished.stderr);
   const partialMeta = answer ? { partialOutput: clipPartialOutput(answer, cfg.redact) } : {};
   const sessionMeta =

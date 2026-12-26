@@ -25,7 +25,7 @@ import {
   SIGN_IN_ADVICE,
 } from "./failure.js";
 import { LogTail } from "./logtail.js";
-import { detectQuota, QUOTA_RE, QuotaError } from "./quota.js";
+import { detectQuota, QUOTA_RE, QuotaError, QuotaResetTimes } from "./quota.js";
 import { redact } from "./egress.js";
 import {
   appendTail,
@@ -168,6 +168,7 @@ export interface RunTiming {
 
 export interface RunnerDeps {
   onBeforeSettlement?: () => void;
+  resetTimes?: QuotaResetTimes;
   /** Time left on the enclosing run, including earlier attempts. */
   remainingMs?: () => number;
   spawn?: SpawnAgy;
@@ -413,6 +414,7 @@ export async function runAgy(
   let budgetHit: "tokens" | "cache_read" | undefined;
   let streamedUsage: AgyUsage | undefined;
   let trailingLog = "";
+  const resetTimes = deps.resetTimes ?? new QuotaResetTimes();
   let untrack: (() => void) | undefined;
   let cancelled = false;
   let treeKillUnconfirmed = false;
@@ -500,6 +502,7 @@ export async function runAgy(
         if (stopping || settled) return;
         stopping = true;
         deps.onBeforeSettlement?.();
+        resetTimes.observeStderr(proc.stderr());
         clearInterval(poller);
         if (proc.kill("SIGTERM") === false) treeKillUnconfirmed = true;
         timers.push(
@@ -529,6 +532,7 @@ export async function runAgy(
           return;
         }
         const { events, rest, ...observed } = parseStreamEvents(chunk, eof, evidence);
+        if (observed.envelope !== evidence.envelope) resetTimes.observeTerminal();
         evidence = observed;
         streamRest = rest;
         if (outputFormat !== "stream-json") return;
@@ -603,7 +607,9 @@ export async function runAgy(
         }
         // A kill error can resolve wait() before the process exits.
         if (error) treeKillUnconfirmed = true;
-        resolve({ stdout: proc.stdout(), stderr: proc.stderr(), code });
+        const stderr = proc.stderr();
+        resetTimes.observeStderr(stderr);
+        resolve({ stdout: proc.stdout(), stderr, code });
       };
 
       const spawnedAt = Date.now();
@@ -621,7 +627,9 @@ export async function runAgy(
             return;
           }
           const curOutLen = proc.stdout().length + (proc.stdoutDropped?.() ?? 0);
-          const curErrLen = proc.stderr().length;
+          const stderr = proc.stderr();
+          resetTimes.observeStderr(stderr);
+          const curErrLen = stderr.length;
           if (curOutLen !== lastStdoutLen || curErrLen !== lastStderrLen) {
             lastStdoutLen = curOutLen;
             lastStderrLen = curErrLen;
@@ -633,6 +641,7 @@ export async function runAgy(
           const appended = await tail.read();
           if (appended) {
             lastActivityAt = Date.now();
+            resetTimes.observeLog(appended);
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           }
           if (stopping || settled) return;
@@ -701,7 +710,6 @@ export async function runAgy(
           // model step means agy's retry worked, and the watch starts over (QUO-1:
           // the reset is read with the same parser as every other quota error).
           const watchQuota = watchStream;
-          let resetPastDeadline = false;
           if (
             watchQuota &&
             appended &&
@@ -709,13 +717,13 @@ export async function runAgy(
             appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))
           ) {
             quotaStall = { at: Date.now(), steps: modelSteps };
-            const reset = detectQuota(trailingLog)?.resetSeconds;
-            resetPastDeadline = reset !== undefined && Date.now() + reset * 1000 > runDeadline;
           }
           if (quotaStall && modelSteps > quotaStall.steps) quotaStall = undefined;
+          const resetPastDeadline =
+            quotaStall !== undefined && resetTimes.logResetPast(runDeadline);
           const stalled = quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
           if (!earlyQuotaFailure && (resetPastDeadline || stalled)) {
-            const info = detectQuota(trailingLog) ?? {};
+            const info = detectQuota(trailingLog, "", "", resetTimes) ?? {};
             earlyQuotaFailure = Object.assign(new QuotaError(req.model, info), {
               finishedReason: resetPastDeadline ? "quota_reset_after_deadline" : "quota_stall",
             });
@@ -766,7 +774,9 @@ export async function runAgy(
   ).finally(async () => {
     untrack?.();
     try {
-      trailingLog = appendTail(trailingLog, await tail.flush(), MAX_TRAILING_LOG_CHARS).text;
+      const appended = await tail.flush();
+      resetTimes.observeLog(appended);
+      trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
     } catch (error) {
       if (error instanceof OutputLimitError) outputFailure ??= error;
     } finally {
@@ -799,6 +809,7 @@ export async function runAgy(
     spent,
     conversationId,
     trailingLog,
+    resetTimes,
     timedOut,
     tokenBudgetExceeded,
     budgetHit,

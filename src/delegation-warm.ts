@@ -9,7 +9,7 @@ import {
   parseAgyError,
   reportsPrintTimeout,
 } from "./failure.js";
-import { detectQuota, QuotaError } from "./quota.js";
+import { detectQuota, QuotaError, type QuotaResetTimes } from "./quota.js";
 import { confineTargetsFor, dirsForRequest } from "./read-only-policy.js";
 import { clipPartialOutput } from "./runner-args.js";
 import type { UsageLedger } from "./usage.js";
@@ -37,11 +37,8 @@ export interface WarmAttemptContext {
   onSessionId: (id: string) => void;
   finish: (partial: Omit<Delegation, "redactions" | "truncatedFrom">) => Delegation;
   observeQuota: () => void;
-  recordQuotaCooldown: (
-    model: string,
-    resetSeconds: number | undefined,
-    errorMessage: string,
-  ) => Promise<void>;
+  resetTimes: QuotaResetTimes;
+  recordQuotaCooldown: (model: string, error: Error) => Promise<void>;
   recordFailedSpend: (
     model: string | undefined,
     err: unknown,
@@ -61,7 +58,7 @@ export async function runWarmAttempt(
   ctx: WarmAttemptContext,
 ): Promise<Delegation | null> {
   const conversationId = req.conversationId!;
-  const { knownModel, runId, attempts } = ctx;
+  const { knownModel, runId, attempts, resetTimes } = ctx;
   let usageRecorded = false;
   try {
     ctx.ledger.assertWithinBudget();
@@ -71,6 +68,7 @@ export async function runWarmAttempt(
       timeoutMs: req.timeoutSec * 1000,
       remainingMs: ctx.remainingMs,
       onBeforeSettlement: ctx.observeQuota,
+      resetTimes,
       ...(ctx.env ? { env: ctx.env } : {}),
       ...(req.client?.env ? { baseEnv: req.client.env } : {}),
       dirs,
@@ -137,7 +135,7 @@ export async function runWarmAttempt(
     const details = parseAgyError(warmStderr);
     const quotaInfo =
       classified.kind === "quota"
-        ? detectQuota(envelope.quotaLog ?? "", warmStderr, envelope.error)
+        ? detectQuota(envelope.quotaLog ?? "", warmStderr, envelope.error, resetTimes)
         : null;
     const failure = quotaInfo
       ? new QuotaError(knownModel, quotaInfo)
@@ -164,7 +162,7 @@ export async function runWarmAttempt(
       throw failure;
     }
     if (classified.kind === "quota" && knownModel) {
-      await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
+      await ctx.recordQuotaCooldown(knownModel, failure);
     }
     throw new NotRepeatedError(
       failure,
@@ -185,7 +183,8 @@ export async function runWarmAttempt(
         ...((err.steps ?? 0) > 0 ? {} : { trailingLog: err.log }),
       });
       if (cause) {
-        const quotaInfo = cause.kind === "quota" ? detectQuota(err.log ?? "", err.stderr) : null;
+        const quotaInfo =
+          cause.kind === "quota" ? detectQuota(err.log ?? "", err.stderr, "", resetTimes) : null;
         const failure = quotaInfo
           ? new QuotaError(knownModel, quotaInfo)
           : new AgyFailure(cause.kind, cause.message, knownModel);
@@ -199,7 +198,7 @@ export async function runWarmAttempt(
           ...(err.deniedActions ? { deniedActions: err.deniedActions } : {}),
         });
         if (cause.kind === "quota" && knownModel) {
-          await ctx.recordQuotaCooldown(knownModel, quotaInfo?.resetSeconds, failure.message);
+          await ctx.recordQuotaCooldown(knownModel, failure);
         }
         throw new NotRepeatedError(
           failure,
@@ -228,7 +227,7 @@ export async function runWarmAttempt(
     if (!usageRecorded) ctx.recordFailedSpend(knownModel, err, runId, req.tool.name);
     // A terminal 429 in the resident log can stop the turn before any envelope arrives.
     if (err instanceof QuotaError) {
-      if (knownModel) await ctx.recordQuotaCooldown(knownModel, err.resetSeconds, err.message);
+      if (knownModel) await ctx.recordQuotaCooldown(knownModel, err);
       throw new NotRepeatedError(err, "failed over to the next model");
     }
     throw err;

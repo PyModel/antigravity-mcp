@@ -8,11 +8,16 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { CooldownClearOptions, CooldownSource, CooldownStore } from "./quota.js";
-import { CooldownClears, type CooldownGuard, modelHash } from "./cooldown-clears.js";
+import {
+  CooldownClears,
+  type ClearSnapshot,
+  type CooldownGuard,
+  modelHash,
+} from "./cooldown-clears.js";
 import { LEGACY_SERVER_NAME, SERVER_NAME } from "./identity.js";
 
 export interface RenameAtomicOptions {
@@ -68,17 +73,37 @@ export function legacyCacheDir(env: Record<string, string | undefined> = process
   return path.join(env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), LEGACY_SERVER_NAME);
 }
 
-function parse(raw: string): Record<string, number> {
-  const v: unknown = JSON.parse(raw);
-  if (typeof v !== "object" || v === null) return {};
-  return Object.fromEntries(
-    Object.entries(v as Record<string, unknown>).filter(
+interface CooldownData {
+  entries: Record<string, number>;
+  observed?: string[];
+}
+
+function parse(raw: string): CooldownData {
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { entries: {} };
+  const record = value as Record<string, unknown>;
+  const entries = Object.fromEntries(
+    Object.entries(record).filter(
       (e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]),
     ),
   );
+  const models = Object.keys(entries);
+  const observed = models.length === 1 ? record[models[0] + ":clears"] : undefined;
+  return Array.isArray(observed) && observed.every((id) => typeof id === "string")
+    ? { entries, observed }
+    : { entries };
 }
 
-const RECORD_FILE_RE = /^([a-f0-9]{64}\.\+?)([\d.e+-]+)\.json$/;
+const RECORD_FILE_RE = /^([a-f0-9]{64}\.\+?)([\d.e+-]+?)(?:--(\d+))?\.json$/;
+
+// A generation must have a distinct name even when the expiry is identical.
+// Use decimal digits so v2.14.2 still recognizes the record and falls back
+// to the numeric JSON value for expiration and selective clears.
+function publicationName(name: string, clears: string[]): string {
+  if (!clears.length) return name;
+  const digest = createHash("sha256").update(clears.join(",")).digest("hex").slice(0, 32);
+  return name.slice(0, -5) + "--" + BigInt("0x" + digest) + ".json";
+}
 
 function parseRecordUntil(file: string): number | undefined {
   const match = RECORD_FILE_RE.exec(file);
@@ -95,21 +120,23 @@ function recordKey(model: string, source: CooldownSource): string {
   return source === "model_backoff" ? hash + ".+" : hash + ".";
 }
 
-interface CachedCooldownFile {
+interface CachedCooldownFile extends CooldownData {
   ino: number;
   size: number;
   mtimeMs: number;
   ctimeMs: number;
-  entries: Record<string, number>;
 }
 
-/** Both sets of cooldowns, keeping the later expiry where they disagree. */
-function merge(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
-  const out = { ...a };
-  for (const [model, until] of Object.entries(b)) {
-    if (until > (out[model] ?? 0)) out[model] = until;
-  }
-  return out;
+// A writer can see both a new marker and its predecessor during compaction.
+// The current set only needs to be a subset of the observation.
+function superseded(
+  name: string,
+  until: number,
+  observed: string[],
+  snapshot: ClearSnapshot,
+): boolean {
+  const source = name[65] === "+" ? "model_backoff" : "estimate";
+  return snapshot.matching(name.slice(0, 64), until, source).some((id) => !observed.includes(id));
 }
 
 /**
@@ -119,10 +146,10 @@ function merge(a: Record<string, number>, b: Record<string, number>): Record<str
  * in memory it evaporated on restart and each client re-burned a call to learn
  * the same thing.
  *
- * Each model/expiry pair has its own immutable record. Concurrent writers
+ * Each model, expiry, source and clear generation has an immutable record. Concurrent writers
  * cannot replace each other's snapshots: load takes the maximum expiry across
  * records. A temporary file is atomically renamed only to an identical record
- * key, and cleanup removes expired records only. The older cooldowns.json is
+ * key. Expiry and successful clears remove obsolete records. The older cooldowns.json is
  * still read for compatibility, but is never rewritten by this implementation.
  * The previous product's cache is also read on every load, taking the later
  * expiry across both directories. Writes and expiration cleanup only touch
@@ -139,7 +166,6 @@ export class FileCooldownStore implements CooldownStore {
     { model: string; until: number; source: CooldownSource; guard: CooldownGuard }
   >();
   private readonly fileCache = new Map<string, CachedCooldownFile>();
-  private cachedDisk: Record<string, number> | undefined;
 
   constructor(
     dir?: string,
@@ -155,54 +181,32 @@ export class FileCooldownStore implements CooldownStore {
 
   private read(file: string): Record<string, number> {
     try {
-      return parse(readFileSync(file, "utf8"));
+      return parse(readFileSync(file, "utf8")).entries;
     } catch {
       return {};
     }
   }
 
-  private readCached(
-    file: string,
-  ):
-    | { exists: false; changed: boolean }
-    | { exists: true; entries: Record<string, number>; changed: boolean } {
-    let st;
+  private readCached(file: string): CachedCooldownFile | undefined {
     try {
-      st = statSync(file);
-    } catch {
-      return { exists: false, changed: this.fileCache.delete(file) };
-    }
-    const hit = this.fileCache.get(file);
-    if (
-      hit &&
-      hit.ino === st.ino &&
-      hit.size === st.size &&
-      hit.mtimeMs === st.mtimeMs &&
-      hit.ctimeMs === st.ctimeMs
-    ) {
-      return { exists: true, entries: hit.entries, changed: false };
-    }
-    let raw: string;
-    try {
-      raw = readFileSync(file, "utf8");
+      const { ino, size, mtimeMs, ctimeMs } = statSync(file);
+      const hit = this.fileCache.get(file);
+      if (
+        hit &&
+        hit.ino === ino &&
+        hit.size === size &&
+        hit.mtimeMs === mtimeMs &&
+        hit.ctimeMs === ctimeMs
+      )
+        return hit;
+      const parsed = parse(readFileSync(file, "utf8"));
+      const data = { ino, size, mtimeMs, ctimeMs, ...parsed };
+      this.fileCache.set(file, data);
+      return data;
     } catch {
       this.fileCache.delete(file);
-      return { exists: false, changed: true };
+      return undefined;
     }
-    let entries: Record<string, number>;
-    try {
-      entries = parse(raw);
-    } catch {
-      entries = {};
-    }
-    this.fileCache.set(file, {
-      ino: st.ino,
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-      ctimeMs: st.ctimeMs,
-      entries,
-    });
-    return { exists: true, entries, changed: true };
   }
 
   private records(dir: string = this.recordsDir): string[] {
@@ -215,43 +219,45 @@ export class FileCooldownStore implements CooldownStore {
 
   private fromDisk(): Record<string, number> {
     const present = new Set<string>();
-    const chunks: Record<string, number>[] = [];
-    let changed = this.cachedDisk === undefined;
-
-    for (const dir of this.readDirs) {
-      const snapshot = path.join(dir, "cooldowns.json");
-      const snapRes = this.readCached(snapshot);
-      if (snapRes.exists) {
-        present.add(snapshot);
-        chunks.push(snapRes.entries);
+    const entries = new Map<string, number>();
+    const include = (data: CooldownData) => {
+      for (const [model, until] of Object.entries(data.entries)) {
+        if (until > (entries.get(model) ?? 0)) entries.set(model, until);
       }
-      if (snapRes.changed) changed = true;
-
+    };
+    for (const dir of this.readDirs) {
+      const legacy = path.join(dir, "cooldowns.json");
+      const data = this.readCached(legacy);
+      if (data) {
+        present.add(legacy);
+        include(data);
+      }
       const recordsDir = path.join(dir, "cooldowns.d");
+      let current: ClearSnapshot | undefined;
       for (const file of this.records(recordsDir)) {
         const full = path.join(recordsDir, file);
-        const recRes = this.readCached(full);
-        if (recRes.exists) {
-          present.add(full);
-          chunks.push(recRes.entries);
+        const record = this.readCached(full);
+        if (!record) continue;
+        present.add(full);
+        // A clear may have failed to remove the file. Recheck the markers
+        // even when the file itself didn't change since the last load.
+        if (recordsDir === this.recordsDir && RECORD_FILE_RE.exec(file)?.[3]) {
+          current ??= this.clears.snapshot();
+          const until = parseRecordUntil(file);
+          if (
+            !record.observed ||
+            until === undefined ||
+            superseded(file, until, record.observed, current)
+          )
+            continue;
         }
-        if (recRes.changed) changed = true;
+        include(record);
       }
     }
-
-    for (const cachedPath of this.fileCache.keys()) {
-      if (!present.has(cachedPath)) {
-        this.fileCache.delete(cachedPath);
-        changed = true;
-      }
+    for (const file of this.fileCache.keys()) {
+      if (!present.has(file)) this.fileCache.delete(file);
     }
-
-    if (!changed && this.cachedDisk !== undefined) return this.cachedDisk;
-
-    let entries: Record<string, number> = {};
-    for (const chunk of chunks) entries = merge(entries, chunk);
-    this.cachedDisk = entries;
-    return entries;
+    return Object.fromEntries(entries);
   }
 
   observe(): CooldownGuard {
@@ -330,7 +336,6 @@ export class FileCooldownStore implements CooldownStore {
         try {
           rmSync(fullPath, { force: true });
           this.fileCache.delete(fullPath);
-          this.cachedDisk = undefined;
         } catch {
           /* Best-effort expiration only. */
         }
@@ -341,53 +346,62 @@ export class FileCooldownStore implements CooldownStore {
   clear(models: readonly string[], opts?: CooldownClearOptions, now?: number): void {
     if (models.length === 0) return;
     this.clears.clear(models, opts, now);
-    const min = opts?.minUntilMs;
     const keys = new Set<string>();
     for (const model of models) {
       keys.add(recordKey(model, "estimate"));
       if (!opts?.keepModelBackoffs) keys.add(recordKey(model, "model_backoff"));
     }
     this.discardCleared();
-    // Invalidate staged writes before scanning published files. A rename that
-    // wins the race is visible in the second pass. One that loses cannot commit.
-    let staged: string[] = [];
+    // Invalidate staged writes first. A rename that wins the race is visible
+    // in the second pass. Both passes must respect later observations.
+    let staged: string[];
     try {
       staged = readdirSync(this.recordsDir);
     } catch {
       return;
     }
+    // Each marker snapshot must follow its directory listing. Another clear
+    // can supersede this one and admit new observations between the passes.
+    const beforeRename = this.clears.snapshot();
     for (const tmp of staged) {
-      const match = /^(.+\.json)\.\d+\.[0-9a-f-]{36}\.tmp$/.exec(tmp);
-      if (!match) continue;
-      const key = RECORD_FILE_RE.exec(match[1]!)?.[1];
-      if (!key || !keys.has(key)) continue;
-      if (min !== undefined && !((parseRecordUntil(match[1]!) ?? 0) > min)) continue;
-      try {
-        rmSync(path.join(this.recordsDir, tmp), { force: true });
-      } catch {
-        // The writer may have already committed.
+      const name = /^(.+\.json)\.\d+\.[0-9a-f-]{36}\.tmp$/.exec(tmp)?.[1];
+      if (name) this.removeCleared(tmp, name, keys, beforeRename, opts?.minUntilMs);
+    }
+    const published = this.records();
+    const afterRename = this.clears.snapshot();
+    for (const file of published)
+      this.removeCleared(file, file, keys, afterRename, opts?.minUntilMs);
+  }
+
+  private removeCleared(
+    file: string,
+    name: string,
+    keys: Set<string>,
+    current: ClearSnapshot,
+    min?: number,
+  ): void {
+    const match = RECORD_FILE_RE.exec(name);
+    if (!match || !keys.has(match[1]!)) return;
+    const fullPath = path.join(this.recordsDir, file);
+    const until = parseRecordUntil(name);
+    if (min !== undefined) {
+      if (until !== undefined) {
+        if (!(until > min)) return;
+      } else {
+        const stored = Object.values(this.read(fullPath));
+        if (stored.length > 0 && !stored.some((expiry) => expiry > min)) return;
       }
     }
-    for (const file of this.records()) {
-      const key = RECORD_FILE_RE.exec(file)?.[1];
-      if (!key || !keys.has(key)) continue;
-      const fullPath = path.join(this.recordsDir, file);
-      if (min !== undefined) {
-        const parsedUntil = parseRecordUntil(file);
-        if (parsedUntil !== undefined) {
-          if (!(parsedUntil > min)) continue;
-        } else {
-          const stored = Object.values(this.read(fullPath));
-          if (stored.length > 0 && !stored.some((until) => until > min)) continue;
-        }
+    try {
+      if (match[3] && until !== undefined) {
+        // Incomplete staged writes still check the guard before rename.
+        const { observed } = parse(readFileSync(fullPath, "utf8"));
+        if (!observed || !superseded(name, until, observed, current)) return;
       }
-      try {
-        rmSync(fullPath, { force: true });
-        this.fileCache.delete(fullPath);
-        this.cachedDisk = undefined;
-      } catch {
-        /* Best-effort cleanup only. */
-      }
+      rmSync(fullPath, { force: true });
+      this.fileCache.delete(fullPath);
+    } catch {
+      // A staged publication may be incomplete or have already been renamed.
     }
   }
 
@@ -398,11 +412,17 @@ export class FileCooldownStore implements CooldownStore {
     source: CooldownSource,
     guard: CooldownGuard,
   ): boolean {
-    const file = path.join(this.recordsDir, name);
+    const clears = guard(model, until, source);
+    if (!clears) return true;
+    const file = path.join(this.recordsDir, publicationName(name, clears));
     if (existsSync(file)) return true;
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify({ [model]: until }), {
+      // Older readers accept only numeric values. The metadata key cannot
+      // collide with the model name, and the array contains no account data.
+      const record: Record<string, number | string[]> = { [model]: until };
+      if (clears.length) record[model + ":clears"] = clears;
+      writeFileSync(tmp, JSON.stringify(record), {
         encoding: "utf8",
         mode: 0o600,
         flag: "wx",
@@ -412,7 +432,6 @@ export class FileCooldownStore implements CooldownStore {
         return true;
       }
       renameAtomicSync(tmp, file, this.renameOpts);
-      this.cachedDisk = undefined;
       return true;
     } catch {
       try {

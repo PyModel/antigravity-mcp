@@ -42,6 +42,8 @@ const RESET_RE = /Resets in (\d+[dhms](?:\s*\d+[dhms])*)(?![a-z])/gi;
 export interface QuotaInfo {
   resetText?: string;
   resetSeconds?: number;
+  /** Epoch milliseconds when the selected relative reset was observed. */
+  resetAt?: number;
 }
 
 const UNIT_SECONDS: Record<string, number> = { d: 86_400, h: 3600, m: 60, s: 1 };
@@ -78,17 +80,84 @@ export function formatDuration(totalSeconds: number): string {
   return out;
 }
 
-/** Prefer the terminal error, then stderr, then the latest valid retry-log reset. */
-export function detectQuota(log: string, stderr = "", terminalError = ""): QuotaInfo | null {
-  const sources = [terminalError, stderr, log];
-  if (!sources.some((text) => QUOTA_RE.test(text))) return null;
-  for (const text of sources) {
-    let latest: QuotaInfo | undefined;
-    for (const [, resetText] of text.matchAll(RESET_RE)) {
-      const resetSeconds = parseResetDuration(resetText!);
-      if (resetSeconds !== undefined) latest = { resetText, resetSeconds };
+function latestReset(text: string) {
+  let latest: { resetText: string; resetSeconds: number; end: number } | undefined;
+  for (const match of text.matchAll(RESET_RE)) {
+    const resetText = match[1]!;
+    const resetSeconds = parseResetDuration(resetText);
+    if (resetSeconds !== undefined)
+      latest = { resetText, resetSeconds, end: match.index + match[0].length };
+  }
+  return latest;
+}
+
+/** Source timestamps are independent of the clear guard captured before shutdown. */
+export class QuotaResetTimes {
+  log?: number;
+  terminal?: number;
+  private logExpiry?: number;
+  private stderrSnapshot = "";
+  private stderrStart = 0;
+  private stderrEnds: { end: number; at: number }[] = [];
+
+  constructor(readonly now: () => number = Date.now) {}
+
+  // LogTail delivers complete lines, plus any final fragment at flush.
+  observeLog(appended: string): void {
+    const reset = latestReset(appended);
+    if (!reset) return;
+    this.log = this.now();
+    // Active turn deadlines use wall time independently of the registry clock.
+    this.logExpiry = Date.now() + reset.resetSeconds * 1000;
+  }
+
+  logResetPast(deadline: number): boolean {
+    return this.logExpiry !== undefined && this.logExpiry > deadline;
+  }
+
+  observeTerminal(at = this.now()): void {
+    this.terminal = at;
+  }
+
+  // Record offsets on growth and parse the bounded snapshot once at settlement.
+  // A rolling stderr tail can change without growing once it reaches its cap.
+  observeStderr(text: string, dropped = 0): void {
+    if (dropped > this.stderrStart) {
+      this.stderrEnds = this.stderrEnds.filter(({ end }) => end > dropped);
+    } else {
+      if (text === this.stderrSnapshot) return;
+      if (text.length <= this.stderrSnapshot.length) this.stderrEnds = [];
     }
-    if (latest) return latest;
+    if (text.length) this.stderrEnds.push({ end: dropped + text.length, at: this.now() });
+    this.stderrStart = dropped;
+    this.stderrSnapshot = text;
+  }
+
+  stderrAt(end: number): number | undefined {
+    return this.stderrEnds.find((snapshot) => snapshot.end >= this.stderrStart + end)?.at;
+  }
+}
+
+/** Prefer the terminal error, then stderr, then the latest valid retry-log reset. */
+export function detectQuota(
+  log: string,
+  stderr = "",
+  terminalError = "",
+  times?: QuotaResetTimes,
+): QuotaInfo | null {
+  const sources = [
+    [terminalError, "terminal"],
+    [stderr, "stderr"],
+    [log, "log"],
+  ] as const;
+  if (!sources.some(([text]) => QUOTA_RE.test(text))) return null;
+  for (const [text, source] of sources) {
+    const latest = latestReset(text);
+    if (latest) {
+      const { resetText, resetSeconds, end } = latest;
+      const resetAt = source === "stderr" ? times?.stderrAt(end) : times?.[source];
+      return { resetText, resetSeconds, ...(resetAt === undefined ? {} : { resetAt }) };
+    }
   }
   return { resetText: undefined, resetSeconds: undefined };
 }
@@ -96,6 +165,7 @@ export function detectQuota(log: string, stderr = "", terminalError = ""): Quota
 export class QuotaError extends Error {
   readonly resetSeconds?: number;
   readonly resetText?: string;
+  readonly resetAt?: number;
   /** Tokens the exhausted run still spent, when agy reported them. */
   usage?: AgyUsage;
   usageKnown?: boolean;
@@ -120,13 +190,19 @@ export class QuotaError extends Error {
     this.name = "QuotaError";
     this.resetSeconds = info.resetSeconds;
     this.resetText = info.resetText;
+    this.resetAt = info.resetAt;
   }
 
   /** A stall can trigger shutdown before agy reports its final reset. */
   withReset(info: QuotaInfo | null): QuotaError {
     if (info?.resetSeconds === undefined) return this;
-    if (info.resetSeconds === this.resetSeconds && info.resetText === this.resetText) return this;
-    const { resetText, resetSeconds, ...metadata } = this;
+    if (
+      info.resetSeconds === this.resetSeconds &&
+      info.resetText === this.resetText &&
+      info.resetAt === this.resetAt
+    )
+      return this;
+    const { resetText, resetSeconds, resetAt, ...metadata } = this;
     return Object.assign(new QuotaError(this.model, info), metadata);
   }
 }
@@ -218,6 +294,8 @@ export class MemoryCooldownStore implements CooldownStore {
 
 export interface QuotaObservation {
   at: number;
+  /** A relative reset can precede or follow the failure that starts direct backoff. */
+  resetAt?: number;
   guard: CooldownGuard;
 }
 
@@ -237,6 +315,10 @@ export class CooldownRegistry {
     return { at: this.now(), guard: this.store.observe() };
   }
 
+  resetTimes(): QuotaResetTimes {
+    return new QuotaResetTimes(this.now);
+  }
+
   set(
     model: string,
     resetSeconds: number | undefined,
@@ -245,7 +327,10 @@ export class CooldownRegistry {
   ): void {
     const t = this.now();
     const duration = Number.isFinite(resetSeconds) ? resetSeconds! : DEFAULT_COOLDOWN_SEC;
-    const until = (observation?.at ?? t) + Math.max(duration, MIN_COOLDOWN_SEC) * 1000;
+    const failedAt = observation?.at ?? t;
+    const resetAt = observation?.resetAt ?? failedAt;
+    let until = resetAt + Math.max(duration, MIN_COOLDOWN_SEC) * 1000;
+    if (source === "model_backoff") until = Math.max(until, failedAt + MIN_COOLDOWN_SEC * 1000);
     if (until > t) this.store.record(model, until, t, source, observation?.guard);
   }
 

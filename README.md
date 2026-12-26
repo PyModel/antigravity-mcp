@@ -443,7 +443,11 @@ The shared vocabulary is `low`, `medium`, `high`, `xhigh`, and `max`; support is
 
 ### Quota cooldowns and retries
 
-Modern AGY versions handle transient retries internally. The bridge lets those retries finish; an intermediate log 429 does not kill a healthy turn. A terminal quota failure records its reset time for later independent requests. Cooldowns use immutable records under the cache directory, so concurrent MCP processes cannot overwrite one another's lockouts. Older `cooldowns.json` files remain readable.
+Modern AGY versions handle transient retries internally. The bridge lets those retries finish. An intermediate log 429 does not kill a healthy turn. A terminal quota failure records a direct model backoff immediately. A relative reset starts when the bridge observes that reset, including one received during shutdown.
+
+If a request times out or is cancelled during a metadata read, routing can use already-started reads and fresh cached usage for up to 30 seconds to protect the shared group. It starts no new lookup or model turn for that request. Without sufficient evidence, only the direct backoff applies.
+
+The bridge stores immutable cooldown records in the cache. Upgraded clients with a writable shared cache distinguish a new failure from an older one that was still being saved when a peer cleared it. An unavailable cache limits protection to the current process. Older `cooldowns.json` files remain readable.
 
 **Safe automatic recovery without blind write replay.** When a failure cannot double-apply a write — either a read-only (`plan`) run whose working tree did not move and produced no partial output, or a zero-turn/zero-token failure before any model turn ran (even on `write: true`) — the bridge automatically fails over across remaining route candidates on quota or `invalid_model` errors and retries transient network errors once (bounded by budget and client cancellation). Once a writable run has executed turns or emitted partial output, or a read-only working tree moved, the bridge refuses automatic replay (`NotRepeatedError`) and preserves partial output, session ID, usage, and diagnostics so the caller can inspect and continue deliberately. Only a warm path known to be unavailable before sending the prompt may fall back to cold execution.
 

@@ -116,6 +116,7 @@ async function runOnce(
     {
       spawn: host.deps.spawn,
       onBeforeSettlement,
+      resetTimes: host.inventory.resetTimes(),
       confinement: host.deps.confinement,
       timing: host.deps.timing,
       remainingMs: () => deadline.remainingMs(),
@@ -197,17 +198,24 @@ async function runAttemptLoop(
   const observeQuota = () => {
     observation ??= host.inventory.observeQuota();
   };
-  const recordQuotaCooldown = (model: string, reset: number | undefined, message: string) =>
-    host.inventory.recordQuotaCooldown(
+  const recordQuotaCooldown = (model: string, error: Error) => {
+    const quota = error instanceof QuotaError ? error : undefined;
+    // Keep the failure time and clear ordering independent of the selected reset.
+    const origin =
+      observation && quota?.resetAt !== undefined
+        ? { ...observation, resetAt: quota.resetAt }
+        : observation;
+    return host.inventory.recordQuotaCooldown(
       model,
-      reset,
-      message,
+      quota?.resetSeconds,
+      error.message,
       {
         signal: req.signal,
         remainingMs: () => deadline.remainingMs(),
       },
-      observation,
+      origin,
     );
+  };
 
   if (warmEligible(host, req)) {
     const knownModel = host.lookupConversationModel(req.conversationId);
@@ -230,6 +238,7 @@ async function runAttemptLoop(
         onSessionId,
         finish: (partial) => finishDelegation(host.cfg, partial, onScrubbedOutput),
         observeQuota,
+        resetTimes: host.inventory.resetTimes(),
         recordQuotaCooldown,
         recordFailedSpend,
       });
@@ -333,7 +342,7 @@ async function runAttemptLoop(
 
         if (quota && attributed) {
           const reset = err instanceof QuotaError ? err.resetSeconds : undefined;
-          await recordQuotaCooldown(attributed, reset, (err as Error).message);
+          await recordQuotaCooldown(attributed, err as Error);
           if (!repeatable) {
             throw new NotRepeatedError(err as Error, "failed over to the next model");
           }

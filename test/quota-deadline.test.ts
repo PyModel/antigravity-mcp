@@ -135,6 +135,20 @@ it.each(["cold", "warm"])(
           ? { name: "NotRepeatedError", cause: { name: "QuotaError" } }
           : { name: "QuotaError" },
       );
+      finish({
+        available: true,
+        groups: [
+          {
+            name: "Gemini",
+            description: "Models within this group: Gemini 3.8 Flash, Gemini 3.1 Pro.",
+            buckets: [{ name: "5h", window: "5h", remainingFraction: 0, disabled: false }],
+          },
+        ],
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(delegator.status().cooldowns.map((entry) => entry.model)).toContain(
+        "gemini-3.1-pro-low",
+      );
       expect(cold.runs).toHaveLength(1);
     } finally {
       finish(unavailable);
