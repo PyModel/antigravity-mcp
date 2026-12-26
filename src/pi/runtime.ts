@@ -33,6 +33,11 @@ function diagnostic(error: unknown, signal: AbortSignal) {
     : "Antigravity failed. Check agy acp, the dedicated login and the Pi provider configuration.";
 }
 
+/** Roam may publish these fixed recovery instructions, but no other CLI or system errors. */
+export function cleanupWarning(error: unknown): string {
+  return error instanceof PiCleanupError ? error.message : "";
+}
+
 export async function discoverModels(parent?: AbortSignal): Promise<Model<Api>[]> {
   const signal = deadline(parent, 15_000);
   try {
@@ -45,6 +50,7 @@ export async function discoverModels(parent?: AbortSignal): Promise<Model<Api>[]
       return rows;
     });
   } catch (error) {
+    if (error instanceof PiCleanupError) throw error;
     throw new PiError(diagnostic(error, signal));
   }
 }

@@ -10,6 +10,7 @@ import {
   obj,
   oneOf,
   PI_WORKSPACE,
+  str,
   unknown,
 } from "@earendil-works/pi-roam/v1";
 import {
@@ -29,7 +30,7 @@ import {
   ModelRows,
   setPromptCache,
 } from "@earendil-works/pi-roam/v1/server/providers";
-import { discoverModels } from "../dist/pi-runtime.js";
+import { cleanupWarning, discoverModels } from "../dist/pi-runtime.js";
 import { Antigravity, messages } from "./contract.ts";
 import { antigravity } from "./plugin.ts";
 
@@ -45,14 +46,19 @@ const Catalog = antigravity.local("catalog", {
   params: { account: oneOf("local") },
   members: {
     rows: ModelRows,
-    refreshedAt: ModelsRefreshedAt,
+    status: obj({ refreshedAt: ModelsRefreshedAt, warning: str() }),
     definition: method(obj({ model: ModelId }), unknown()),
     refresh: method(obj({})),
   },
 });
 
-type Snapshot = { models: Model<Api>[]; refreshedAt: ModelsRefreshedAt };
-const unavailable: Snapshot = { models: [], refreshedAt: { kind: "never" } };
+type Snapshot = {
+  models: Model<Api>[];
+  status: { refreshedAt: ModelsRefreshedAt; warning: string };
+};
+function unavailable(warning = ""): Snapshot {
+  return { models: [], status: { refreshedAt: { kind: "never" }, warning } };
+}
 
 const entirePi = { workspace: PI_WORKSPACE };
 
@@ -62,9 +68,13 @@ function personalOnly() {
   });
 }
 
-function discoveryError() {
-  return invalid("args", "Antigravity model discovery failed", {
-    message: messages.message("unavailable"),
+function discoveryMessage(warning: string) {
+  return warning ? messages.message("cleanup", warning) : messages.message("unavailable");
+}
+
+function discoveryError(warning: string) {
+  return invalid("args", warning || "Antigravity model discovery failed", {
+    message: discoveryMessage(warning),
   });
 }
 
@@ -72,22 +82,26 @@ export default defineFacet((host, self) => {
   host.serve(Catalog, (_params, object) => {
     // RolePersons always includes the machine owner, plus anyone with access anywhere on this Pi.
     const people = object.get(RolePersons, entirePi).persons;
-    const snapshot = object.writable<Snapshot>(unavailable);
+    const snapshot = object.writable<Snapshot>(unavailable());
     const sources = [people, snapshot] as const;
     let pending: Promise<void> | undefined;
 
     async function discover(signal?: AbortSignal) {
       if (people.value.length !== 1) return;
-      let next = unavailable;
+      let next = unavailable();
       try {
         const models: Model<Api>[] = await discoverModels(signal);
         if (models.length > 0)
-          next = { models, refreshedAt: { kind: "refreshed", at: epochNow() } };
-      } catch {
-        // CLI errors can contain local paths or account details. Only publish a fixed diagnosis.
+          next = {
+            models,
+            status: { refreshedAt: { kind: "refreshed", at: epochNow() }, warning: "" },
+          };
+      } catch (error) {
+        next = unavailable(cleanupWarning(error));
       }
-      signal?.throwIfAborted();
-      snapshot.set(people.value.length === 1 ? next : unavailable);
+      // A cancelled refresh must still invalidate stale models on a failed shutdown.
+      if (!next.status.warning) signal?.throwIfAborted();
+      snapshot.set(people.value.length === 1 ? next : unavailable());
     }
 
     function refresh(signal?: AbortSignal) {
@@ -108,8 +122,8 @@ export default defineFacet((host, self) => {
           members.length === 1 ? s.models.map(modelInfo) : [],
         ),
       ),
-      refreshedAt: object.derive(sources, ([members, s]): ModelsRefreshedAt =>
-        members.length === 1 ? s.refreshedAt : { kind: "none" },
+      status: object.derive(sources, ([members, s]): Snapshot["status"] =>
+        members.length === 1 ? s.status : { refreshedAt: { kind: "none" }, warning: "" },
       ),
       definition: async ({ model }) => {
         if (people.value.length !== 1) return null;
@@ -120,7 +134,8 @@ export default defineFacet((host, self) => {
         if (people.value.length !== 1) throw personalOnly();
         await refresh(ctx.abortSignal);
         if (people.value.length !== 1) throw personalOnly();
-        if (snapshot.value.refreshedAt.kind !== "refreshed") throw discoveryError();
+        const { refreshedAt, warning } = snapshot.value.status;
+        if (refreshedAt.kind !== "refreshed") throw discoveryError(warning);
         return null;
       },
     };
@@ -147,22 +162,28 @@ export default defineFacet((host, self) => {
       const catalog = object.get(Catalog, { account: "local" });
       const cache = Cache.at(object, thing);
       return {
-        info: object.derive([catalog.refreshedAt, people], ([at, members]): ModelProviderInfo => ({
-          providerType: "antigravity" as ProviderTypeId,
-          providerName: "Antigravity",
-          method: "oauth",
-          status: at.kind === "refreshed" ? "signedIn" : "signInAgain",
-          catalog:
-            at.kind === "refreshed"
-              ? { kind: "listed" }
-              : {
-                  kind: "failed",
-                  message: messages.message(members.length === 1 ? "unavailable" : "personal"),
-                  details: "",
-                },
-        })),
+        info: object.derive(
+          [catalog.status, people],
+          ([{ refreshedAt: at, warning }, members]): ModelProviderInfo => ({
+            providerType: "antigravity" as ProviderTypeId,
+            providerName: "Antigravity",
+            method: "oauth",
+            status: at.kind === "refreshed" ? "signedIn" : "signInAgain",
+            catalog:
+              at.kind === "refreshed"
+                ? { kind: "listed" }
+                : {
+                    kind: "failed",
+                    message:
+                      members.length === 1
+                        ? discoveryMessage(warning)
+                        : messages.message("personal"),
+                    details: "",
+                  },
+          }),
+        ),
         models: object.list("models", catalog.rows).value,
-        modelsRefreshedAt: object.derive([catalog.refreshedAt], ([at]) => at),
+        modelsRefreshedAt: object.derive([catalog.status], ([status]) => status.refreshedAt),
         refreshModels: (_args, ctx) => catalog.refresh({}, ctx),
         promptCache: cache.value,
         setPromptCache: async (change, ctx) => {
@@ -170,12 +191,15 @@ export default defineFacet((host, self) => {
           return setPromptCache(cache, change, ctx);
         },
         signInAgain: async () => {
+          if (people.value.length !== 1) throw personalOnly();
+          if (catalog.status.value.warning) throw discoveryError(catalog.status.value.warning);
           throw invalid("args", "Sign in locally with agy", { message: messages.message("login") });
         },
         authorize: async () => {
           // An existing session can keep its reference while a second person gains access.
           if (people.value.length !== 1) throw personalOnly();
-          if (catalog.refreshedAt.value.kind !== "refreshed") throw discoveryError();
+          const { refreshedAt, warning } = catalog.status.value;
+          if (refreshedAt.kind !== "refreshed") throw discoveryError(warning);
           // agy owns the login. Never forward credentials or process settings to a worker.
           return { auth: {}, env: {}, source: "Local Antigravity CLI" };
         },

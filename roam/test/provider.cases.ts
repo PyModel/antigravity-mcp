@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { access, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +13,7 @@ import {
   type Model,
   type RegistryTable,
 } from "@earendil-works/pi-roam/v1";
+import type { AttemptId } from "@earendil-works/pi-roam/v1/auth";
 import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { thingInterface } from "@earendil-works/pi-roam/v1/server";
 import { ModelDefinitions } from "@earendil-works/pi-roam/v1/server/providers";
@@ -24,7 +27,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { normalizeContext } from "@earendil-works/pi-roam/v1/worker";
 import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
-import { Antigravity } from "../contract.ts";
+import { Antigravity, messages } from "../contract.ts";
 
 const plugin = dirname(import.meta.dirname);
 const packageDir = dirname(plugin);
@@ -128,7 +131,11 @@ test("access elsewhere on the Pi blocks a held provider and new setups", async (
     assert.equal(await definitions.definition(provider, offered, ctx), undefined);
     assert.deepEqual(ref.models.value.rows, []);
     assert.equal(ref.modelsRefreshedAt.value.kind, "none");
-    assert.equal(ref.info.value.catalog.kind, "failed");
+    assert.deepEqual(ref.info.value.catalog, {
+      kind: "failed",
+      message: messages.message("personal"),
+      details: "",
+    });
     await server.holding(maker, workspace, provider, async (held, scope) => {
       await assert.rejects(held.refreshModels!({}, scope), /single-user/);
       await assert.rejects(held.setPromptCache!({ warm: false }, scope), /single-user/);
@@ -213,7 +220,11 @@ test("failed discovery clears the picker until an admin refreshes", async (t) =>
     try {
       process.env.AGY_PATH = join(root, "missing-agy");
       await assert.rejects(ref.refreshModels!({}, ctx), /model discovery failed/);
-      assert.equal(ref.info.value.catalog.kind, "failed");
+      assert.deepEqual(ref.info.value.catalog, {
+        kind: "failed",
+        message: messages.message("unavailable"),
+        details: "",
+      });
       assert.deepEqual(ref.models.value.rows, []);
       await server.holding(agent, workspace, provider, async (worker, scope) => {
         await assert.rejects(worker.authorize!({}, scope), /model discovery failed/);
@@ -221,6 +232,60 @@ test("failed discovery clears the picker until an admin refreshes", async (t) =>
     } finally {
       process.env.AGY_PATH = original;
     }
+    await ref.refreshModels!({}, ctx);
+    assert.equal(ref.info.value.catalog.kind, "listed");
+    assert.equal(ref.models.value.rows.length, 2);
+  });
+});
+
+test("startup and refresh show both cleanup warnings without private errors", async (t) => {
+  const kill = process.kill;
+  const remove = fs.rmSync;
+  const warning =
+    "Could not confirm Antigravity shutdown. Inspect running processes before retrying. " +
+    "Cannot remove the private agy session directory.";
+  // Finish both real operations before simulating the two failures.
+  t.mock.method(process, "kill", (pid: number, signal: NodeJS.Signals | number) => {
+    const result = kill(pid, signal);
+    if (pid < 0 && signal === "SIGKILL") throw new Error("private process details");
+    return result;
+  });
+  t.mock.method(fs, "rmSync", (path: fs.PathLike, options?: fs.RmOptions) => {
+    remove(path, options);
+    if (typeof path === "string" && path.startsWith(join(tmpdir(), "agy-pi-")))
+      throw new Error("private path " + path);
+  });
+  syncBuiltinESMExports();
+  const restore = () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  };
+  t.after(restore);
+  const { server, workspace, provider, maker, agent } = await setup(t);
+  await server.holding(maker, workspace, provider, async (ref, ctx) => {
+    function checkFailure() {
+      const catalog = ref.info.value.catalog;
+      assert.deepEqual(catalog, {
+        kind: "failed",
+        message: messages.message("cleanup", warning),
+        details: "",
+      });
+      assert.deepEqual(ref.models.value.rows, []);
+    }
+    checkFailure();
+    await assert.rejects(
+      ref.refreshModels!({}, ctx),
+      /Inspect running processes.*private agy session directory/,
+    );
+    checkFailure();
+    await assert.rejects(
+      ref.signInAgain!({ attempt: "no-such-attempt" as AttemptId }, ctx),
+      /Inspect running processes/,
+    );
+    await server.holding(agent, workspace, provider, async (worker, scope) => {
+      await assert.rejects(worker.authorize!({}, scope), /Inspect running processes/);
+    });
+    restore();
     await ref.refreshModels!({}, ctx);
     assert.equal(ref.info.value.catalog.kind, "listed");
     assert.equal(ref.models.value.rows.length, 2);
