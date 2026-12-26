@@ -16,7 +16,8 @@ root, in one shell.
 npm ci --ignore-scripts
 npm run build
 node dist/index.js --version   # prints the version from package.json
-export WORK="$(cd "$(mktemp -d)" && pwd -P)" && mkdir -p "$WORK/project" "$WORK/home"
+WORK="$(mktemp -d)" && WORK="$(cd "$WORK" && pwd -P)" && export WORK &&
+  mkdir -p "$WORK/project" "$WORK/home"
 ```
 
 ## 2. Drive it over stdio
@@ -30,6 +31,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const { WORK } = process.env;
+if (!WORK) throw new Error("WORK is not set. Run step 1 in this shell first.");
 const project = WORK + "/project";
 const client = new Client({ name: "verify", version: "1.0.0" });
 await client.connect(
@@ -86,9 +88,9 @@ its behavior from markers in the prompt, for example `@@CWD`; read that file for
 
 ## 3. Clean up
 
-```bash
-rm -rf "${WORK:?}"
-```
+Nothing to do: `client.close()` ends the server, and the few files in `$WORK` stay in the system's
+temporary directory. Do not add `rm -rf` of the variable. Claude Code holds a removal whose target it
+cannot resolve for a person, and then refuses the whole command, the checks above included.
 
 ## Other entry points
 

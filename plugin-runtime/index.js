@@ -58257,7 +58257,16 @@ function makeFailedToolResult(cfg, text2, delegationFailed = true) {
     isError: true
   };
 }
+function withRecordText(reply) {
+  const structured = reply.structuredContent;
+  if (!structured || !reply.isError && "result" in structured) return reply;
+  const text2 = reply.content.flatMap((part) => part.type === "text" ? [part.text] : []);
+  return { ...reply, structuredContent: { ...structured, record_text: text2.join("\n") } };
+}
 function formatToolFailureResponse(params) {
+  return withRecordText(failureResponse(params));
+}
+function failureResponse(params) {
   const { err, cfg, delegator, nonce, version: version2, faultLog } = params;
   const failed = (text2, delegationFailed = true) => makeFailedToolResult(cfg, text2, delegationFailed);
   const rawErr = err;
@@ -58528,7 +58537,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               signal: signalOf(ctx)
             });
             const allUnsuccessful = anyRes.items.every((it) => unsuccessful(it.record));
-            return {
+            return withRecordText({
               content: [
                 {
                   type: "text",
@@ -58541,7 +58550,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               ],
               structuredContent: structuredRunAny(anyRes),
               ...allUnsuccessful ? { isError: true } : {}
-            };
+            });
           }
           const { record: record2, queuePosition, queueBlocker, unsaved } = await delegator.getRun(
             parsed.run_id,
@@ -58608,11 +58617,11 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           mode,
           options.clientDepth
         );
-        return {
+        return withRecordText({
           content: [{ type: "text", text: renderSteerBroadcast(broadcast, nonce) }],
           structuredContent: structuredSteerBroadcast(broadcast),
           ...broadcast.total > 0 && broadcast.accepted === 0 ? { isError: true } : {}
-        };
+        });
       }
       if (tool.kind === "cancel_run") {
         const parsed = CANCEL_RUN_SCHEMA.parse(args);
@@ -58626,7 +58635,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           ...clientOpt
         }) : { cancelled: [], alreadyFinished: [], otherProcess: [], notFound: [] };
         const drain = typeof parsed.drain === "boolean" ? delegator.drainState(options.client) : void 0;
-        return {
+        return withRecordText({
           content: [
             {
               type: "text",
@@ -58645,7 +58654,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               cancelled_count: result.cancelled.length
             } : {}
           }
-        };
+        });
       }
       const routing = ROUTING_ARGS.parse(args);
       const timeoutSec = timeoutFor(cfg, tool.name, routing.timeout_sec);
@@ -58742,11 +58751,11 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
               ...options.clientDepth !== void 0 ? { depthOverride: options.clientDepth } : {},
               ...clientOpt
             });
-            return {
+            return withRecordText({
               content: [{ type: "text", text: renderBulkResumeResult(bulk, nonce, cfg.redact) }],
               structuredContent: structuredBulkResumeResult(bulk),
               ...bulk.total > 0 && bulk.failed === bulk.total ? { isError: true } : {}
-            };
+            });
           }
           const outcome2 = await gated(
             () => delegator.resumeRun({
@@ -58832,7 +58841,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           const record3 = delegation2.runId ? delegator.recentRuns(10).find((r) => r.runId === delegation2.runId) : void 0;
           const meta4 = record3 ? buildDelegationPluginMeta(record3, cfg.redact) : void 0;
           const effectiveTimeoutSec = (delegation2.runId ? delegator.peekRun(delegation2.runId)?.timeoutSec : void 0) ?? timeoutSec;
-          return {
+          return withRecordText({
             content: [
               {
                 type: "text",
@@ -58848,7 +58857,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
             ...structured2 ? { structuredContent: structured2 } : {},
             ...meta4 ? { _meta: meta4 } : {},
             isError: delegation2.timedOut || void 0
-          };
+          });
         }
         if (tool.kind === "fanout") {
           if (routing.prompt_file || routing.output_path) {
@@ -58977,7 +58986,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         const structured = structuredOf(delegation);
         const record2 = delegation.runId ? delegator.recentRuns(10).find((r) => r.runId === delegation.runId) : void 0;
         const meta3 = record2 ? buildDelegationPluginMeta(record2, cfg.redact) : void 0;
-        return {
+        return withRecordText({
           content: [
             {
               type: "text",
@@ -58987,7 +58996,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           ...structured ? { structuredContent: structured } : {},
           ...meta3 ? { _meta: meta3 } : {},
           isError: delegation.timedOut || void 0
-        };
+        });
       } finally {
         progress?.stop();
       }

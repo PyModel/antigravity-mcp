@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "name": "@pymodel/antigravity-mcp",
-  "version": "2.15.1",
+  "version": "2.15.2",
   "entry": "index.js",
   "node": ">=20",
   "files": {
     "index.js": {
-      "sha256": "61a0b936104858728fe702a6cb01d2b17cefb9b9766cfa618c634eb4ce0771ba",
-      "bytes": 2383879
+      "sha256": "c2be11e4399d0e9950e424da5dfe110172d5e665a71cbcfdb6c2662a312cb49f",
+      "bytes": 2384402
     },
     "THIRD_PARTY_LICENSES.txt": {
       "sha256": "582e79d66303e457a5e6941a3fb3939644c401ba2746d179e0484606938ff25d",

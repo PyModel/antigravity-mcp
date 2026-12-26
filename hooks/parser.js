@@ -431,10 +431,8 @@ export function runRecordOf(raw) {
   ).find((c) => typeof c.record_text === "string");
   const text = record?.record_text ?? direct;
   const header = parseNonceHeader(text);
-  if (
-    record &&
-    (!header?.runId || (record.run_id !== undefined && record.run_id !== header.runId))
-  ) {
+  // An error reply starts with its message, so it has no header to compare.
+  if (record && header && record.run_id !== undefined && record.run_id !== header.runId) {
     return { text: "Run record identity mismatch", header: null };
   }
   if (serialized && !record) return { text: "No run record in structured reply", header: null };

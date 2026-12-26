@@ -40,15 +40,33 @@ export function makeFailedToolResult(
   };
 }
 
+/**
+ * Copies the reply's text into its structured data. Some hosts, such as OpenCode's Code Mode, give
+ * their model only `structuredContent` when a reply has one, and the text holds the answer and the error.
+ * A finished JSON answer already is the structured data, so it is not sent twice.
+ */
+export function withRecordText(reply: CallToolResult): CallToolResult {
+  const structured = reply.structuredContent as Record<string, unknown> | undefined;
+  if (!structured || (!reply.isError && "result" in structured)) return reply;
+  const text = reply.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+  return { ...reply, structuredContent: { ...structured, record_text: text.join("\n") } };
+}
+
 /** Formats any tool-handler error into a nonce-fenced, structured MCP error payload. */
-export function formatToolFailureResponse(params: {
+export function formatToolFailureResponse(params: FailureParams): CallToolResult {
+  return withRecordText(failureResponse(params));
+}
+
+interface FailureParams {
   err: unknown;
   cfg: Config;
   delegator: Delegator;
   nonce: string;
   version: string;
   faultLog?: FaultLog;
-}): CallToolResult {
+}
+
+function failureResponse(params: FailureParams): CallToolResult {
   const { err, cfg, delegator, nonce, version, faultLog } = params;
   const failed = (text: string, delegationFailed = true) =>
     makeFailedToolResult(cfg, text, delegationFailed);
