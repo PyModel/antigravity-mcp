@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   existsSync,
@@ -36,6 +37,40 @@ describe("FileCooldownStore", () => {
     try {
       new FileCooldownStore(dir).save({ Flash: 123 }, 0);
       expect(new FileCooldownStore(dir).load()).toEqual({ Flash: 123 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("allows a rolled-back bridge to clear direct resets without confusing equal estimates", () => {
+    const { dir, cleanup } = scratch();
+    try {
+      const writer = new FileCooldownStore(dir);
+      const records = path.join(dir, "cooldowns.d");
+      const expiry = 900_000;
+      writer.record("Flash", expiry, 0, "estimate");
+      writer.record("Flash", expiry, 0, "model_backoff");
+      writer.record("Pro", expiry, 0, "model_backoff");
+      // v2.14.2 selects records by the hash of the unmodified model ID
+      // and parses the numeric part of the filename for expiration.
+      const hash = createHash("sha256").update("Flash").digest("hex");
+      const matching = () =>
+        readdirSync(records).filter(
+          (file) => file.startsWith(hash + ".") && /^[a-f0-9]{64}\.[\d.e+-]+\.json$/.test(file),
+        );
+      expect(matching()).toHaveLength(2);
+      for (const file of matching()) {
+        expect(Number(file.slice(65, -5))).toBe(expiry);
+        expect(JSON.parse(readFileSync(path.join(records, file), "utf8"))).toEqual({
+          Flash: expiry,
+        });
+      }
+      writer.clear(["Flash"], { keepModelBackoffs: true });
+      expect(matching()).toHaveLength(1);
+      expect(writer.load()).toEqual({ Flash: expiry, Pro: expiry });
+      for (const file of matching()) rmSync(path.join(records, file));
+      expect(writer.load()).toEqual({ Pro: expiry });
+      expect(new FileCooldownStore(dir).load()).toEqual({ Pro: expiry });
     } finally {
       cleanup();
     }

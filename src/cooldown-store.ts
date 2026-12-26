@@ -77,7 +77,7 @@ function parse(raw: string): Record<string, number> {
   );
 }
 
-const RECORD_FILE_RE = /^([a-f0-9]{64})\.([\d.e+-]+)\.json$/;
+const RECORD_FILE_RE = /^([a-f0-9]{64}\.\+?)([\d.e+-]+)\.json$/;
 
 function parseRecordUntil(file: string): number | undefined {
   const match = RECORD_FILE_RE.exec(file);
@@ -86,11 +86,12 @@ function parseRecordUntil(file: string): number | undefined {
   return Number.isFinite(until) ? until : undefined;
 }
 
-// Use distinct record keys for direct and inferred limits. The filename and
-// payload formats stay readable by previous clients, even for the same expiry.
+// Keep the model hash and numeric expiry readable and clearable by v2.14.2.
+// A leading plus marks a direct reset without changing the numeric value.
+// This leaves a distinct immutable file for an estimate with the same expiry.
 function recordKey(model: string, source: CooldownSource): string {
-  const key = source === "model_backoff" ? `backoff\0${model}` : model;
-  return createHash("sha256").update(key).digest("hex");
+  const hash = createHash("sha256").update(model).digest("hex");
+  return source === "model_backoff" ? hash + ".+" : hash + ".";
 }
 
 interface CachedCooldownFile {
@@ -310,17 +311,17 @@ export class FileCooldownStore implements CooldownStore {
   clear(models: readonly string[], opts?: CooldownClearOptions): void {
     if (models.length === 0) return;
     const min = opts?.minUntilMs;
-    const hashes = new Set<string>();
+    const keys = new Set<string>();
     for (const model of models) {
-      hashes.add(recordKey(model, "estimate"));
-      if (!opts?.keepModelBackoffs) hashes.add(recordKey(model, "model_backoff"));
+      keys.add(recordKey(model, "estimate"));
+      if (!opts?.keepModelBackoffs) keys.add(recordKey(model, "model_backoff"));
     }
-    for (const key of hashes) {
+    for (const key of keys) {
       if (min === undefined || (this.pending.get(key)?.until ?? 0) > min) this.pending.delete(key);
     }
     for (const file of this.records()) {
-      const prefix = file.slice(0, 64);
-      if (!hashes.has(prefix)) continue;
+      const key = RECORD_FILE_RE.exec(file)?.[1];
+      if (!key || !keys.has(key)) continue;
       const fullPath = path.join(this.recordsDir, file);
       if (min !== undefined) {
         const parsedUntil = parseRecordUntil(file);
@@ -342,7 +343,7 @@ export class FileCooldownStore implements CooldownStore {
   }
 
   private write(key: string, model: string, until: number): boolean {
-    const file = path.join(this.recordsDir, `${key}.${until}.json`);
+    const file = path.join(this.recordsDir, `${key}${until}.json`);
     if (existsSync(file)) return true;
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
     try {
