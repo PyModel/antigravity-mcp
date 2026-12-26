@@ -204,6 +204,40 @@ describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
     expect(await apiKey!.resolve({ ctx, signal })).toMatchObject({ auth: {} });
   });
 
+  it("explains a start that the system refuses at once", async () => {
+    vi.stubEnv("AGY_PATH", join(home, "signed-out", "agy")); // ENOTDIR
+    const before = process.listeners("exit");
+    await expect(login(vi.fn()).result).rejects.toThrow(/^Cannot start Antigravity/);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await terminalSignIn()).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Cannot start Antigravity/));
+    expect(process.listeners("exit")).toEqual(before);
+    expect([...leftovers(), ...markers()]).toEqual([]);
+  });
+
+  it("on Windows, accepts an agy that ended alone but not a tree that it failed to stop", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const stop = agy.signalAgyProcess;
+    vi.spyOn(agy, "signalAgyProcess").mockImplementation((child, signal) => {
+      stop(child, signal);
+      return false;
+    });
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      await login(async () => "good-code").result;
+      expect(markers()).toEqual([]);
+      const dialog = new AbortController();
+      const { result } = login(() => {
+        queueMicrotask(() => dialog.abort());
+        return new Promise(() => {});
+      }, dialog.signal);
+      await expect(result).rejects.toThrow(/Could not confirm/);
+      expect(markers()).toHaveLength(1);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+
   it("reports a terminal sign-in that cannot start", async () => {
     vi.stubEnv("AGY_PATH", join(root, "missing"));
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

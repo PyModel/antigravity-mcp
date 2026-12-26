@@ -16,11 +16,18 @@ function refuse(): never {
   throw new PiError(REFUSED);
 }
 
-function closing(child: ChildProcess) {
-  return new Promise<number | null>((resolve, reject) => {
-    child.once("close", resolve);
-    child.once("error", () => reject(new PiError(START)));
-  });
+/** Start agy. A start that fails throws here, before there is anything to clean up. */
+function start<T extends ChildProcess>(launch: () => T) {
+  let child: T;
+  try {
+    child = launch();
+  } catch {
+    throw new PiError(START);
+  }
+  child.on("error", () => {}); // The missing process ID already reports a failed start.
+  if (!child.pid) throw new PiError(START);
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+  return { child, closed };
 }
 
 /** agy prints one sign-in link, then waits for the code on its input. */
@@ -67,17 +74,18 @@ async function withLogin(
 }
 
 async function converse(ui: ProviderAuthInteraction, login: Login) {
-  const child = spawn(login.command, login.args, {
-    cwd: login.cwd,
-    env: login.env,
-    stdio: ["pipe", "pipe", "ignore"],
-    ...agyProcessOptions,
-  });
-  const closed = closing(child);
+  const { child, closed } = start(() =>
+    spawn(login.command, login.args, {
+      cwd: login.cwd,
+      env: login.env,
+      stdio: ["pipe", "pipe", "ignore"],
+      ...agyProcessOptions,
+    }),
+  );
   const stop = () => signalAgyProcess(child, "SIGKILL");
   const onExit = () => {
     stop();
-    if (child.pid && !waitForEnd(child.pid)) login.unconfirmed();
+    if (!waitForEnd(child.pid!)) login.unconfirmed();
     try {
       login.dispose();
     } catch {
@@ -88,7 +96,6 @@ async function converse(ui: ProviderAuthInteraction, login: Login) {
   child.stdin.on("error", () => {}); // The exit code reports a process that stopped reading.
   const finished = new AbortController();
   const stopped = new Promise<never>((_, reject) => {
-    closed.catch(reject);
     // Pi closes its dialog quietly for this exact message.
     const cancel = () => reject(new PiError("Login cancelled"));
     ui.signal.addEventListener("abort", cancel, { signal: finished.signal });
@@ -119,22 +126,19 @@ async function converse(ui: ProviderAuthInteraction, login: Login) {
     if ((await within(60_000, closed)) !== 0) refuse();
   } finally {
     finished.abort();
+    const endedAlone = child.exitCode !== null || child.signalCode !== null;
     // The leader can exit before a helper that it started, so always signal the group.
     let signalled = stop();
     child.stdin.destroy();
     child.stdout.destroy();
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<boolean>((resolve) => (timer = setTimeout(resolve, 2000, false)));
-    const ended = closed.then(
-      () => true,
-      () => true,
-    );
-    const confirmed = await Promise.race([ended, late]);
+    const confirmed = await Promise.race([closed.then(() => true), late]);
     clearTimeout(timer);
     if (confirmed) signalled ||= stop(); // See the same step in acp.ts.
     process.removeListener("exit", onExit);
     // Windows cannot signal a tree whose leader ended by itself, which is how a sign-in ends.
-    if (child.pid && (!confirmed || (!signalled && process.platform !== "win32"))) {
+    if (!confirmed || (!signalled && !(endedAlone && process.platform === "win32"))) {
       child.unref();
       throw login.unconfirmed();
     }
@@ -166,7 +170,7 @@ export function withSignIn(provider: Provider): Provider {
   return { ...provider, auth: { apiKey, oauth } };
 }
 
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 
 /** Sign in from a terminal, for a Pi Roam host. Returns the process exit code. */
 export async function terminalSignIn(): Promise<number> {
@@ -176,12 +180,11 @@ export async function terminalSignIn(): Promise<number> {
   for (const signal of SIGNALS) process.on(signal, forward);
   try {
     await withLogin({ opensBrowser: true }, console.error, async (login) => {
-      child = spawn(login.command, login.args, {
-        cwd: login.cwd,
-        env: login.env,
-        stdio: "inherit",
-      });
-      if ((await closing(child)) !== 0) refuse();
+      const agy = start(() =>
+        spawn(login.command, login.args, { cwd: login.cwd, env: login.env, stdio: "inherit" }),
+      );
+      child = agy.child;
+      if ((await agy.closed) !== 0) refuse();
     });
     console.log("Signed in. Run /reload in Pi CLI, or choose Refresh models in Pi Roam.");
     return 0;

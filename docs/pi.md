@@ -21,7 +21,8 @@ This independent integration uses the unmodified CLI. Google has not certified i
 
 Use Pi 1.12.0 with Node.js 22.19 or later. The provider requires the `agy acp` command and
 its model configuration options. If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable
-path before login. Check `"${AGY_PATH:-agy}" acp --help` first.
+path before login. If `AGY_PATH` is a wrapper script, it must start `agy` with `exec`, so that Pi can
+stop it. Check `"${AGY_PATH:-agy}" acp --help` first.
 
 1. Install the package and start Pi.
 
