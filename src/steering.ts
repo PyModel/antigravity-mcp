@@ -503,11 +503,33 @@ interface SteerFailure {
   conversationId?: string;
 }
 
+/** `finishedReason` of a turn that a steer message stopped, until a later turn continues it. */
+export const STEERED_INTERRUPT = "steered_interrupt";
+
+/** A turn was stopped for a message, and no later turn took the work up again. */
+function cutOff(acc: Delegation): Error {
+  const message = "The turn was interrupted for a steering message, and no turn continued it.";
+  return Object.assign(new Error([message, acc.note].filter(Boolean).join(" ")), {
+    model: acc.model,
+    conversationId: acc.sessionId,
+    partialOutput: acc.output,
+    // Every turn so far is already accepted; there is no text of a further one.
+    steerTurnPartial: "",
+    usage: acc.usage,
+    usageKnown: acc.usageKnown,
+    numTurns: acc.numTurns,
+    attempts: acc.attempts,
+    deniedActions: acc.deniedActions,
+    finishedReason: acc.finishedReason,
+  });
+}
+
 /**
  * After a run's turn: sends pending steers as further turns of the same
  * conversation until none is pending, then seals the box. A steer that cannot
  * be sent is dropped. Once sent, delivery stays uncertain without an acknowledgement
- * or proof that execution never started. Cancellation and unconfirmed stops propagate.
+ * or proof that execution never started. Cancellation and unconfirmed stops propagate, and
+ * so does any failure to continue an interrupted turn: its answer is only a part.
  */
 export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegation> {
   let acc = o.first;
@@ -560,7 +582,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
         ? "the run was cancelled during the steering turn"
         : `the steering turn failed: ${redact(err instanceof Error ? err.message : String(err)).text}`;
       lose(batch, reason, !unsent);
-      if (o.signal.aborted || unconfirmed) {
+      if (o.signal.aborted || unconfirmed || acc.finishedReason === STEERED_INTERRUPT) {
         const partial = attempt.partialOutput ?? "";
         const joined = partial
           ? `${acc.output}\n\n--- partial steering turn ${turn + 1} ---\n\n${partial}`
@@ -598,6 +620,7 @@ export async function continueWithSteers(o: SteerLoopOptions): Promise<Delegatio
     o.onTurnMerged?.(turn, next);
     turn += 1;
   }
+  if (acc.finishedReason === STEERED_INTERRUPT) throw cutOff(acc);
   const log = o.box.log(o.runId);
   return log ? { ...acc, steering: log } : acc;
 }

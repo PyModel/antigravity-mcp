@@ -55,6 +55,8 @@ export interface AttemptInput {
   route: Route;
   runId: string;
   onSessionId: (id: string) => void;
+  /** An attempt failed. Another one can follow, in a session of its own. */
+  onAttemptEnded?: () => void;
   onModelChange?: (model?: string, effort?: string) => void;
   networkRetry?: { used: boolean };
   readOnlyPlan: boolean;
@@ -282,6 +284,7 @@ async function runAttemptLoop(
         return budget.success(result);
       } catch (err) {
         if (!started) throw err;
+        input.onAttemptEnded?.();
         host.upstream.recordOutcome(err);
         // Free the probe slot now before awaiting cooldown/fingerprint/backoff.
         lease.release();
