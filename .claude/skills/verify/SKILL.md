@@ -16,7 +16,8 @@ root, in one shell.
 npm ci --ignore-scripts
 npm run build
 node dist/index.js --version   # prints the version from package.json
-export WORK="$(cd "$(mktemp -d)" && pwd -P)" && mkdir -p "$WORK/project" "$WORK/home"
+WORK="$(mktemp -d)" && WORK="$(cd "$WORK" && pwd -P)" && export WORK &&
+  mkdir -p "$WORK/project" "$WORK/home"
 ```
 
 ## 2. Drive it over stdio
@@ -86,9 +87,9 @@ its behavior from markers in the prompt, for example `@@CWD`; read that file for
 
 ## 3. Clean up
 
-```bash
-rm -rf "${WORK:?}"
-```
+Nothing to do: `client.close()` ends the server, and the few files in `$WORK` stay in the system's
+temporary directory. Do not add `rm -rf` of the variable. Claude Code holds a removal whose target it
+cannot resolve for a person, and then refuses the whole command, the checks above included.
 
 ## Other entry points
 
