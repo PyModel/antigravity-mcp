@@ -103,19 +103,18 @@ describe.skipIf(process.platform === "win32")("Pi sign-in", () => {
     expect(leftovers()).toEqual([]);
   });
 
-  it("cleans up when the host exits during the sign-in", async () => {
+  it("stops agy and cleans up when the host exits during the sign-in", async () => {
     const before = process.listeners("exit");
-    const dialog = new AbortController();
     const { result } = login(() => {
       const added = process.listeners("exit").filter((listener) => !before.includes(listener));
       expect(added).toHaveLength(1);
       expect(leftovers()).toHaveLength(1);
       added[0]!(0);
       expect(leftovers()).toEqual([]);
-      dialog.abort();
       return new Promise(() => {});
-    }, dialog.signal);
-    await expect(result).rejects.toThrow(/^Login cancelled$/);
+    });
+    // Nobody answers or cancels here. Only the exit listener can end agy and so this sign-in.
+    await expect(result).rejects.toThrow(/did not complete the sign-in/);
     expect(process.listeners("exit")).toEqual(before);
   });
 
