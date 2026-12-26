@@ -96,6 +96,9 @@ See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
 - Review the conversation and tool data before sending. The credential filter cannot recognize
   every secret. The provider deletes the temporary workspace on exit. Antigravity can retain
   state in its dedicated profile.
+- `AGY_READ_ONLY_ENFORCEMENT` applies to MCP runs only. A consultation does not use the macOS write
+  confinement, even when that variable is `require` or `strict`. It relies on an agent without tools,
+  a hook that denies every tool call, the strict permission setting and the `agy` sandbox.
 - Images, deferred requests and inputs over 180,000 UTF-8 bytes fail before dispatch. Use `/compact`
   or start a new conversation. The catalog uses conservative planning values of 32,768 context tokens
   and 8,192 output tokens. Zero prices mean unknown subscription cost.
@@ -122,6 +125,9 @@ These markers block discovery and turns for every Pi client using this directory
   also indicates a temporary directory cleanup failure.
 - A **nonempty** marker blocks use if the supervising process exited or its identity cannot be
   verified. This includes older one-byte markers. A Pi process can exit before its children stop.
+
+On Windows, the adapter can confirm a shutdown only while `agy` still runs. If `agy` ends by itself,
+the adapter cannot find the processes that it started, so it leaves an empty marker.
 
 Refreshing the model list or restarting Roam cannot clear either condition.
 

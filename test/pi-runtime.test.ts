@@ -168,16 +168,24 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
     expect(result.stopReason).toBe("error");
     expect(existsSync(join(home, "antigravity-cli"))).toBe(false);
   });
-  it("honors removal of tools and toolChoice none", async () => {
-    const ctx = ai.normalizeContext({
+  it("sends the same prompt whatever tools Pi offers", async () => {
+    const removed = ai.normalizeContext({
       tools: [tool],
       messages: [
         { role: "system", timestamp: 1, content: "", toolsRemoved: [{ name: "read" }] },
-        user("pi-read"),
+        user("pi-echo"),
       ],
     });
-    expect((await createProvider(ai).streamSimple(model, ctx).result()).stopReason).toBe("error");
-    expect((await run("pi-read", { toolChoice: "none" }).result()).stopReason).toBe("error");
+    const results = await Promise.all([
+      run("pi-echo", {}, []).result(),
+      run("pi-echo").result(),
+      run("pi-echo", { toolChoice: "none" }).result(),
+      createProvider(ai).streamSimple(model, removed).result(),
+    ]);
+    const [plain] = results;
+    expect(JSON.stringify(plain.content)).toContain("pi-echo");
+    for (const result of results)
+      expect(result).toMatchObject({ stopReason: "stop", content: plain.content });
   });
   it("redacts across frames and reports length without inventing a complete response", async () => {
     expect((await run("pi-split").result()).content).toEqual([
