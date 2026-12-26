@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.15.2](https://github.com/PyModel/antigravity-mcp/compare/v2.15.1...v2.15.2) (2026-12-26)
+
+### Documentation
+
+* remove the refused clean-up step from the verify skill ([#208](https://github.com/PyModel/antigravity-mcp/pull/208))
+* stop the verify skill when its work folder is not set ([#210](https://github.com/PyModel/antigravity-mcp/pull/210))
+
 ## [2.15.1](https://github.com/PyModel/antigravity-mcp/compare/v2.15.0...v2.15.1) (2026-12-26)
 
 ### Bug Fixes
