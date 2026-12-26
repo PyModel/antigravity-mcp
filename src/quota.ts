@@ -208,6 +208,8 @@ export class QuotaError extends Error {
 }
 
 export type CooldownSource = "estimate" | "model_backoff";
+/** Routing also avoids direct local resets awaiting verification after a cache outage. */
+export type CooldownView = CooldownSource | "routing";
 
 export interface CooldownClearOptions {
   /** A full group cannot overrule a terminal reset or its minimum burst backoff. */
@@ -223,8 +225,8 @@ export interface CooldownClearOptions {
  */
 export interface CooldownStore {
   observe(): CooldownGuard;
-  /** Select a source before taking the latest expiry for each model. */
-  load(source?: CooldownSource): Record<string, number>;
+  /** Select a view before taking the latest expiry for each model. */
+  load(view?: CooldownView): Record<string, number>;
   /** `entries` is every live cooldown as of `now` (epoch ms); anything older has expired. */
   save(entries: Record<string, number>, now: number): void;
   /** Extend only the named model. Other clients may have cleared unrelated records. */
@@ -251,9 +253,9 @@ export class MemoryCooldownStore implements CooldownStore {
   private readonly estimates = new Map<string, number>();
   private readonly backoffs = new Map<string, number>();
 
-  load(source?: CooldownSource): Record<string, number> {
-    if (source === "estimate") return Object.fromEntries(this.estimates);
-    if (source === "model_backoff") return Object.fromEntries(this.backoffs);
+  load(view?: CooldownView): Record<string, number> {
+    if (view === "estimate") return Object.fromEntries(this.estimates);
+    if (view === "model_backoff") return Object.fromEntries(this.backoffs);
     const entries = new Map(this.estimates);
     for (const [model, until] of this.backoffs) {
       entries.set(model, Math.max(entries.get(model) ?? 0, until));
@@ -311,10 +313,10 @@ export class CooldownRegistry {
   ) {}
 
   /** Entries that have not yet expired, as model -> epoch ms. */
-  private live(source?: CooldownSource): Record<string, number> {
+  private live(view?: CooldownView): Record<string, number> {
     const t = this.now();
     return Object.fromEntries(
-      Object.entries(this.store.load(source)).filter(([, until]) => until > t),
+      Object.entries(this.store.load(view)).filter(([, until]) => until > t),
     );
   }
 
@@ -361,10 +363,10 @@ export class CooldownRegistry {
     return formatDuration(until === undefined ? 0 : (until - this.now()) / 1000);
   }
 
-  /** Routing and status include all sources. Reconciliation only considers estimates. */
-  active(source?: CooldownSource): { model: string; secondsLeft: number }[] {
+  /** Status uses the default view. Reconciliation only considers estimates. */
+  active(view?: CooldownView): { model: string; secondsLeft: number }[] {
     const t = this.now();
-    return Object.entries(this.live(source))
+    return Object.entries(this.live(view))
       .map(([model, until]) => ({ model, secondsLeft: Math.round((until - t) / 1000) }))
       .sort((a, b) => b.secondsLeft - a.secondsLeft);
   }

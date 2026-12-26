@@ -86,10 +86,16 @@ See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
 - Each consultation starts a fresh `agy acp` process with a private temporary workspace. Discovery
   opens a session without a model prompt. Before sending a question the adapter verifies the model
   and reasoning level against that session. The adapter never reads or forwards a login token.
-- Pi supplies its current instructions and conversation, including prior tool arguments and results.
-  Hidden thoughts and tool metadata stay out of the prompt. Treat the whole conversation as data sent
-  to Google. The credential filter is a safeguard and cannot recognize every secret. The provider deletes
-  the temporary workspace on exit. Antigravity can retain state in its dedicated profile.
+- Treat Pi's current system instructions and the conversation supplied for the turn as data sent
+  to Google. The adapter gives `agy` the system instructions in a temporary `agent.md` file.
+  It sends the conversation as JSON in the ACP prompt.
+- The transcript includes message roles and visible text. Previous `toolCall` blocks include
+  `id`, `name` and `arguments`. Each `toolResult` includes `toolCallId`, `toolName`, `isError`
+  and the result text in `content`. The adapter omits hidden `thinking` blocks and the tool
+  result's internal `details` field.
+- Review the conversation and tool data before sending. The credential filter cannot recognize
+  every secret. The provider deletes the temporary workspace on exit. Antigravity can retain
+  state in its dedicated profile.
 - Images, deferred requests and inputs over 180,000 UTF-8 bytes fail before dispatch. Use `/compact`
   or start a new conversation. The catalog uses conservative planning values of 32,768 context tokens
   and 8,192 output tokens. Zero prices mean unknown subscription cost.

@@ -1,20 +1,24 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { CooldownClearOptions, CooldownSource, CooldownStore } from "./quota.js";
+import type { CooldownClearOptions, CooldownSource, CooldownStore, CooldownView } from "./quota.js";
 import {
+  ClearSnapshot,
   CooldownClears,
   cooldownFiles,
-  type ClearSnapshot,
   type CooldownGuard,
   modelHash,
 } from "./cooldown-clears.js";
@@ -126,6 +130,21 @@ function recordKey(model: string, source: CooldownSource): string {
   return source === "model_backoff" ? hash + ".+" : hash + ".";
 }
 
+function recordName(model: string, until: number, source: CooldownSource, clears: string[]) {
+  // A leading zero distinguishes first-generation estimates from legacy
+  // writes without changing the numeric expiry for older readers.
+  const value = source === "estimate" ? "0" + until : String(until);
+  return publicationName(`${recordKey(model, source)}${value}.json`, clears);
+}
+
+function recordBody(model: string, until: number, clears: string[]): string {
+  // Older readers accept only numeric values. The metadata key cannot
+  // collide with the model name, and the array contains no account data.
+  const record: Record<string, number | string[]> = { [model]: until };
+  if (clears.length) record[model + ":clears"] = clears;
+  return JSON.stringify(record);
+}
+
 function recordSource(name: string): CooldownSource {
   return name[65] === "+" ? "model_backoff" : "estimate";
 }
@@ -155,6 +174,70 @@ function superseded(
   return snapshot
     .matching(name.slice(0, 64), until, recordSource(name))
     .some((id) => !observed.includes(id));
+}
+
+/**
+ * Offline downgrade to a reader that cannot interpret clear markers.
+ * Retire only immutable records provably superseded by a persisted clear.
+ * Never consult process-local observations or touch canonical legacy writes.
+ */
+export function prepareCooldownRollback(dir = cacheDir()): number {
+  if (!path.isAbsolute(dir)) throw new Error("Expected an absolute cache directory.");
+  const records = path.join(dir, "cooldowns.d");
+  for (const folder of [dir, records]) {
+    const info = lstatSync(folder, { throwIfNoEntry: false });
+    if (!info) return 0;
+    if (!info.isDirectory()) throw new Error("Expected a cache directory.");
+  }
+  const remaining = new Set(readdirSync(records));
+  const snapshot = new ClearSnapshot(remaining, true);
+  const obsolete = new Map<string, Stats>();
+  for (const file of remaining) {
+    const name = parseRecordName(file);
+    if (!name || name.generation === "legacy") continue;
+    const { until } = name;
+    const source = recordSource(file);
+    if (until === undefined) throw new Error("Invalid cooldown expiry.");
+    if (!snapshot.matching(file.slice(0, 64), until, source).length) continue;
+    const full = path.join(records, file);
+    const info = lstatSync(full);
+    if (!info.isFile() || info.size > 1024 * 1024) throw new Error("Invalid cooldown file.");
+    const raw = readFileSync(full, "utf8");
+    const { entries, observed = [] } = parse(raw);
+    const models = Object.keys(entries);
+    const model = models[0];
+    if (
+      !model ||
+      models.length !== 1 ||
+      // Legacy reads tolerate extra fields. Removal requires our exact format.
+      !observed.every((id) => /^[a-f0-9]{32}$/.test(id)) ||
+      raw !== recordBody(model, until, observed) ||
+      file !== recordName(model, until, source, observed)
+    )
+      throw new Error("Inconsistent cooldown file.");
+    if (superseded(file, until, observed, snapshot)) obsolete.set(file, info);
+  }
+  // An interrupted cleanup is resumable. A detected concurrent change
+  // invalidates the offline result even if the original sweep succeeded.
+  for (const [file, prior] of obsolete) {
+    const full = path.join(records, file);
+    const current = lstatSync(full);
+    if (
+      !current.isFile() ||
+      current.ino !== prior.ino ||
+      current.dev !== prior.dev ||
+      current.size !== prior.size ||
+      current.ctimeMs !== prior.ctimeMs ||
+      current.mtimeMs !== prior.mtimeMs
+    )
+      throw new Error("Cooldown record changed during rollback.");
+    unlinkSync(full);
+    remaining.delete(file);
+  }
+  const after = readdirSync(records);
+  if (after.length !== remaining.size || after.some((file) => !remaining.has(file)))
+    throw new Error("Cache changed during rollback.");
+  return obsolete.size;
 }
 
 /**
@@ -279,20 +362,25 @@ export class FileCooldownStore implements CooldownStore {
     return this.clears.observe();
   }
 
-  private revalidate(): PendingCooldown[] {
+  private revalidate(view?: CooldownView): PendingCooldown[] {
     const visible: PendingCooldown[] = [];
     for (const entries of [this.pending, this.deferred]) {
       for (const entry of entries) {
         const state = entry.guard(entry.model, entry.until, entry.source);
         if (state === undefined) entries.delete(entry);
-        else if (state !== "unavailable") visible.push(entry);
+        else if (
+          state !== "unavailable" ||
+          (view === "routing" && entry.source === "model_backoff")
+        )
+          visible.push(entry);
       }
     }
     return visible;
   }
 
-  load(source?: CooldownSource): Record<string, number> {
-    const visible = this.revalidate();
+  load(view?: CooldownView): Record<string, number> {
+    const visible = this.revalidate(view);
+    const source = view === "routing" ? undefined : view;
     const entries = this.fromDisk(source);
     for (const { model, until, source: kind } of visible) {
       if (source && source !== kind) continue;
@@ -436,19 +524,11 @@ export class FileCooldownStore implements CooldownStore {
   private write({ model, until, source, guard }: PendingCooldown): boolean {
     const clears = guard(model, until, source);
     if (!Array.isArray(clears)) return clears === undefined;
-    // A leading zero distinguishes first-generation estimates from legacy
-    // writes without changing the numeric expiry for older readers.
-    const value = source === "estimate" ? "0" + until : String(until);
-    const name = `${recordKey(model, source)}${value}.json`;
-    const file = path.join(this.recordsDir, publicationName(name, clears));
+    const file = path.join(this.recordsDir, recordName(model, until, source, clears));
     if (existsSync(file)) return true;
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      // Older readers accept only numeric values. The metadata key cannot
-      // collide with the model name, and the array contains no account data.
-      const record: Record<string, number | string[]> = { [model]: until };
-      if (clears.length) record[model + ":clears"] = clears;
-      writeFileSync(tmp, JSON.stringify(record), {
+      writeFileSync(tmp, recordBody(model, until, clears), {
         encoding: "utf8",
         mode: 0o600,
         flag: "wx",

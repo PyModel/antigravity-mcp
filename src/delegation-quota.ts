@@ -11,7 +11,12 @@ import {
   versionAtLeast,
   type AccountQuota,
 } from "./account-quota.js";
-import { MIN_COOLDOWN_SEC, type CooldownRegistry, type QuotaObservation } from "./quota.js";
+import {
+  formatDuration,
+  MIN_COOLDOWN_SEC,
+  type CooldownRegistry,
+  type QuotaObservation,
+} from "./quota.js";
 import type { DelegationDeps } from "./delegation-types.js";
 
 const ACCOUNT_QUOTA_TTL_MS = 60_000;
@@ -213,9 +218,9 @@ export class QuotaInventory {
         return `shared quota group "${exhausted.groupName}" exhausted${when}`;
       }
     }
-    const longest = this.cooldowns.active().find((entry) => aliases.has(entry.model));
+    const longest = this.cooldowns.active("routing").find((entry) => aliases.has(entry.model));
     if (longest) {
-      const span = this.cooldowns.describe(longest.model);
+      const span = formatDuration(longest.secondsLeft);
       return `quota cooldown, ${formatUntil(longest.secondsLeft, this.now(), span)}`;
     }
     return undefined;

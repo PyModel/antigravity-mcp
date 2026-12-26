@@ -447,9 +447,18 @@ Modern AGY versions handle transient retries internally. The bridge lets those r
 
 If a request times out or is cancelled during a metadata read, routing can use already-started reads and fresh cached usage for up to 30 seconds to protect the shared group. It starts no new lookup or model turn for that request. Without sufficient evidence, only the direct backoff applies.
 
-The bridge keeps cooldowns and clear markers in the same cache directory. Upgraded clients with read and write access can distinguish a new failure from an older one still being saved when a peer cleared it. If a client cannot check the markers, it keeps new observations local. If it cannot save a clear, that clear protects only the current process. Older `cooldowns.json` files remain readable.
+The bridge keeps cooldowns and clear markers in the same cache directory. Upgraded clients with read and write access can distinguish a new failure from an older one still being saved when a peer cleared it. If a client cannot save a clear, that clear protects only the current process. Older `cooldowns.json` files remain readable.
+
+- If the first marker scan fails, the bridge can use the new backoff locally while the cache remains unavailable. It discards that observation when access returns because it cannot establish the order of peer clears.
+- If the first scan succeeded but a later scan fails, the bridge holds the pending record. Automatic routing still avoids a model with an unexpired pending direct backoff. The bridge withholds unverified entries from status, quota reconciliation and disk publication until it can check for peer clears. A bridge cannot enforce a cooldown it only knows through an unreadable cache.
 
 Keep `XDG_CACHE_HOME` and `AGY_RUN_STORE_DIR` outside the workspaces you delegate. Read-only checks include changes to any monitored file, including the bridge's own records. Storing them inside a watched tree can trigger a warning or stop a later retry.
+
+**Before downgrading to v2.14.2** — That version ignores clear markers. If cleanup stopped after a successful clear, the older bridge can skip a recovered model until the record expires or a successful pinned call removes it.
+
+1. Stop all MCP bridges and daemons sharing this cache. Keep them stopped until the downgrade is complete.
+2. Run `antigravity-mcp prepare-rollback` with the **current** version under the same account and cache settings. For a local build, run `node dist/index.js prepare-rollback`. Repeat for each distinct cache.
+3. Proceed only after the command succeeds. It removes only quota records covered by persisted clears. It preserves fresh observations and legacy writes. On failure, check for running clients, cache permissions and damaged files. Correct the cause and run the command again. Do not delete the cache.
 
 **Safe automatic recovery without blind write replay.** When a failure cannot double-apply a write — either a read-only (`plan`) run whose working tree did not move and produced no partial output, or a zero-turn/zero-token failure before any model turn ran (even on `write: true`) — the bridge automatically fails over across remaining route candidates on quota or `invalid_model` errors and retries transient network errors once (bounded by budget and client cancellation). Once a writable run has executed turns or emitted partial output, or a read-only working tree moved, the bridge refuses automatic replay (`NotRepeatedError`) and preserves partial output, session ID, usage, and diagnostics so the caller can inspect and continue deliberately. Only a warm path known to be unavailable before sending the prompt may fall back to cold execution.
 

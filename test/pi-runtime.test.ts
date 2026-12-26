@@ -81,14 +81,16 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
       usage: { input: 32, output: 10, cacheRead: 2, totalTokens: 44, reasoning: 3 },
     });
   });
-  it("replays the Pi transcript without hidden thoughts or tool details", async () => {
+  it("sends prior tool calls and results without hidden thoughts or result details", async () => {
     const history: ai.Message[] = [
       user("previous"),
       {
         ...(await run("pi-smoke").result()),
+        stopReason: "toolUse",
         content: [
           { type: "thinking", thinking: "private thought" },
           { type: "text", text: "previous answer" },
+          { type: "toolCall", id: "old", name: "read", arguments: { path: "notes.txt" } },
         ],
       },
       {
@@ -102,15 +104,36 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
       },
       user("pi-echo"),
     ];
-    const result = await createProvider(ai)
-      .streamSimple(model, ai.normalizeContext({ messages: history }))
-      .result();
-    expect(result.content[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("previous answer"),
+    const context = ai.normalizeContext({
+      systemPrompt: "current instructions",
+      messages: history,
     });
-    expect(JSON.stringify(result.content)).toContain("previous error");
-    expect(JSON.stringify(result.content)).not.toMatch(/private thought|internal details/);
+    const result = await createProvider(ai).streamSimple(model, context).result();
+    expect(result.stopReason).toBe("stop");
+    expect(result.content).toHaveLength(1);
+    const echo = result.content[0];
+    if (echo?.type !== "text") throw new Error("Expected the ACP prompt echo");
+    // System instructions reach agy through agent.md, separate from the conversation JSON.
+    expect(echo.text).not.toMatch(/private thought|internal details|current instructions/);
+    const historyJson = echo.text.slice(echo.text.indexOf("\n") + 1);
+    expect(JSON.parse(historyJson)).toEqual([
+      { role: "user", content: [{ type: "text", text: "previous" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "previous answer" },
+          { type: "toolCall", id: "old", name: "read", arguments: { path: "notes.txt" } },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "old",
+        toolName: "read",
+        isError: true,
+        content: [{ type: "text", text: "previous error" }],
+      },
+      { role: "user", content: [{ type: "text", text: "pi-echo" }] },
+    ]);
   });
   it.each(["pi-read", "pi-read-direct"])(
     "refuses %s even when Pi offers that tool",

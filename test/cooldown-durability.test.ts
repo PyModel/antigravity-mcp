@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FileCooldownStore } from "../src/cooldown-store.js";
 import { CooldownRegistry } from "../src/quota.js";
+import { fakeAgy, makeDelegator, toolNamed } from "./support.js";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -200,6 +201,88 @@ it("keeps unverified observations local and does not replay them after storage r
   writer.save({ Pro: 600 }, 0);
   expect(writer.load()).toEqual({ Pro: 600 });
   expect(new FileCooldownStore(dir).load()).toEqual({ Pro: 600 });
+});
+
+it.each(["pending", "deferred", "peer clear", "initial outage"])(
+  "routes around a local reset during a failed marker scan (%s)",
+  async (phase) => {
+    const flash = "gemini-3.8-flash-high";
+    const pro = "gemini-3.1-pro-low";
+    const now = () => 1_000_000;
+    const store = new FileCooldownStore(dir);
+    const cooldowns = new CooldownRegistry(store, now);
+    const peer = new FileCooldownStore(dir);
+    const agy = fakeAgy({ answer: "ok" });
+    const { delegator } = makeDelegator({
+      spawn: agy.spawn,
+      cooldowns,
+      now,
+      accountQuota: async () => ({ available: false, reason: "offline" }),
+    });
+    const run = () =>
+      delegator.run({
+        tool: toolNamed("delegate"),
+        args: { prompt: "auto" },
+        cwd: "/repo",
+        timeoutSec: 60,
+      });
+    try {
+      if (phase === "initial outage") vi.mocked(readdirSync).mockImplementation(denied);
+      const publish = cooldowns.set(flash, 600, "model_backoff", cooldowns.observe(), true);
+      if (phase === "peer clear") peer.clear([flash]);
+      vi.mocked(readdirSync).mockImplementation(denied);
+      if (phase !== "deferred") publish?.();
+      const active = [{ model: flash, secondsLeft: 600 }];
+      expect(delegator.status().cooldowns).toEqual(phase === "initial outage" ? active : []);
+      const during = await run();
+      expect(during.model).toBe(pro);
+      expect(during.attempts).toEqual([expect.stringContaining("quota cooldown, 10m left")]);
+      vi.mocked(readdirSync).mockReset();
+      expect(peer.load()).toEqual({});
+      const survives = phase === "pending" || phase === "deferred";
+      expect(delegator.status().cooldowns).toEqual(survives ? active : []);
+      if (phase === "deferred") publish?.();
+      else store.save({}, now());
+      expect(peer.load()).toEqual(survives ? { [flash]: 1_600_000 } : {});
+      const recovered = survives ? pro : flash;
+      expect((await run()).model).toBe(recovered);
+      expect(agy.runs.map(agy.modelOf)).toEqual([pro, recovered]);
+    } finally {
+      delegator.shutdown();
+    }
+  },
+);
+
+it("allows automatic selection after an inaccessible direct reset expires despite an uncertain estimate", async () => {
+  const flash = "gemini-3.8-flash-high";
+  let time = 1_000_000;
+  const now = () => time;
+  const cooldowns = new CooldownRegistry(new FileCooldownStore(dir), now);
+  const observed = cooldowns.observe();
+  const agy = fakeAgy({ answer: "ok" });
+  const { delegator } = makeDelegator({
+    spawn: agy.spawn,
+    cooldowns,
+    now,
+    accountQuota: async () => ({ available: false, reason: "offline" }),
+  });
+  try {
+    vi.mocked(readdirSync).mockImplementation(denied);
+    cooldowns.set(flash, 60, "model_backoff", observed);
+    cooldowns.set(flash, 600, "estimate", observed);
+    time += 60_000;
+    const result = await delegator.run({
+      tool: toolNamed("delegate"),
+      args: { prompt: "auto" },
+      cwd: "/repo",
+      timeoutSec: 60,
+    });
+    expect(result.model).toBe(flash);
+    expect(result.attempts).toEqual([]);
+    expect(agy.runs.map(agy.modelOf)).toEqual([flash]);
+  } finally {
+    delegator.shutdown();
+  }
 });
 
 it.each(["EACCES", "ENOENT"])(
