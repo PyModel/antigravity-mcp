@@ -57,7 +57,6 @@ import {
   mergeSoftDeadlineWrapUp,
   MIN_WRAP_UP_BUDGET_SEC,
   SOFT_DEADLINE_WRAP_UP_PROMPT,
-  STEER_INTERRUPT_REASON,
   type InterruptedTurnError,
 } from "./soft-deadline.js";
 import {
@@ -66,6 +65,7 @@ import {
   foldQueuedSteersForStart,
   type SteerBox,
 } from "./steering.js";
+import { openInterruptibleTurn } from "./turn-interrupt.js";
 import type { UsageLedger } from "./usage.js";
 import { treeChanged, type TreeSnapshot } from "./worktree.js";
 
@@ -433,29 +433,13 @@ export async function executeManagedRun(
               deadline.begin();
             })
           : deadline;
-        const bindTurnSignal = () => {
-          const turnController = new AbortController();
-          const onOuterAbort = () => turnController.abort(ctx.signal.reason);
-          if (ctx.signal.aborted) turnController.abort(ctx.signal.reason);
-          else ctx.signal.addEventListener("abort", onOuterAbort, { once: true });
-          host.steers.setInterruptHook(ctx.runId, () => {
-            // Without a session there is nothing to continue: stopping now would lose the run.
-            if (turnController.signal.aborted || !capturedSessionId) return false;
-            turnController.abort(STEER_INTERRUPT_REASON);
-            return true;
+        const openTurn = (resumes?: string) =>
+          openInterruptibleTurn({
+            steers: host.steers,
+            runId: ctx.runId,
+            signal: ctx.signal,
+            ...(resumes ? { resumes } : {}),
           });
-          return {
-            signal: turnController.signal,
-            wasSteerInterrupted: () =>
-              turnController.signal.aborted &&
-              turnController.signal.reason === STEER_INTERRUPT_REASON &&
-              !ctx.signal.aborted,
-            cleanup: () => {
-              host.steers.setInterruptHook(ctx.runId, undefined);
-              ctx.signal.removeEventListener("abort", onOuterAbort);
-            },
-          };
-        };
         const networkRetry = { used: false };
         let childSpawned = false;
         const onTurnSpawn = (info: { pid: number; pgid?: number; logPath: string }) => {
@@ -469,7 +453,7 @@ export async function executeManagedRun(
         let result: Delegation;
         let turn1Completed = false;
         try {
-          const turn1 = bindTurnSignal();
+          const turn1 = openTurn(req.conversationId);
           try {
             result = await host.attemptWithInventoryRefresh(
               {
@@ -484,7 +468,11 @@ export async function executeManagedRun(
                 onModelChange,
                 route,
                 runId: ctx.runId,
-                onSessionId,
+                onSessionId: (id) => {
+                  turn1.sessionStarted(id);
+                  onSessionId(id);
+                },
+                onAttemptEnded: turn1.attemptEnded,
                 readOnlyPlan: plan,
                 readOnlyEnforced: Boolean(readOnly?.enforced),
                 before: beforeSnap,
@@ -510,7 +498,7 @@ export async function executeManagedRun(
             }
             result = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
           } finally {
-            turn1.cleanup();
+            turn1.close();
           }
           if (result.model) currentModel = result.model;
           turn1Completed = true;
@@ -683,13 +671,18 @@ export async function executeManagedRun(
                 lastStreamedText = "";
               }
             },
+            onTurnRejected: () => {
+              pendingScrubbed = "";
+              lastStreamedText = "";
+            },
             runTurn: async (steerText, sessionId, budget) => {
               pendingScrubbed = "";
               lastStreamedText = "";
               priorUsage = budget.spent;
               priorSteps += lastTurnSteps;
               lastTurnSteps = 0;
-              const turnN = bindTurnSignal();
+              const turnN = openTurn(sessionId);
+              let heard = false;
               try {
                 return await host.attemptWithInventoryRefresh(
                   {
@@ -710,6 +703,7 @@ export async function executeManagedRun(
                     runId: ctx.runId,
                     // Only the run's own conversation may name the run's session.
                     onSessionId: (id) => {
+                      heard = true;
                       if (id === sessionId) onSessionId(id);
                     },
                     readOnlyPlan: plan,
@@ -728,9 +722,10 @@ export async function executeManagedRun(
                   partialText: lastStreamedText,
                 });
                 if (!extracted.ok) throw turnErr;
-                return finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                const cut = finishDelegation(host.cfg, extracted.delegation, onScrubbedOutput);
+                return { ...cut, unheard: !heard && !lastTurnSteps && !lastStreamedText };
               } finally {
-                turnN.cleanup();
+                turnN.close();
               }
             },
           });

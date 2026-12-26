@@ -5,7 +5,7 @@
 import type { Delegation } from "./delegation-types.js";
 import { EMPTY_USAGE, type AgyUsage } from "./envelope.js";
 import { truncate } from "./runner-args.js";
-import { addUsage } from "./steering.js";
+import { addUsage, STEERED_INTERRUPT } from "./steering.js";
 import type { ToolDef } from "./tools.js";
 
 /** Minimum work budget (seconds) required before reserving a soft-deadline wrap-up window. */
@@ -163,7 +163,7 @@ export function extractInterruptedTurn(
       attempts,
       sessionId,
       timedOut: false,
-      finishedReason: "steered_interrupt",
+      finishedReason: STEERED_INTERRUPT,
       deniedActions: [],
       usage,
       usageKnown,

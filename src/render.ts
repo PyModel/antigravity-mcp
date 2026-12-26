@@ -77,6 +77,7 @@ export function renderDelegation(
   timeoutSec: number,
   nonce: string,
   updateNotice?: string,
+  redactOutput = true,
 ): string {
   const modelLabel =
     d.model ??
@@ -148,7 +149,9 @@ export function renderDelegation(
   if (denied) warnings.push(denied);
   if (d.wroteInReadOnlyMode) warnings.push(treeMovedWarning(d.readOnly));
   if (d.seatbeltDenials?.length) warnings.push(...renderSeatbeltDenialLines(d.seatbeltDenials));
-  if (d.writeSummary) warnings.push(...renderWriteSummaryLines(d.writeSummary));
+  if (d.writeSummary) {
+    warnings.push(...renderWriteSummaryLines(d.writeSummary, undefined, undefined, redactOutput));
+  }
 
   if (d.continuation && !d.continuation.resumed) {
     warnings.push(
@@ -440,6 +443,8 @@ export function renderFanout(
           { ...r.delegation, output: "", truncatedFrom: r.delegation.output.length },
           timeoutSec,
           nonce,
+          undefined,
+          cfg.redact,
         );
         return sum + sep + `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n`.length + empty.length;
       }
@@ -452,7 +457,7 @@ export function renderFanout(
   const bounded = clipFanoutLegOutputs(results, cfg.maxOutputChars, framingChars, cfg.redact);
   const parts = bounded.map((r) =>
     r.delegation
-      ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce)}`
+      ? `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n${renderDelegation(r.delegation, timeoutSec, nonce, undefined, cfg.redact)}`
       : `[${SERVER_NAME} ${nonce}] leg: ${r.label}\n[${SERVER_NAME} ${nonce}] failed: ${failureText(r.error ?? "Unknown failure", cfg).text}`,
   );
   return `${intro}${parts.join("\n\n")}`;

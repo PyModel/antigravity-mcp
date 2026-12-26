@@ -610,6 +610,7 @@ All optional, via environment variables:
 > configuration file and the same path with `.lock` in `write_paths`, with the other paths the run
 > needs: `.git/config` and `.git/config.lock`, or in a linked worktree or a submodule the path that
 > `git rev-parse --git-path config` prints. A named hook stays writable, the other hooks do not.
+> Moving or removing a checked-out submodule fails too, unless `write_paths` names its `.git` file.
 > With more than 100 submodules one lock covers their whole `modules` folder, so a commit in a
 > submodule fails too. The scope line of the report says when hooks and configuration could be
 > locked only in part; `AGY_WRITE_CONFINEMENT=require` refuses such a run. A backup leaves out git

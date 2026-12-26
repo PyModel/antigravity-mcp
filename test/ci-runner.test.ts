@@ -1,5 +1,16 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -478,6 +489,35 @@ describe("CI and upstream-sync workflow invariants", () => {
     expect(runTestsIdx).toBeGreaterThan(buildIdx);
     expect(checks).toContain("export AGY_E2E_SKIP_BUILD=1");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "check.sh does not install through a linked node_modules",
+    () => {
+      const base = tempDir("agy-check-link-");
+      const [shared, lane, bin] = ["shared", "lane", "bin"].map((name) => path.join(base, name));
+      for (const dir of [shared!, path.join(lane!, "scripts"), bin!]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      writeFileSync(path.join(shared!, "dep.js"), "used by another checkout");
+      symlinkSync(shared!, path.join(lane!, "node_modules"));
+      copyFileSync(
+        path.join(REPO_ROOT, "scripts/check.sh"),
+        path.join(lane!, "scripts", "check.sh"),
+      );
+      // As npm does: it empties the folder behind the path, then installs there.
+      const npm = '[ "$1" != ci ] || { rm -rf node_modules/*; mkdir -p node_modules; }';
+      for (const [name, body] of [
+        ["npm", npm],
+        ["node", "exit 0"],
+      ] as const) {
+        writeFileSync(path.join(bin!, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      }
+      const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+      execFileSync("bash", ["scripts/check.sh"], { cwd: lane!, env, stdio: "pipe" });
+      expect(readdirSync(shared!)).toEqual(["dep.js"]);
+      expect(lstatSync(path.join(lane!, "node_modules")).isSymbolicLink()).toBe(false);
+    },
+  );
 
   it("sync-agy-upstream.yml formats synced files before checking git status", () => {
     const sync = readFileSync(

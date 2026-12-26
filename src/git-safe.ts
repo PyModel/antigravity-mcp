@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   execFile,
+  spawn,
   type ChildProcess,
   type ExecFileException,
   type ExecFileOptionsWithStringEncoding,
@@ -13,6 +15,7 @@ import {
  */
 
 const CONFIG_TIMEOUT_MS = 10_000;
+const INDEX_TIMEOUT_MS = 10_000;
 const CONFIG_MAX_BUFFER = 16 * 1024 * 1024;
 
 /** For every command; enough alone for one that does not read file contents. */
@@ -33,10 +36,23 @@ export const SAFE_DIFF: readonly string[] = [
   NO_SUBMODULE_GIT,
 ];
 
+const runEnv = new AsyncLocalStorage<NodeJS.ProcessEnv>();
+
+/**
+ * Runs `work`, and all that it starts, with the git environment of the session that asked
+ * for it. In the shared daemon that is not the bridge's own, and its `GIT_CONFIG_GLOBAL` or
+ * `GIT_CONFIG_COUNT` can name the hooks that git executes for this session.
+ */
+export const withGitEnv = <T>(env: NodeJS.ProcessEnv | undefined, work: () => T): T =>
+  env ? runEnv.run(env, work) : work();
+
+/** The environment that git has in the session of the current run. */
+export const gitEnv = (): NodeJS.ProcessEnv => runEnv.getStore() ?? process.env;
+
 /** A partial clone would fetch a missing object with whatever command its remote names. */
 export function safeGitEnv(): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...gitEnv(),
     GIT_OPTIONAL_LOCKS: "0",
     GIT_NO_LAZY_FETCH: "1",
     GIT_ALLOW_PROTOCOL: "none",
@@ -157,4 +173,36 @@ export async function safeContentGit(
   if (entries === "timeout" || entries === "error") return undefined;
   const filters = withoutRepositoryFilters(entries);
   return filters && [...SAFE_GIT, ...filters];
+}
+
+/** The submodule folders in the index of `root`, or undefined when git fails. */
+export function submodulesIn(root: string): Promise<string[] | undefined> {
+  return new Promise((resolve) => {
+    const found: string[] = [];
+    let rest = "";
+    const child = spawn("git", [...SAFE_GIT, "ls-files", "-s", "-z"], {
+      cwd: root,
+      env: safeGitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const timer = setTimeout(() => child.kill("SIGKILL"), INDEX_TIMEOUT_MS);
+    timer.unref();
+    // Filtered as it streams: the index of a large repository can pass any buffer limit.
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      const fields = (rest + text).split("\0");
+      rest = fields.pop()!;
+      for (const field of fields) {
+        if (field.startsWith("160000 ")) found.push(field.slice(field.indexOf("\t") + 1));
+      }
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve(code === 0 && signal === null ? found : undefined);
+    });
+  });
 }

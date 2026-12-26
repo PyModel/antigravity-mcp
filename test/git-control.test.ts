@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -12,6 +13,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { controlLock, gitConfigState } from "../src/git-control.js";
+import { withGitEnv } from "../src/git-safe.js";
 import { renderWriteSummaryLines } from "../src/render-ops.js";
 import { combineSnapshots, snapshotTree, treeChanged } from "../src/worktree.js";
 import { createPreRunBackup } from "../src/write-backup.js";
@@ -63,6 +66,65 @@ describe("a change to what git executes is never reported as a clean run", () =>
     const seen = await watch(path.join(dir, "src"), () => plantHook(path.join(dir, ".git")));
     expect(seen.changed).toEqual([`added ${path.join(dir, ".git", "hooks", "pre-commit")}`]);
     expect(seen.treeChanged).toBe(true);
+  });
+
+  it("covers the repository that git finds behind a linked workspace", async () => {
+    const dir = repo();
+    const outer = repo();
+    const inPlain = path.join(scratch(), "link");
+    const inRepo = path.join(outer, "link");
+    for (const [i, link] of [inPlain, inRepo].entries()) {
+      symlinkSync(path.join(dir, "src"), link, "dir");
+      const hook = path.join(dir, ".git", "hooks", `hook-${i}`);
+      const seen = await watch(link, () => plantHook(path.join(dir, ".git"), `hook-${i}`));
+      expect(seen.changed, link).toEqual([`added ${hook}`]);
+      expect(seen.treeChanged, link).toBe(true);
+      expect((await controlLock([link])).paths.sort(), link).toEqual(
+        (await controlLock([path.join(dir, "src")])).paths.sort(),
+      );
+    }
+    // A link to the repository itself keeps the caller's spelling.
+    const whole = path.join(scratch(), "whole");
+    symlinkSync(dir, whole, "dir");
+    const seen = await watch(whole, () => plantHook(path.join(dir, ".git"), "last"));
+    expect(seen.changed).toEqual([`added ${path.join(".git", "hooks", "last")}`]);
+  });
+
+  it("locks the hooks and configuration of a bare repository", async () => {
+    const dir = path.join(scratch(), "bare");
+    git(scratch(), "clone", "-q", "--bare", repo(), dir);
+    const { paths, unknown } = await controlLock([dir]);
+    expect(paths).toEqual(
+      expect.arrayContaining(["config", "hooks"].map((f) => path.join(dir, f))),
+    );
+    expect(unknown).toBeUndefined();
+    const seen = await watch(dir, () => git(dir, "config", "alias.st", "!echo planted"));
+    expect(seen.changed).toEqual(["modified config"]);
+  });
+
+  it("locks what the `.git` of a checked-out submodule is or points with", async () => {
+    const dir = repo();
+    addSubmodule(dir, "absorbed");
+    // A clone that is added in place keeps its own git directory.
+    const own = path.join(dir, "own");
+    git(dir, "clone", "-q", repo(), own);
+    git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "./own", "own");
+    git(dir, "commit", "-q", "-m", "own");
+    git(own, "config", "core.hooksPath", "../shared-hooks");
+    for (const root of [dir, path.join(dir, "src")]) {
+      const { paths, unknown } = await controlLock([root]);
+      expect(paths, root).toEqual(
+        expect.arrayContaining([
+          path.join(dir, "absorbed", ".git"),
+          path.join(own, ".git", "hooks"),
+          path.join(own, ".git", "config"),
+        ]),
+      );
+      expect(paths, root).toContain(path.join(dir, "shared-hooks"));
+      // A commit in the submodule has to stay possible.
+      expect(paths, root).not.toContain(path.join(own, ".git"));
+      expect(unknown, root).toBeUndefined();
+    }
   });
 
   it("covers the shared repository of a linked worktree, and the files that point to it", async () => {
@@ -242,7 +304,7 @@ describe("a change to what git executes is never reported as a clean run", () =>
     const tree = (...control: { digest: string; unknown?: string }[]) => ({
       method: "git" as const,
       digest: "same",
-      control,
+      control: control.map((c) => ({ ...c, worktrees: {} })),
     });
     const late = { digest: "?", unknown: "late" };
     expect(treeChanged(tree(late, { digest: "a" }), tree(late, { digest: "b" }))).toBe(true);
@@ -342,6 +404,121 @@ describe("a change to what git executes is never reported as a clean run", () =>
     expect(started.treeChanged).toBe(true);
   });
 
+  it("knows the configuration that a new worktree gets from the worktree it is made in", async () => {
+    const dir = repo();
+    const at = (name: string) => path.join(path.dirname(dir), name);
+    git(dir, "config", "extensions.worktreeConfig", "true");
+    git(dir, "worktree", "add", "-q", at("lane"));
+    git(at("lane"), "config", "--worktree", "alias.own", "status");
+    // Git leaves this one out of the copy.
+    const common = path.join(dir, ".git");
+    writeFileSync(
+      path.join(common, "config.worktree"),
+      "[core]\n\tbare = true\n[alias]\n\tm = log\n",
+    );
+    const add = (name: string, from = common) =>
+      git(at("lane"), `--git-dir=${from}`, "worktree", "add", "-q", at(name));
+    for (const from of [path.join(common, "worktrees", "lane"), common]) {
+      const name = `from-${path.basename(from)}`;
+      const made = await watch(at("lane"), () => void add(name, from));
+      expect(
+        readFileSync(path.join(common, "worktrees", name, "config.worktree"), "utf8"),
+      ).toContain("alias");
+      expect(made.changed).toEqual([]);
+      expect(made.treeChanged).toBe(false);
+    }
+
+    // Two planted files that are equal do not vouch for each other.
+    const planted = ["one", "two"].map((name) =>
+      path.join(dir, ".git", "worktrees", name, "config.worktree"),
+    );
+    const seen = await watch(dir, () => {
+      for (const [i, file] of planted.entries()) {
+        add(["one", "two"][i]!);
+        writeFileSync(file, "[alias]\n\tst = !echo planted\n");
+      }
+    });
+    expect(seen.changed.sort()).toEqual(planted.map((file) => `added ${path.relative(dir, file)}`));
+  });
+
+  it("reports a copied configuration in a worktree that was already there", async () => {
+    const dir = repo();
+    const lane = path.join(path.dirname(dir), "lane");
+    git(dir, "worktree", "add", "-q", lane);
+    git(dir, "config", "extensions.worktreeConfig", "true");
+    const common = path.join(dir, ".git", "config.worktree");
+    writeFileSync(common, "[alias]\n\tst = !echo own\n");
+    const copy = path.join(".git", "worktrees", "lane", "config.worktree");
+    const seen = await watch(dir, () => copyFileSync(common, path.join(dir, copy)));
+    expect(seen.changed).toEqual([`added ${copy}`]);
+    expect(seen.treeChanged).toBe(true);
+    const gone = await watch(dir, () => rmSync(path.join(dir, copy)));
+    expect(gone.changed).toEqual([`deleted ${copy}`]);
+  });
+
+  it("looks past a folder that only has the file names of a repository", async () => {
+    const dir = repo();
+    const inner = path.join(dir, "inner");
+    for (const name of ["objects", "refs"]) mkdirSync(path.join(inner, name), { recursive: true });
+    writeFileSync(path.join(inner, "HEAD"), "a page title\n");
+    const seen = await watch(inner, () => plantHook(path.join(dir, ".git")));
+    expect(seen.changed).toEqual([`added ${path.join(dir, ".git", "hooks", "pre-commit")}`]);
+    expect((await controlLock([inner])).paths).toContain(path.join(dir, ".git", "hooks"));
+  });
+
+  it("knows a bare repository by every HEAD that git takes", async () => {
+    const dir = path.join(scratch(), "bare");
+    git(path.dirname(dir), "init", "-q", "--bare", dir);
+    for (const head of ["ref: refs/heads/none\n", "ABCDEF0123".repeat(4), "abcdef0123".repeat(4)]) {
+      writeFileSync(path.join(dir, "HEAD"), head);
+      expect((await controlLock([dir])).paths, head).toContain(path.join(dir, "hooks"));
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("does not wait for a pipe named HEAD", async () => {
+    const dir = path.join(repo(), "inner");
+    for (const name of ["objects", "refs"]) mkdirSync(path.join(dir, name), { recursive: true });
+    execFileSync("mkfifo", [path.join(dir, "HEAD")]);
+    expect((await controlLock([dir])).paths).toContain(path.join(dir, "..", ".git", "hooks"));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "visits a checkout once when links in the index lead back to it",
+    async () => {
+      const dir = repo();
+      const head = git(dir, "rev-parse", "HEAD");
+      writeFileSync(path.join(dir, ".gitmodules"), "");
+      for (const name of ["a", "b", "c", "d", "e"]) {
+        git(dir, "update-index", "--add", "--cacheinfo", `160000,${head},${name}`);
+        symlinkSync(".", path.join(dir, name));
+      }
+      const { paths, unknown } = await controlLock([dir]);
+      expect(unknown).toBeUndefined();
+      expect(paths).toContain(path.join(dir, ".git", "hooks"));
+    },
+  );
+
+  it("does not keep an answer that a broken session environment gave", async () => {
+    const plain = Buffer.from("[core]\n\tkept = 1\n");
+    const more = Buffer.from(`${plain.toString()}[branch "x"]\n\tdescription = note\n`);
+    const broken = { ...process.env, GIT_CONFIG_COUNT: "not a number" };
+    expect(await withGitEnv(broken, () => gitConfigState(plain))).toMatch(/^raw:/);
+    expect(await gitConfigState(plain)).toBe(await gitConfigState(more));
+  });
+
+  it("does not vouch for a workspace that a new repository was made around", async () => {
+    const base = scratch();
+    const inner = path.join(base, "inner");
+    mkdirSync(inner);
+    const seen = await watch(inner, () => {
+      git(base, "init", "-q");
+      plantHook(path.join(base, ".git"));
+    });
+    expect(seen.summary.reason).toMatch(/now belongs to another git repository/);
+    expect(seen.treeChanged).toBe(true);
+    expect((await watch(inner, () => {})).summary.reason).toBeUndefined();
+  });
+
   it("covers a hook in a huge hooks directory, and does not vouch for the files past the limit", async () => {
     const dir = repo();
     const shared = path.join(path.dirname(dir), "team-hooks");
@@ -403,6 +580,9 @@ describe("a change to what git executes is never reported as a clean run", () =>
     git(path.dirname(dir), "clone", "-q", "--bare", dir, origin);
     git(dir, "remote", "add", "origin", origin);
     git(dir, "push", "-q", "-u", "origin", "main");
+    // Git copies this file into every new worktree.
+    git(dir, "config", "extensions.worktreeConfig", "true");
+    git(dir, "config", "--worktree", "core.sparseCheckout", "false");
     const before = readFileSync(path.join(dir, ".git", "config"), "utf8");
     git(dir, "worktree", "add", "-q", path.join(path.dirname(dir), "old-lane"));
     const seen = await watch(dir, () => {
@@ -421,6 +601,16 @@ describe("a change to what git executes is never reported as a clean run", () =>
     expect(readFileSync(path.join(dir, ".git", "config"), "utf8")).not.toBe(before);
     expect(seen.changed).toEqual([]);
     expect(seen.treeChanged).toBe(false);
+  });
+
+  it("redacts a credential in the name of a changed file before the name is clipped", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    // The clip falls inside the token, so what is left of it no longer looks like one.
+    const name = `${"d/".repeat(140)}${token}`;
+    const file = { path: name, status: "added" as const, afterHash: "0".repeat(64) };
+    const text = renderWriteSummaryLines({ changedFiles: [file], totalChanged: 1 }).join("\n");
+    expect(text).toContain("redacted");
+    expect(text).not.toContain("ghp_");
   });
 
   it("names the dependency and build folders it did not scan", async () => {

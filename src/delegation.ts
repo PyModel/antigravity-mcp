@@ -6,6 +6,7 @@ import { resolveWriteLockKeys } from "./write-lock.js";
 import { PreAdmissionGates } from "./admission-gates.js";
 import { combineSnapshots, snapshotTree } from "./worktree.js";
 import { InvalidRequestError, type FailureKind } from "./failure.js";
+import { withGitEnv } from "./git-safe.js";
 import type { FaultEntry } from "./fault-log.js";
 import type { Effort, ModelInfo, ModelListError, ModelRegistry } from "./models.js";
 import {
@@ -73,6 +74,13 @@ import { dirsForRequest } from "./read-only-policy.js";
 import { UpstreamBreaker } from "./upstream-breaker.js";
 
 export type DelegatorStatus = ReturnType<Delegator["status"]>;
+interface DispatchOptions {
+  background?: boolean;
+  waitSec?: number;
+  keepAliveOnDisconnect?: () => boolean;
+  onDispatched?: (runId: string) => void;
+}
+
 /**
  * Runs a tool's prompt through agy with dual-lane priority admission, persistent
  * run lifecycle tracking, read-only/write confinement, per-run write diffs &
@@ -263,13 +271,13 @@ export class Delegator {
   /** Resumes one paused, interrupted, timed-out, or failed run from its checkpoint (`AG-22`). */
   resumeRun(req: ResumeSingleRequest): Promise<DispatchOutcome> {
     assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
-    return resumeSingleRun(this.resumeHost(), req);
+    return withGitEnv(req.client?.env, () => resumeSingleRun(this.resumeHost(), req));
   }
 
   /** Bulk-recovers paused/interrupted runs into the admission queue (`AG-22`). */
   resumeRuns(req: BulkResumeRequest): Promise<BulkResumeResult> {
     assertDepthAllowed(this.effectiveDepth(req.depthOverride), this.cfg.maxDelegationDepth);
-    return resumeBulkRuns(this.resumeHost(), req);
+    return withGitEnv(req.client?.env, () => resumeBulkRuns(this.resumeHost(), req));
   }
 
   /** Checks `AGY_ASK_MODEL` before bulk checkpoint dispatch so capable clients see the model form once. */
@@ -506,14 +514,13 @@ export class Delegator {
    * Primary execution entry point supporting synchronous, background (`background: true`),
    * and bounded-wait (`waitSec`) runs with persistent run IDs and deduplication.
    */
-  async dispatch(
+  dispatch(rawReq: DelegationRequest, opts: DispatchOptions = {}): Promise<DispatchOutcome> {
+    return withGitEnv(rawReq.client?.env, () => this.dispatchInSession(rawReq, opts));
+  }
+
+  private async dispatchInSession(
     rawReq: DelegationRequest,
-    opts: {
-      background?: boolean;
-      waitSec?: number;
-      keepAliveOnDisconnect?: () => boolean;
-      onDispatched?: (runId: string) => void;
-    } = {},
+    opts: DispatchOptions,
   ): Promise<DispatchOutcome> {
     const req = normalizeDelegationRequest(rawReq);
     assertJsonSchemaIsSendable(req.jsonSchema);
@@ -532,6 +539,7 @@ export class Delegator {
       maxTokens,
       maxCacheReadTokens,
       fingerprint,
+      workId,
     } = prepared;
     const depsList = this.preGates.validateDependencies(req.after, this.runs);
 
@@ -578,6 +586,7 @@ export class Delegator {
       idempotencyKey: req.idempotencyKey,
       retryFailed: req.retryFailed,
       fingerprint,
+      workId,
       lane,
       allowDuplicate: req.allowDuplicate,
     });
@@ -636,6 +645,7 @@ export class Delegator {
         ...(attempt !== undefined ? { attempt } : {}),
         ...(priorAttemptRunId ? { priorAttemptRunId } : {}),
         fingerprint,
+        workId,
         timeoutSec: req.timeoutSec,
         ...(depsList.length ? { after: depsList } : {}),
         maxTokens,

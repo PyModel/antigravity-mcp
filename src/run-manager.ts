@@ -100,6 +100,8 @@ export interface ManagedRunMeta {
   attempt?: number;
   priorAttemptRunId?: string;
   fingerprint?: string;
+  /** See `DispatchPlan.workId`. Only live runs are compared by it, so it is never saved. */
+  workId?: string;
   timeoutSec: number;
   after?: string[];
   maxTokens?: number;
@@ -124,6 +126,7 @@ export interface LiveRunHandle {
   record: RunRecord;
   deduplicated?: boolean;
   readonly client?: ClientSession;
+  readonly workId?: string;
   onRunning?: (model?: string) => void;
 }
 
@@ -185,6 +188,7 @@ export class RunManager {
     idempotencyKey?: string;
     retryFailed?: boolean;
     fingerprint?: string;
+    workId?: string;
     lane: Lane;
     allowDuplicate?: boolean;
     /** Replay only a delegate_many parent (true) or only a single delegation (default). */
@@ -537,6 +541,7 @@ export class RunManager {
       promise,
       record,
       ...(meta.client ? { client: meta.client } : {}),
+      ...(meta.workId ? { workId: meta.workId } : {}),
     };
     this.live.set(runId, handle);
     return handle;
