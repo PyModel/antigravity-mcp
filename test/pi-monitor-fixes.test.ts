@@ -366,10 +366,12 @@ describe("F4 & F6: daemon partition stability, multi-partition CLI, log sweep, a
   it("sweeps dead daemon metadata, sockets, empty logs, and aged crash logs while preserving live ones", () => {
     const dir = makeTemp("agy-f4-sweep-");
     const metaDir = path.join(dir, "daemon");
-    mkdirSync(metaDir, { recursive: true });
+    mkdirSync(metaDir, { recursive: true, mode: 0o700 });
+    const sockDir = path.join(dir, `agy-${process.getuid?.() ?? 0}`);
+    mkdirSync(sockDir, { recursive: true, mode: 0o700 });
     const now = Date.now();
 
-    const deadSock = path.join(dir, "dead12345678.sock");
+    const deadSock = path.join(sockDir, "000000000000.sock");
     writeFileSync(deadSock, "");
     writeDaemonMeta(path.join(metaDir, "0000000000000001.json"), {
       proto: DAEMON_PROTO_VERSION,

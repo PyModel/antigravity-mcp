@@ -17,6 +17,7 @@ import { parseNonceHeader } from "../hooks/parser.js";
 import { probeConfinement } from "../src/confine.js";
 import { loadConfig } from "../src/config.js";
 import {
+  connectOrStartDaemon,
   inspectDaemonPartitions,
   normalizeDaemonEnv,
   runDaemonCli,
@@ -570,12 +571,14 @@ echo '{"status":"SUCCESS","conversation_id":"s-other","response":"WRONG_AGY","nu
   it("CR3: sweepStaleDaemonFiles serializes removals behind the partition startup lock", () => {
     const dir = makeTemp("agy-cr3-lock-");
     const metaDir = path.join(dir, "daemon");
-    mkdirSync(metaDir, { recursive: true });
+    mkdirSync(metaDir, { recursive: true, mode: 0o700 });
+    const sockDir = path.join(dir, `agy-${process.getuid?.() ?? 0}`);
+    mkdirSync(sockDir, { recursive: true, mode: 0o700 });
     const key16 = "1111111111111111";
     const metaFile = path.join(metaDir, `${key16}.json`);
     const logFile = path.join(metaDir, `${key16}.log`);
     const lockDir = path.join(metaDir, `${key16}.lock`);
-    const sockFile = path.join(dir, "111111111111.sock");
+    const sockFile = path.join(sockDir, "111111111111.sock");
     writeFileSync(sockFile, "");
     writeFileSync(logFile, "");
     writeDaemonMeta(metaFile, {
@@ -757,7 +760,7 @@ echo '{"status":"SUCCESS","conversation_id":"s-other","response":"WRONG_AGY","nu
       PATH: "/usr/bin:/bin",
     };
     const metaDir = path.join(dir, "cache", "antigravity-mcp", "daemon");
-    mkdirSync(metaDir, { recursive: true });
+    mkdirSync(metaDir, { recursive: true, mode: 0o700 });
     writeFileSync(
       path.join(metaDir, "0000000000000099.json"),
       JSON.stringify({
@@ -809,5 +812,150 @@ echo '{"status":"SUCCESS","conversation_id":"s-other","response":"WRONG_AGY","nu
       }),
     ).toBe(1);
     expect(badErr.join("\n")).toContain("failed to inspect daemon directory");
+  });
+
+  it("CR2-1 & CR2-Arch1: attaching to existing proto-3 daemon retires caller's legacy proto-2 daemon and foreground start honors lock", async () => {
+    const dir = makeTemp("agy-cr2-attach-");
+    const binA = path.join(dir, "binA");
+    const binB = path.join(dir, "binB");
+    mkdirSync(binA);
+    mkdirSync(binB);
+    const agyA = path.join(binA, "agy");
+    writeFileSync(agyA, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const envA = {
+      ...process.env,
+      HOME: dir,
+      XDG_CACHE_HOME: path.join(dir, "cache"),
+      XDG_CONFIG_HOME: path.join(dir, "config"),
+      AGY_RUN_STORE_DIR: path.join(dir, "runs"),
+      AGY_UPDATE_CHECK: "off",
+      AGY_READ_ONLY_ENFORCEMENT: "off",
+      AGY_DAEMON_IDLE_SEC: "0",
+      PATH: `${binA}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`,
+    };
+    const envB = {
+      ...envA,
+      PATH: `${binB}${path.delimiter}${binA}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`,
+    };
+    // Start a proto-3 daemon under envA (foreground start acquires & releases startup lock).
+    const daemon3 = await startDaemonServer({ env: envA, entryPath: ENTRY_PATH });
+    liveDaemons.push(daemon3);
+    expect(existsSync(daemonPaths(daemon3.meta.configDigest, envA).lockDir)).toBe(false);
+
+    // Register a mock pre-upgrade proto-2 daemon under envB's distinct literal PATH.
+    const normB = normalizeDaemonEnv(envB, dir);
+    const digest2B = daemonConfigDigest(loadConfig(normB), envB, 2);
+    const paths2B = daemonPaths(digest2B, normB);
+    ensureSafeOwnerDir(path.dirname(paths2B.socketPath));
+    let retireCount = 0;
+    const srv2 = net.createServer((sock) => {
+      sock.on("error", () => {});
+      void readOneNdjsonLine(sock).then(async ({ line }) => {
+        const msg = JSON.parse(line) as { type?: string; proto?: number };
+        if (msg.type === "attach" && msg.proto === 2) retireCount += 1;
+        await writeNdjsonLine(sock, { ok: false, code: "version_mismatch_idle", message: "bye" });
+        sock.end();
+      });
+    });
+    await new Promise<void>((r) => srv2.listen(paths2B.socketPath, r));
+    writeDaemonMeta(paths2B.metaFile, {
+      proto: 2 as typeof DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      bootId: "proto2-b",
+      version: "2.15.2",
+      entryHash: "cccccccccccccccc",
+      configDigest: digest2B,
+      socketPath: paths2B.socketPath,
+      token: "g".repeat(64),
+      startedAt: Date.now(),
+    });
+    try {
+      const attached = await connectOrStartDaemon({ env: envB, entryPath: ENTRY_PATH });
+      attached.socket.destroy();
+      expect(attached.bootId).toBe(daemon3.meta.bootId);
+      const deadline = Date.now() + 2_000;
+      while (retireCount === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(retireCount).toBe(1);
+      // A second attach from the same PATH must NOT notify the legacy daemon again.
+      const attachedAgain = await connectOrStartDaemon({ env: envB, entryPath: ENTRY_PATH });
+      attachedAgain.socket.destroy();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(retireCount).toBe(1);
+    } finally {
+      await new Promise<void>((r) => srv2.close(() => r()));
+    }
+  });
+
+  it("CR2-2: formatStaleSkillsNotice bounds version list so install command survives 500-char header cap", () => {
+    const reports = Array.from({ length: 12 }, (_, i) => ({
+      target: `Agent${i}`,
+      skill: "antigravity-mcp",
+      state: "stale" as const,
+      installedVersion: `2.15.${i}-prerelease.longbuildidentifier.${i}`,
+    }));
+    const notice = formatStaleSkillsNotice(reports, "2.16.0")!;
+    expect(notice.length).toBeLessThan(300);
+    expect(notice).toContain("+9 more");
+    expect(notice).toContain("antigravity-mcp-install-skills");
+    const rec: RunRecord = {
+      runId: "run_cr2_2",
+      pid: process.pid,
+      state: "queued",
+      tool: "delegate",
+      lane: "read",
+      priority: "normal",
+      cwd: "/repo",
+      timeoutSec: 60,
+      enqueuedAt: 1_000,
+    };
+    expect(renderDetachedRun(rec, "nonce1", { updateNotice: notice })).toContain(
+      "antigravity-mcp-install-skills",
+    );
+  });
+
+  it("CR2-Arch2 & CR2-Arch4: sweep rejects foreign socket paths & writable metaDir, and Pi pruning skips live recycled PIDs", async () => {
+    if (process.platform === "win32") return;
+    const dir = makeTemp("agy-cr2-sec-");
+    const metaDir = path.join(dir, "cache", "antigravity-mcp", "daemon");
+    mkdirSync(metaDir, { recursive: true, mode: 0o700 });
+    const foreignSock = path.join(dir, "other-app.sock");
+    writeFileSync(foreignSock, "keep");
+    writeDaemonMeta(path.join(metaDir, "2222222222222222.json"), {
+      proto: DAEMON_PROTO_VERSION,
+      pid: 999_999_994,
+      bootId: "dead-foreign",
+      version: VERSION,
+      entryHash: "aaaaaaaaaaaaaaaa",
+      configDigest: "2".repeat(64),
+      socketPath: foreignSock,
+      token: "h".repeat(64),
+      startedAt: Date.now() - 10_000,
+    });
+    sweepStaleDaemonFiles(metaDir);
+    expect(existsSync(foreignSock)).toBe(true);
+
+    // Group/world-writable daemon dir is rejected by inspectDaemonPartitions without sweeping.
+    chmodSync(metaDir, 0o777);
+    const inv = await inspectDaemonPartitions(
+      { HOME: dir, XDG_CACHE_HOME: path.join(dir, "cache"), PATH: "/usr/bin:/bin" },
+      dir,
+    );
+    expect(inv.readError).toContain("group/world-writable");
+    chmodSync(metaDir, 0o700);
+
+    // Arch4: Pi pruneSessionArtifacts skips PID-matched files when childPid belongs to a live process.
+    const piHome = path.join(dir, "pi-home");
+    const app = path.join(piHome, "antigravity-cli");
+    mkdirSync(path.join(app, "log"), { recursive: true });
+    mkdirSync(path.join(app, "daemon"), { recursive: true });
+    const liveLog = path.join(app, "log", `acp-server-20261226-${process.pid}.log`);
+    const liveReg = path.join(app, "daemon", "cli_recycled.json");
+    writeFileSync(liveLog, "live");
+    writeFileSync(liveReg, JSON.stringify({ pid: process.pid }));
+    pruneSessionArtifacts(piHome, undefined, process.pid, Date.now());
+    expect(existsSync(liveLog)).toBe(true);
+    expect(existsSync(liveReg)).toBe(true);
   });
 });

@@ -155,9 +155,11 @@ export function formatStaleSkillsNotice(
 ): string | undefined {
   const stale = reports.filter((r) => r.state === "stale");
   if (!stale.length) return undefined;
-  const versions = [...new Set(stale.map((r) => r.installedVersion).filter(Boolean))];
+  const versions = [...new Set(stale.map((r) => r.installedVersion).filter(Boolean))] as string[];
+  const shown = versions.slice(0, 3).map((v) => (v.length > 24 ? `${v.slice(0, 21)}...` : v));
+  const extra = versions.length > shown.length ? `, +${versions.length - shown.length} more` : "";
   const targets = [...new Set(stale.map((r) => r.target))];
-  const fromLabel = versions.length ? ` (installed ${versions.join(", ")})` : "";
+  const fromLabel = shown.length ? ` (installed ${shown.join(", ")}${extra})` : "";
   const where =
     targets.length <= 2 ? ` in ${targets.join(", ")}` : ` in ${targets.length} locations`;
   return `bundled skills stale vs v${serverVersion}${fromLabel}${where} — run \`antigravity-mcp-install-skills\` to sync`;

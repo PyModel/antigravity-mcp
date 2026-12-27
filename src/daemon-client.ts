@@ -1,21 +1,12 @@
 import { spawn } from "node:child_process";
-import {
-  closeSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { delegationDepth, loadConfig, parseRoots, type Config } from "./config.js";
 import { cacheDir } from "./cooldown-store.js";
 import {
+  acquireStartupLock,
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
   daemonPaths,
@@ -39,8 +30,6 @@ import { startDaemonServer } from "./daemon-server.js";
 import { SERVER_NAME } from "./identity.js";
 import { VERSION } from "./server.js";
 
-const LOCK_STALE_MS = 15_000;
-const LOCK_WAIT_MS = 8_000;
 const SPAWN_READY_TIMEOUT_MS = 8_000;
 const HANDOFF_EXIT_WAIT_MS = 2_500;
 const RELATIVE_STORAGE_ENV_KEYS = [
@@ -190,65 +179,6 @@ async function sendControl(
   }
 }
 
-async function acquireStartupLock(lockDir: string): Promise<() => void> {
-  ensureSafeOwnerDir(path.dirname(lockDir));
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  while (true) {
-    try {
-      mkdirSync(lockDir, { mode: 0o700 });
-      try {
-        writeFileSync(
-          path.join(lockDir, "owner.json"),
-          JSON.stringify({ pid: process.pid, at: Date.now() }),
-          { mode: 0o600 },
-        );
-      } catch {
-        // best effort owner note
-      }
-      return () => {
-        try {
-          rmSync(lockDir, { recursive: true, force: true });
-        } catch {
-          // ignore
-        }
-      };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      // Check for stale lock from a dead process or aged > LOCK_STALE_MS.
-      let stale = false;
-      try {
-        const ownerRaw = readFileSync(path.join(lockDir, "owner.json"), "utf8");
-        const owner = JSON.parse(ownerRaw) as { pid?: number; at?: number };
-        if (
-          (typeof owner.pid === "number" && !isProcessAlive(owner.pid)) ||
-          (typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS)
-        ) {
-          stale = true;
-        }
-      } catch {
-        try {
-          const st = lstatSync(lockDir);
-          if (Date.now() - st.mtimeMs > LOCK_STALE_MS) stale = true;
-        } catch {
-          // lock vanished while checking
-        }
-      }
-      if (stale) {
-        try {
-          rmSync(lockDir, { recursive: true, force: true });
-        } catch {
-          // ignore race
-        }
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
-      }
-      await sleep(50);
-    }
-  }
-}
-
 function openBoundedLogFd(logFile: string): number {
   ensureSafeOwnerDir(path.dirname(logFile));
   try {
@@ -276,7 +206,7 @@ function spawnDetachedDaemon(
     AGY_DELEGATION_DEPTH: "0",
   };
   try {
-    const child = spawn(process.execPath, [entryPath, "daemon", "run"], {
+    const child = spawn(process.execPath, [entryPath, "daemon", "run", "--launcher-locked"], {
       detached: true,
       cwd: os.homedir(),
       stdio: ["ignore", logFd, logFd],
@@ -308,48 +238,6 @@ function legacyDaemonEnv(
     PATH: rawEnv.PATH,
     Path: rawEnv.Path,
   };
-}
-
-/**
- * Tells daemons of earlier protocols that a newer version took over. No client
- * attaches to them any more, and only an attach says so: an idle one exits at
- * once, a busy one after its last client and run. Without this it stays for its
- * idle time, which `AGY_DAEMON_IDLE_SEC=0` makes endless.
- */
-async function retirePreviousDaemon(
-  env: Record<string, string | undefined>,
-  entryPath: string,
-  rawEnv: Record<string, string | undefined> = env,
-): Promise<void> {
-  const cfg = loadConfig(env);
-  const entryHash = entryFileHash(entryPath, VERSION);
-  const legacyEnv = legacyDaemonEnv(env, rawEnv);
-  const envs = legacyEnv === env ? [env] : [legacyEnv, env];
-  for (let proto = DAEMON_PROTO_VERSION - 1; proto >= 1; proto -= 1) {
-    const seen = new Set<string>();
-    for (const candidateEnv of envs) {
-      try {
-        const configDigest = daemonConfigDigest(cfg, candidateEnv, proto);
-        if (seen.has(configDigest)) continue;
-        seen.add(configDigest);
-        const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
-        if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
-        const { socket } = await sendControl(meta, {
-          type: "attach",
-          proto,
-          token: meta.token,
-          version: VERSION,
-          configDigest,
-          clientDepth: 0,
-          entryHash,
-          clientCwd: process.cwd(),
-        });
-        socket.destroy();
-      } catch {
-        // Best-effort retirement of each prior protocol generation.
-      }
-    }
-  }
 }
 
 export interface AttachDaemonOptions {
@@ -490,12 +378,7 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const attempt = await tryAttach();
-      if (attempt.ok) {
-        if (rawEnv.PATH !== env.PATH || rawEnv.Path !== env.Path) {
-          await retirePreviousDaemon(env, entryPath, rawEnv).catch(() => {});
-        }
-        return attempt.attached;
-      }
+      if (attempt.ok) return attempt.attached;
       if (attempt.error) throw new Error(`Daemon attach refused (${attempt.error}).`);
       await sleep(50);
     }
@@ -637,6 +520,37 @@ export async function inspectDaemonPartitions(
   const cfg = loadConfig(normalized);
   const currentDigest = daemonConfigDigest(cfg, normalized);
   const metaDir = path.join(cacheDir(normalized), "daemon");
+  try {
+    const dirSt = lstatSync(metaDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+      return {
+        daemons: [],
+        unsupported: [],
+        readError: `Unsafe daemon directory (not a real directory): ${metaDir}`,
+      };
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (dirSt.uid !== process.getuid()) {
+        return {
+          daemons: [],
+          unsupported: [],
+          readError: `Refusing daemon directory owned by uid ${dirSt.uid}: ${metaDir}`,
+        };
+      }
+      if ((dirSt.mode & 0o022) !== 0) {
+        return {
+          daemons: [],
+          unsupported: [],
+          readError: `Refusing group/world-writable daemon directory: ${metaDir}`,
+        };
+      }
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { daemons: [], unsupported: [] };
+    }
+    return { daemons: [], unsupported: [], readError: (err as Error).message };
+  }
   sweepStaleDaemonFiles(metaDir);
   let names: string[];
   try {
@@ -860,10 +774,11 @@ export async function runDaemonCli(
     });
     const running = await startDaemonServer({
       env,
+      rawEnv,
       entryPath: opts.entryPath,
+      startupLockHeld: rest.includes("--launcher-locked"),
       onStopped: () => resolveStop(),
     });
-    void retirePreviousDaemon(env, opts.entryPath, rawEnv).catch(() => {});
     const stopNow = () => {
       void running.close({ force: true });
     };

@@ -489,6 +489,75 @@ const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
 const META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
 
 /**
+ * Acquires the per-partition startup lock directory with bounded waiting and
+ * stale-lock recovery. Shared by detached launcher startup and foreground
+ * `startDaemonServer` so neither can race with `sweepStaleDaemonFiles` or a
+ * concurrent replacement startup.
+ */
+export async function acquireStartupLock(
+  lockDir: string,
+  opts: { waitMs?: number; staleMs?: number } = {},
+): Promise<() => void> {
+  const waitMs = opts.waitMs ?? 8_000;
+  const staleMs = opts.staleMs ?? 15_000;
+  ensureSafeOwnerDir(path.dirname(lockDir));
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      try {
+        writeFileSync(
+          path.join(lockDir, "owner.json"),
+          JSON.stringify({ pid: process.pid, at: Date.now() }),
+          { mode: 0o600 },
+        );
+      } catch {
+        // best effort owner note
+      }
+      return () => {
+        try {
+          rmSync(lockDir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      let stale = false;
+      try {
+        const ownerRaw = readFileSync(path.join(lockDir, "owner.json"), "utf8");
+        const owner = JSON.parse(ownerRaw) as { pid?: number; at?: number };
+        if (
+          (typeof owner.pid === "number" && !isProcessAlive(owner.pid)) ||
+          (typeof owner.at === "number" && Date.now() - owner.at > staleMs)
+        ) {
+          stale = true;
+        }
+      } catch {
+        try {
+          const st = lstatSync(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
+        } catch {
+          // lock vanished while checking
+        }
+      }
+      if (stale) {
+        try {
+          rmSync(lockDir, { recursive: true, force: true });
+        } catch {
+          // ignore race
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+
+/**
  * Acquires the per-partition startup lock directory without blocking. Returns a
  * release callback on success or `null` when a startup or another sweep already
  * holds the partition lock.
@@ -537,6 +606,15 @@ export function sweepStaleDaemonFiles(
   const now = opts.now ?? Date.now();
   const orphanLogAgeMs = opts.orphanLogAgeMs ?? 24 * 60 * 60 * 1000;
   const lockStaleMs = opts.lockStaleMs ?? 15_000;
+  try {
+    const dirSt = lstatSync(metaDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return 0;
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (dirSt.uid !== process.getuid() || (dirSt.mode & 0o022) !== 0) return 0;
+    }
+  } catch {
+    return 0;
+  }
   let entries: string[];
   try {
     entries = readdirSync(metaDir);
@@ -597,17 +675,29 @@ export function sweepStaleDaemonFiles(
       } catch {
         // ignore
       }
-      if (process.platform !== "win32" && meta?.socketPath && meta.socketPath.endsWith(".sock")) {
+      if (process.platform !== "win32" && meta?.socketPath) {
         try {
-          const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
-          if (
-            sockSt &&
-            !sockSt.isSymbolicLink() &&
-            (sockSt.isSocket() || sockSt.isFile()) &&
-            (!process.getuid || sockSt.uid === process.getuid())
-          ) {
-            rmSync(meta.socketPath, { force: true });
-            removed += 1;
+          const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+          const expectedSocketName = `${key16.slice(0, 12)}.sock`;
+          const sockDir = path.dirname(meta.socketPath);
+          const sockDirSt = lstatSync(sockDir, { throwIfNoEntry: false });
+          const sockDirValid =
+            Boolean(sockDirSt) &&
+            !sockDirSt!.isSymbolicLink() &&
+            sockDirSt!.isDirectory() &&
+            (uid === undefined ||
+              (sockDirSt!.uid === uid && path.basename(sockDir) === `agy-${uid}`));
+          if (path.basename(meta.socketPath) === expectedSocketName && sockDirValid) {
+            const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
+            if (
+              sockSt &&
+              !sockSt.isSymbolicLink() &&
+              (sockSt.isSocket() || sockSt.isFile()) &&
+              (uid === undefined || sockSt.uid === uid)
+            ) {
+              rmSync(meta.socketPath, { force: true });
+              removed += 1;
+            }
           }
         } catch {
           // ignore
