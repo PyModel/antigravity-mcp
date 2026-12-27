@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.3](https://github.com/PyModel/antigravity-mcp/compare/v2.15.2...v2.15.3) (2026-12-27)
+
+### Bug Fixes
+
+* resolve streaming usage, daemon lifecycle, and Pi ACP issues ([#212](https://github.com/PyModel/antigravity-mcp/pull/212))
+
 ## [2.15.2](https://github.com/PyModel/antigravity-mcp/compare/v2.15.1...v2.15.2) (2026-12-26)
 
 ### Bug Fixes
