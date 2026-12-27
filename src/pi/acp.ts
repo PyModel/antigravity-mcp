@@ -113,6 +113,7 @@ async function converse<T>(
   const sessionId = inventory.sessionId;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 512)
     throw new PiError("Missing ACP session ID.");
+  workspace.recordSession(sessionId);
   const check = () => {
     workspace.checkAgent();
     workspace.checkPeers();
@@ -148,6 +149,7 @@ async function transport<T>(
     stdio: ["pipe", "pipe", "ignore"],
     ...agyProcessOptions,
   });
+  if (child.pid) workspace.recordPid(child.pid);
   const closed = new Promise<boolean>((resolve) => child.once("close", () => resolve(true)));
   let abort: () => void;
   const failed = new Promise<never>((_, reject) => {
@@ -169,10 +171,39 @@ async function transport<T>(
     }
   };
   process.once("exit", onExit);
+  let completedNormally = false;
   try {
-    return await Promise.race([converse(child, workspace, signal, run), failed]);
+    const result = await Promise.race([converse(child, workspace, signal, run), failed]);
+    completedNormally = true;
+    return result;
   } finally {
     signal.removeEventListener("abort", abort!);
+    // On POSIX, let `agy acp` exit cleanly on stdin EOF after a completed turn
+    // so it flushes its language server without SIGKILL crash dumps, then still
+    // run `stop()` to sweep any detached helpers in its process group. On
+    // Windows, keep signalling while the leader is alive so taskkill /T works.
+    if (
+      completedNormally &&
+      !signal.aborted &&
+      process.platform !== "win32" &&
+      child.exitCode === null &&
+      child.signalCode === null
+    ) {
+      try {
+        child.stdin.end();
+      } catch {
+        // ignore already-closed pipe
+      }
+      let graceTimer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        closed,
+        new Promise<void>((resolve) => {
+          graceTimer = setTimeout(resolve, 1_000);
+          graceTimer.unref?.();
+        }),
+      ]);
+      clearTimeout(graceTimer);
+    }
     let signalled = stop();
     child.stdin.destroy();
     child.stdout.destroy();

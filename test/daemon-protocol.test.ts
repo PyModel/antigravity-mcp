@@ -1,5 +1,15 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +17,7 @@ import { PassThrough } from "node:stream";
 import { normalizeDaemonEnv } from "../src/daemon-client.js";
 import { loadConfig } from "../src/config.js";
 import {
+  acquireStartupLock,
   clientRunEnv,
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
@@ -20,6 +31,7 @@ import {
   writeNdjsonLine,
   type DaemonMeta,
 } from "../src/daemon-protocol.js";
+import { currentProcessStartToken } from "../src/process-identity.js";
 
 describe("daemon-protocol", () => {
   const dirs: string[] = [];
@@ -239,5 +251,86 @@ describe("daemon-protocol", () => {
       client?.destroy();
       await new Promise<void>((r) => srv.close(() => r()));
     }
+  });
+
+  it("never steals a live sweep lock by age, while reclaiming dead or recycled sweep locks", async () => {
+    const dir = makeTmp();
+    const lockDir = path.join(dir, "0123456789abcdef.lock");
+    const ownerFile = path.join(lockDir, "owner.json");
+    const oldMs = Date.now() - 60_000;
+    const selfStart = currentProcessStartToken();
+
+    // Live sweep lock older than staleMs must NOT be reclaimed.
+    mkdirSync(lockDir, { mode: 0o700 });
+    writeFileSync(
+      ownerFile,
+      JSON.stringify({
+        pid: process.pid,
+        ...(selfStart ? { pidStart: selfStart } : {}),
+        kind: "sweep",
+        token: "sweep-live",
+        at: oldMs,
+      }),
+      { mode: 0o600 },
+    );
+    utimesSync(lockDir, new Date(oldMs), new Date(oldMs));
+    await expect(acquireStartupLock(lockDir, { waitMs: 120, staleMs: 50 })).rejects.toThrow(
+      /Timed out waiting for daemon startup lock/i,
+    );
+    expect(existsSync(lockDir)).toBe(true);
+    expect((JSON.parse(readFileSync(ownerFile, "utf8")) as { token?: string }).token).toBe(
+      "sweep-live",
+    );
+
+    // Dead sweep lock with a fresh timestamp IS reclaimed immediately.
+    writeFileSync(
+      ownerFile,
+      JSON.stringify({ pid: 999_999_995, kind: "sweep", token: "sweep-dead", at: Date.now() }),
+      { mode: 0o600 },
+    );
+    const releaseAfterDead = await acquireStartupLock(lockDir, { waitMs: 500, staleMs: 60_000 });
+    const reclaimed = JSON.parse(readFileSync(ownerFile, "utf8")) as {
+      pid?: number;
+      kind?: string;
+    };
+    expect(reclaimed.pid).toBe(process.pid);
+    expect(reclaimed.kind).toBe("startup");
+    releaseAfterDead();
+    expect(existsSync(lockDir)).toBe(false);
+
+    // Recycled PID sweep lock (live PID, mismatched pidStart) IS reclaimed immediately.
+    if (selfStart) {
+      mkdirSync(lockDir, { mode: 0o700 });
+      writeFileSync(
+        ownerFile,
+        JSON.stringify({
+          pid: process.pid,
+          pidStart: "recycled:0",
+          kind: "sweep",
+          token: "sweep-recycled",
+          at: Date.now(),
+        }),
+        { mode: 0o600 },
+      );
+      const releaseAfterRecycled = await acquireStartupLock(lockDir, {
+        waitMs: 500,
+        staleMs: 60_000,
+      });
+      expect((JSON.parse(readFileSync(ownerFile, "utf8")) as { kind?: string }).kind).toBe(
+        "startup",
+      );
+      releaseAfterRecycled();
+      expect(existsSync(lockDir)).toBe(false);
+    }
+
+    // Reclaimed startup lock: stale owner's late release must not remove the replacement lock.
+    const releaseFirst = await acquireStartupLock(lockDir, { waitMs: 500, staleMs: 50 });
+    const firstOwner = JSON.parse(readFileSync(ownerFile, "utf8")) as Record<string, unknown>;
+    writeFileSync(ownerFile, JSON.stringify({ ...firstOwner, at: oldMs }), { mode: 0o600 });
+    const releaseSecond = await acquireStartupLock(lockDir, { waitMs: 500, staleMs: 50 });
+    releaseFirst();
+    expect(existsSync(lockDir)).toBe(true);
+    releaseSecond();
+    expect(existsSync(lockDir)).toBe(false);
   });
 });

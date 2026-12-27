@@ -5,6 +5,7 @@ import { formatCliHelp, runUpdateCli } from "./cli-update.js";
 import { prepareCooldownRollback } from "./cooldown-store.js";
 import { loadConfig } from "./config.js";
 import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemon-client.js";
+import { isBenignDisconnectError } from "./daemon-protocol.js";
 import { FileFaultLog, faultsFile } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
 import { terminalSignIn } from "./pi/login.js";
@@ -15,24 +16,36 @@ const ENTRY_PATH = fileURLToPath(import.meta.url);
 function startDirectStdio(): void {
   const runtime = createServerRuntime();
   const transport = new StdioServerTransport();
-  // `serveStdio` speaks MCP 2026-07-28 (`server/discover`, stateless core,
-  // MRTR `input_required`) and backward-compatible 2025-11-25 (`initialize`)
-  // from one factory, and tears down cleanly when stdin reaches EOF.
-  const handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
-    transport,
-    onerror: (err) => {
-      console.error(`${SERVER_NAME} transport error:`, err);
-    },
-  });
+  let closing = false;
+  let handle: ReturnType<typeof serveStdio> | undefined;
   // Reap any detached agy children and abort any in-flight background update
   // fetch immediately once stdin closes so nothing outlives its client.
   const onPipeClose = () => {
-    void handle.close().finally(() => {
+    if (closing) return;
+    closing = true;
+    void handle?.close().finally(() => {
       runtime.shutdown();
     });
   };
+  // `serveStdio` speaks MCP 2026-07-28 (`server/discover`, stateless core,
+  // MRTR `input_required`) and backward-compatible 2025-11-25 (`initialize`)
+  // from one factory, and tears down cleanly when stdin reaches EOF.
+  handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
+    transport,
+    onerror: (err) => {
+      if (closing || process.stdout.destroyed || isBenignDisconnectError(err)) {
+        onPipeClose();
+        return;
+      }
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(`${SERVER_NAME} transport error: ${detail}`);
+    },
+  });
   process.stdin.once("end", onPipeClose);
   process.stdin.once("close", onPipeClose);
+  process.stdout.on("error", (err) => {
+    if (isBenignDisconnectError(err)) onPipeClose();
+  });
 }
 
 async function main(): Promise<void> {

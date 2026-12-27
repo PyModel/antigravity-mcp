@@ -24,8 +24,10 @@ import { TOOLS } from "./tools.js";
 import { SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./identity.js";
 import { VersionDriftMonitor } from "./bridge-identity.js";
 import {
+  defaultCanonicalSkillsDir,
   defaultSkillTargets,
   formatSkillsStatusLine,
+  formatStaleSkillsNotice,
   inspectInstalledSkills,
 } from "./skills-status.js";
 import { UpdateMonitor } from "./update.js";
@@ -147,11 +149,12 @@ export function createServerRuntime(
   });
 
   const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
+  const probeAbort = new AbortController();
   const ready: Promise<Delegator> = Promise.all([
     probeCapabilities(cfg.agyPath),
     cfg.readOnlyEnforcement === "off"
       ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off"))
-      : probeConfinement(process.platform, undefined, confineMode),
+      : probeConfinement(process.platform, undefined, confineMode, { signal: probeAbort.signal }),
   ]).then(([caps, confinement]) => {
     if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
       console.error(
@@ -190,6 +193,7 @@ export function createServerRuntime(
     if (stopped) return;
     stopped = true;
     unregisterShutdown();
+    probeAbort.abort();
     updateMonitor.stop();
     activeDelegator?.shutdown();
     removeLogDir();
@@ -198,8 +202,18 @@ export function createServerRuntime(
     runtimeOpts.installSignalHandlers === false ? () => {} : installShutdown(shutdown);
 
   const versionDrift = new VersionDriftMonitor();
+  const skillTargets = defaultSkillTargets(env);
+  const canonicalSkillsDir = defaultCanonicalSkillsDir(env);
   const inspectSkills = () =>
-    formatSkillsStatusLine(inspectInstalledSkills(VERSION, defaultSkillTargets(env)), VERSION);
+    formatSkillsStatusLine(
+      inspectInstalledSkills(VERSION, skillTargets, canonicalSkillsDir),
+      VERSION,
+    );
+  const staleSkillsNotice = () =>
+    formatStaleSkillsNotice(
+      inspectInstalledSkills(VERSION, skillTargets, canonicalSkillsDir),
+      VERSION,
+    );
 
   return {
     shutdown,
@@ -212,6 +226,7 @@ export function createServerRuntime(
         updateMonitor,
         versionDrift,
         inspectSkills,
+        staleSkillsNotice,
         faultLog,
         clientCtx,
       });
@@ -276,6 +291,7 @@ export interface BuildServerOptions {
   updateMonitor?: UpdateMonitor;
   versionDrift?: VersionDriftMonitor;
   inspectSkills?: () => string | undefined;
+  staleSkillsNotice?: () => string | undefined;
   env?: Record<string, string | undefined>;
   faultLog?: FaultLog;
   clientCtx?: McpClientContext;
@@ -344,6 +360,16 @@ function createMcpServerWithTools(
   // track announced notices per connection so each client gets its own one-time banner.
   const perConnectionNotices = Boolean(clientCtx?.keepAliveOnDisconnect);
   const seenNotices = new Set<string>();
+  const consumeSkillsNotice = options.staleSkillsNotice
+    ? () => {
+        const notice = options.staleSkillsNotice?.();
+        if (!notice) return undefined;
+        const key = `skills:${notice}`;
+        if (seenNotices.has(key)) return undefined;
+        seenNotices.add(key);
+        return notice;
+      }
+    : undefined;
   const consumeHeaderNotice = perConnectionNotices
     ? () => {
         const parts: string[] = [];
@@ -362,6 +388,8 @@ function createMcpServerWithTools(
             );
           }
         }
+        const skills = consumeSkillsNotice?.();
+        if (skills) parts.push(skills);
         return parts.join("; ") || undefined;
       }
     : undefined;
@@ -370,6 +398,7 @@ function createMcpServerWithTools(
     updateMonitor: options.updateMonitor,
     ...(options.versionDrift ? { versionDrift: options.versionDrift } : {}),
     ...(consumeHeaderNotice ? { consumeHeaderNotice } : {}),
+    ...(!consumeHeaderNotice && consumeSkillsNotice ? { consumeSkillsNotice } : {}),
     inspectSkills: options.inspectSkills,
     defaultCwd,
     ...(clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {}),

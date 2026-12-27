@@ -1,16 +1,32 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { Config } from "./config.js";
 import { cacheDir, renameAtomicSync } from "./cooldown-store.js";
 import { configDir } from "./preferences.js";
-import { readProcessStartToken } from "./process-identity.js";
+import { currentProcessStartToken, readProcessStartToken } from "./process-identity.js";
 import { runsDir } from "./run-store.js";
 
-/** 2: an attaching client also sends its environment. */
-export const DAEMON_PROTO_VERSION = 2;
+/**
+ * 2: an attaching client also sends its environment.
+ * 3: partition digest hashes the resolved agy executable (not raw PATH) and
+ *    the daemon pins AGY_PATH to that resolved binary.
+ */
+export const DAEMON_PROTO_VERSION = 3;
 export const MAX_HANDSHAKE_BYTES = 16 * 1024;
 /** Above what an OS lets a process start with, also after JSON escaping. */
 export const MAX_CLIENT_ENV_BYTES = 16 * 1024 * 1024;
@@ -75,11 +91,11 @@ export type DaemonClientHello =
       clientCwd: string;
       clientDepth: number;
     }
-  | { type: "status"; proto: typeof DAEMON_PROTO_VERSION; token: string }
-  | { type: "ping"; proto: typeof DAEMON_PROTO_VERSION; token: string }
+  | { type: "status"; proto: number; token: string }
+  | { type: "ping"; proto: number; token: string }
   | {
       type: "stop";
-      proto: typeof DAEMON_PROTO_VERSION;
+      proto: number;
       token: string;
       mode: "drain" | "force";
     };
@@ -127,10 +143,92 @@ function sortKeysDeep(value: unknown): unknown {
   return value;
 }
 
+const BENIGN_DISCONNECT_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END",
+]);
+
+/** True when a stdio/socket write failed only because the peer already disconnected. */
+export function isBenignDisconnectError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== "object" || depth > 4) return false;
+  const e = err as { code?: unknown; cause?: unknown };
+  if (typeof e.code === "string" && BENIGN_DISCONNECT_CODES.has(e.code)) return true;
+  return e.cause !== undefined && e.cause !== err
+    ? isBenignDisconnectError(e.cause, depth + 1)
+    : false;
+}
+
+/**
+ * Resolves `command` (either a path or bare executable name) to its canonical
+ * realpath on disk when executable, so daemons share a partition across hosts
+ * whose `PATH` strings differ while resolving to the same `agy` binary.
+ */
+export function resolveAgyExecutable(
+  command: string,
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  baseCwd: string = process.cwd(),
+): string {
+  const trimmed = command.trim();
+  if (!trimmed) return "";
+  const hasSep = trimmed.includes("/") || (platform === "win32" && trimmed.includes("\\"));
+  if (hasSep) {
+    const abs = path.resolve(baseCwd, trimmed);
+    try {
+      return realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  const delim = platform === "win32" ? ";" : ":";
+  const rawPath = platform === "win32" ? (env.PATH ?? env.Path ?? "") : (env.PATH ?? "");
+  const pathDirs = rawPath.split(delim).filter(Boolean);
+  let candidates: string[];
+  if (platform === "win32" && !path.extname(trimmed)) {
+    const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+      .split(";")
+      .filter(Boolean)
+      .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`));
+    candidates = [
+      ...new Set(exts.flatMap((ext) => [`${trimmed}${ext}`, `${trimmed}${ext.toLowerCase()}`])),
+    ];
+  } else {
+    candidates = [trimmed];
+  }
+  for (const dir of pathDirs) {
+    const resolvedDir = path.isAbsolute(dir) ? dir : path.resolve(baseCwd, dir);
+    for (const name of candidates) {
+      const full = path.join(resolvedDir, name);
+      try {
+        if (!statSync(full).isFile()) continue;
+        if (platform !== "win32") accessSync(full, fsConstants.X_OK);
+        try {
+          return realpathSync(full);
+        } catch {
+          return full;
+        }
+      } catch {
+        // not executable or absent here
+      }
+    }
+  }
+  return trimmed;
+}
+
 /**
  * Canonical digest partitioning daemons by effective security/runtime config and
  * storage roots. Excludes per-client `AGY_DELEGATION_DEPTH` and `AGY_DAEMON` so
  * nested children share the matching daemon while enforcing per-connection depth.
+ *
+ * Protocol >= 3 hashes the resolved `agy` executable rather than raw `PATH` so
+ * hosts with different shell `PATH` ordering still share one daemon (each client
+ * sends its own run environment on attach via `clientRunEnv`, while the daemon
+ * pins `AGY_PATH` to the resolved executable). Protocols 1 and 2 retain their
+ * historical shapes so upgrades retire pre-upgrade daemons cleanly.
  */
 export function daemonConfigDigest(
   cfg: Config,
@@ -138,17 +236,31 @@ export function daemonConfigDigest(
   proto: number = DAEMON_PROTO_VERSION,
 ): string {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
-  const canonical = sortKeysDeep({
-    // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
-    ...(proto > 1 ? { proto } : {}),
-    cfg: cfgWithoutMode,
-    cacheDir: path.resolve(cacheDir(env)),
-    configDir: path.resolve(configDir(env)),
-    runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
-    home: env.HOME ?? env.USERPROFILE ?? "",
-    pathEnv: env.PATH ?? "",
-    agyBin: env.AGY_BIN ?? "",
-  });
+  const canonical =
+    proto >= 3
+      ? sortKeysDeep({
+          // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
+          proto,
+          cfg: {
+            ...cfgWithoutMode,
+            agyPath: resolveAgyExecutable(cfgWithoutMode.agyPath, env),
+          },
+          cacheDir: path.resolve(cacheDir(env)),
+          configDir: path.resolve(configDir(env)),
+          runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
+          home: env.HOME ?? env.USERPROFILE ?? "",
+          agyBin: env.AGY_BIN ? resolveAgyExecutable(env.AGY_BIN, env) : "",
+        })
+      : sortKeysDeep({
+          ...(proto > 1 ? { proto } : {}),
+          cfg: cfgWithoutMode,
+          cacheDir: path.resolve(cacheDir(env)),
+          configDir: path.resolve(configDir(env)),
+          runsDir: path.resolve(cfg.runStoreDir ?? runsDir(env)),
+          home: env.HOME ?? env.USERPROFILE ?? "",
+          pathEnv: env.PATH ?? "",
+          agyBin: env.AGY_BIN ?? "",
+        });
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -323,6 +435,351 @@ export function readDaemonMeta(
   } catch {
     return null;
   }
+}
+
+/** Reads `DaemonMeta` for the highest supported protocol (`1..DAEMON_PROTO_VERSION`). */
+export function readAnySupportedDaemonMeta(metaFile: string): DaemonMeta | null {
+  for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
+    const meta = readDaemonMeta(metaFile, proto);
+    if (meta) return meta;
+  }
+  return null;
+}
+
+export interface UnsupportedNewerDaemonMeta {
+  proto: number;
+  pid?: number;
+  pidStart?: string;
+  version?: string;
+}
+
+/**
+ * Returns summary info when `metaFile` records a daemon protocol newer than
+ * this binary understands, so sweeps preserve it and CLI discovery reports it.
+ */
+export function readUnsupportedNewerDaemonMeta(
+  metaFile: string,
+): UnsupportedNewerDaemonMeta | null {
+  try {
+    const raw = JSON.parse(readFileSync(metaFile, "utf8")) as Record<string, unknown>;
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.proto !== "number" ||
+      !Number.isInteger(raw.proto) ||
+      raw.proto <= DAEMON_PROTO_VERSION
+    ) {
+      return null;
+    }
+    return {
+      proto: raw.proto,
+      ...(typeof raw.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0
+        ? { pid: raw.pid }
+        : {}),
+      ...(typeof raw.pidStart === "string" && raw.pidStart ? { pidStart: raw.pidStart } : {}),
+      ...(typeof raw.version === "string" && raw.version ? { version: raw.version } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
+const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
+const META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
+
+type PartitionLockKind = "startup" | "sweep";
+
+interface PartitionLockOwner {
+  pid?: number;
+  pidStart?: string;
+  kind?: PartitionLockKind;
+  token?: string;
+  at?: number;
+}
+
+function writePartitionLockOwner(
+  lockDir: string,
+  kind: PartitionLockKind,
+  requireOwner: boolean,
+): (() => void) | null {
+  const ownerFile = path.join(lockDir, "owner.json");
+  const token = randomBytes(8).toString("hex");
+  const pidStart = currentProcessStartToken();
+  const tmp = path.join(lockDir, `owner.${process.pid}.${token}.tmp`);
+  let wroteOwner = false;
+  try {
+    writeFileSync(
+      tmp,
+      JSON.stringify({
+        pid: process.pid,
+        ...(pidStart ? { pidStart } : {}),
+        kind,
+        token,
+        at: Date.now(),
+      }),
+      { encoding: "utf8", mode: 0o600 },
+    );
+    renameAtomicSync(tmp, ownerFile);
+    wroteOwner = true;
+  } catch {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // ignore
+    }
+    if (requireOwner) {
+      try {
+        rmSync(lockDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+  }
+  return () => {
+    if (wroteOwner) {
+      try {
+        const current = JSON.parse(readFileSync(ownerFile, "utf8")) as { token?: unknown };
+        if (typeof current.token === "string" && current.token !== token) return;
+      } catch {
+        // unreadable or already removed
+      }
+    }
+    try {
+      rmSync(lockDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  };
+}
+
+/**
+ * Acquires the per-partition startup lock directory with bounded waiting and
+ * stale-lock recovery. Shared by detached launcher startup and foreground
+ * `startDaemonServer` so neither can race with `sweepStaleDaemonFiles` or a
+ * concurrent replacement startup.
+ *
+ * A live `sweep` lock is never reclaimed by age alone so a slow or paused sweep
+ * cannot wake up and unlink a newly started replacement daemon's files.
+ */
+export async function acquireStartupLock(
+  lockDir: string,
+  opts: { waitMs?: number; staleMs?: number } = {},
+): Promise<() => void> {
+  const waitMs = opts.waitMs ?? 8_000;
+  const staleMs = opts.staleMs ?? 15_000;
+  ensureSafeOwnerDir(path.dirname(lockDir));
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      return writePartitionLockOwner(lockDir, "startup", false)!;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      let stale = false;
+      try {
+        const ownerRaw = readFileSync(path.join(lockDir, "owner.json"), "utf8");
+        const owner = JSON.parse(ownerRaw) as PartitionLockOwner;
+        const hasPid =
+          typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0;
+        if (hasPid && !isProcessAlive(owner.pid!, owner.pidStart)) {
+          stale = true;
+        } else if (
+          !(owner.kind === "sweep" && hasPid) &&
+          typeof owner.at === "number" &&
+          Date.now() - owner.at > staleMs
+        ) {
+          stale = true;
+        } else if (!hasPid && typeof owner.at !== "number") {
+          const st = lstatSync(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
+        }
+      } catch {
+        try {
+          const st = lstatSync(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
+        } catch {
+          // lock vanished while checking
+        }
+      }
+      if (stale) {
+        try {
+          rmSync(lockDir, { recursive: true, force: true });
+        } catch {
+          // ignore race
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+
+/**
+ * Acquires the per-partition startup lock directory without blocking. Returns a
+ * release callback on success or `null` when a startup or another sweep already
+ * holds the partition lock (or when owner metadata cannot be persisted).
+ */
+function tryAcquirePartitionLockSync(lockDir: string): (() => void) | null {
+  try {
+    mkdirSync(lockDir, { mode: 0o700 });
+  } catch {
+    return null;
+  }
+  return writePartitionLockOwner(lockDir, "sweep", true);
+}
+
+/**
+ * Best-effort cleanup of dead daemon metadata, stale POSIX sockets, empty
+ * orphan logs, and aged non-empty orphan logs in `metaDir`.
+ *
+ * Acquires each partition's startup lock before unlinking stale files and
+ * re-verifies metadata under the lock so concurrent replacement startup cannot
+ * lose its newly published metadata, socket, or log.
+ */
+export function sweepStaleDaemonFiles(
+  metaDir: string,
+  opts: {
+    skipKey16?: string;
+    now?: number;
+    orphanLogAgeMs?: number;
+    lockStaleMs?: number;
+  } = {},
+): number {
+  const now = opts.now ?? Date.now();
+  const orphanLogAgeMs = opts.orphanLogAgeMs ?? 24 * 60 * 60 * 1000;
+  const lockStaleMs = opts.lockStaleMs ?? 15_000;
+  try {
+    const dirSt = lstatSync(metaDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return 0;
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (dirSt.uid !== process.getuid() || (dirSt.mode & 0o022) !== 0) return 0;
+    }
+  } catch {
+    return 0;
+  }
+  let entries: string[];
+  try {
+    entries = readdirSync(metaDir);
+  } catch {
+    return 0;
+  }
+  const liveKeys = new Set<string>();
+  if (opts.skipKey16) liveKeys.add(opts.skipKey16);
+  let removed = 0;
+
+  for (const name of entries) {
+    const full = path.join(metaDir, name);
+    if (META_TMP_RE.test(name)) {
+      try {
+        const st = lstatSync(full);
+        if (st.isFile() && now - st.mtimeMs >= lockStaleMs) {
+          rmSync(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+    const m = HEX16_META_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1]!;
+    if (key16 === opts.skipKey16 || readUnsupportedNewerDaemonMeta(full)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const preMeta = readAnySupportedDaemonMeta(full);
+    if (preMeta && isProcessAlive(preMeta.pid, preMeta.pidStart)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const release = tryAcquirePartitionLockSync(path.join(metaDir, `${key16}.lock`));
+    if (!release) {
+      liveKeys.add(key16);
+      continue;
+    }
+    try {
+      // Re-verify under the partition startup lock so a replacement daemon
+      // published before we acquired the lock is never disturbed.
+      if (!lstatSync(full, { throwIfNoEntry: false })) continue;
+      if (readUnsupportedNewerDaemonMeta(full)) {
+        liveKeys.add(key16);
+        continue;
+      }
+      const meta = readAnySupportedDaemonMeta(full);
+      if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+        liveKeys.add(key16);
+        continue;
+      }
+      try {
+        rmSync(full, { force: true });
+        removed += 1;
+      } catch {
+        // ignore
+      }
+      if (process.platform !== "win32" && meta?.socketPath) {
+        try {
+          const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+          const expectedSocketName = `${key16.slice(0, 12)}.sock`;
+          const sockDir = path.dirname(meta.socketPath);
+          const sockDirSt = lstatSync(sockDir, { throwIfNoEntry: false });
+          const sockDirValid =
+            Boolean(sockDirSt) &&
+            !sockDirSt!.isSymbolicLink() &&
+            sockDirSt!.isDirectory() &&
+            (uid === undefined ||
+              (sockDirSt!.uid === uid && path.basename(sockDir) === `agy-${uid}`));
+          if (path.basename(meta.socketPath) === expectedSocketName && sockDirValid) {
+            const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
+            if (
+              sockSt &&
+              !sockSt.isSymbolicLink() &&
+              (sockSt.isSocket() || sockSt.isFile()) &&
+              (uid === undefined || sockSt.uid === uid)
+            ) {
+              rmSync(meta.socketPath, { force: true });
+              removed += 1;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+
+  for (const name of entries) {
+    const m = HEX16_LOG_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1]!;
+    if (liveKeys.has(key16)) continue;
+    const release = tryAcquirePartitionLockSync(path.join(metaDir, `${key16}.lock`));
+    if (!release) continue;
+    try {
+      if (lstatSync(path.join(metaDir, `${key16}.json`), { throwIfNoEntry: false })) continue;
+      const full = path.join(metaDir, name);
+      try {
+        const st = lstatSync(full);
+        if (!st.isFile()) continue;
+        if (st.size === 0 || now - st.mtimeMs >= orphanLogAgeMs) {
+          rmSync(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+    } finally {
+      release();
+    }
+  }
+  return removed;
 }
 
 export function isProcessAlive(pid: number, pidStart?: string): boolean {
