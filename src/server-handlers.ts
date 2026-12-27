@@ -13,7 +13,7 @@ import { redactDeep } from "./egress.js";
 import { InvalidRequestError } from "./failure.js";
 import type { FaultLog } from "./fault-log.js";
 import { completedFromRunRecord } from "./live-runs.js";
-import { isTerminalState, type RunRecord } from "./run-store.js";
+import { isTerminalState, PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
 import {
   formatToolFailureResponse,
   makeFailedToolResult,
@@ -148,6 +148,8 @@ export interface ToolHandlerOptions {
   versionDrift?: VersionDriftMonitor;
   /** Optional per-connection notice consumer for multiplexed daemon clients (`AG-21`). */
   consumeHeaderNotice?: () => string | undefined;
+  /** Optional one-time stale bundled-skills notice for direct stdio connections. */
+  consumeSkillsNotice?: () => string | undefined;
   inspectSkills?: () => string | undefined;
   defaultCwd?: () => Promise<string>;
   /** Explicit relative paths use the launch directory, even if MCP roots supply an omitted cwd. */
@@ -179,13 +181,28 @@ export function createToolHandler(
     isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text: string, delegationFailed = true): CallToolResult =>
     makeFailedToolResult(cfg, text, delegationFailed);
-  /** One-time header notices: a different version on disk first, then an npm update. */
+  /** One-time header notices: a different version on disk first, then npm update and stale skills. */
   const headerNotice = (): string | undefined =>
     options.consumeHeaderNotice
       ? options.consumeHeaderNotice()
-      : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()]
+      : [
+          options.versionDrift?.consumeHeaderNotice(),
+          options.updateMonitor?.consumeHeaderNotice(),
+          options.consumeSkillsNotice?.(),
+        ]
           .filter(Boolean)
           .join("; ") || undefined;
+  /** Determines persistence guidance from the actual owner of `rec`, not just the responding server. */
+  const detachedHostOpts = (
+    rec: RunRecord,
+    ownedLocally: boolean,
+  ): { daemonMode?: boolean; externalOwner?: boolean } => {
+    const daemon = options.daemonInfo?.();
+    if (ownedLocally) return { daemonMode: Boolean(daemon) };
+    if (daemon && rec.bootId && rec.bootId === daemon.bootId) return { daemonMode: true };
+    if (rec.bootId && rec.bootId === PROCESS_BOOT_ID) return { daemonMode: false };
+    return { externalOwner: true };
+  };
 
   const handle = async (
     args: Record<string, unknown>,
@@ -640,7 +657,6 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const dispatch = outcome.value;
-          const updateNotice = headerNotice();
           if (dispatch.kind === "detached") {
             return {
               content: [
@@ -651,7 +667,8 @@ export function createToolHandler(
                     queueLoad: dispatch.queueLoad,
                     queueBlocker: dispatch.queueBlocker,
                     deduplicated: dispatch.deduplicated,
-                    updateNotice,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(dispatch.record, true),
                     redact: cfg.redact,
                   }),
                 },
@@ -667,7 +684,8 @@ export function createToolHandler(
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice,
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact,
                     }),
                   },
@@ -705,7 +723,7 @@ export function createToolHandler(
                   delegation,
                   effectiveTimeoutSec,
                   nonce,
-                  updateNotice,
+                  headerNotice(),
                   cfg.redact,
                 ),
               },
@@ -735,7 +753,6 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const fanout = outcome.value;
-          const updateNotice = headerNotice();
           if (fanout.kind === "detached") {
             return {
               content: [
@@ -743,7 +760,8 @@ export function createToolHandler(
                   type: "text",
                   text: renderDetachedRun(fanout.record, nonce, {
                     deduplicated: fanout.deduplicated,
-                    updateNotice,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(fanout.record, true),
                     redact: cfg.redact,
                   }),
                 },
@@ -762,7 +780,8 @@ export function createToolHandler(
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice,
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact,
                     }),
                   },
@@ -786,7 +805,7 @@ export function createToolHandler(
           }
           const results = fanout.results;
           const parentRecord = delegator.recentRuns().find((r) => r.runId === fanout.runId);
-          const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice, fanout.runId);
+          const text = renderFanout(results, timeoutSec, nonce, cfg, headerNotice(), fanout.runId);
           const meta = parentRecord
             ? buildDelegationPluginMeta(parentRecord, cfg.redact)
             : undefined;
@@ -808,7 +827,6 @@ export function createToolHandler(
         );
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
-        const updateNotice = headerNotice();
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -819,7 +837,8 @@ export function createToolHandler(
                   queueLoad: dispatch.queueLoad,
                   queueBlocker: dispatch.queueBlocker,
                   deduplicated: dispatch.deduplicated,
-                  updateNotice,
+                  updateNotice: headerNotice(),
+                  ...detachedHostOpts(dispatch.record, true),
                   redact: cfg.redact,
                 }),
               },
@@ -835,7 +854,8 @@ export function createToolHandler(
                   type: "text",
                   text: renderDetachedRun(saved, nonce, {
                     deduplicated: true,
-                    updateNotice,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(saved, false),
                     redact: cfg.redact,
                   }),
                 },
@@ -867,7 +887,7 @@ export function createToolHandler(
           content: [
             {
               type: "text",
-              text: renderDelegation(delegation, timeoutSec, nonce, updateNotice, cfg.redact),
+              text: renderDelegation(delegation, timeoutSec, nonce, headerNotice(), cfg.redact),
             },
           ],
           ...(structured ? { structuredContent: structured } : {}),

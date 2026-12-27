@@ -524,7 +524,7 @@ export function taskPromptFromInput(input) {
 function parseMetaSegments(body, parsed) {
   for (const part of body.split(" | ")) {
     const seg = part.trim();
-    if (/^(deadline|last step): [0-9]+$/.test(seg)) {
+    if (/^(deadline|last step|steps): [0-9]+$/.test(seg)) {
       const value = Number(seg.split(": ")[1]);
       if (Number.isSafeInteger(value))
         parsed[seg.startsWith("deadline") ? "deadline" : "lastStep"] = value;
@@ -726,7 +726,7 @@ export function parseNonceHeader(rawText) {
       continue;
     }
     if (
-      /^(model|run|requested session|requested model|effort|resumed|steering|deadline|last step): /.test(
+      /^(model|run|requested session|requested model|effort|resumed|steering|deadline|last step|steps): /.test(
         body,
       )
     ) {
@@ -748,7 +748,10 @@ export function extractFencedOutput(rawText, nonce) {
   if (start < 0) return null;
   let end = lines.length;
   for (let i = lines.length - 1; i > start; i--) {
-    if (lines[i] === `[antigravity-mcp ${nonce}] --- agy output ends ---`) {
+    if (
+      lines[i] === `[antigravity-mcp ${nonce}] --- agy output ends ---` ||
+      lines[i] === `[antigravity-mcp ${nonce}] --- agy partial output ends ---`
+    ) {
       end = i;
       break;
     }

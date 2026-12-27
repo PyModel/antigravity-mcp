@@ -9,7 +9,7 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@2.15.2` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.15.3` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
@@ -366,7 +366,10 @@ daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
 agy gets the environment variables of the session that asked for the run, not those of
 the daemon. The temp directory is the exception: it is the daemon's. The model list, the
 account quota and the model choice that depends on it use the daemon's own environment,
-and all its sessions share them. Sessions with another `HOME` or `PATH` get another daemon.
+and all its sessions share them. Sessions with another `HOME`, or whose `PATH` or
+`AGY_PATH` resolves to a different `agy` executable, get another daemon; sessions whose
+`PATH` strings differ share one daemon only when they resolve to the same `agy` executable
+and all other partition settings match, pinning its `agy` binary to that resolved executable.
 An `idempotency_key` does not cover the environment: the same request with the same key
 returns the saved run, also from a session with other variables.
 

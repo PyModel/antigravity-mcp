@@ -304,12 +304,19 @@ describe("WarmSessions", () => {
 
     const ac = new AbortController();
     const seen: number[] = [];
+    const seenSteps: number[] = [];
     const second = warm.turn("conv-1", "/repo", "two", {
       timeoutMs: end === "timeout" ? 10 : TURN.timeoutMs,
       signal: ac.signal,
-      onProgress: (_, meta) => seen.push(meta!.tokens),
+      onProgress: (_, meta) => {
+        seen.push(meta!.tokens);
+        seenSteps.push(meta!.modelSteps ?? 0);
+      },
     });
-    s.emit(s.step("partial", { total_tokens: 130, input_tokens: 21, output_tokens: 11 }));
+    // Live agy 1.6.4 emits per-step usage on step_update (not cumulative across
+    // prior turns), so turn 2's step usage (30 < turn 1's 100) must be tracked
+    // directly without subtracting turn 1's cumulative total.
+    s.emit(s.step("partial", { total_tokens: 30, input_tokens: 20, output_tokens: 10 }));
     s.emit(s.step(" continued"));
     if (end === "exit") s.die();
     if (end === "abort") ac.abort();
@@ -317,6 +324,7 @@ describe("WarmSessions", () => {
       usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
     });
     expect(seen).toEqual([30, 30]);
+    expect(seenSteps).toEqual([1, 1]);
   });
 
   it("does not wipe usageSoFar when an intermediate turn lacks usage metadata", async () => {

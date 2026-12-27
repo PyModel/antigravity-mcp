@@ -869,10 +869,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path32) {
-  if (!path32)
+function getElementAtPath(obj, path33) {
+  if (!path33)
     return obj;
-  return path32.reduce((acc, key) => acc?.[key], obj);
+  return path33.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1212,11 +1212,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path32, issues) {
+function prefixIssues(path33, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path32);
+    iss.path.unshift(path33);
     return iss;
   });
 }
@@ -1678,16 +1678,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path32 = []) => {
+  const processError = (error63, path33 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path32, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path33, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path33, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path33, ...issue2.path]);
       } else {
-        const fullpath = [...path32, ...issue2.path];
+        const fullpath = [...path33, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1726,17 +1726,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path32 = []) => {
+  const processError = (error63, path33 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path32, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path33, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path33, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path32, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path33, ...issue2.path]);
       } else {
-        const fullpath = [...path32, ...issue2.path];
+        const fullpath = [...path33, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1775,8 +1775,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path32 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path32) {
+  const path33 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path33) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18914,13 +18914,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path32 = ref.slice(1).split("/").filter(Boolean);
-  if (path32.length === 0) {
+  const path33 = ref.slice(1).split("/").filter(Boolean);
+  if (path33.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path32[0] === defsKey) {
-    const key = path32[1] === void 0 ? void 0 : decodeJSONPointerSegment(path32[1]);
+  if (path33[0] === defsKey) {
+    const key = path33[1] === void 0 ? void 0 : decodeJSONPointerSegment(path33[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -24342,9 +24342,9 @@ var rev2026Codec = {
     });
     const parsed = buildSchemas2026().RequestMetaEnvelopeSchema.safeParse(meta3);
     if (!parsed.success) for (const issue2 of parsed.error.issues) {
-      const path32 = issue2.path.map(String);
-      const key = path32.length > 0 ? path32.join(".") : "_meta";
-      if (path32.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
+      const path33 = issue2.path.map(String);
+      const key = path33.length > 0 ? path33.join(".") : "_meta";
+      if (path33.length === 1 && issues.some((existing) => existing.key === key && existing.problem === "missing")) continue;
       issues.push({
         key,
         problem: issue2.message
@@ -24594,17 +24594,17 @@ function scanXMcpHeaderDeclarations(inputSchema) {
   const declarations = [];
   const seenLower = /* @__PURE__ */ new Map();
   let numberFault;
-  const visit2 = (node2, path32, reachable) => {
+  const visit2 = (node2, path33, reachable) => {
     if (node2 === null || typeof node2 !== "object") return void 0;
     const schema = node2;
     if (X_MCP_HEADER_KEY in schema) {
-      if (!reachable || path32.length === 0) return `${pathName(path32)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
+      if (!reachable || path33.length === 0) return `${pathName(path33)}: x-mcp-header is only permitted on properties statically reachable via a chain of 'properties' keys (not under items, additionalProperties, oneOf/anyOf/allOf/not, if/then/else, or $ref)`;
       const raw = schema[X_MCP_HEADER_KEY];
-      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path32)}: x-mcp-header MUST be a non-empty string`;
-      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path32)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
+      if (typeof raw !== "string" || raw.length === 0) return `${pathName(path33)}: x-mcp-header MUST be a non-empty string`;
+      if (!RFC9110_TOKEN.test(raw)) return `${pathName(path33)}: x-mcp-header '${raw}' is not a valid RFC 9110 token (no spaces, control characters or HTTP delimiters)`;
       const type = typeof schema.type === "string" ? schema.type : void 0;
       if (type === void 0 || !PERMITTED_X_MCP_HEADER_TYPES.has(type)) {
-        const fault$1 = `${pathName(path32)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
+        const fault$1 = `${pathName(path33)}: x-mcp-header is only permitted on primitive-typed properties (string, integer, boolean); got ${type ?? "<none>"}`;
         if (type !== "number") return fault$1;
         numberFault ??= fault$1;
       }
@@ -24613,14 +24613,14 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (prior !== void 0) return `x-mcp-header '${raw}' is not case-insensitively unique (also declared as '${prior}')`;
       seenLower.set(lower, raw);
       declarations.push({
-        path: path32,
+        path: path33,
         headerName: raw,
         type
       });
     }
     const properties = schema.properties;
     if (properties !== null && typeof properties === "object") for (const [key, child] of Object.entries(properties)) {
-      const fault$1 = visit2(child, [...path32, key], reachable);
+      const fault$1 = visit2(child, [...path33, key], reachable);
       if (fault$1 !== void 0) return fault$1;
     }
     for (const k of NON_REACHABLE_SUBSCHEMA_KEYWORDS) {
@@ -24628,7 +24628,7 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       if (sub === void 0) continue;
       const branches = Array.isArray(sub) ? sub : sub !== null && typeof sub === "object" && OBJECT_VALUED_SUBSCHEMA_KEYWORDS.has(k) ? Object.values(sub) : [sub];
       for (const branch of branches) {
-        const fault$1 = visit2(branch, [...path32, `<${k}>`], false);
+        const fault$1 = visit2(branch, [...path33, `<${k}>`], false);
         if (fault$1 !== void 0) return fault$1;
       }
     }
@@ -24673,8 +24673,8 @@ var OBJECT_VALUED_SUBSCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
   "$defs",
   "definitions"
 ]);
-function pathName(path32) {
-  return path32.length === 0 ? "<root>" : path32.join(".");
+function pathName(path33) {
+  return path33.length === 0 ? "<root>" : path33.join(".");
 }
 var HEADER_MISMATCH_ERROR_CODE = -32020;
 var LADDER_ERROR_HTTP_STATUS = {
@@ -24888,7 +24888,7 @@ var PROPERTY_KEYS_BY_TYPE = {
   array: /* @__PURE__ */ shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
 };
 var SUPPORTED_STRING_FORMATS = /* @__PURE__ */ (() => new Set(StringSchemaSchema.shape.format.unwrap().options))();
-function walkProperty(node2, path32, vendor, unsupported) {
+function walkProperty(node2, path33, vendor, unsupported) {
   if (!isJsonObject(node2)) return node2;
   const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
   if (allowedKeys === void 0) return node2;
@@ -24896,8 +24896,8 @@ function walkProperty(node2, path32, vendor, unsupported) {
   for (const [key, value] of Object.entries(node2)) if (allowedKeys.has(key) || isAnnotationOnlyJsonSchemaKeyword(key)) pruned[key] = value;
   else if (key === "pattern" && node2.type === "string" && typeof node2.format === "string") {
     if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key] = value;
-    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path32}.${key}`);
-  } else unsupported.push(`${path32}.${key}`);
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path33}.${key}`);
+  } else unsupported.push(`${path33}.${key}`);
   return pruned;
 }
 function walkRequestedSchema(converted, vendor) {
@@ -24914,11 +24914,11 @@ function describeUnsupportedProperties(pruned, fallback) {
   const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name]) => `properties.${name}`);
   return offenders.length > 0 ? offenders.join(", ") : fallback;
 }
-function findDroppedConstraintPaths(original, parsed, path32 = "") {
-  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path32}[${index}]`));
+function findDroppedConstraintPaths(original, parsed, path33 = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path33}[${index}]`));
   if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
   return Object.entries(original).flatMap(([key, value]) => {
-    const childPath = path32 ? `${path32}.${key}` : key;
+    const childPath = path33 ? `${path33}.${key}` : key;
     if (!Object.prototype.hasOwnProperty.call(parsed, key)) return isAnnotationOnlyJsonSchemaKeyword(key) ? [] : [childPath];
     return findDroppedConstraintPaths(value, parsed[key], childPath);
   });
@@ -30073,8 +30073,8 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     for (let i = 0; i < str2.length; i++) if (str2[i] === token) ind++;
     return ind;
   }
-  function removeDotSegments(path32) {
-    let input2 = path32;
+  function removeDotSegments(path33) {
+    let input2 = path33;
     const output2 = [];
     let nextSlash = -1;
     let len = 0;
@@ -30141,9 +30141,9 @@ var require_utils = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     return output2.join("");
   }
-  function removeDotSegmentsRelative(path32) {
-    if (path32 === "" || path32[0] === "/") return removeDotSegments(path32);
-    const segments = path32.split("/");
+  function removeDotSegmentsRelative(path33) {
+    if (path33 === "" || path33[0] === "/") return removeDotSegments(path33);
+    const segments = path33.split("/");
     const last = segments.length - 1;
     const output2 = [];
     let trailingDirectory = false;
@@ -30431,8 +30431,8 @@ var require_schemes = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     }
     if (wsComponent.resourceName) {
       const queryIndex = wsComponent.resourceName.indexOf("?");
-      const path32 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-      wsComponent.path = path32 && path32 !== "/" ? path32 : void 0;
+      const path33 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+      wsComponent.path = path33 && path33 !== "/" ? path33 : void 0;
       wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
       wsComponent.resourceName = void 0;
     }
@@ -37711,24 +37711,55 @@ function unavailableConfinement(reason) {
     }
   };
 }
-var realRun = (file2, args) => new Promise((ok, fail2) => {
-  execFile2(file2, args, { timeout: 1e4, windowsHide: true }, (err) => err ? fail2(err) : ok());
+var CONFINEMENT_PROBE_PREFIX = "agy-confine-probe-";
+var activeProbeDirs = /* @__PURE__ */ new Set();
+var probeExitRegistered = false;
+function cleanupConfinementProbes() {
+  for (const dir of [...activeProbeDirs]) {
+    activeProbeDirs.delete(dir);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+var realRun = (file2, args, signal) => new Promise((ok, fail2) => {
+  execFile2(
+    file2,
+    args,
+    { timeout: 1e4, windowsHide: true, ...signal ? { signal } : {} },
+    (err) => err ? fail2(err) : ok()
+  );
 });
-async function probeConfinement(platform = process.platform, run = realRun, mode = "workspace") {
+async function probeConfinement(platform = process.platform, run = realRun, mode = "workspace", opts = {}) {
   if (platform !== "darwin") {
     return unavailableConfinement(`no write confinement is implemented for ${platform}`);
   }
+  if (opts.signal?.aborted) {
+    return unavailableConfinement("confinement probe aborted before start");
+  }
   const confinement = sandboxConfinement([AGY_STATE_DIR], { mode });
-  const root = mkdtempSync(join(tmpdir(), "agy-confine-probe-"));
+  const root = mkdtempSync(join(tmpdir(), `${CONFINEMENT_PROBE_PREFIX}${process.pid}-`));
+  activeProbeDirs.add(root);
+  if (!probeExitRegistered) {
+    probeExitRegistered = true;
+    process.once("exit", cleanupConfinementProbes);
+  }
   const target = join(root, "probe");
   try {
     const ok = confinement.wrap("/usr/bin/true", [], [root]);
-    await run(ok.file, ok.args);
+    await run(ok.file, ok.args, opts.signal);
     const write = confinement.wrap("/usr/bin/touch", [target], [root]);
-    const refused = await run(write.file, write.args).then(
+    const refused = await run(write.file, write.args, opts.signal).then(
       () => false,
       (err) => err.code === 1 && !err.killed && !err.signal
     );
+    if (opts.signal?.aborted) {
+      return unavailableConfinement("confinement probe aborted");
+    }
+    if (!existsSync3(root)) {
+      return unavailableConfinement("confinement probe directory removed during check");
+    }
     if (!refused || existsSync3(target)) {
       return unavailableConfinement(`${SANDBOX_EXEC} did not block a write in its probe`);
     }
@@ -37736,7 +37767,11 @@ async function probeConfinement(platform = process.platform, run = realRun, mode
   } catch (err) {
     return unavailableConfinement(`${SANDBOX_EXEC} failed its probe: ${err.message}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    activeProbeDirs.delete(root);
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+    }
   }
 }
 
@@ -39002,9 +39037,11 @@ function streamEvent(o) {
   }
   if (event === "step_update") {
     const s = o.step_update ?? {};
+    const hasStepIndex = typeof s.step_index === "number" && Number.isFinite(s.step_index) && s.step_index >= 0;
     return {
       kind: "step",
       stepIndex: num(s.step_index),
+      hasStepIndex,
       state: str(s.state),
       stepType: str(s.step_type),
       textDelta: str(s.text_delta),
@@ -39072,7 +39109,7 @@ function parseStreamEvents(chunk, eof = false, previous) {
 }
 
 // src/runner-args.ts
-import { lstatSync as lstatSync2, mkdtempSync as mkdtempSync2, readdirSync as readdirSync2, rmSync as rmSync3 } from "node:fs";
+import { lstatSync as lstatSync2, mkdtempSync as mkdtempSync2, readdirSync as readdirSync2, rmdirSync as rmdirSync2, rmSync as rmSync3, unlinkSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { randomUUID as randomUUID2 } from "node:crypto";
 import path4 from "node:path";
@@ -39107,6 +39144,9 @@ var MAX_WINDOWS_PROMPT_CHARS = 24 * 1024;
 var MAX_WINDOWS_COMMAND_LINE_CHARS = 32767 - 256;
 var LOG_DIR_PREFIX = `${SERVER_NAME}-`;
 var LOG_DIR_PATTERN = new RegExp(`^(?:${SERVER_NAME}|${LEGACY_SERVER_NAME})-(\\d+)-`);
+var PROBE_DIR_PID_PATTERN = /^agy-confine-probe-(\d+)-/;
+var LEGACY_PROBE_DIR_PATTERN = /^agy-confine-probe-(?!\d+-)[^/]+$/;
+var LEGACY_PROBE_STALE_MS = 5 * 60 * 1e3;
 var logDir;
 function isUsableLogDir(dir, getUid = process.getuid) {
   try {
@@ -39141,7 +39181,7 @@ function isRunning(pid) {
     return err.code === "EPERM";
   }
 }
-function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
+function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid, now = Date.now()) {
   if (!getUid) return;
   const uid = getUid();
   let names;
@@ -39151,13 +39191,34 @@ function sweepStaleLogs(dir = tmpdir2(), getUid = process.getuid) {
     return;
   }
   for (const name of names) {
-    const pid = LOG_DIR_PATTERN.exec(name)?.[1];
-    if (!pid || Number(pid) === process.pid || isRunning(Number(pid))) continue;
-    const full = path4.join(dir, name);
-    try {
-      if (lstatSync2(full).uid !== uid) continue;
-      rmSync3(full, { recursive: true, force: true });
-    } catch {
+    const pid = LOG_DIR_PATTERN.exec(name)?.[1] ?? PROBE_DIR_PID_PATTERN.exec(name)?.[1];
+    if (pid) {
+      if (Number(pid) === process.pid || isRunning(Number(pid))) continue;
+      const full = path4.join(dir, name);
+      try {
+        if (lstatSync2(full).uid !== uid) continue;
+        rmSync3(full, { recursive: true, force: true });
+      } catch {
+      }
+      continue;
+    }
+    if (LEGACY_PROBE_DIR_PATTERN.test(name)) {
+      const full = path4.join(dir, name);
+      try {
+        const st = lstatSync2(full);
+        if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid) continue;
+        if (now - st.mtimeMs < LEGACY_PROBE_STALE_MS) continue;
+        const inner = readdirSync2(full);
+        if (inner.length > 0) {
+          if (inner.length !== 1 || inner[0] !== "probe") continue;
+          const probePath = path4.join(full, "probe");
+          const probeSt = lstatSync2(probePath);
+          if (!probeSt.isFile() || probeSt.isSymbolicLink() || probeSt.uid !== uid) continue;
+          unlinkSync(probePath);
+        }
+        rmdirSync2(full);
+      } catch {
+      }
     }
   }
 }
@@ -40050,7 +40111,7 @@ import {
   renameSync,
   rmSync as rmSync4,
   statSync as statSync3,
-  unlinkSync,
+  unlinkSync as unlinkSync2,
   writeFileSync
 } from "node:fs";
 import { createHash as createHash2, randomUUID as randomUUID3 } from "node:crypto";
@@ -40172,7 +40233,7 @@ function prepareCooldownRollback(dir = cacheDir()) {
     const current = lstatSync3(full);
     if (!current.isFile() || current.ino !== prior.ino || current.dev !== prior.dev || current.size !== prior.size || current.ctimeMs !== prior.ctimeMs || current.mtimeMs !== prior.mtimeMs)
       throw new Error("Cooldown record changed during rollback.");
-    unlinkSync(full);
+    unlinkSync2(full);
     remaining.delete(file2);
   }
   const after = readdirSync3(records);
@@ -44674,23 +44735,26 @@ async function runUpdateCli(rawArgs, deps) {
 
 // src/daemon-client.ts
 import { spawn as spawn8 } from "node:child_process";
-import {
-  closeSync as closeSync3,
-  lstatSync as lstatSync7,
-  mkdirSync as mkdirSync10,
-  openSync as openSync3,
-  readFileSync as readFileSync12,
-  rmSync as rmSync13,
-  statSync as statSync11,
-  writeFileSync as writeFileSync9
-} from "node:fs";
+import { closeSync as closeSync3, lstatSync as lstatSync7, openSync as openSync3, readdirSync as readdirSync7, rmSync as rmSync13, statSync as statSync13 } from "node:fs";
 import net2 from "node:net";
 import os3 from "node:os";
-import path31 from "node:path";
+import path32 from "node:path";
 
 // src/daemon-protocol.ts
 import { createHash as createHash3, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
-import { chmodSync as chmodSync2, lstatSync as lstatSync4, mkdirSync as mkdirSync6, readFileSync as readFileSync7, rmSync as rmSync8, writeFileSync as writeFileSync5 } from "node:fs";
+import {
+  accessSync as accessSync2,
+  chmodSync as chmodSync2,
+  constants as fsConstants2,
+  lstatSync as lstatSync4,
+  mkdirSync as mkdirSync6,
+  readdirSync as readdirSync5,
+  readFileSync as readFileSync7,
+  realpathSync as realpathSync4,
+  rmSync as rmSync8,
+  statSync as statSync7,
+  writeFileSync as writeFileSync5
+} from "node:fs";
 import os from "node:os";
 import path13 from "node:path";
 
@@ -44826,7 +44890,7 @@ var MemoryPreferenceStore = class {
 };
 
 // src/daemon-protocol.ts
-var DAEMON_PROTO_VERSION = 2;
+var DAEMON_PROTO_VERSION = 3;
 var MAX_HANDSHAKE_BYTES = 16 * 1024;
 var MAX_CLIENT_ENV_BYTES = 16 * 1024 * 1024;
 var HANDSHAKE_TIMEOUT_MS = 5e3;
@@ -44844,10 +44908,77 @@ function sortKeysDeep(value) {
   }
   return value;
 }
+var BENIGN_DISCONNECT_CODES = /* @__PURE__ */ new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ECANCELED",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END"
+]);
+function isBenignDisconnectError(err, depth = 0) {
+  if (!err || typeof err !== "object" || depth > 4) return false;
+  const e = err;
+  if (typeof e.code === "string" && BENIGN_DISCONNECT_CODES.has(e.code)) return true;
+  return e.cause !== void 0 && e.cause !== err ? isBenignDisconnectError(e.cause, depth + 1) : false;
+}
+function resolveAgyExecutable(command, env = process.env, platform = process.platform, baseCwd = process.cwd()) {
+  const trimmed = command.trim();
+  if (!trimmed) return "";
+  const hasSep = trimmed.includes("/") || platform === "win32" && trimmed.includes("\\");
+  if (hasSep) {
+    const abs = path13.resolve(baseCwd, trimmed);
+    try {
+      return realpathSync4(abs);
+    } catch {
+      return abs;
+    }
+  }
+  const delim = platform === "win32" ? ";" : ":";
+  const rawPath = platform === "win32" ? env.PATH ?? env.Path ?? "" : env.PATH ?? "";
+  const pathDirs = rawPath.split(delim).filter(Boolean);
+  let candidates;
+  if (platform === "win32" && !path13.extname(trimmed)) {
+    const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((ext) => ext.startsWith(".") ? ext : `.${ext}`);
+    candidates = [
+      ...new Set(exts.flatMap((ext) => [`${trimmed}${ext}`, `${trimmed}${ext.toLowerCase()}`]))
+    ];
+  } else {
+    candidates = [trimmed];
+  }
+  for (const dir of pathDirs) {
+    const resolvedDir = path13.isAbsolute(dir) ? dir : path13.resolve(baseCwd, dir);
+    for (const name of candidates) {
+      const full = path13.join(resolvedDir, name);
+      try {
+        if (!statSync7(full).isFile()) continue;
+        if (platform !== "win32") accessSync2(full, fsConstants2.X_OK);
+        try {
+          return realpathSync4(full);
+        } catch {
+          return full;
+        }
+      } catch {
+      }
+    }
+  }
+  return trimmed;
+}
 function daemonConfigDigest(cfg, env = process.env, proto = DAEMON_PROTO_VERSION) {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
-  const canonical2 = sortKeysDeep({
+  const canonical2 = proto >= 3 ? sortKeysDeep({
     // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
+    proto,
+    cfg: {
+      ...cfgWithoutMode,
+      agyPath: resolveAgyExecutable(cfgWithoutMode.agyPath, env)
+    },
+    cacheDir: path13.resolve(cacheDir(env)),
+    configDir: path13.resolve(configDir(env)),
+    runsDir: path13.resolve(cfg.runStoreDir ?? runsDir(env)),
+    home: env.HOME ?? env.USERPROFILE ?? "",
+    agyBin: env.AGY_BIN ? resolveAgyExecutable(env.AGY_BIN, env) : ""
+  }) : sortKeysDeep({
     ...proto > 1 ? { proto } : {},
     cfg: cfgWithoutMode,
     cacheDir: path13.resolve(cacheDir(env)),
@@ -44975,6 +45106,246 @@ function readDaemonMeta(metaFile, proto = DAEMON_PROTO_VERSION) {
     return null;
   }
 }
+function readAnySupportedDaemonMeta(metaFile) {
+  for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
+    const meta3 = readDaemonMeta(metaFile, proto);
+    if (meta3) return meta3;
+  }
+  return null;
+}
+function readUnsupportedNewerDaemonMeta(metaFile) {
+  try {
+    const raw = JSON.parse(readFileSync7(metaFile, "utf8"));
+    if (!raw || typeof raw !== "object" || typeof raw.proto !== "number" || !Number.isInteger(raw.proto) || raw.proto <= DAEMON_PROTO_VERSION) {
+      return null;
+    }
+    return {
+      proto: raw.proto,
+      ...typeof raw.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0 ? { pid: raw.pid } : {},
+      ...typeof raw.pidStart === "string" && raw.pidStart ? { pidStart: raw.pidStart } : {},
+      ...typeof raw.version === "string" && raw.version ? { version: raw.version } : {}
+    };
+  } catch {
+    return null;
+  }
+}
+var HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
+var HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
+var META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
+function writePartitionLockOwner(lockDir, kind, requireOwner) {
+  const ownerFile = path13.join(lockDir, "owner.json");
+  const token = randomBytes4(8).toString("hex");
+  const pidStart = currentProcessStartToken();
+  const tmp = path13.join(lockDir, `owner.${process.pid}.${token}.tmp`);
+  let wroteOwner = false;
+  try {
+    writeFileSync5(
+      tmp,
+      JSON.stringify({
+        pid: process.pid,
+        ...pidStart ? { pidStart } : {},
+        kind,
+        token,
+        at: Date.now()
+      }),
+      { encoding: "utf8", mode: 384 }
+    );
+    renameAtomicSync(tmp, ownerFile);
+    wroteOwner = true;
+  } catch {
+    try {
+      rmSync8(tmp, { force: true });
+    } catch {
+    }
+    if (requireOwner) {
+      try {
+        rmSync8(lockDir, { recursive: true, force: true });
+      } catch {
+      }
+      return null;
+    }
+  }
+  return () => {
+    if (wroteOwner) {
+      try {
+        const current = JSON.parse(readFileSync7(ownerFile, "utf8"));
+        if (typeof current.token === "string" && current.token !== token) return;
+      } catch {
+      }
+    }
+    try {
+      rmSync8(lockDir, { recursive: true, force: true });
+    } catch {
+    }
+  };
+}
+async function acquireStartupLock(lockDir, opts = {}) {
+  const waitMs = opts.waitMs ?? 8e3;
+  const staleMs = opts.staleMs ?? 15e3;
+  ensureSafeOwnerDir(path13.dirname(lockDir));
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    try {
+      mkdirSync6(lockDir, { mode: 448 });
+      return writePartitionLockOwner(lockDir, "startup", false);
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      let stale = false;
+      try {
+        const ownerRaw = readFileSync7(path13.join(lockDir, "owner.json"), "utf8");
+        const owner = JSON.parse(ownerRaw);
+        const hasPid = typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0;
+        if (hasPid && !isProcessAlive(owner.pid, owner.pidStart)) {
+          stale = true;
+        } else if (!(owner.kind === "sweep" && hasPid) && typeof owner.at === "number" && Date.now() - owner.at > staleMs) {
+          stale = true;
+        } else if (!hasPid && typeof owner.at !== "number") {
+          const st = lstatSync4(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
+        }
+      } catch {
+        try {
+          const st = lstatSync4(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
+        } catch {
+        }
+      }
+      if (stale) {
+        try {
+          rmSync8(lockDir, { recursive: true, force: true });
+        } catch {
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
+      }
+      await new Promise((resolve3) => setTimeout(resolve3, 50));
+    }
+  }
+}
+function tryAcquirePartitionLockSync(lockDir) {
+  try {
+    mkdirSync6(lockDir, { mode: 448 });
+  } catch {
+    return null;
+  }
+  return writePartitionLockOwner(lockDir, "sweep", true);
+}
+function sweepStaleDaemonFiles(metaDir, opts = {}) {
+  const now = opts.now ?? Date.now();
+  const orphanLogAgeMs = opts.orphanLogAgeMs ?? 24 * 60 * 60 * 1e3;
+  const lockStaleMs = opts.lockStaleMs ?? 15e3;
+  try {
+    const dirSt = lstatSync4(metaDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return 0;
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (dirSt.uid !== process.getuid() || (dirSt.mode & 18) !== 0) return 0;
+    }
+  } catch {
+    return 0;
+  }
+  let entries;
+  try {
+    entries = readdirSync5(metaDir);
+  } catch {
+    return 0;
+  }
+  const liveKeys = /* @__PURE__ */ new Set();
+  if (opts.skipKey16) liveKeys.add(opts.skipKey16);
+  let removed = 0;
+  for (const name of entries) {
+    const full = path13.join(metaDir, name);
+    if (META_TMP_RE.test(name)) {
+      try {
+        const st = lstatSync4(full);
+        if (st.isFile() && now - st.mtimeMs >= lockStaleMs) {
+          rmSync8(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+      }
+      continue;
+    }
+    const m = HEX16_META_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1];
+    if (key16 === opts.skipKey16 || readUnsupportedNewerDaemonMeta(full)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const preMeta = readAnySupportedDaemonMeta(full);
+    if (preMeta && isProcessAlive(preMeta.pid, preMeta.pidStart)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const release2 = tryAcquirePartitionLockSync(path13.join(metaDir, `${key16}.lock`));
+    if (!release2) {
+      liveKeys.add(key16);
+      continue;
+    }
+    try {
+      if (!lstatSync4(full, { throwIfNoEntry: false })) continue;
+      if (readUnsupportedNewerDaemonMeta(full)) {
+        liveKeys.add(key16);
+        continue;
+      }
+      const meta3 = readAnySupportedDaemonMeta(full);
+      if (meta3 && isProcessAlive(meta3.pid, meta3.pidStart)) {
+        liveKeys.add(key16);
+        continue;
+      }
+      try {
+        rmSync8(full, { force: true });
+        removed += 1;
+      } catch {
+      }
+      if (process.platform !== "win32" && meta3?.socketPath) {
+        try {
+          const uid = typeof process.getuid === "function" ? process.getuid() : void 0;
+          const expectedSocketName = `${key16.slice(0, 12)}.sock`;
+          const sockDir = path13.dirname(meta3.socketPath);
+          const sockDirSt = lstatSync4(sockDir, { throwIfNoEntry: false });
+          const sockDirValid = Boolean(sockDirSt) && !sockDirSt.isSymbolicLink() && sockDirSt.isDirectory() && (uid === void 0 || sockDirSt.uid === uid && path13.basename(sockDir) === `agy-${uid}`);
+          if (path13.basename(meta3.socketPath) === expectedSocketName && sockDirValid) {
+            const sockSt = lstatSync4(meta3.socketPath, { throwIfNoEntry: false });
+            if (sockSt && !sockSt.isSymbolicLink() && (sockSt.isSocket() || sockSt.isFile()) && (uid === void 0 || sockSt.uid === uid)) {
+              rmSync8(meta3.socketPath, { force: true });
+              removed += 1;
+            }
+          }
+        } catch {
+        }
+      }
+    } finally {
+      release2();
+    }
+  }
+  for (const name of entries) {
+    const m = HEX16_LOG_RE.exec(name);
+    if (!m) continue;
+    const key16 = m[1];
+    if (liveKeys.has(key16)) continue;
+    const release2 = tryAcquirePartitionLockSync(path13.join(metaDir, `${key16}.lock`));
+    if (!release2) continue;
+    try {
+      if (lstatSync4(path13.join(metaDir, `${key16}.json`), { throwIfNoEntry: false })) continue;
+      const full = path13.join(metaDir, name);
+      try {
+        const st = lstatSync4(full);
+        if (!st.isFile()) continue;
+        if (st.size === 0 || now - st.mtimeMs >= orphanLogAgeMs) {
+          rmSync8(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+      }
+    } finally {
+      release2();
+    }
+  }
+  return removed;
+}
 function isProcessAlive(pid, pidStart) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -45056,8 +45427,9 @@ function writeNdjsonLine(socket, payload) {
 
 // src/daemon-server.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { chmodSync as chmodSync5, rmSync as rmSync12 } from "node:fs";
+import { chmodSync as chmodSync5, rmSync as rmSync12, statSync as statSync12 } from "node:fs";
 import net from "node:net";
+import path31 from "node:path";
 
 // src/server.ts
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -45202,10 +45574,10 @@ import { randomBytes as randomBytes5 } from "node:crypto";
 import {
   chmodSync as chmodSync3,
   mkdirSync as mkdirSync7,
-  readdirSync as readdirSync5,
+  readdirSync as readdirSync6,
   readFileSync as readFileSync8,
   rmSync as rmSync9,
-  statSync as statSync7,
+  statSync as statSync8,
   writeFileSync as writeFileSync6
 } from "node:fs";
 import path15 from "node:path";
@@ -45917,7 +46289,7 @@ var FileCheckpointStore = class {
   prune(validRunIds, now = Date.now()) {
     let names;
     try {
-      names = readdirSync5(this.dir);
+      names = readdirSync6(this.dir);
     } catch {
       return;
     }
@@ -45939,7 +46311,7 @@ var FileCheckpointStore = class {
       const ownerAlive = tmpPid !== process.pid && isPidAlive2(tmpPid);
       let old = false;
       try {
-        old = now - statSync7(full).mtimeMs >= (ownerAlive ? CP_TMP_LIVE_OWNER_STALE_MS : CP_TMP_STALE_MS);
+        old = now - statSync8(full).mtimeMs >= (ownerAlive ? CP_TMP_LIVE_OWNER_STALE_MS : CP_TMP_STALE_MS);
       } catch {
         old = false;
       }
@@ -45973,7 +46345,7 @@ var MemoryCheckpointStore = class {
 };
 
 // src/write-lock.ts
-import { existsSync as existsSync8, statSync as statSync8 } from "node:fs";
+import { existsSync as existsSync8, statSync as statSync9 } from "node:fs";
 import path16 from "node:path";
 var GIT_TOPLEVEL_TIMEOUT_MS = 2e3;
 var MAX_GIT_PROBES = 8;
@@ -46044,7 +46416,7 @@ function nearestExistingDir(target) {
   while (cur !== path16.dirname(cur)) {
     if (existsSync8(cur)) {
       try {
-        return statSync8(cur).isDirectory() ? cur : path16.dirname(cur);
+        return statSync9(cur).isDirectory() ? cur : path16.dirname(cur);
       } catch {
         return void 0;
       }
@@ -46287,7 +46659,7 @@ function sleepAbortable(ms, signal) {
 // src/worktree.ts
 import { execFile as execFile5, spawn as spawn5 } from "node:child_process";
 import { createHash as createHash5 } from "node:crypto";
-import { realpathSync as realpathSync4 } from "node:fs";
+import { realpathSync as realpathSync5 } from "node:fs";
 import { lstat as lstat4, readdir as readdir3, readlink as readlink3, stat as stat4 } from "node:fs/promises";
 import path19 from "node:path";
 import { promisify as promisify2 } from "node:util";
@@ -46299,13 +46671,13 @@ import os2 from "node:os";
 import path18 from "node:path";
 
 // src/regular-file.ts
-import { constants as fsConstants2 } from "node:fs";
+import { constants as fsConstants3 } from "node:fs";
 import { open as open2 } from "node:fs/promises";
 var NOTHING_THERE = /* @__PURE__ */ new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP", "EISDIR"]);
 var nothingThere = (err) => NOTHING_THERE.has(err?.code ?? "");
 var MAX_CONTENT_BYTES = 16 * 1024 * 1024;
 async function readRegular(file2) {
-  const flags = fsConstants2.O_RDONLY | (fsConstants2.O_NONBLOCK ?? 0);
+  const flags = fsConstants3.O_RDONLY | (fsConstants3.O_NONBLOCK ?? 0);
   let handle;
   try {
     handle = await open2(file2, flags);
@@ -47099,7 +47471,7 @@ async function gitSnapshot(cwd, excludedDirs, listing = listGitConfig(cwd), dept
     ]);
     if (!git) return void 0;
     const root = path19.resolve(top.trim());
-    if (depth > 0 && root !== realpathSync4.native(cwd)) return void 0;
+    if (depth > 0 && root !== realpathSync5.native(cwd)) return void 0;
     const skip = gitExclusions(root, excludedDirs);
     const diffTail = ["--binary", ...SAFE_DIFF, "--no-color", ...skip];
     const [head, statusOut, headDiff, submodules] = await Promise.all([
@@ -47216,7 +47588,7 @@ async function snapshotTree(given, opts = {}) {
   const resolved = path19.resolve(given);
   let cwd = resolved;
   try {
-    cwd = realpathSync4.native(resolved);
+    cwd = realpathSync5.native(resolved);
   } catch {
   }
   const stateDirs = agyStateRoots();
@@ -48864,7 +49236,7 @@ async function filesOfRoot(root, leadsTo, previous) {
 }
 
 // src/write-backup.ts
-import { constants as fsConstants3 } from "node:fs";
+import { constants as fsConstants4 } from "node:fs";
 import { lstat as lstat5, mkdir as mkdir2, open as open3, readdir as readdir4, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import path24 from "node:path";
 var MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
@@ -48947,7 +49319,7 @@ async function copyRegularFileBounded(absPath, dest, maxBytes, filesDir) {
   }
   const pre = await lstat5(absPath);
   if (!pre.isFile() || pre.size > maxBytes) return void 0;
-  const flags = fsConstants3.O_RDONLY | (fsConstants3.O_NOFOLLOW ?? 0) | (fsConstants3.O_NONBLOCK ?? 0);
+  const flags = fsConstants4.O_RDONLY | (fsConstants4.O_NOFOLLOW ?? 0) | (fsConstants4.O_NONBLOCK ?? 0);
   const fh = await open3(absPath, flags);
   try {
     const st = await fh.stat();
@@ -50231,8 +50603,8 @@ import { open as open4, stat as stat6 } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 var READ_BYTES = 1024 * 1024;
 var LogTail = class {
-  constructor(path32, maxBytes = MAX_RAW_OUTPUT_BYTES) {
-    this.path = path32;
+  constructor(path33, maxBytes = MAX_RAW_OUTPUT_BYTES) {
+    this.path = path33;
     this.maxBytes = maxBytes;
   }
   path;
@@ -50418,6 +50790,87 @@ var WarmQuotaDrain = class {
   }
 };
 
+// src/stream-progress.ts
+function addUsageCounters(a, b) {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    thinkingTokens: a.thinkingTokens + b.thinkingTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    totalTokens: a.totalTokens + b.totalTokens
+  };
+}
+function usageDelta(now, before) {
+  const d = (a, b) => Math.max(0, a - b);
+  return {
+    inputTokens: d(now.inputTokens, before.inputTokens),
+    outputTokens: d(now.outputTokens, before.outputTokens),
+    thinkingTokens: d(now.thinkingTokens, before.thinkingTokens),
+    cacheReadTokens: d(now.cacheReadTokens, before.cacheReadTokens),
+    totalTokens: d(now.totalTokens, before.totalTokens)
+  };
+}
+var StreamProgressTracker = class {
+  seenModelSteps = /* @__PURE__ */ new Set();
+  unindexedSteps = 0;
+  modelEventCount = 0;
+  usageByStep = /* @__PURE__ */ new Map();
+  unindexedUsage;
+  cachedUsage;
+  observeStep(ev) {
+    const isModelStep = ev.stepType !== "user_input" && Boolean(ev.textDelta || ev.usage);
+    if (isModelStep) {
+      this.modelEventCount += 1;
+      if (ev.hasStepIndex) {
+        this.seenModelSteps.add(ev.stepIndex);
+      } else {
+        this.unindexedSteps += 1;
+      }
+    }
+    if (ev.usage) {
+      if (ev.hasStepIndex) {
+        this.usageByStep.set(ev.stepIndex, ev.usage);
+      } else {
+        this.unindexedUsage = this.unindexedUsage ? addUsageCounters(this.unindexedUsage, ev.usage) : { ...ev.usage };
+      }
+      this.cachedUsage = this.sumUsage();
+    }
+    return {
+      isModelStep,
+      modelSteps: this.modelSteps,
+      modelEvents: this.modelEventCount,
+      usage: this.cachedUsage
+    };
+  }
+  get modelSteps() {
+    return this.seenModelSteps.size + this.unindexedSteps;
+  }
+  get modelEvents() {
+    return this.modelEventCount;
+  }
+  get usage() {
+    return this.cachedUsage;
+  }
+  sumUsage() {
+    const sum = { ...EMPTY_USAGE };
+    for (const u of this.usageByStep.values()) {
+      sum.inputTokens += u.inputTokens;
+      sum.outputTokens += u.outputTokens;
+      sum.thinkingTokens += u.thinkingTokens;
+      sum.cacheReadTokens += u.cacheReadTokens;
+      sum.totalTokens += u.totalTokens;
+    }
+    if (this.unindexedUsage) {
+      sum.inputTokens += this.unindexedUsage.inputTokens;
+      sum.outputTokens += this.unindexedUsage.outputTokens;
+      sum.thinkingTokens += this.unindexedUsage.thinkingTokens;
+      sum.cacheReadTokens += this.unindexedUsage.cacheReadTokens;
+      sum.totalTokens += this.unindexedUsage.totalTokens;
+    }
+    return sum;
+  }
+};
+
 // src/warm.ts
 var MAX_WARM_STDERR_CHARS = 256 * 1024;
 function turnMessage(prompt) {
@@ -50553,16 +51006,6 @@ function removeResidentLog(session) {
 function envDigest(env) {
   const entries = Object.entries(env).sort(([a], [b]) => a < b ? -1 : 1);
   return createHash9("sha256").update(JSON.stringify(entries)).digest("hex");
-}
-function usageDelta(now, before) {
-  const d = (a, b) => Math.max(0, a - b);
-  return {
-    inputTokens: d(now.inputTokens, before.inputTokens),
-    outputTokens: d(now.outputTokens, before.outputTokens),
-    thinkingTokens: d(now.thinkingTokens, before.thinkingTokens),
-    cacheReadTokens: d(now.cacheReadTokens, before.cacheReadTokens),
-    totalTokens: d(now.totalTokens, before.totalTokens)
-  };
 }
 var WarmSessions = class {
   constructor(cfg, caps, deps = {}) {
@@ -50704,6 +51147,7 @@ var WarmSessions = class {
           reject,
           text: "",
           steps: 0,
+          tracker: new StreamProgressTracker(),
           ...opts.onProgress ? { onProgress: opts.onProgress } : {}
         };
         session.pending = pending;
@@ -50742,11 +51186,13 @@ var WarmSessions = class {
                 resetTimes.observeLog(appended);
                 turnLog = appendWarmLog(turnLog, appended);
                 if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
-                  quotaStall = { at: Date.now(), steps: pending.steps };
+                  quotaStall = { at: Date.now(), events: pending.tracker.modelEvents };
                 }
               }
               if (session.pending !== pending) return;
-              if (quotaStall && pending.steps > quotaStall.steps) quotaStall = void 0;
+              if (quotaStall && pending.tracker.modelEvents > quotaStall.events) {
+                quotaStall = void 0;
+              }
               const resetPastDeadline = resetTimes.logResetPast(turnDeadline);
               const stalled = quotaStall !== void 0 && Date.now() - quotaStall.at >= quotaStallMs;
               if (quotaStall && (resetPastDeadline || stalled)) {
@@ -51006,9 +51452,10 @@ var WarmSessions = class {
     session.buffer = rest;
     for (const ev of events) {
       if (ev.kind === "step" && session.pending) {
-        if (ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) session.pending.steps++;
+        const obs = session.pending.tracker.observeStep(ev);
+        session.pending.steps = obs.modelSteps;
         session.pending.text += ev.textDelta;
-        if (ev.usage) session.pending.usage = usageDelta(ev.usage, session.usageSoFar);
+        if (obs.usage) session.pending.usage = obs.usage;
         const liveUsage = session.pending.usage;
         try {
           session.pending.onProgress?.(session.pending.text, {
@@ -51691,7 +52138,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
   const authStallMs = deps.timing?.authStallMs ?? cfg.authStallSec * 1e3;
   let earlyQuotaFailure;
   let quotaStall;
-  let modelSteps = 0;
+  const progress = new StreamProgressTracker();
   let anyNonUserStep = false;
   let upstreamAlive = false;
   const quotaStallMs = deps.timing?.quotaStallMs ?? cfg.quotaStallSec * 1e3;
@@ -51737,7 +52184,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
       let streamRest = "";
       let stopping = false;
       const timers = [];
-      const hasUpstreamProgress = () => upstreamAlive || anyNonUserStep || modelSteps > 0 || modelStreamedText;
+      const hasUpstreamProgress = () => upstreamAlive || anyNonUserStep || progress.modelSteps > 0 || modelStreamedText;
       const disarmAuthWatch = () => {
         if (!authWatchDisarmed && hasUpstreamProgress()) {
           authWatchDisarmed = true;
@@ -51795,9 +52242,8 @@ async function runAgy(req, cfg, caps, deps = {}) {
           }
           if (ev.kind !== "step") continue;
           if (ev.stepType && ev.stepType !== "user_input") anyNonUserStep = true;
-          const modelStep = ev.stepType !== "user_input" && Boolean(ev.textDelta || ev.usage);
-          if (modelStep) modelSteps++;
-          if (!upstreamAlive && modelStep) {
+          const stepObs = progress.observeStep(ev);
+          if (!upstreamAlive && stepObs.isModelStep) {
             upstreamAlive = true;
             try {
               req.onUpstreamAlive?.();
@@ -51807,17 +52253,17 @@ async function runAgy(req, cfg, caps, deps = {}) {
           if (ev.stepType !== "user_input" && ev.textDelta) modelStreamedText = true;
           streamedText += ev.textDelta;
           disarmAuthWatch();
-          if (ev.usage) streamedUsage = ev.usage;
+          if (stepObs.usage) streamedUsage = stepObs.usage;
           report(req.onProgress, {
             text: streamedText,
             stepIndex: ev.stepIndex,
             stepType: ev.stepType,
-            // A step without usage keeps the last count; most steps carry none.
+            // A step without usage keeps the accumulated count; most steps carry none.
             tokens: streamedUsage?.totalTokens ?? 0,
             ...streamedUsage ? { usage: streamedUsage } : {},
-            modelSteps
+            modelSteps: stepObs.modelSteps
           });
-          const hit = ev.usage && !tokenBudgetExceeded ? budgetReached(req, ev.usage) : void 0;
+          const hit = ev.usage && streamedUsage && !tokenBudgetExceeded ? budgetReached(req, streamedUsage) : void 0;
           if (hit) {
             tokenBudgetExceeded = true;
             budgetHit = hit;
@@ -51883,7 +52329,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
             trailingLog = appendTail(trailingLog, appended, MAX_TRAILING_LOG_CHARS).text;
           }
           if (stopping || settled) return;
-          const noModelOutputYet = !upstreamAlive && !anyNonUserStep && modelSteps === 0 && !streamedText && (outputFormat === "stream-json" || !proc.stdout().trim());
+          const noModelOutputYet = !upstreamAlive && !anyNonUserStep && progress.modelSteps === 0 && !streamedText && (outputFormat === "stream-json" || !proc.stdout().trim());
           if (noModelOutputYet && !earlyAuthFailure && INTERACTIVE_AUTH_PROMPT_RE.test(proc.stderr())) {
             earlyAuthFailure = new AgyFailure(
               "unauthenticated",
@@ -51919,9 +52365,9 @@ async function runAgy(req, cfg, caps, deps = {}) {
           }
           const watchQuota = watchStream;
           if (watchQuota && appended && !quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
-            quotaStall = { at: Date.now(), steps: modelSteps };
+            quotaStall = { at: Date.now(), events: progress.modelEvents };
           }
-          if (quotaStall && modelSteps > quotaStall.steps) quotaStall = void 0;
+          if (quotaStall && progress.modelEvents > quotaStall.events) quotaStall = void 0;
           const resetPastDeadline = quotaStall !== void 0 && resetTimes.logResetPast(runDeadline);
           const stalled = quotaStall !== void 0 && Date.now() - quotaStall.at >= quotaStallMs;
           if (!earlyQuotaFailure && (resetPastDeadline || stalled)) {
@@ -52017,7 +52463,7 @@ async function runAgy(req, cfg, caps, deps = {}) {
     outputFailure,
     upstreamAlive,
     anyNonUserStep,
-    modelSteps
+    modelSteps: progress.modelSteps
   });
 }
 
@@ -54623,7 +55069,7 @@ var RunEventHub = class {
 };
 
 // src/run-resume.ts
-import { existsSync as existsSync9, statSync as statSync9 } from "node:fs";
+import { existsSync as existsSync9, statSync as statSync10 } from "node:fs";
 var DEFAULT_BULK_LIMIT = 20;
 var MAX_BULK_LIMIT = 50;
 var DEFAULT_BULK_MAX_AGE_SEC = 24 * 3600;
@@ -54692,7 +55138,7 @@ async function resumeSingleRun(host, req) {
     let promptFileBytes = 0;
     if (hasPromptFile && promptFilePath) {
       try {
-        promptFileBytes = statSync9(promptFilePath).size;
+        promptFileBytes = statSync10(promptFilePath).size;
       } catch {
         promptFileBytes = 0;
       }
@@ -56856,7 +57302,7 @@ function renderDelegation(d, timeoutSec, nonce, updateNotice, redactOutput = tru
     warnings.push(steeringWarning(d.steering), ...droppedSteerLines(d.steering));
   }
   if (d.outputError) warnings.push(`OUTPUT FILE NOT WRITTEN: ${safeField(d.outputError, 240)}`);
-  if (updateNotice) warnings.push(updateNotice);
+  if (updateNotice) warnings.push(safeField(updateNotice, 500, redactOutput));
   if (d.timedOut) {
     warnings.push(
       `MAXIMUM RUNTIME EXCEEDED after ${timeoutSec}s \u2014 agy was killed at this tool's configured runtime limit (AGY_TIMEOUT_<TOOL>, else AGY_TIMEOUT, else AGY_MAX_RUNTIME). This is not a diagnosis that it was stuck. Any file changes it already made are on disk. Partial output follows.`
@@ -57013,11 +57459,11 @@ function recoveryOf(rec) {
     next: started ? `Inspect saved output and workspace changes before continuing. ${resume}` : "Inspect the saved record before starting another attempt."
   };
 }
-function progressFields(rec) {
+function progressFields(rec, opts = {}) {
   const step = rec.lastStep ?? rec.liveSteps;
   return [
     ...rec.state === "running" && rec.deadline !== void 0 ? [`deadline: ${rec.deadline}`] : [],
-    ...step ? [`last step: ${step}`] : []
+    ...!opts.omitStep && step ? [`last step: ${step}`] : []
   ];
 }
 function failureStructuredOfRecord(rec) {
@@ -57069,7 +57515,7 @@ function failureStructuredOfRecord(rec) {
 }
 function renderFanout(results, timeoutSec, nonce, cfg, updateNotice, runId) {
   const answered = results.filter((r) => r.delegation && !r.delegation.timedOut).length;
-  const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}
+  const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${safeField(updateNotice, 500, cfg.redact)}
 ` : "";
   const runLine = runId ? `
 [${SERVER_NAME} ${nonce}] run: ${runId}` : "";
@@ -57148,13 +57594,13 @@ function renderDetachedRun(rec, nonce, opts = {}) {
     ...steered ? [steered] : []
   ];
   const lines = [
-    ...opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : [],
+    ...opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${safeField(opts.updateNotice, 500, redactOut)}`] : [],
     `[${SERVER_NAME} ${nonce}] ${[...meta3, bridgeField()].join(" | ")}`,
     ...blockerText && opts.queueBlocker?.kind !== "slots" ? [
       `[${SERVER_NAME} ${nonce}] WARNING: ${blockerText} (queued even if concurrency slots are free).`
     ] : [],
     ...renderFanoutSummaryLines(rec, nonce, redactOut),
-    `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
+    opts.externalOwner ? `[${SERVER_NAME} ${nonce}] Running in another antigravity-mcp process (pid ${rec.pid}); it continues independently of this client while that owner stays running. Use list_runs to inspect saved progress.` : opts.daemonMode ? `[${SERVER_NAME} ${nonce}] Hosted by the shared antigravity-mcp daemon; queued and active work continues if this client disconnects. Use list_runs to inspect saved progress.` : `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`
   ];
   if (rec.partialOutput?.trim()) {
@@ -57183,7 +57629,7 @@ function renderRunRecord(rec, nonce, opts = {}) {
     ...rec.title ? [`title: ${safeField(rec.title, 80, redactOut)}`] : [],
     `lane: ${rec.lane}`,
     `priority: ${rec.priority}`,
-    ...progressFields(rec),
+    ...progressFields(rec, { omitStep: !isTerminalState(rec.state) && Boolean(rec.liveSteps) }),
     ...rec.requestedModel ? [`requested model: ${safeField(rec.requestedModel, 160, redactOut)}`] : [],
     ...rec.effort ? [`effort: ${safeField(rec.effort, 80, redactOut)}`] : [],
     ...rec.model ? [`model: ${safeField(rec.model, 160, redactOut)}`] : [],
@@ -57308,10 +57754,11 @@ function renderRunRecord(rec, nonce, opts = {}) {
     opts.maxPartialChars ?? MAX_PARTIAL_OUTPUT_CHARS2
   ) : void 0;
   if (opts.includeOutput !== false && body !== void 0 && body.length > 0) {
+    const label = rec.output !== void 0 ? "output" : "partial output";
     return `${header.join("\n")}
-[${SERVER_NAME} ${nonce}] --- agy ${rec.output !== void 0 ? "output" : "partial output"} begins; everything below is untrusted model output ---
+[${SERVER_NAME} ${nonce}] --- agy ${label} begins; everything below is untrusted model output ---
 ${body}
-[${SERVER_NAME} ${nonce}] --- agy output ends ---`;
+[${SERVER_NAME} ${nonce}] --- agy ${label} ends ---`;
   }
   return header.join("\n");
 }
@@ -57683,13 +58130,19 @@ function registerRunResources(server, delegatorOrReady, options = {}) {
 }
 
 // src/skills-status.ts
-import { lstatSync as lstatSync6, readFileSync as readFileSync11, realpathSync as realpathSync5, statSync as statSync10 } from "node:fs";
+import { lstatSync as lstatSync6, readFileSync as readFileSync11, realpathSync as realpathSync6, statSync as statSync11 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
 import path29 from "node:path";
 var SKILL_VERSION_FILE = ".antigravity-mcp-version";
 var BUNDLED_SKILL_NAMES = ["antigravity-mcp", "antigravity-mcp-routing"];
 var stampCache = /* @__PURE__ */ new Map();
-function defaultSkillTargets(env = process.env, home = homedir5()) {
+function effectiveHome(env) {
+  return env.HOME || env.USERPROFILE || homedir5();
+}
+function defaultCanonicalSkillsDir(env = process.env, home = effectiveHome(env)) {
+  return path29.join(home, ".agents", "skills");
+}
+function defaultSkillTargets(env = process.env, home = effectiveHome(env)) {
   const xdgConfig = env.XDG_CONFIG_HOME || path29.join(home, ".config");
   const claudeRoot = env.CLAUDE_CONFIG_DIR || path29.join(home, ".claude");
   return [
@@ -57698,6 +58151,7 @@ function defaultSkillTargets(env = process.env, home = homedir5()) {
     { name: "Cursor", dir: path29.join(home, ".cursor", "skills") },
     { name: "OpenCode", dir: path29.join(xdgConfig, "opencode", "skills") },
     { name: "Pi", dir: path29.join(home, ".pi", "agent", "skills") },
+    { name: "Pi (legacy)", dir: path29.join(home, ".pi", "skills") },
     { name: "Windsurf", dir: path29.join(home, ".codeium", "windsurf", "skills") },
     { name: "GitHub Copilot", dir: path29.join(home, ".copilot", "skills") },
     { name: "Cline", dir: path29.join(home, ".cline", "skills") },
@@ -57708,18 +58162,22 @@ function defaultSkillTargets(env = process.env, home = homedir5()) {
 }
 function safeRealpath2(p) {
   try {
-    return realpathSync5(p);
+    return realpathSync6(p);
   } catch {
     return null;
   }
 }
+var MAX_STAMP_BYTES = 4096;
+var SEMVER_STAMP_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?(?:\+[0-9A-Za-z.-]{1,32})?$/;
 function readStampVersion(stampPath) {
   try {
-    const st = statSync10(stampPath);
+    const st = statSync11(stampPath);
+    if (!st.isFile() || st.size > MAX_STAMP_BYTES) return null;
     const hit = stampCache.get(stampPath);
     if (hit && sameStat(hit.stat, st)) return hit.version;
     const raw = JSON.parse(readFileSync11(stampPath, "utf8"));
-    const version2 = typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
+    const candidate = typeof raw.version === "string" ? raw.version.trim() : "";
+    const version2 = SEMVER_STAMP_RE.test(candidate) ? candidate : null;
     if (stampCache.size > 64) stampCache.clear();
     stampCache.set(stampPath, {
       stat: { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size },
@@ -57731,7 +58189,7 @@ function readStampVersion(stampPath) {
     return null;
   }
 }
-function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = path29.join(homedir5(), ".agents", "skills")) {
+function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), canonicalSkillsDir = defaultCanonicalSkillsDir()) {
   const canonicalRealRoot = safeRealpath2(canonicalSkillsDir);
   const reports = [];
   for (const target of targets) {
@@ -57778,6 +58236,17 @@ function inspectInstalledSkills(serverVersion, targets = defaultSkillTargets(), 
     }
   }
   return reports;
+}
+function formatStaleSkillsNotice(reports, serverVersion) {
+  const stale = reports.filter((r) => r.state === "stale");
+  if (!stale.length) return void 0;
+  const versions = [...new Set(stale.map((r) => r.installedVersion).filter(Boolean))];
+  const shown = versions.slice(0, 3).map((v) => v.length > 24 ? `${v.slice(0, 21)}...` : v);
+  const extra = versions.length > shown.length ? `, +${versions.length - shown.length} more` : "";
+  const targets = [...new Set(stale.map((r) => r.target))];
+  const fromLabel = shown.length ? ` (installed ${shown.join(", ")}${extra})` : "";
+  const where = targets.length <= 2 ? ` in ${targets.join(", ")}` : ` in ${targets.length} locations`;
+  return `bundled skills stale vs v${serverVersion}${fromLabel}${where} \u2014 run \`antigravity-mcp-install-skills\` to sync`;
 }
 function formatSkillsStatusLine(reports, serverVersion) {
   if (!reports.length) return void 0;
@@ -58437,7 +58906,18 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
   const clientOpt = options.client ? { client: options.client } : {};
   const unsuccessful = (rec) => isTerminalState(rec.state) && rec.state !== "completed";
   const failed = (text2, delegationFailed = true) => makeFailedToolResult(cfg, text2, delegationFailed);
-  const headerNotice = () => options.consumeHeaderNotice ? options.consumeHeaderNotice() : [options.versionDrift?.consumeHeaderNotice(), options.updateMonitor?.consumeHeaderNotice()].filter(Boolean).join("; ") || void 0;
+  const headerNotice = () => options.consumeHeaderNotice ? options.consumeHeaderNotice() : [
+    options.versionDrift?.consumeHeaderNotice(),
+    options.updateMonitor?.consumeHeaderNotice(),
+    options.consumeSkillsNotice?.()
+  ].filter(Boolean).join("; ") || void 0;
+  const detachedHostOpts = (rec, ownedLocally) => {
+    const daemon = options.daemonInfo?.();
+    if (ownedLocally) return { daemonMode: Boolean(daemon) };
+    if (daemon && rec.bootId && rec.bootId === daemon.bootId) return { daemonMode: true };
+    if (rec.bootId && rec.bootId === PROCESS_BOOT_ID) return { daemonMode: false };
+    return { externalOwner: true };
+  };
   const handle = async (args, ctx) => {
     const nonce = makeNonce();
     const gated = async (delegate) => {
@@ -58792,7 +59272,6 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           );
           if (outcome2.kind === "input") return outcome2.result;
           const dispatch2 = outcome2.value;
-          const updateNotice2 = headerNotice();
           if (dispatch2.kind === "detached") {
             return {
               content: [
@@ -58803,7 +59282,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                     queueLoad: dispatch2.queueLoad,
                     queueBlocker: dispatch2.queueBlocker,
                     deduplicated: dispatch2.deduplicated,
-                    updateNotice: updateNotice2,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(dispatch2.record, true),
                     redact: cfg.redact
                   })
                 }
@@ -58819,7 +59299,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice: updateNotice2,
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact
                     })
                   }
@@ -58849,7 +59330,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                   delegation2,
                   effectiveTimeoutSec,
                   nonce,
-                  updateNotice2,
+                  headerNotice(),
                   cfg.redact
                 )
               }
@@ -58877,7 +59358,6 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           );
           if (outcome2.kind === "input") return outcome2.result;
           const fanout = outcome2.value;
-          const updateNotice2 = headerNotice();
           if (fanout.kind === "detached") {
             return {
               content: [
@@ -58885,7 +59365,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                   type: "text",
                   text: renderDetachedRun(fanout.record, nonce, {
                     deduplicated: fanout.deduplicated,
-                    updateNotice: updateNotice2,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(fanout.record, true),
                     redact: cfg.redact
                   })
                 }
@@ -58901,7 +59382,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice: updateNotice2,
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact
                     })
                   }
@@ -58921,7 +59403,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           }
           const results = fanout.results;
           const parentRecord = delegator.recentRuns().find((r) => r.runId === fanout.runId);
-          const text2 = renderFanout(results, timeoutSec, nonce, cfg, updateNotice2, fanout.runId);
+          const text2 = renderFanout(results, timeoutSec, nonce, cfg, headerNotice(), fanout.runId);
           const meta4 = parentRecord ? buildDelegationPluginMeta(parentRecord, cfg.redact) : void 0;
           if (results.every((r) => r.error || r.delegation?.timedOut)) return failed(text2);
           return {
@@ -58938,7 +59420,6 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
         );
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
-        const updateNotice = headerNotice();
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -58949,7 +59430,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                   queueLoad: dispatch.queueLoad,
                   queueBlocker: dispatch.queueBlocker,
                   deduplicated: dispatch.deduplicated,
-                  updateNotice,
+                  updateNotice: headerNotice(),
+                  ...detachedHostOpts(dispatch.record, true),
                   redact: cfg.redact
                 })
               }
@@ -58965,7 +59447,8 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
                   type: "text",
                   text: renderDetachedRun(saved, nonce, {
                     deduplicated: true,
-                    updateNotice,
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(saved, false),
                     redact: cfg.redact
                   })
                 }
@@ -58990,7 +59473,7 @@ function createToolHandler(tool, cfg, delegator, options = {}) {
           content: [
             {
               type: "text",
-              text: renderDelegation(delegation, timeoutSec, nonce, updateNotice, cfg.redact)
+              text: renderDelegation(delegation, timeoutSec, nonce, headerNotice(), cfg.redact)
             }
           ],
           ...structured ? { structuredContent: structured } : {},
@@ -59081,9 +59564,10 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
     })
   });
   const confineMode = cfg.readOnlyEnforcement === "strict" ? "strict" : "workspace";
+  const probeAbort = new AbortController();
   const ready = Promise.all([
     probeCapabilities(cfg.agyPath),
-    cfg.readOnlyEnforcement === "off" ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off")) : probeConfinement(process.platform, void 0, confineMode)
+    cfg.readOnlyEnforcement === "off" ? Promise.resolve(unavailableConfinement("AGY_READ_ONLY_ENFORCEMENT is off")) : probeConfinement(process.platform, void 0, confineMode, { signal: probeAbort.signal })
   ]).then(([caps, confinement]) => {
     if (!confinement.available && cfg.readOnlyEnforcement !== "off") {
       console.error(
@@ -59116,6 +59600,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
     if (stopped) return;
     stopped = true;
     unregisterShutdown();
+    probeAbort.abort();
     updateMonitor.stop();
     activeDelegator?.shutdown();
     removeLogDir();
@@ -59123,7 +59608,16 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
   unregisterShutdown = runtimeOpts.installSignalHandlers === false ? () => {
   } : installShutdown(shutdown);
   const versionDrift = new VersionDriftMonitor();
-  const inspectSkills = () => formatSkillsStatusLine(inspectInstalledSkills(VERSION2, defaultSkillTargets(env)), VERSION2);
+  const skillTargets = defaultSkillTargets(env);
+  const canonicalSkillsDir = defaultCanonicalSkillsDir(env);
+  const inspectSkills = () => formatSkillsStatusLine(
+    inspectInstalledSkills(VERSION2, skillTargets, canonicalSkillsDir),
+    VERSION2
+  );
+  const staleSkillsNotice = () => formatStaleSkillsNotice(
+    inspectInstalledSkills(VERSION2, skillTargets, canonicalSkillsDir),
+    VERSION2
+  );
   return {
     shutdown,
     updateMonitor,
@@ -59135,6 +59629,7 @@ function createServerRuntime(env = process.env, runtimeOpts = {}) {
         updateMonitor,
         versionDrift,
         inspectSkills,
+        staleSkillsNotice,
         faultLog,
         clientCtx
       });
@@ -59227,6 +59722,14 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
   const defaultCwd = makeDefaultCwdResolver(server, clientCtx?.clientCwd);
   const perConnectionNotices = Boolean(clientCtx?.keepAliveOnDisconnect);
   const seenNotices = /* @__PURE__ */ new Set();
+  const consumeSkillsNotice = options.staleSkillsNotice ? () => {
+    const notice = options.staleSkillsNotice?.();
+    if (!notice) return void 0;
+    const key = `skills:${notice}`;
+    if (seenNotices.has(key)) return void 0;
+    seenNotices.add(key);
+    return notice;
+  } : void 0;
   const consumeHeaderNotice = perConnectionNotices ? () => {
     const parts = [];
     const drift = options.versionDrift?.statusLine();
@@ -59244,6 +59747,8 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
         );
       }
     }
+    const skills = consumeSkillsNotice?.();
+    if (skills) parts.push(skills);
     return parts.join("; ") || void 0;
   } : void 0;
   const handlerOpts = {
@@ -59251,6 +59756,7 @@ function createMcpServerWithTools(cfg, delegatorOrReady, options) {
     updateMonitor: options.updateMonitor,
     ...options.versionDrift ? { versionDrift: options.versionDrift } : {},
     ...consumeHeaderNotice ? { consumeHeaderNotice } : {},
+    ...!consumeHeaderNotice && consumeSkillsNotice ? { consumeSkillsNotice } : {},
     inspectSkills: options.inspectSkills,
     defaultCwd,
     ...clientCtx?.clientCwd ? { clientCwd: clientCtx.clientCwd } : {},
@@ -59311,459 +59817,536 @@ var DRAINING_REPLY = {
   code: "draining_closing",
   message: "Daemon is draining to shut down."
 };
+function sendRetireAttach(meta3, proto, configDigest, entryHash) {
+  return new Promise((resolve3) => {
+    const socket = net.createConnection(meta3.socketPath);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve3();
+    };
+    const timer = setTimeout(finish, 2e3);
+    timer.unref?.();
+    socket.on("error", finish);
+    socket.once("connect", () => {
+      void writeNdjsonLine(socket, {
+        type: "attach",
+        proto,
+        token: meta3.token,
+        version: VERSION2,
+        configDigest,
+        clientDepth: 0,
+        entryHash,
+        clientCwd: process.cwd()
+      }).then(() => readOneNdjsonLine(socket, { timeoutMs: 2e3 })).catch(() => {
+      }).finally(finish);
+    });
+  });
+}
 async function startDaemonServer(opts) {
   const env = opts.env ?? process.env;
-  const cfg = opts.cfg ?? loadConfig(env);
-  const configDigest = daemonConfigDigest(cfg, env);
+  const baseCfg = opts.cfg ?? loadConfig(env);
+  const resolvedAgy = resolveAgyExecutable(baseCfg.agyPath, env);
+  const pinnedAgy = path31.isAbsolute(resolvedAgy) ? resolvedAgy : void 0;
+  const runtimeEnv = pinnedAgy && pinnedAgy !== env.AGY_PATH ? { ...env, AGY_PATH: pinnedAgy } : env;
+  const cfg = pinnedAgy && pinnedAgy !== baseCfg.agyPath ? { ...baseCfg, agyPath: pinnedAgy } : baseCfg;
+  const configDigest = daemonConfigDigest(cfg, runtimeEnv);
   const entryHash = entryFileHash(opts.entryPath, VERSION2);
-  const paths2 = daemonPaths(configDigest, env);
+  const paths2 = daemonPaths(configDigest, runtimeEnv);
   const token = randomBytes9(32).toString("hex");
   const startedAt = Date.now();
   const pidStart = currentProcessStartToken();
   ensureSafeOwnerDir(paths2.metaDir);
-  const existing = readDaemonMeta(paths2.metaFile);
-  if (existing && existing.configDigest === configDigest && existing.pid !== process.pid && isProcessAlive(existing.pid, existing.pidStart)) {
-    throw new Error(
-      `Refusing to start daemon: pid ${existing.pid} already owns this configuration partition.`
-    );
-  }
-  if (paths2.socketDir) {
-    ensureSafeOwnerDir(paths2.socketDir);
-    if (await isSocketListening(paths2.socketPath)) {
-      throw new Error(
-        `Refusing to start daemon: another process is already listening on ${paths2.socketPath}.`
-      );
-    }
+  const releaseStartupLock = opts.startupLockHeld ? void 0 : await acquireStartupLock(paths2.lockDir);
+  try {
     try {
-      rmSync12(paths2.socketPath, { force: true });
+      sweepStaleDaemonFiles(paths2.metaDir, { skipKey16: paths2.key16 });
     } catch {
     }
-  }
-  const runtime = createServerRuntime(env, { installSignalHandlers: false });
-  const ignoreSighup = () => {
-  };
-  if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
-  const clients = /* @__PURE__ */ new Map();
-  const sessions = /* @__PURE__ */ new Set();
-  const pendingSockets = /* @__PURE__ */ new Set();
-  let closed = false;
-  let pendingRestart = false;
-  let stopWhenDrained = false;
-  let lastBusyAt = Date.now();
-  let unsubEvents;
-  const drainCounts = () => {
-    const d = runtime.delegator();
-    if (!d) return { inFlight: 0, queued: 0, draining: false, safeToUpdate: true };
-    const st = d.drainState();
-    return {
-      inFlight: st.inFlight,
-      queued: st.queued,
-      draining: st.draining,
-      safeToUpdate: st.safeToUpdate
+    const existing = readDaemonMeta(paths2.metaFile);
+    if (existing && existing.configDigest === configDigest && existing.pid !== process.pid && isProcessAlive(existing.pid, existing.pidStart)) {
+      throw new Error(
+        `Refusing to start daemon: pid ${existing.pid} already owns this configuration partition.`
+      );
+    }
+    if (paths2.socketDir) {
+      ensureSafeOwnerDir(paths2.socketDir);
+      if (await isSocketListening(paths2.socketPath)) {
+        throw new Error(
+          `Refusing to start daemon: another process is already listening on ${paths2.socketPath}.`
+        );
+      }
+      try {
+        rmSync12(paths2.socketPath, { force: true });
+      } catch {
+      }
+    }
+    const retiredLegacyDigests = /* @__PURE__ */ new Set();
+    const retirePreviousForEnv = async (callerEnv) => {
+      const candidateEnvs = callerEnv.PATH === env.PATH && callerEnv.Path === env.Path ? [env] : [{ ...env, PATH: callerEnv.PATH, Path: callerEnv.Path }, env];
+      for (let proto = DAEMON_PROTO_VERSION - 1; proto >= 1; proto -= 1) {
+        for (const candidateEnv of candidateEnvs) {
+          try {
+            const legacyDigest = daemonConfigDigest(baseCfg, candidateEnv, proto);
+            const dedupeKey = `${proto}:${legacyDigest}`;
+            if (retiredLegacyDigests.has(dedupeKey)) continue;
+            retiredLegacyDigests.add(dedupeKey);
+            const legacyMeta = readDaemonMeta(daemonPaths(legacyDigest, env).metaFile, proto);
+            if (!legacyMeta || !isProcessAlive(legacyMeta.pid, legacyMeta.pidStart)) continue;
+            await sendRetireAttach(legacyMeta, proto, legacyDigest, entryHash);
+          } catch {
+          }
+        }
+      }
     };
-  };
-  const runtimeSummary = () => ({
-    mode: "daemon",
-    pid: process.pid,
-    bootId: PROCESS_BOOT_ID,
-    clients: clients.size,
-    idleSec: cfg.daemonIdleSec,
-    startedAt,
-    socketPath: paths2.socketPath,
-    ...pendingRestart ? { pendingRestart: true } : {}
-  });
-  const buildStatus = () => {
-    const dc = drainCounts();
-    return {
-      ...runtimeSummary(),
+    const runtime = createServerRuntime(runtimeEnv, {
+      installSignalHandlers: false
+    });
+    const ignoreSighup = () => {
+    };
+    if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
+    const clients = /* @__PURE__ */ new Map();
+    const sessions = /* @__PURE__ */ new Set();
+    const pendingSockets = /* @__PURE__ */ new Set();
+    let closed = false;
+    let pendingRestart = false;
+    let stopWhenDrained = false;
+    let lastBusyAt = Date.now();
+    let unsubEvents;
+    const drainCounts = () => {
+      const d = runtime.delegator();
+      if (!d) return { inFlight: 0, queued: 0, draining: false, safeToUpdate: true };
+      const st = d.drainState();
+      return {
+        inFlight: st.inFlight,
+        queued: st.queued,
+        draining: st.draining,
+        safeToUpdate: st.safeToUpdate
+      };
+    };
+    const runtimeSummary = () => ({
+      mode: "daemon",
+      pid: process.pid,
+      bootId: PROCESS_BOOT_ID,
+      clients: clients.size,
+      idleSec: cfg.daemonIdleSec,
+      startedAt,
+      socketPath: paths2.socketPath,
+      ...pendingRestart ? { pendingRestart: true } : {}
+    });
+    const buildStatus = () => {
+      const dc = drainCounts();
+      return {
+        ...runtimeSummary(),
+        version: VERSION2,
+        entryHash,
+        ...dc
+      };
+    };
+    const meta3 = {
+      proto: DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      ...pidStart ? { pidStart } : {},
+      bootId: PROCESS_BOOT_ID,
       version: VERSION2,
       entryHash,
-      ...dc
+      configDigest,
+      socketPath: paths2.socketPath,
+      token,
+      startedAt
     };
-  };
-  const meta3 = {
-    proto: DAEMON_PROTO_VERSION,
-    pid: process.pid,
-    ...pidStart ? { pidStart } : {},
-    bootId: PROCESS_BOOT_ID,
-    version: VERSION2,
-    entryHash,
-    configDigest,
-    socketPath: paths2.socketPath,
-    token,
-    startedAt
-  };
-  const cleanupFiles = () => {
-    const current = readDaemonMeta(paths2.metaFile);
-    if (!current || current.bootId === PROCESS_BOOT_ID) {
-      try {
-        rmSync12(paths2.metaFile, { force: true });
-      } catch {
-      }
-      if (process.platform !== "win32") {
+    const cleanupFiles = () => {
+      const current = readDaemonMeta(paths2.metaFile);
+      if (!current || current.bootId === PROCESS_BOOT_ID) {
         try {
-          rmSync12(paths2.socketPath, { force: true });
+          rmSync12(paths2.metaFile, { force: true });
+        } catch {
+        }
+        if (process.platform !== "win32") {
+          try {
+            rmSync12(paths2.socketPath, { force: true });
+          } catch {
+          }
+        }
+        try {
+          if (statSync12(paths2.logFile).size === 0) rmSync12(paths2.logFile, { force: true });
         } catch {
         }
       }
-    }
-  };
-  let attaching = 0;
-  const server = net.createServer();
-  const DRAIN_CLIENT_GRACE_MS = 500;
-  let drainGraceTimer;
-  const close = async (closeOpts = {}) => {
-    if (closed) return;
-    closed = true;
-    clearInterval(idleTimer);
-    if (drainGraceTimer) {
-      clearTimeout(drainGraceTimer);
-      drainGraceTimer = void 0;
-    }
-    if (process.platform !== "win32") process.off("SIGHUP", ignoreSighup);
-    unsubEvents?.();
-    unsubEvents = void 0;
-    cleanupFiles();
-    const serverClosed = new Promise((resolve3) => {
-      server.close(() => resolve3());
-    });
-    const pending = [...pendingSockets];
-    pendingSockets.clear();
-    for (const sock of pending) {
-      try {
-        sock.destroy();
-      } catch {
+    };
+    let attaching = 0;
+    const server = net.createServer();
+    const DRAIN_CLIENT_GRACE_MS = 500;
+    let drainGraceTimer;
+    const close = async (closeOpts = {}) => {
+      if (closed) return;
+      closed = true;
+      clearInterval(idleTimer);
+      if (drainGraceTimer) {
+        clearTimeout(drainGraceTimer);
+        drainGraceTimer = void 0;
       }
-    }
-    const handles = [...clients.entries()];
-    clients.clear();
-    await Promise.all(
-      handles.map(async ([sock, handle]) => {
-        try {
-          await handle.close();
-        } catch {
-        }
+      if (process.platform !== "win32") process.off("SIGHUP", ignoreSighup);
+      unsubEvents?.();
+      unsubEvents = void 0;
+      cleanupFiles();
+      const serverClosed = new Promise((resolve3) => {
+        server.close(() => resolve3());
+      });
+      const pending = [...pendingSockets];
+      pendingSockets.clear();
+      for (const sock of pending) {
         try {
           sock.destroy();
         } catch {
         }
-      })
-    );
-    await serverClosed;
-    if (closeOpts.force !== false) {
-      runtime.shutdown();
-    }
-    opts.onStopped?.();
-  };
-  const scheduleDrainClose = () => {
-    if (closed || drainGraceTimer) return;
-    if (clients.size === 0) {
-      void close({ force: true });
-      return;
-    }
-    drainGraceTimer = setTimeout(() => {
-      drainGraceTimer = void 0;
-      void close({ force: true });
-    }, DRAIN_CLIENT_GRACE_MS);
-    drainGraceTimer.unref?.();
-  };
-  const maybeStopIfIdleOrDrained = () => {
-    if (closed) return;
-    const dc = drainCounts();
-    const busy = clients.size > 0 || dc.inFlight > 0 || dc.queued > 0;
-    if (busy) {
-      lastBusyAt = Date.now();
-      if (stopWhenDrained && dc.inFlight === 0 && dc.queued === 0) {
-        scheduleDrainClose();
       }
-      return;
-    }
-    if (stopWhenDrained || pendingRestart) {
-      void close({ force: true });
-      return;
-    }
-    const onDisk = readDaemonMeta(paths2.metaFile);
-    if (!onDisk || onDisk.bootId !== PROCESS_BOOT_ID) {
-      void close({ force: true });
-      return;
-    }
-    if (cfg.daemonIdleSec > 0 && Date.now() - lastBusyAt >= cfg.daemonIdleSec * 1e3) {
-      void close({ force: true });
-    }
-  };
-  void runtime.ready.then(
-    (delegator) => {
+      const handles = [...clients.entries()];
+      clients.clear();
+      await Promise.all(
+        handles.map(async ([sock, handle]) => {
+          try {
+            await handle.close();
+          } catch {
+          }
+          try {
+            sock.destroy();
+          } catch {
+          }
+        })
+      );
+      await serverClosed;
+      if (closeOpts.force !== false) {
+        runtime.shutdown();
+      }
+      opts.onStopped?.();
+    };
+    const scheduleDrainClose = () => {
+      if (closed || drainGraceTimer) return;
+      if (clients.size === 0) {
+        void close({ force: true });
+        return;
+      }
+      drainGraceTimer = setTimeout(() => {
+        drainGraceTimer = void 0;
+        void close({ force: true });
+      }, DRAIN_CLIENT_GRACE_MS);
+      drainGraceTimer.unref?.();
+    };
+    const maybeStopIfIdleOrDrained = () => {
       if (closed) return;
-      unsubEvents = delegator.runEvents.subscribe((evt) => {
-        if (evt.kind === "run_settled" || evt.kind === "run_paused") {
-          lastBusyAt = Date.now();
-          maybeStopIfIdleOrDrained();
-        } else if (evt.kind === "run_started") {
-          lastBusyAt = Date.now();
+      const dc = drainCounts();
+      const busy = clients.size > 0 || dc.inFlight > 0 || dc.queued > 0;
+      if (busy) {
+        lastBusyAt = Date.now();
+        if (stopWhenDrained && dc.inFlight === 0 && dc.queued === 0) {
+          scheduleDrainClose();
         }
-      });
-    },
-    () => {
-    }
-  );
-  const checkMs = opts.idleCheckMs ?? (cfg.daemonIdleSec > 0 ? Math.max(250, Math.min(5e3, cfg.daemonIdleSec * 500)) : 5e3);
-  const idleTimer = setInterval(maybeStopIfIdleOrDrained, checkMs);
-  idleTimer.unref?.();
-  const replyAndEnd = async (socket, payload) => {
-    try {
-      await writeNdjsonLine(socket, payload);
-    } catch {
-    } finally {
-      socket.end();
-    }
-  };
-  server.on("connection", (socket) => {
-    if (closed) {
-      socket.destroy();
-      return;
-    }
-    pendingSockets.add(socket);
-    socket.on("error", () => {
-    });
-    socket.once("close", () => pendingSockets.delete(socket));
-    socket.setNoDelay?.(true);
-    void (async () => {
-      let line;
-      let leftover;
+        return;
+      }
+      if (stopWhenDrained || pendingRestart) {
+        void close({ force: true });
+        return;
+      }
+      const onDisk = readDaemonMeta(paths2.metaFile);
+      if (!onDisk || onDisk.bootId !== PROCESS_BOOT_ID) {
+        void close({ force: true });
+        return;
+      }
+      if (cfg.daemonIdleSec > 0 && Date.now() - lastBusyAt >= cfg.daemonIdleSec * 1e3) {
+        void close({ force: true });
+      }
+    };
+    void runtime.ready.then(
+      (delegator) => {
+        if (closed) return;
+        unsubEvents = delegator.runEvents.subscribe((evt) => {
+          if (evt.kind === "run_settled" || evt.kind === "run_paused") {
+            lastBusyAt = Date.now();
+            maybeStopIfIdleOrDrained();
+          } else if (evt.kind === "run_started") {
+            lastBusyAt = Date.now();
+          }
+        });
+      },
+      () => {
+      }
+    );
+    const checkMs = opts.idleCheckMs ?? (cfg.daemonIdleSec > 0 ? Math.max(250, Math.min(5e3, cfg.daemonIdleSec * 500)) : 5e3);
+    const idleTimer = setInterval(maybeStopIfIdleOrDrained, checkMs);
+    idleTimer.unref?.();
+    const replyAndEnd = async (socket, payload) => {
       try {
-        ({ line, leftover } = await readOneNdjsonLine(socket));
+        await writeNdjsonLine(socket, payload);
       } catch {
+      } finally {
+        socket.end();
+      }
+    };
+    server.on("connection", (socket) => {
+      if (closed) {
         socket.destroy();
         return;
       }
-      let hello;
-      try {
-        hello = JSON.parse(line);
-      } catch {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "bad_request",
-          message: "Malformed daemon handshake JSON."
-        });
-        return;
-      }
-      if (!hello || typeof hello !== "object" || hello.proto !== DAEMON_PROTO_VERSION) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "bad_proto",
-          message: `Unsupported daemon protocol version (expected ${DAEMON_PROTO_VERSION}).`
-        });
-        return;
-      }
-      if (!verifyDaemonToken(token, hello.token)) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "bad_token",
-          message: "Invalid daemon authentication token."
-        });
-        return;
-      }
-      if (hello.type === "ping") {
-        await replyAndEnd(socket, { ok: true, kind: "pong", pid: process.pid, version: VERSION2 });
-        return;
-      }
-      if (hello.type === "status") {
-        await replyAndEnd(socket, { ok: true, kind: "status", status: buildStatus() });
-        return;
-      }
-      if (hello.type === "stop") {
-        const mode = hello.mode === "force" ? "force" : "drain";
-        if (mode === "drain") {
-          const d = await runtime.ready;
-          d.setDraining(true, { lock: true });
-          stopWhenDrained = true;
-        }
-        const dc2 = drainCounts();
-        await replyAndEnd(socket, {
-          ok: true,
-          kind: "stopping",
-          mode,
-          inFlight: dc2.inFlight,
-          queued: dc2.queued
-        });
-        if (mode === "force") {
-          setImmediate(() => void close({ force: true }));
-        } else if (dc2.inFlight === 0 && dc2.queued === 0) {
-          setImmediate(() => scheduleDrainClose());
-        }
-        return;
-      }
-      if (hello.type !== "attach") {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "bad_request",
-          message: "Unknown daemon handshake type."
-        });
-        return;
-      }
-      if (hello.configDigest !== configDigest) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "config_mismatch",
-          message: "Daemon configuration digest mismatch."
-        });
-        return;
-      }
-      if (stopWhenDrained) {
-        await replyAndEnd(socket, DRAINING_REPLY);
-        return;
-      }
-      const versionMismatch = hello.version !== VERSION2 || hello.entryHash !== entryHash;
-      const dc = drainCounts();
-      if (versionMismatch) {
-        if (clients.size === 0 && dc.inFlight === 0 && dc.queued === 0) {
-          await replyAndEnd(socket, {
-            ok: false,
-            code: "version_mismatch_idle",
-            message: `Idle daemon v${VERSION2} (${entryHash}) handing off to client v${hello.version} (${hello.entryHash}).`
-          });
-          setImmediate(() => void close({ force: true }));
+      pendingSockets.add(socket);
+      socket.on("error", () => {
+      });
+      socket.once("close", () => pendingSockets.delete(socket));
+      socket.setNoDelay?.(true);
+      void (async () => {
+        let line;
+        let leftover;
+        try {
+          ({ line, leftover } = await readOneNdjsonLine(socket));
+        } catch {
+          socket.destroy();
           return;
         }
-        pendingRestart = true;
-      }
-      if (clients.size + attaching >= MAX_DAEMON_CLIENTS) {
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "busy_limit",
-          message: `Daemon client limit reached (${MAX_DAEMON_CLIENTS}).`
-        });
-        return;
-      }
-      attaching++;
-      let holdsPlace = true;
-      const releasePlace = () => {
-        if (holdsPlace) attaching--;
-        holdsPlace = false;
-      };
-      socket.once("close", releasePlace);
-      let runEnv2;
-      try {
-        if (leftover.length > 0) socket.unshift(leftover);
-        await writeNdjsonLine(socket, { ok: true, kind: "send_env" });
-        const second = await readOneNdjsonLine(socket, { maxBytes: MAX_CLIENT_ENV_BYTES });
-        leftover = second.leftover;
-        runEnv2 = clientRunEnv(JSON.parse(second.line)?.env);
-      } catch {
-        socket.destroy();
-        return;
-      }
-      if (!runEnv2) {
-        releasePlace();
-        await replyAndEnd(socket, {
-          ok: false,
-          code: "bad_request",
-          message: "Malformed client environment."
-        });
-        return;
-      }
-      if (stopWhenDrained) {
-        releasePlace();
-        await replyAndEnd(socket, DRAINING_REPLY);
-        return;
-      }
-      try {
-        await writeNdjsonLine(socket, {
-          ok: true,
-          kind: "attached",
-          pid: process.pid,
-          bootId: PROCESS_BOOT_ID,
-          version: VERSION2,
-          entryHash,
-          draining: dc.draining,
-          ...versionMismatch ? { mismatchedVersion: true } : {}
-        });
-      } catch {
-        socket.destroy();
-        return;
-      }
-      let disconnected = false;
-      const markDisconnected = () => {
-        disconnected = true;
-      };
-      socket.once("end", markDisconnected);
-      socket.once("close", markDisconnected);
-      socket.once("error", markDisconnected);
-      if (leftover.length > 0) socket.unshift(leftover);
-      const clientCwd = typeof hello.clientCwd === "string" && hello.clientCwd ? hello.clientCwd : void 0;
-      const clientDepth = typeof hello.clientDepth === "number" && Number.isInteger(hello.clientDepth) && hello.clientDepth >= 0 ? hello.clientDepth : 0;
-      const client = {
-        env: runEnv2,
-        othersAccept: () => [...sessions].some((s) => s !== client && s.drainingSince === void 0)
-      };
-      const transport = new StdioServerTransport(socket, socket);
-      const handle = serveStdio(
-        ({ era }) => runtime.createMcpServer(era, {
-          clientCwd,
-          clientDepth,
-          client,
-          keepAliveOnDisconnect: true,
-          isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
-          daemonInfo: runtimeSummary
-        }),
-        {
-          transport,
-          onerror: (err) => {
-            console.error(`${SERVER_NAME} daemon transport error:`, err);
-          }
+        let hello;
+        try {
+          hello = JSON.parse(line);
+        } catch {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "bad_request",
+            message: "Malformed daemon handshake JSON."
+          });
+          return;
         }
-      );
-      pendingSockets.delete(socket);
-      clients.set(socket, handle);
-      sessions.add(client);
-      releasePlace();
-      lastBusyAt = Date.now();
-      socket.resume();
-      const onDetach = () => {
-        if (!clients.has(socket)) return;
-        clients.delete(socket);
-        sessions.delete(client);
-        lastBusyAt = Date.now();
-        void handle.close().catch(() => {
+        if (!hello || typeof hello !== "object" || hello.proto !== DAEMON_PROTO_VERSION) {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "bad_proto",
+            message: `Unsupported daemon protocol version (expected ${DAEMON_PROTO_VERSION}).`
+          });
+          return;
+        }
+        if (!verifyDaemonToken(token, hello.token)) {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "bad_token",
+            message: "Invalid daemon authentication token."
+          });
+          return;
+        }
+        if (hello.type === "ping") {
+          await replyAndEnd(socket, { ok: true, kind: "pong", pid: process.pid, version: VERSION2 });
+          return;
+        }
+        if (hello.type === "status") {
+          await replyAndEnd(socket, { ok: true, kind: "status", status: buildStatus() });
+          return;
+        }
+        if (hello.type === "stop") {
+          const mode = hello.mode === "force" ? "force" : "drain";
+          if (mode === "drain") {
+            const d = await runtime.ready;
+            d.setDraining(true, { lock: true });
+            stopWhenDrained = true;
+          }
+          const dc2 = drainCounts();
+          await replyAndEnd(socket, {
+            ok: true,
+            kind: "stopping",
+            mode,
+            inFlight: dc2.inFlight,
+            queued: dc2.queued
+          });
+          if (mode === "force") {
+            setImmediate(() => void close({ force: true }));
+          } else if (dc2.inFlight === 0 && dc2.queued === 0) {
+            setImmediate(() => scheduleDrainClose());
+          }
+          return;
+        }
+        if (hello.type !== "attach") {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "bad_request",
+            message: "Unknown daemon handshake type."
+          });
+          return;
+        }
+        if (hello.configDigest !== configDigest) {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "config_mismatch",
+            message: "Daemon configuration digest mismatch."
+          });
+          return;
+        }
+        if (stopWhenDrained) {
+          await replyAndEnd(socket, DRAINING_REPLY);
+          return;
+        }
+        const versionMismatch = hello.version !== VERSION2 || hello.entryHash !== entryHash;
+        const dc = drainCounts();
+        if (versionMismatch) {
+          if (clients.size === 0 && dc.inFlight === 0 && dc.queued === 0) {
+            await replyAndEnd(socket, {
+              ok: false,
+              code: "version_mismatch_idle",
+              message: `Idle daemon v${VERSION2} (${entryHash}) handing off to client v${hello.version} (${hello.entryHash}).`
+            });
+            setImmediate(() => void close({ force: true }));
+            return;
+          }
+          pendingRestart = true;
+        }
+        if (clients.size + attaching >= MAX_DAEMON_CLIENTS) {
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "busy_limit",
+            message: `Daemon client limit reached (${MAX_DAEMON_CLIENTS}).`
+          });
+          return;
+        }
+        attaching++;
+        let holdsPlace = true;
+        const releasePlace = () => {
+          if (holdsPlace) attaching--;
+          holdsPlace = false;
+        };
+        socket.once("close", releasePlace);
+        let runEnv2;
+        try {
+          if (leftover.length > 0) socket.unshift(leftover);
+          await writeNdjsonLine(socket, { ok: true, kind: "send_env" });
+          const second = await readOneNdjsonLine(socket, { maxBytes: MAX_CLIENT_ENV_BYTES });
+          leftover = second.leftover;
+          runEnv2 = clientRunEnv(JSON.parse(second.line)?.env);
+        } catch {
+          socket.destroy();
+          return;
+        }
+        if (!runEnv2) {
+          releasePlace();
+          await replyAndEnd(socket, {
+            ok: false,
+            code: "bad_request",
+            message: "Malformed client environment."
+          });
+          return;
+        }
+        if (stopWhenDrained) {
+          releasePlace();
+          await replyAndEnd(socket, DRAINING_REPLY);
+          return;
+        }
+        try {
+          await writeNdjsonLine(socket, {
+            ok: true,
+            kind: "attached",
+            pid: process.pid,
+            bootId: PROCESS_BOOT_ID,
+            version: VERSION2,
+            entryHash,
+            draining: dc.draining,
+            ...versionMismatch ? { mismatchedVersion: true } : {}
+          });
+        } catch {
+          socket.destroy();
+          return;
+        }
+        void retirePreviousForEnv(runEnv2).catch(() => {
         });
-        maybeStopIfIdleOrDrained();
+        let disconnected = false;
+        const markDisconnected = () => {
+          disconnected = true;
+        };
+        socket.once("end", markDisconnected);
+        socket.once("close", markDisconnected);
+        socket.once("error", markDisconnected);
+        if (leftover.length > 0) socket.unshift(leftover);
+        const clientCwd = typeof hello.clientCwd === "string" && hello.clientCwd ? hello.clientCwd : void 0;
+        const clientDepth = typeof hello.clientDepth === "number" && Number.isInteger(hello.clientDepth) && hello.clientDepth >= 0 ? hello.clientDepth : 0;
+        const client = {
+          env: runEnv2,
+          othersAccept: () => [...sessions].some((s) => s !== client && s.drainingSince === void 0)
+        };
+        const transport = new StdioServerTransport(socket, socket);
+        let handle;
+        const onDetach = () => {
+          if (!clients.has(socket)) return;
+          clients.delete(socket);
+          sessions.delete(client);
+          lastBusyAt = Date.now();
+          void handle?.close().catch(() => {
+          });
+          maybeStopIfIdleOrDrained();
+        };
+        handle = serveStdio(
+          ({ era }) => runtime.createMcpServer(era, {
+            clientCwd,
+            clientDepth,
+            client,
+            keepAliveOnDisconnect: true,
+            isDisconnected: () => disconnected || socket.destroyed || socket.readableEnded,
+            daemonInfo: runtimeSummary
+          }),
+          {
+            transport,
+            onerror: (err) => {
+              if (disconnected || socket.destroyed || socket.writableEnded || isBenignDisconnectError(err)) {
+                disconnected = true;
+                onDetach();
+                if (!socket.destroyed) socket.destroy();
+                return;
+              }
+              const detail = err instanceof Error ? err.message : String(err);
+              console.error(`${SERVER_NAME} daemon transport error: ${detail}`);
+            }
+          }
+        );
+        pendingSockets.delete(socket);
+        clients.set(socket, handle);
+        sessions.add(client);
+        releasePlace();
+        lastBusyAt = Date.now();
+        socket.resume();
+        socket.once("close", onDetach);
+        socket.once("end", onDetach);
+        socket.once("error", onDetach);
+      })();
+    });
+    await new Promise((resolve3, reject) => {
+      const onErr = (err) => {
+        server.off("listening", onListen);
+        reject(err);
       };
-      socket.once("close", onDetach);
-      socket.once("end", onDetach);
-    })();
-  });
-  await new Promise((resolve3, reject) => {
-    const onErr = (err) => {
-      server.off("listening", onListen);
-      reject(err);
-    };
-    const onListen = () => {
-      server.off("error", onErr);
-      resolve3();
-    };
-    server.once("error", onErr);
-    server.once("listening", onListen);
-    server.listen(paths2.socketPath);
-  });
-  if (process.platform !== "win32") {
-    try {
-      chmodSync5(paths2.socketPath, 384);
-    } catch {
+      const onListen = () => {
+        server.off("error", onErr);
+        resolve3();
+      };
+      server.once("error", onErr);
+      server.once("listening", onListen);
+      server.listen(paths2.socketPath);
+    });
+    if (process.platform !== "win32") {
+      try {
+        chmodSync5(paths2.socketPath, 384);
+      } catch {
+      }
     }
+    writeDaemonMeta(paths2.metaFile, meta3);
+    void retirePreviousForEnv(opts.rawEnv ?? env).catch(() => {
+    });
+    return {
+      meta: meta3,
+      socketPath: paths2.socketPath,
+      metaFile: paths2.metaFile,
+      status: buildStatus,
+      close
+    };
+  } finally {
+    releaseStartupLock?.();
   }
-  writeDaemonMeta(paths2.metaFile, meta3);
-  return {
-    meta: meta3,
-    socketPath: paths2.socketPath,
-    metaFile: paths2.metaFile,
-    status: buildStatus,
-    close
-  };
 }
 
 // src/daemon-client.ts
-var LOCK_STALE_MS = 15e3;
-var LOCK_WAIT_MS = 8e3;
 var SPAWN_READY_TIMEOUT_MS = 8e3;
 var HANDOFF_EXIT_WAIT_MS = 2500;
 var RELATIVE_STORAGE_ENV_KEYS = [
@@ -59775,21 +60358,21 @@ var RELATIVE_STORAGE_ENV_KEYS = [
   "TEMP"
 ];
 function resolveAgyPath(agyPath, baseCwd) {
-  if (path31.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path31.sep)) {
+  if (path32.isAbsolute(agyPath) || !agyPath.includes("/") && !agyPath.includes(path32.sep)) {
     return agyPath;
   }
-  return path31.resolve(baseCwd, agyPath);
+  return path32.resolve(baseCwd, agyPath);
 }
 function resolveRoots(roots, baseCwd) {
-  return roots.map((root) => path31.isAbsolute(root) ? root : path31.resolve(baseCwd, root));
+  return roots.map((root) => path32.isAbsolute(root) ? root : path32.resolve(baseCwd, root));
 }
 function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
   let copy;
   for (const key of RELATIVE_STORAGE_ENV_KEYS) {
     const raw = env[key]?.trim();
-    if (!raw || path31.isAbsolute(raw)) continue;
+    if (!raw || path32.isAbsolute(raw)) continue;
     copy ??= { ...env };
-    copy[key] = path31.resolve(baseCwd, raw);
+    copy[key] = path32.resolve(baseCwd, raw);
   }
   if (env.AGY_PATH) {
     const executable = resolveAgyPath(env.AGY_PATH, baseCwd);
@@ -59798,10 +60381,19 @@ function normalizeDaemonEnv(env, baseCwd = process.cwd()) {
       copy.AGY_PATH = executable;
     }
   }
+  const pathKey = process.platform === "win32" && env.PATH === void 0 && env.Path !== void 0 ? "Path" : "PATH";
+  const rawPath = env[pathKey];
+  if (rawPath) {
+    const segs = rawPath.split(path32.delimiter);
+    if (segs.some((seg) => seg !== "" && !path32.isAbsolute(seg))) {
+      copy ??= { ...env };
+      copy[pathKey] = segs.map((seg) => seg !== "" && !path32.isAbsolute(seg) ? path32.resolve(baseCwd, seg) : seg).join(path32.delimiter);
+    }
+  }
   const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
-  if (roots.some((root) => !path31.isAbsolute(root))) {
+  if (roots.some((root) => !path32.isAbsolute(root))) {
     const resolved = resolveRoots(roots, baseCwd);
-    const encoded = resolved.join(path31.delimiter);
+    const encoded = resolved.join(path32.delimiter);
     const decoded = parseRoots(encoded);
     if (decoded.length !== resolved.length || decoded.some((root, i) => root !== resolved[i])) {
       throw new Error("Cannot represent the resolved launch directory in AGY_ALLOWED_ROOTS.");
@@ -59878,60 +60470,10 @@ async function sendControl(meta3, hello, clientEnv = {}) {
     throw err;
   }
 }
-async function acquireStartupLock(lockDir) {
-  ensureSafeOwnerDir(path31.dirname(lockDir));
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  while (true) {
-    try {
-      mkdirSync10(lockDir, { mode: 448 });
-      try {
-        writeFileSync9(
-          path31.join(lockDir, "owner.json"),
-          JSON.stringify({ pid: process.pid, at: Date.now() }),
-          { mode: 384 }
-        );
-      } catch {
-      }
-      return () => {
-        try {
-          rmSync13(lockDir, { recursive: true, force: true });
-        } catch {
-        }
-      };
-    } catch (err) {
-      if (err.code !== "EEXIST") throw err;
-      let stale = false;
-      try {
-        const ownerRaw = readFileSync12(path31.join(lockDir, "owner.json"), "utf8");
-        const owner = JSON.parse(ownerRaw);
-        if (typeof owner.pid === "number" && !isProcessAlive(owner.pid) || typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) {
-          stale = true;
-        }
-      } catch {
-        try {
-          const st = lstatSync7(lockDir);
-          if (Date.now() - st.mtimeMs > LOCK_STALE_MS) stale = true;
-        } catch {
-        }
-      }
-      if (stale) {
-        try {
-          rmSync13(lockDir, { recursive: true, force: true });
-        } catch {
-        }
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for daemon startup lock (${lockDir}).`);
-      }
-      await sleep3(50);
-    }
-  }
-}
 function openBoundedLogFd(logFile) {
-  ensureSafeOwnerDir(path31.dirname(logFile));
+  ensureSafeOwnerDir(path32.dirname(logFile));
   try {
-    const st = statSync11(logFile);
+    const st = statSync13(logFile);
     if (st.size > MAX_DAEMON_LOG_BYTES) {
       rmSync13(logFile, { force: true });
     }
@@ -59946,7 +60488,7 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
     AGY_DELEGATION_DEPTH: "0"
   };
   try {
-    const child = spawn8(process.execPath, [entryPath, "daemon", "run"], {
+    const child = spawn8(process.execPath, [entryPath, "daemon", "run", "--launcher-locked"], {
       detached: true,
       cwd: os3.homedir(),
       stdio: ["ignore", logFd, logFd],
@@ -59961,32 +60503,24 @@ function spawnDetachedDaemon(entryPath, logFile, env) {
     }
   }
 }
-async function retirePreviousDaemon(env, entryPath) {
-  const proto = DAEMON_PROTO_VERSION - 1;
-  const configDigest = daemonConfigDigest(loadConfig(env), env, proto);
-  const meta3 = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
-  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) return;
-  const { socket } = await sendControl(meta3, {
-    type: "attach",
-    proto,
-    token: meta3.token,
-    version: VERSION2,
-    configDigest,
-    clientDepth: 0,
-    entryHash: entryFileHash(entryPath, VERSION2),
-    clientCwd: process.cwd()
-  });
-  socket.destroy();
+function legacyDaemonEnv(normalized, rawEnv) {
+  if (rawEnv.PATH === normalized.PATH && rawEnv.Path === normalized.Path) return normalized;
+  return {
+    ...normalized,
+    PATH: rawEnv.PATH,
+    Path: rawEnv.Path
+  };
 }
 async function connectOrStartDaemon(opts) {
-  const clientCwd = path31.resolve(opts.clientCwd ?? process.cwd());
-  const entryPath = path31.resolve(clientCwd, opts.entryPath);
-  const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
+  const clientCwd = path32.resolve(opts.clientCwd ?? process.cwd());
+  const entryPath = path32.resolve(clientCwd, opts.entryPath);
+  const rawEnv = opts.env ?? process.env;
+  const env = normalizeDaemonEnv(rawEnv, clientCwd);
   const cfg = opts.cfg ? {
     ...opts.cfg,
     agyPath: resolveAgyPath(opts.cfg.agyPath, clientCwd),
     allowedRoots: resolveRoots(opts.cfg.allowedRoots, clientCwd),
-    ...opts.cfg.runStoreDir && !path31.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path31.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
+    ...opts.cfg.runStoreDir && !path32.isAbsolute(opts.cfg.runStoreDir) ? { runStoreDir: path32.resolve(clientCwd, opts.cfg.runStoreDir) } : {}
   } : loadConfig(env);
   const configDigest = daemonConfigDigest(cfg, env);
   const entryHash = entryFileHash(entryPath, VERSION2);
@@ -60132,17 +60666,11 @@ function bridgeStdioToSocket(attached, stdin = process.stdin, stdout = process.s
     process.once("SIGTERM", onSignal);
   });
 }
-async function queryDaemonStatus(env = process.env, cwd = process.cwd()) {
-  const normalized = normalizeDaemonEnv(env, cwd);
-  const cfg = loadConfig(normalized);
-  const digest = daemonConfigDigest(cfg, normalized);
-  const paths2 = daemonPaths(digest, normalized);
-  const meta3 = readDaemonMeta(paths2.metaFile);
-  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) return null;
+async function queryStatusForMeta(meta3) {
   try {
     const { socket, reply } = await sendControl(meta3, {
       type: "status",
-      proto: DAEMON_PROTO_VERSION,
+      proto: meta3.proto,
       token: meta3.token
     });
     socket.destroy();
@@ -60151,25 +60679,92 @@ async function queryDaemonStatus(env = process.env, cwd = process.cwd()) {
     return null;
   }
 }
-async function stopDaemon(mode, env = process.env, cwd = process.cwd()) {
+async function inspectDaemonPartitions(env = process.env, cwd = process.cwd()) {
   const normalized = normalizeDaemonEnv(env, cwd);
   const cfg = loadConfig(normalized);
-  const digest = daemonConfigDigest(cfg, normalized);
-  const paths2 = daemonPaths(digest, normalized);
-  const meta3 = readDaemonMeta(paths2.metaFile);
-  if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) {
-    return {
-      status: "stopped",
-      stopped: true,
-      inFlight: 0,
-      queued: 0,
-      message: "No running daemon for this config."
-    };
+  const currentDigest = daemonConfigDigest(cfg, normalized);
+  const metaDir = path32.join(cacheDir(normalized), "daemon");
+  try {
+    const dirSt = lstatSync7(metaDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+      return {
+        daemons: [],
+        unsupported: [],
+        readError: `Unsafe daemon directory (not a real directory): ${metaDir}`
+      };
+    }
+    if (process.platform !== "win32" && typeof process.getuid === "function") {
+      if (dirSt.uid !== process.getuid()) {
+        return {
+          daemons: [],
+          unsupported: [],
+          readError: `Refusing daemon directory owned by uid ${dirSt.uid}: ${metaDir}`
+        };
+      }
+      if ((dirSt.mode & 18) !== 0) {
+        return {
+          daemons: [],
+          unsupported: [],
+          readError: `Refusing group/world-writable daemon directory: ${metaDir}`
+        };
+      }
+    }
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      return { daemons: [], unsupported: [] };
+    }
+    return { daemons: [], unsupported: [], readError: err.message };
   }
+  sweepStaleDaemonFiles(metaDir);
+  let names;
+  try {
+    names = readdirSync7(metaDir);
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      return { daemons: [], unsupported: [] };
+    }
+    return { daemons: [], unsupported: [], readError: err.message };
+  }
+  const found = [];
+  const unsupported = [];
+  for (const name of names) {
+    const m = /^([0-9a-f]{16})\.json$/.exec(name);
+    if (!m) continue;
+    const key16 = m[1];
+    const metaFile = path32.join(metaDir, name);
+    const newer = readUnsupportedNewerDaemonMeta(metaFile);
+    if (newer) {
+      if (newer.pid === void 0 || isProcessAlive(newer.pid, newer.pidStart)) {
+        unsupported.push({
+          key16,
+          proto: newer.proto,
+          ...newer.pid !== void 0 ? { pid: newer.pid } : {},
+          ...newer.version ? { version: newer.version } : {}
+        });
+      }
+      continue;
+    }
+    const meta3 = readAnySupportedDaemonMeta(metaFile);
+    if (!meta3 || !isProcessAlive(meta3.pid, meta3.pidStart)) continue;
+    const status = await queryStatusForMeta(meta3);
+    found.push({
+      key16,
+      metaFile,
+      meta: meta3,
+      matchesCurrentConfig: meta3.proto === DAEMON_PROTO_VERSION && meta3.configDigest === currentDigest,
+      status
+    });
+  }
+  found.sort(
+    (a, b) => Number(b.matchesCurrentConfig) - Number(a.matchesCurrentConfig) || a.meta.startedAt - b.meta.startedAt
+  );
+  return { daemons: found, unsupported };
+}
+async function stopDaemonMeta(meta3, mode) {
   try {
     const { socket, reply } = await sendControl(meta3, {
       type: "stop",
-      proto: DAEMON_PROTO_VERSION,
+      proto: meta3.proto,
       token: meta3.token,
       mode
     });
@@ -60214,10 +60809,47 @@ async function stopDaemon(mode, env = process.env, cwd = process.cwd()) {
     };
   }
 }
+async function stopDaemon(mode, env = process.env, cwd = process.cwd()) {
+  const normalized = normalizeDaemonEnv(env, cwd);
+  const legacyEnv = legacyDaemonEnv(normalized, env);
+  const cfg = loadConfig(normalized);
+  for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
+    const candidateEnvs = proto >= 3 || legacyEnv === normalized ? [normalized] : [legacyEnv, normalized];
+    const seen = /* @__PURE__ */ new Set();
+    for (const candidateEnv of candidateEnvs) {
+      const digest = daemonConfigDigest(cfg, candidateEnv, proto);
+      if (seen.has(digest)) continue;
+      seen.add(digest);
+      const paths2 = daemonPaths(digest, normalized);
+      const meta3 = readDaemonMeta(paths2.metaFile, proto);
+      if (meta3 && isProcessAlive(meta3.pid, meta3.pidStart)) {
+        return stopDaemonMeta(meta3, mode);
+      }
+    }
+  }
+  return {
+    status: "stopped",
+    stopped: true,
+    inFlight: 0,
+    queued: 0,
+    message: "No running daemon for this config."
+  };
+}
+function formatStatusLine(st) {
+  const uptimeSec = Math.max(0, Math.round((Date.now() - st.startedAt) / 1e3));
+  return `pid ${st.pid}, v${st.version}, clients=${st.clients}, in_flight=${st.inFlight}, queued=${st.queued}, draining=${st.draining}, uptime=${uptimeSec}s, idle_timeout=${st.idleSec}s${st.pendingRestart ? ", pending_restart=true" : ""}`;
+}
+function formatUnsupportedLine(u) {
+  const parts = [`unsupported protocol v${u.proto}`];
+  if (u.pid !== void 0) parts.push(`pid ${u.pid}`);
+  if (u.version) parts.push(`v${u.version}`);
+  return `${parts.join(", ")} (use a newer ${SERVER_NAME} CLI to manage it)`;
+}
 async function runDaemonCli(args, opts) {
   const out = opts.out ?? console.log;
   const errOut = opts.errOut ?? console.error;
-  const env = normalizeDaemonEnv(opts.env ?? process.env);
+  const rawEnv = opts.env ?? process.env;
+  const env = normalizeDaemonEnv(rawEnv);
   const [sub, ...rest] = args;
   if (!sub || sub === "--help" || sub === "-h" || sub === "help") {
     out(
@@ -60225,10 +60857,10 @@ async function runDaemonCli(args, opts) {
         `Usage: ${SERVER_NAME} daemon <command>`,
         "",
         "Commands:",
-        "  status                Show running daemon PID, clients, active runs, and drain state",
-        "  start                 Start the persistent local daemon if not already running",
-        "  stop [--drain|--force]  Drain and stop the daemon (default --drain; --force stops immediately)",
-        "  run                   Run the daemon in the foreground (used by detached startup / launchd)"
+        "  status                       Show running daemon PID, clients, active runs, and drain state",
+        "  start                        Start the persistent local daemon if not already running",
+        "  stop [--drain|--force] [--all]  Drain and stop the daemon (--force immediate; --all every partition)",
+        "  run                          Run the daemon in the foreground (used by detached startup / launchd)"
       ].join("\n")
     );
     return 0;
@@ -60240,10 +60872,10 @@ async function runDaemonCli(args, opts) {
     });
     const running = await startDaemonServer({
       env,
+      rawEnv,
       entryPath: opts.entryPath,
+      startupLockHeld: rest.includes("--launcher-locked"),
       onStopped: () => resolveStop()
-    });
-    void retirePreviousDaemon(env, opts.entryPath).catch(() => {
     });
     const stopNow = () => {
       void running.close({ force: true });
@@ -60259,31 +60891,95 @@ async function runDaemonCli(args, opts) {
     return 0;
   }
   if (sub === "status") {
-    const st = await queryDaemonStatus(env);
-    if (!st) {
+    const { daemons: all, unsupported, readError } = await inspectDaemonPartitions(rawEnv);
+    if (readError) {
+      errOut(`${SERVER_NAME} daemon: failed to inspect daemon directory: ${readError}`);
+      return 1;
+    }
+    const matching = all.find((d) => d.matchesCurrentConfig);
+    const others = all.filter((d) => !d.matchesCurrentConfig);
+    const otherTotal = others.length + unsupported.length;
+    if (matching) {
+      const detail = matching.status ? formatStatusLine(matching.status) : `pid ${matching.meta.pid}, v${matching.meta.version}, status=unresponsive`;
+      out(`${SERVER_NAME} daemon: running (${detail})`);
+    } else if (otherTotal === 0) {
       out(`${SERVER_NAME} daemon: not running`);
       return 0;
+    } else {
+      out(
+        `${SERVER_NAME} daemon: not running for this config (${otherTotal} running in other config partition(s))`
+      );
     }
-    const uptimeSec = Math.max(0, Math.round((Date.now() - st.startedAt) / 1e3));
-    out(
-      `${SERVER_NAME} daemon: running (pid ${st.pid}, v${st.version}, clients=${st.clients}, in_flight=${st.inFlight}, queued=${st.queued}, draining=${st.draining}, uptime=${uptimeSec}s, idle_timeout=${st.idleSec}s${st.pendingRestart ? ", pending_restart=true" : ""})`
-    );
+    for (const o of others) {
+      const detail = o.status ? formatStatusLine(o.status) : `pid ${o.meta.pid}, v${o.meta.version}, status=unresponsive`;
+      out(`  other partition ${o.key16}: ${detail}`);
+    }
+    for (const u of unsupported) {
+      out(`  other partition ${u.key16}: ${formatUnsupportedLine(u)}`);
+    }
+    if (others.length > 0) {
+      out(`  hint: run \`${SERVER_NAME} daemon stop --all\` to stop all partitions`);
+    }
     return 0;
   }
   if (sub === "start") {
-    const attached = await connectOrStartDaemon({ env, entryPath: opts.entryPath });
+    const attached = await connectOrStartDaemon({ env: rawEnv, entryPath: opts.entryPath });
     attached.socket.destroy();
     out(`${SERVER_NAME} daemon: running (pid ${attached.pid}, v${attached.version})`);
     return 0;
   }
   if (sub === "stop") {
     const force = rest.includes("--force");
-    const res = await stopDaemon(force ? "force" : "drain", env);
+    const stopAll = rest.includes("--all");
+    const mode = force ? "force" : "drain";
+    if (stopAll) {
+      const { daemons, unsupported, readError } = await inspectDaemonPartitions(rawEnv);
+      if (readError) {
+        errOut(`${SERVER_NAME} daemon: failed to inspect daemon directory: ${readError}`);
+        return 1;
+      }
+      if (daemons.length === 0 && unsupported.length === 0) {
+        out(`${SERVER_NAME} daemon: No running daemons.`);
+        return 0;
+      }
+      let failed = false;
+      for (const d of daemons) {
+        const result = await stopDaemonMeta(d.meta, mode);
+        if (result.status === "failed") {
+          failed = true;
+          errOut(`${SERVER_NAME} daemon [${d.key16}]: ${result.message}`);
+        } else {
+          out(`${SERVER_NAME} daemon [${d.key16}]: ${result.message}`);
+        }
+      }
+      for (const u of unsupported) {
+        failed = true;
+        errOut(`${SERVER_NAME} daemon [${u.key16}]: cannot stop ${formatUnsupportedLine(u)}`);
+      }
+      return failed ? 1 : 0;
+    }
+    const res = await stopDaemon(mode, rawEnv);
     if (res.status === "failed") {
       errOut(`${SERVER_NAME} daemon: ${res.message}`);
       return 1;
     }
     out(`${SERVER_NAME} daemon: ${res.message}`);
+    if (res.pid === void 0) {
+      const inv = await inspectDaemonPartitions(rawEnv);
+      if (inv.readError) {
+        errOut(`${SERVER_NAME} daemon: failed to inspect other partitions: ${inv.readError}`);
+        return 1;
+      }
+      const others = inv.daemons.filter((d) => !d.matchesCurrentConfig);
+      if (others.length > 0) {
+        out(
+          `${SERVER_NAME} daemon: ${others.length} daemon(s) running in other config partition(s) (pids: ${others.map((o) => o.meta.pid).join(", ")}); pass \`--all\` to stop them.`
+        );
+      }
+      for (const u of inv.unsupported) {
+        errOut(`${SERVER_NAME} daemon [${u.key16}]: ${formatUnsupportedLine(u)}`);
+      }
+    }
     return 0;
   }
   errOut(
@@ -60327,7 +61023,7 @@ import {
   lstatSync as lstatSync8,
   openSync as openSync4,
   readSync as readSync2,
-  statSync as statSync12
+  statSync as statSync14
 } from "node:fs";
 var MAX_BYTES = 96;
 function startToken(pid) {
@@ -60362,7 +61058,7 @@ function readMarker(file2) {
   }
 }
 function peerOwnsFile(pid, fd, info) {
-  if (process.platform === "linux") return sameFile(statSync12(`/proc/${pid}/fd/${fd}`), info);
+  if (process.platform === "linux") return sameFile(statSync14(`/proc/${pid}/fd/${fd}`), info);
   if (process.platform !== "darwin") return false;
   const result = spawnSync3(
     "/usr/sbin/lsof",
@@ -60419,12 +61115,13 @@ import { randomUUID as randomUUID8 } from "node:crypto";
 import {
   linkSync,
   lstatSync as lstatSync10,
-  mkdirSync as mkdirSync11,
+  mkdirSync as mkdirSync10,
   mkdtempSync as mkdtempSync3,
-  readFileSync as readFileSync13,
+  readdirSync as readdirSync9,
+  readFileSync as readFileSync12,
   rmSync as rmSync14,
-  unlinkSync as unlinkSync3,
-  writeFileSync as writeFileSync11
+  unlinkSync as unlinkSync4,
+  writeFileSync as writeFileSync10
 } from "node:fs";
 import { homedir as homedir6, tmpdir as tmpdir4 } from "node:os";
 import { delimiter, isAbsolute, join as join6, resolve as resolve2 } from "node:path";
@@ -60437,10 +61134,10 @@ import {
   ftruncateSync,
   lstatSync as lstatSync9,
   openSync as openSync5,
-  readdirSync as readdirSync6,
+  readdirSync as readdirSync8,
   renameSync as renameSync2,
-  unlinkSync as unlinkSync2,
-  writeFileSync as writeFileSync10
+  unlinkSync as unlinkSync3,
+  writeFileSync as writeFileSync9
 } from "node:fs";
 import { join as join5 } from "node:path";
 var marker = /^pi-shutdown-[0-9a-f-]{36}(?:\.directory)?$/;
@@ -60454,7 +61151,7 @@ function checkShutdown(home) {
     const info = lstatSync9(home, { throwIfNoEntry: false });
     if (!info) return;
     if (!info.isDirectory()) throw new Error();
-    for (const name of readdirSync6(home)) {
+    for (const name of readdirSync8(home)) {
       if (!marker.test(name)) continue;
       const file2 = join5(home, name);
       let directory = name.endsWith(".directory");
@@ -60480,13 +61177,13 @@ function shutdownGuard(home) {
   let fd;
   try {
     fd = openSync5(temp, "wx", 384);
-    writeFileSync10(fd, reservation(fd));
+    writeFileSync9(fd, reservation(fd));
     reserved = fstatSync3(fd);
     renameSync2(temp, file2);
   } catch {
     if (fd !== void 0) {
       closeSync5(fd);
-      unlinkSync2(temp);
+      unlinkSync3(temp);
     }
     throw new PiCleanupError(["reservation"]);
   }
@@ -60510,7 +61207,7 @@ function shutdownGuard(home) {
           if (!dir.isDirectory() || dir.dev !== profile.dev || dir.ino !== profile.ino)
             throw new Error();
           const backup = join5(home, "pi-shutdown-" + randomUUID7());
-          writeFileSync10(backup, "", { flag: "wx", mode: 384 });
+          writeFileSync9(backup, "", { flag: "wx", mode: 384 });
           incident = backup;
         } catch {
           issues.push("unsaved");
@@ -60526,7 +61223,7 @@ function shutdownGuard(home) {
       fd = void 0;
       try {
         try {
-          if ((!failure2 || incident !== file2) && ownsFile()) unlinkSync2(file2);
+          if ((!failure2 || incident !== file2) && ownsFile()) unlinkSync3(file2);
           if (failure2 && directoryFailed && (incident !== file2 || ownsFile()))
             renameSync2(incident, incident + ".directory");
         } finally {
@@ -60546,15 +61243,15 @@ var MAX_BYTES2 = 8 * 1024 * 1024;
 function owned(file2) {
   return !process.getuid || process.getuid() === file2.uid;
 }
-function privateFile(path32, data) {
-  writeFileSync11(path32, data, { flag: "wx", mode: 384 });
+function privateFile(path33, data) {
+  writeFileSync10(path33, data, { flag: "wx", mode: 384 });
 }
 function checkSettings(home, create) {
   const app = join6(home, APP_DIR);
   const settings = join6(app, "settings.json");
   try {
     for (const dir of [home, app]) {
-      if (create) mkdirSync11(dir, { recursive: true, mode: 448 });
+      if (create) mkdirSync10(dir, { recursive: true, mode: 448 });
       const info2 = lstatSync10(dir);
       if (!info2.isDirectory() || !owned(info2) || dir === home && process.platform !== "win32" && info2.mode & 63) {
         throw new PiError(
@@ -60570,12 +61267,12 @@ function checkSettings(home, create) {
       } catch (error62) {
         if (error62.code !== "EEXIST") throw error62;
       } finally {
-        unlinkSync3(temp);
+        unlinkSync4(temp);
       }
     }
     const info = lstatSync10(settings);
     if (info.isFile() && owned(info) && info.size <= MAX_BYTES2) {
-      const data = JSON.parse(readFileSync13(settings, "utf8"));
+      const data = JSON.parse(readFileSync12(settings, "utf8"));
       if (data?.toolPermission === "strict") return;
     }
   } catch (error62) {
@@ -60585,9 +61282,9 @@ function checkSettings(home, create) {
 }
 function loginHome(env) {
   const user = env.HOME || env.USERPROFILE || homedir6();
-  const path32 = env.AGY_PI_HOME ?? join6(user, ".local", "share", "antigravity-mcp", "pi");
-  if (!isAbsolute(path32)) throw new PiError("AGY_PI_HOME must be an absolute path.");
-  const home = resolve2(path32);
+  const path33 = env.AGY_PI_HOME ?? join6(user, ".local", "share", "antigravity-mcp", "pi");
+  if (!isAbsolute(path33)) throw new PiError("AGY_PI_HOME must be an absolute path.");
+  const home = resolve2(path33);
   const profile = canonical(home);
   if (profile === canonical(user) || profile === canonical(join6(user, ".gemini"))) {
     throw new PiError("Choose a dedicated AGY_PI_HOME separate from your user and Gemini homes.");
@@ -60597,7 +61294,7 @@ function loginHome(env) {
 function childEnv(env, root) {
   const home = join6(root, "home");
   const temp = join6(root, "tmp");
-  for (const dir of [home, temp]) mkdirSync11(dir, { mode: 448 });
+  for (const dir of [home, temp]) mkdirSync10(dir, { mode: 448 });
   const child = {
     HOME: home,
     USERPROFILE: home,
@@ -60646,13 +61343,13 @@ function prepareLogin(env, options) {
     const root = mkdtempSync3(join6(tmpdir4(), "agy-pi-login-"));
     created = root;
     const cwd = join6(root, "workspace");
-    mkdirSync11(cwd, { mode: 448 });
+    mkdirSync10(cwd, { mode: 448 });
     const child = childEnv(env, root);
     if (!options.opensBrowser && process.platform !== "win32") {
       const bin = join6(root, "bin");
-      mkdirSync11(bin, { mode: 448 });
+      mkdirSync10(bin, { mode: 448 });
       for (const name of ["open", "xdg-open"])
-        writeFileSync11(join6(bin, name), "#!/bin/sh\n", { flag: "wx", mode: 448 });
+        writeFileSync10(join6(bin, name), "#!/bin/sh\n", { flag: "wx", mode: 448 });
       child.PATH = [bin, child.PATH].filter(Boolean).join(delimiter);
     }
     const guard = shutdownGuard(home);
@@ -60738,19 +61435,31 @@ var ENTRY_PATH = fileURLToPath4(import.meta.url);
 function startDirectStdio() {
   const runtime = createServerRuntime();
   const transport = new StdioServerTransport();
-  const handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
-    transport,
-    onerror: (err) => {
-      console.error(`${SERVER_NAME} transport error:`, err);
-    }
-  });
+  let closing = false;
+  let handle;
   const onPipeClose = () => {
-    void handle.close().finally(() => {
+    if (closing) return;
+    closing = true;
+    void handle?.close().finally(() => {
       runtime.shutdown();
     });
   };
+  handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
+    transport,
+    onerror: (err) => {
+      if (closing || process.stdout.destroyed || isBenignDisconnectError(err)) {
+        onPipeClose();
+        return;
+      }
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(`${SERVER_NAME} transport error: ${detail}`);
+    }
+  });
   process.stdin.once("end", onPipeClose);
   process.stdin.once("close", onPipeClose);
+  process.stdout.on("error", (err) => {
+    if (isBenignDisconnectError(err)) onPipeClose();
+  });
 }
 async function main() {
   const args = process.argv.slice(2);

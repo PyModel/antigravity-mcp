@@ -20,9 +20,20 @@ export interface InstalledSkillReport {
 
 const stampCache = new Map<string, { stat: StatFingerprint; version: string | null }>();
 
+function effectiveHome(env: Record<string, string | undefined>): string {
+  return env.HOME || env.USERPROFILE || homedir();
+}
+
+export function defaultCanonicalSkillsDir(
+  env: Record<string, string | undefined> = process.env,
+  home: string = effectiveHome(env),
+): string {
+  return path.join(home, ".agents", "skills");
+}
+
 export function defaultSkillTargets(
   env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
+  home: string = effectiveHome(env),
 ): SkillTarget[] {
   const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, ".config");
   const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
@@ -32,6 +43,7 @@ export function defaultSkillTargets(
     { name: "Cursor", dir: path.join(home, ".cursor", "skills") },
     { name: "OpenCode", dir: path.join(xdgConfig, "opencode", "skills") },
     { name: "Pi", dir: path.join(home, ".pi", "agent", "skills") },
+    { name: "Pi (legacy)", dir: path.join(home, ".pi", "skills") },
     { name: "Windsurf", dir: path.join(home, ".codeium", "windsurf", "skills") },
     { name: "GitHub Copilot", dir: path.join(home, ".copilot", "skills") },
     { name: "Cline", dir: path.join(home, ".cline", "skills") },
@@ -49,14 +61,18 @@ function safeRealpath(p: string): string | null {
   }
 }
 
+const MAX_STAMP_BYTES = 4096;
+const SEMVER_STAMP_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?(?:\+[0-9A-Za-z.-]{1,32})?$/;
+
 function readStampVersion(stampPath: string): string | null {
   try {
     const st = statSync(stampPath);
+    if (!st.isFile() || st.size > MAX_STAMP_BYTES) return null;
     const hit = stampCache.get(stampPath);
     if (hit && sameStat(hit.stat, st)) return hit.version;
     const raw = JSON.parse(readFileSync(stampPath, "utf8")) as { version?: unknown };
-    const version =
-      typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
+    const candidate = typeof raw.version === "string" ? raw.version.trim() : "";
+    const version = SEMVER_STAMP_RE.test(candidate) ? candidate : null;
     if (stampCache.size > 64) stampCache.clear();
     stampCache.set(stampPath, {
       stat: { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size },
@@ -80,7 +96,7 @@ function readStampVersion(stampPath: string): string | null {
 export function inspectInstalledSkills(
   serverVersion: string,
   targets: readonly SkillTarget[] = defaultSkillTargets(),
-  canonicalSkillsDir: string = path.join(homedir(), ".agents", "skills"),
+  canonicalSkillsDir: string = defaultCanonicalSkillsDir(),
 ): InstalledSkillReport[] {
   const canonicalRealRoot = safeRealpath(canonicalSkillsDir);
   const reports: InstalledSkillReport[] = [];
@@ -131,6 +147,22 @@ export function inspectInstalledSkills(
     }
   }
   return reports;
+}
+
+export function formatStaleSkillsNotice(
+  reports: readonly InstalledSkillReport[],
+  serverVersion: string,
+): string | undefined {
+  const stale = reports.filter((r) => r.state === "stale");
+  if (!stale.length) return undefined;
+  const versions = [...new Set(stale.map((r) => r.installedVersion).filter(Boolean))] as string[];
+  const shown = versions.slice(0, 3).map((v) => (v.length > 24 ? `${v.slice(0, 21)}...` : v));
+  const extra = versions.length > shown.length ? `, +${versions.length - shown.length} more` : "";
+  const targets = [...new Set(stale.map((r) => r.target))];
+  const fromLabel = shown.length ? ` (installed ${shown.join(", ")}${extra})` : "";
+  const where =
+    targets.length <= 2 ? ` in ${targets.join(", ")}` : ` in ${targets.length} locations`;
+  return `bundled skills stale vs v${serverVersion}${fromLabel}${where} — run \`antigravity-mcp-install-skills\` to sync`;
 }
 
 export function formatSkillsStatusLine(

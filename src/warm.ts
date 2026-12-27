@@ -34,6 +34,7 @@ import {
   WarmTimeout,
 } from "./warm-stop.js";
 import { EMPTY_USAGE, parseStreamEvents, type AgyEnvelope, type AgyUsage } from "./envelope.js";
+import { StreamProgressTracker, usageDelta } from "./stream-progress.js";
 
 const MAX_WARM_STDERR_CHARS = 256 * 1024;
 
@@ -287,6 +288,7 @@ interface Session {
     /** This turn only, shared by live progress and every failure path. */
     usage?: AgyUsage;
     steps: number;
+    tracker: StreamProgressTracker;
   };
 }
 
@@ -339,17 +341,6 @@ export interface TurnOptions {
 function envDigest(env: Readonly<Record<string, string>>): string {
   const entries = Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-}
-
-function usageDelta(now: AgyUsage, before: AgyUsage): AgyUsage {
-  const d = (a: number, b: number) => Math.max(0, a - b);
-  return {
-    inputTokens: d(now.inputTokens, before.inputTokens),
-    outputTokens: d(now.outputTokens, before.outputTokens),
-    thinkingTokens: d(now.thinkingTokens, before.thinkingTokens),
-    cacheReadTokens: d(now.cacheReadTokens, before.cacheReadTokens),
-    totalTokens: d(now.totalTokens, before.totalTokens),
-  };
 }
 
 export class WarmSessions {
@@ -530,6 +521,7 @@ export class WarmSessions {
           reject,
           text: "",
           steps: 0,
+          tracker: new StreamProgressTracker(),
           ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         };
         session.pending = pending;
@@ -540,7 +532,7 @@ export class WarmSessions {
         const turnDeadline = Date.now() + remainingMs;
         const pollMs = this.deps.timing?.pollMs ?? 1000;
         const quotaStallMs = this.deps.timing?.quotaStallMs ?? this.cfg.quotaStallSec * 1000;
-        let quotaStall: { at: number; steps: number } | undefined;
+        let quotaStall: { at: number; events: number } | undefined;
         let polling = false;
         poller = setInterval(async () => {
           if (polling || session.pending !== pending) return;
@@ -568,11 +560,13 @@ export class WarmSessions {
                 resetTimes.observeLog(appended);
                 turnLog = appendWarmLog(turnLog, appended);
                 if (!quotaStall && appended.split(/\r?\n/).some((l) => QUOTA_RE.test(l))) {
-                  quotaStall = { at: Date.now(), steps: pending.steps };
+                  quotaStall = { at: Date.now(), events: pending.tracker.modelEvents };
                 }
               }
               if (session.pending !== pending) return;
-              if (quotaStall && pending.steps > quotaStall.steps) quotaStall = undefined;
+              if (quotaStall && pending.tracker.modelEvents > quotaStall.events) {
+                quotaStall = undefined;
+              }
               const resetPastDeadline = resetTimes.logResetPast(turnDeadline);
               const stalled =
                 quotaStall !== undefined && Date.now() - quotaStall.at >= quotaStallMs;
@@ -853,9 +847,10 @@ export class WarmSessions {
     session.buffer = rest;
     for (const ev of events) {
       if (ev.kind === "step" && session.pending) {
-        if (ev.stepType !== "user_input" && (ev.textDelta || ev.usage)) session.pending.steps++;
+        const obs = session.pending.tracker.observeStep(ev);
+        session.pending.steps = obs.modelSteps;
         session.pending.text += ev.textDelta;
-        if (ev.usage) session.pending.usage = usageDelta(ev.usage, session.usageSoFar);
+        if (obs.usage) session.pending.usage = obs.usage;
         const liveUsage = session.pending.usage;
         try {
           session.pending.onProgress?.(session.pending.text, {

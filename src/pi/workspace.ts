@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   unlinkSync,
@@ -18,9 +19,130 @@ import { checkShutdown, shutdownGuard } from "./shutdown.js";
 
 const APP_DIR = "antigravity-cli";
 const MAX_BYTES = 8 * 1024 * 1024;
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 function owned(file: Stats) {
   return !process.getuid || process.getuid() === file.uid;
+}
+
+function isOwnedRealDir(dir: string): boolean {
+  try {
+    const info = lstatSync(dir, { throwIfNoEntry: false });
+    return Boolean(info && info.isDirectory() && !info.isSymbolicLink() && owned(info));
+  } catch {
+    return false;
+  }
+}
+
+function removeOwnedIfExists(target: string, recursive = false): void {
+  try {
+    const info = lstatSync(target, { throwIfNoEntry: false });
+    if (!info || info.isSymbolicLink() || !owned(info)) return;
+    if (recursive && info.isDirectory()) {
+      rmSync(target, { recursive: true, force: true });
+    } else if (info.isFile()) {
+      unlinkSync(target);
+    }
+  } catch {
+    // Best-effort per-session artifact pruning.
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Best-effort removal of ephemeral per-session artifacts written by `agy acp`
+ * inside `AGY_PI_HOME/antigravity-cli/` once the child is confirmed stopped.
+ * Strictly scoped to this session's validated `sessionId` and `childPid`, and
+ * verifies every parent directory is a real owned directory (never a symlink)
+ * and that `childPid` has not been recycled to a live process so concurrent Pi
+ * sessions and external targets are never disturbed.
+ */
+export function pruneSessionArtifacts(
+  home: string,
+  sessionId?: string,
+  childPid?: number,
+  startedAtMs?: number,
+): void {
+  const app = join(home, APP_DIR);
+  if (!isOwnedRealDir(home) || !isOwnedRealDir(app)) return;
+  if (sessionId && SAFE_SESSION_ID_RE.test(sessionId) && !sessionId.includes("..")) {
+    const convDir = join(app, "conversations");
+    if (isOwnedRealDir(convDir)) {
+      for (const suffix of [".db", ".db-wal", ".db-shm", ".pb"]) {
+        removeOwnedIfExists(join(convDir, `${sessionId}${suffix}`));
+      }
+    }
+    const brainDir = join(app, "brain");
+    if (isOwnedRealDir(brainDir)) {
+      removeOwnedIfExists(join(brainDir, sessionId), true);
+    }
+    const implicitDir = join(app, "implicit");
+    if (isOwnedRealDir(implicitDir)) {
+      removeOwnedIfExists(join(implicitDir, `${sessionId}.pb`));
+    }
+  }
+  if (
+    childPid !== undefined &&
+    Number.isInteger(childPid) &&
+    childPid > 0 &&
+    !isPidAlive(childPid)
+  ) {
+    const minMtimeMs = startedAtMs !== undefined ? startedAtMs - 2_000 : undefined;
+    try {
+      const logDir = join(app, "log");
+      if (isOwnedRealDir(logDir)) {
+        const suffix = `-${childPid}.log`;
+        for (const name of readdirSync(logDir)) {
+          if (name.startsWith("acp-server-") && name.endsWith(suffix)) {
+            const target = join(logDir, name);
+            if (minMtimeMs !== undefined) {
+              const info = lstatSync(target, { throwIfNoEntry: false });
+              if (!info || info.mtimeMs < minMtimeMs) continue;
+            }
+            removeOwnedIfExists(target);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const daemonDir = join(app, "daemon");
+      if (isOwnedRealDir(daemonDir)) {
+        for (const name of readdirSync(daemonDir)) {
+          if (!name.startsWith("cli_") || !name.endsWith(".json")) continue;
+          try {
+            const file = join(daemonDir, name);
+            const info = lstatSync(file, { throwIfNoEntry: false });
+            if (
+              !info ||
+              !info.isFile() ||
+              info.isSymbolicLink() ||
+              !owned(info) ||
+              info.size > 65536 ||
+              (minMtimeMs !== undefined && info.mtimeMs < minMtimeMs)
+            ) {
+              continue;
+            }
+            const data = JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown };
+            if (data?.pid === childPid) unlinkSync(file);
+          } catch {
+            // ignore malformed or concurrently removed entry
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function privateFile(path: string, data: string) {
@@ -252,6 +374,11 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
     const envVars = childEnv(env, root);
     checkSettings(home, false);
     const guard = shutdownGuard(home);
+    let recordedSessionId: string | undefined;
+    let recordedPid: number | undefined;
+    let recordedPidAt: number | undefined;
+    let childUnconfirmed = false;
+    let pruned = false;
     return {
       cwd,
       args: [
@@ -276,8 +403,24 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
       },
       /** Throws while another client's shutdown is unresolved. */
       checkPeers: () => checkShutdown(home),
-      unconfirmed: guard.unconfirmed,
-      dispose: () => release(root, guard),
+      recordSession: (id: string) => {
+        recordedSessionId = id;
+      },
+      recordPid: (pid: number) => {
+        recordedPid = pid;
+        recordedPidAt = Date.now();
+      },
+      unconfirmed: () => {
+        childUnconfirmed = true;
+        return guard.unconfirmed();
+      },
+      dispose: () => {
+        release(root, guard);
+        if (!pruned && !childUnconfirmed) {
+          pruned = true;
+          pruneSessionArtifacts(home, recordedSessionId, recordedPid, recordedPidAt);
+        }
+      },
     };
   } catch (error) {
     if (session) removeWorkspace(session);

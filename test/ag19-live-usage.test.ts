@@ -157,48 +157,51 @@ describe("AG-19: live usage/steps on RunRecord and cache-read budget cap", () =>
     // Wait for the fast runner poll tick to drain stream-json progress.
     await new Promise((r) => setTimeout(r, 80));
 
-    // 1. Single get_run shows live tokens, cache read, and steps.
+    // 1. Single get_run shows accumulated live tokens, cache read, and steps (without duplicate `last step:`).
     const liveGet = await getRun({ run_id: runId });
     const liveGetText = textOf(liveGet);
     expect(liveGetText).toContain("state: running");
     expect(liveGetText).toContain("steps: 2");
-    expect(liveGetText).toContain("tokens: 25000 (live)");
-    expect(liveGetText).toContain("cache read: 5600000 (live)");
+    expect(liveGetText).not.toContain("last step:");
+    expect(liveGetText).toContain("tokens: 37500 (live)");
+    expect(liveGetText).toContain("cache read: 8000000 (live)");
+    expect(liveGetText).toContain("--- agy partial output begins;");
+    expect(liveGetText).toContain("--- agy partial output ends ---");
 
     // 2. wait_any get_run(run_ids) carries structured live usage and live_steps.
     const anyRes = asCall(await getRun({ run_ids: [runId!], wait_sec: 0 }));
     const anyText = textOf(anyRes);
     expect(anyText).toContain("steps=2");
-    expect(anyText).toContain("tokens=25000~");
-    expect(anyText).toContain("cache=5.6M");
+    expect(anyText).toContain("tokens=37500~");
+    expect(anyText).toContain("cache=8.0M");
     const sc = anyRes.structuredContent as { runs: Array<Record<string, unknown>> };
     expect(sc.runs[0]?.live_steps).toBe(2);
     expect(sc.runs[0]?.usage).toMatchObject({
-      totalTokens: 25_000,
-      cacheReadTokens: 5_600_000,
+      totalTokens: 37_500,
+      cacheReadTokens: 8_000_000,
     });
 
     // 3. list_runs includes live steps, tokens, and cache reads.
     const listText = textOf(await listRuns({ state: "active" }));
     expect(listText).toContain("steps=2");
-    expect(listText).toContain("tokens=25000~");
-    expect(listText).toContain("cache=5.6M");
+    expect(listText).toContain("tokens=37500~");
+    expect(listText).toContain("cache=8.0M");
 
     // 4. agy_status compact & full show live cacheReadTokens and steps.
     const compactStatus = asCall(await status({ compact: true }));
-    expect(textOf(compactStatus)).toContain("5.6M cache");
+    expect(textOf(compactStatus)).toContain("8.0M cache");
     const compactStructured = compactStatus.structuredContent as {
       activeRuns: Array<{ usage?: { cacheReadTokens: number; totalTokens: number } }>;
     };
     expect(compactStructured.activeRuns[0]?.usage).toMatchObject({
-      totalTokens: 25_000,
-      cacheReadTokens: 5_600_000,
+      totalTokens: 37_500,
+      cacheReadTokens: 8_000_000,
     });
 
     const fullStatus = textOf(await status({ compact: false }));
     expect(fullStatus).toContain("2 step(s)");
-    expect(fullStatus).toContain("25000 tok");
-    expect(fullStatus).toContain("5.6M cache");
+    expect(fullStatus).toContain("37500 tok");
+    expect(fullStatus).toContain("8.0M cache");
 
     // 5. Complete the run: liveUsage/liveSteps clear and final usage + turns appear.
     child.emitStdout(

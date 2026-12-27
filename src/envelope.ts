@@ -180,6 +180,8 @@ export type StreamEvent =
   | {
       kind: "step";
       stepIndex: number;
+      /** False when `step_index` was omitted or invalid in the raw stream event. */
+      hasStepIndex: boolean;
       state: string;
       stepType: string;
       textDelta: string;
@@ -206,9 +208,12 @@ function streamEvent(o: Record<string, unknown>): StreamEvent | null {
   }
   if (event === "step_update") {
     const s = (o.step_update ?? {}) as Record<string, unknown>;
+    const hasStepIndex =
+      typeof s.step_index === "number" && Number.isFinite(s.step_index) && s.step_index >= 0;
     return {
       kind: "step",
       stepIndex: num(s.step_index),
+      hasStepIndex,
       state: str(s.state),
       stepType: str(s.step_type),
       textDelta: str(s.text_delta),

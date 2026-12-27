@@ -31,6 +31,7 @@ import {
   resolveRoute,
 } from "../src/routing.js";
 import { buildArgs } from "../src/runner-args.js";
+import { StreamProgressTracker, usageDelta } from "../src/stream-progress.js";
 import { TOOLS } from "../src/tools.js";
 import { UPSTREAM_AGY_URL, UPSTREAM_AGY_VERSION } from "../src/upstream-agy.js";
 
@@ -175,6 +176,26 @@ const AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR = [
   "error: print timeout after 1s with the turn still in progress; the response is partial",
   'AGY_ERROR: {"short_error":"print timeout after 1s with the turn still in progress; the response is partial","status":"DEADLINE_EXCEEDED","retryable":false,"reason":"print_timeout"}',
 ].join("\n");
+
+/**
+ * Recorded verbatim 2-turn warm stream-json output from live `agy 1.6.4`
+ * (`--input-format stream-json --output-format stream-json`, captured 2026-12-26).
+ * Proves: repeated ACTIVE/DONE step_update frames share one `step_index`,
+ * `step_update.usage` is per-step (NOT cumulative across turns), while
+ * `result.usage` is cumulative across turns (`37688 + 37926 = 75614`).
+ */
+const AGY_1_6_4_WARM_TWO_TURN_STREAM =
+  [
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":0,"state":"DONE","step_type":"user_input","text_delta":""}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":1,"state":"DONE","step_type":"system_message","text_delta":""}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":2,"state":"ACTIVE","step_type":"planner_response","text_delta":"OK"}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":2,"state":"DONE","step_type":"planner_response","text_delta":"\\n","usage":{"input_tokens":37686,"output_tokens":2,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":37688}}}',
+    '{"event":"result","result":{"conversation_id":"conv-164","status":"SUCCESS","response":"OK\\n","duration_seconds":1.2,"num_turns":1,"usage":{"input_tokens":37686,"output_tokens":2,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":37688}}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":3,"state":"DONE","step_type":"user_input","text_delta":""}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":4,"state":"ACTIVE","step_type":"planner_response","text_delta":"YES"}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-164","step_index":4,"state":"DONE","step_type":"planner_response","text_delta":"\\n","usage":{"input_tokens":37924,"output_tokens":2,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":37926}}}',
+    '{"event":"result","result":{"conversation_id":"conv-164","status":"SUCCESS","response":"YES\\n","duration_seconds":1.1,"num_turns":2,"usage":{"input_tokens":75610,"output_tokens":4,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":75614}}}',
+  ].join("\n") + "\n";
 
 describe("recorded agy 1.5.26 CLI contract", () => {
   it("detects version 1.5.26 and every bridge-required flag with zero missing flags", async () => {
@@ -352,5 +373,35 @@ describe("recorded agy 1.5.26 CLI contract", () => {
         stderr: AGY_1_6_4_STREAM_PRINT_TIMEOUT_STDERR,
       })?.kind,
     ).toBe("agy_error");
+  });
+
+  it("matches recorded agy 1.6.4 2-turn stream-json per-step usage vs cumulative result usage", () => {
+    const { events } = parseStreamEvents(AGY_1_6_4_WARM_TWO_TURN_STREAM);
+    const firstResultIdx = events.findIndex((e) => e.kind === "result");
+    expect(firstResultIdx).toBeGreaterThan(0);
+
+    const turn1 = new StreamProgressTracker();
+    for (const ev of events.slice(0, firstResultIdx)) {
+      if (ev.kind === "step") turn1.observeStep(ev);
+    }
+    const r1 = events[firstResultIdx]!;
+    expect(r1.kind).toBe("result");
+    if (r1.kind !== "result") throw new Error("unreachable");
+    expect(turn1.modelSteps).toBe(1);
+    expect(turn1.modelEvents).toBe(2);
+    expect(turn1.usage).toEqual(r1.envelope.usage);
+
+    const turn2 = new StreamProgressTracker();
+    for (const ev of events.slice(firstResultIdx + 1)) {
+      if (ev.kind === "step") turn2.observeStep(ev);
+    }
+    const r2 = events.at(-1)!;
+    expect(r2.kind).toBe("result");
+    if (r2.kind !== "result") throw new Error("unreachable");
+    expect(turn2.modelSteps).toBe(1);
+    expect(turn2.modelEvents).toBe(2);
+    // Turn 2's per-step usage matches the cumulative result delta exactly.
+    expect(turn2.usage).toEqual(usageDelta(r2.envelope.usage, r1.envelope.usage));
+    expect(turn2.usage?.totalTokens).toBe(37_926);
   });
 });
