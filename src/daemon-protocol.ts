@@ -21,8 +21,12 @@ import { configDir } from "./preferences.js";
 import { readProcessStartToken } from "./process-identity.js";
 import { runsDir } from "./run-store.js";
 
-/** 2: an attaching client also sends its environment. */
-export const DAEMON_PROTO_VERSION = 2;
+/**
+ * 2: an attaching client also sends its environment.
+ * 3: partition digest hashes the resolved agy executable (not raw PATH) and
+ *    the daemon pins AGY_PATH to that resolved binary.
+ */
+export const DAEMON_PROTO_VERSION = 3;
 export const MAX_HANDSHAKE_BYTES = 16 * 1024;
 /** Above what an OS lets a process start with, also after JSON escaping. */
 export const MAX_CLIENT_ENV_BYTES = 16 * 1024 * 1024;
@@ -167,12 +171,13 @@ export function resolveAgyExecutable(
   command: string,
   env: Record<string, string | undefined> = process.env,
   platform: NodeJS.Platform = process.platform,
+  baseCwd: string = process.cwd(),
 ): string {
   const trimmed = command.trim();
   if (!trimmed) return "";
   const hasSep = trimmed.includes("/") || (platform === "win32" && trimmed.includes("\\"));
   if (hasSep) {
-    const abs = path.resolve(trimmed);
+    const abs = path.resolve(baseCwd, trimmed);
     try {
       return realpathSync(abs);
     } catch {
@@ -182,19 +187,22 @@ export function resolveAgyExecutable(
   const delim = platform === "win32" ? ";" : ":";
   const rawPath = platform === "win32" ? (env.PATH ?? env.Path ?? "") : (env.PATH ?? "");
   const pathDirs = rawPath.split(delim).filter(Boolean);
-  const candidates =
-    platform === "win32" && !path.extname(trimmed)
-      ? [
-          trimmed,
-          ...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
-            .split(";")
-            .filter(Boolean)
-            .map((ext) => `${trimmed}${ext}`),
-        ]
-      : [trimmed];
+  let candidates: string[];
+  if (platform === "win32" && !path.extname(trimmed)) {
+    const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+      .split(";")
+      .filter(Boolean)
+      .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`));
+    candidates = [
+      ...new Set(exts.flatMap((ext) => [`${trimmed}${ext}`, `${trimmed}${ext.toLowerCase()}`])),
+    ];
+  } else {
+    candidates = [trimmed];
+  }
   for (const dir of pathDirs) {
+    const resolvedDir = path.isAbsolute(dir) ? dir : path.resolve(baseCwd, dir);
     for (const name of candidates) {
-      const full = path.join(dir, name);
+      const full = path.join(resolvedDir, name);
       try {
         if (!statSync(full).isFile()) continue;
         if (platform !== "win32") accessSync(full, fsConstants.X_OK);
@@ -216,9 +224,11 @@ export function resolveAgyExecutable(
  * storage roots. Excludes per-client `AGY_DELEGATION_DEPTH` and `AGY_DAEMON` so
  * nested children share the matching daemon while enforcing per-connection depth.
  *
- * Protocol >= 2 hashes the resolved `agy` executable rather than raw `PATH` so
+ * Protocol >= 3 hashes the resolved `agy` executable rather than raw `PATH` so
  * hosts with different shell `PATH` ordering still share one daemon (each client
- * sends its own run environment on attach via `clientRunEnv`).
+ * sends its own run environment on attach via `clientRunEnv`, while the daemon
+ * pins `AGY_PATH` to the resolved executable). Protocols 1 and 2 retain their
+ * historical shapes so upgrades retire pre-upgrade daemons cleanly.
  */
 export function daemonConfigDigest(
   cfg: Config,
@@ -227,7 +237,7 @@ export function daemonConfigDigest(
 ): string {
   const { daemon: _d, ...cfgWithoutMode } = cfg;
   const canonical =
-    proto > 1
+    proto >= 3
       ? sortKeysDeep({
           // A client never attaches to a daemon of another protocol. Protocol 1 had no field.
           proto,
@@ -242,6 +252,7 @@ export function daemonConfigDigest(
           agyBin: env.AGY_BIN ? resolveAgyExecutable(env.AGY_BIN, env) : "",
         })
       : sortKeysDeep({
+          ...(proto > 1 ? { proto } : {}),
           cfg: cfgWithoutMode,
           cacheDir: path.resolve(cacheDir(env)),
           configDir: path.resolve(configDir(env)),
@@ -426,6 +437,31 @@ export function readDaemonMeta(
   }
 }
 
+/** Reads `DaemonMeta` for the highest supported protocol (`1..DAEMON_PROTO_VERSION`). */
+export function readAnySupportedDaemonMeta(metaFile: string): DaemonMeta | null {
+  for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
+    const meta = readDaemonMeta(metaFile, proto);
+    if (meta) return meta;
+  }
+  return null;
+}
+
+/** True when `metaFile` records a daemon protocol newer than this binary understands. */
+function isNewerProtoMeta(metaFile: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(metaFile, "utf8")) as Record<string, unknown>;
+    return (
+      Boolean(raw) &&
+      typeof raw === "object" &&
+      typeof raw.proto === "number" &&
+      Number.isInteger(raw.proto) &&
+      raw.proto > DAEMON_PROTO_VERSION
+    );
+  } catch {
+    return false;
+  }
+}
+
 const HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
 const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
 const HEX16_LOCK_RE = /^([0-9a-f]{16})\.lock$/;
@@ -485,12 +521,11 @@ export function sweepStaleDaemonFiles(
     const m = HEX16_META_RE.exec(name);
     if (!m) continue;
     const key16 = m[1]!;
-    if (key16 === opts.skipKey16 || activeLocks.has(key16)) {
+    if (key16 === opts.skipKey16 || activeLocks.has(key16) || isNewerProtoMeta(full)) {
       liveKeys.add(key16);
       continue;
     }
-    const meta =
-      readDaemonMeta(full, DAEMON_PROTO_VERSION) ?? readDaemonMeta(full, DAEMON_PROTO_VERSION - 1);
+    const meta = readAnySupportedDaemonMeta(full);
     if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
       liveKeys.add(key16);
       continue;

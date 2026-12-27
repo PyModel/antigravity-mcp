@@ -354,7 +354,10 @@ describe("F4 & F6: daemon partition stability, multi-partition CLI, log sweep, a
     expect(daemonConfigDigest(loadConfig(env1), env1)).not.toBe(
       daemonConfigDigest(loadConfig(envDifferent), envDifferent),
     );
-    // Legacy proto-1 digest retains raw PATH hashing so retirePreviousDaemon still finds proto-1 daemons.
+    // Legacy proto-1 and proto-2 digests retain raw PATH hashing so upgrades retire prior daemons.
+    expect(daemonConfigDigest(loadConfig(env1), env1, 2)).not.toBe(
+      daemonConfigDigest(loadConfig(env2), env2, 2),
+    );
     expect(daemonConfigDigest(loadConfig(env1), env1, 1)).not.toBe(
       daemonConfigDigest(loadConfig(env2), env2, 1),
     );

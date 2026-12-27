@@ -336,6 +336,7 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
     const guard = shutdownGuard(home);
     let recordedSessionId: string | undefined;
     let recordedPid: number | undefined;
+    let childUnconfirmed = false;
     let pruned = false;
     return {
       cwd,
@@ -367,10 +368,13 @@ export function prepareWorkspace(system: string, env: NodeJS.ProcessEnv) {
       recordPid: (pid: number) => {
         recordedPid = pid;
       },
-      unconfirmed: guard.unconfirmed,
+      unconfirmed: () => {
+        childUnconfirmed = true;
+        return guard.unconfirmed();
+      },
       dispose: () => {
         release(root, guard);
-        if (!pruned) {
+        if (!pruned && !childUnconfirmed) {
           pruned = true;
           pruneSessionArtifacts(home, recordedSessionId, recordedPid);
         }

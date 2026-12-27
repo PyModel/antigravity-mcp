@@ -136,7 +136,7 @@ export function renderDelegation(
     warnings.push(steeringWarning(d.steering), ...droppedSteerLines(d.steering));
   }
   if (d.outputError) warnings.push(`OUTPUT FILE NOT WRITTEN: ${safeField(d.outputError, 240)}`);
-  if (updateNotice) warnings.push(updateNotice);
+  if (updateNotice) warnings.push(safeField(updateNotice, 500, redactOutput));
   if (d.timedOut) {
     warnings.push(
       `MAXIMUM RUNTIME EXCEEDED after ${timeoutSec}s — agy was killed at this tool's ` +
@@ -428,7 +428,9 @@ export function renderFanout(
 ): string {
   // A timed-out leg's partial output is still shown, but it is not an answer.
   const answered = results.filter((r) => r.delegation && !r.delegation.timedOut).length;
-  const noticeLine = updateNotice ? `[${SERVER_NAME} ${nonce}] ${updateNotice}\n` : "";
+  const noticeLine = updateNotice
+    ? `[${SERVER_NAME} ${nonce}] ${safeField(updateNotice, 500, cfg.redact)}\n`
+    : "";
   const runLine = runId ? `\n[${SERVER_NAME} ${nonce}] run: ${runId}` : "";
   const intro =
     `${noticeLine}[${SERVER_NAME} ${nonce}] fan-out: ${answered} of ${results.length} legs answered. ` +
@@ -540,7 +542,9 @@ export function renderDetachedRun(
     ...(steered ? [steered] : []),
   ];
   const lines = [
-    ...(opts.updateNotice ? [`[${SERVER_NAME} ${nonce}] ${opts.updateNotice}`] : []),
+    ...(opts.updateNotice
+      ? [`[${SERVER_NAME} ${nonce}] ${safeField(opts.updateNotice, 500, redactOut)}`]
+      : []),
     `[${SERVER_NAME} ${nonce}] ${[...meta, bridgeField()].join(" | ")}`,
     ...(blockerText && opts.queueBlocker?.kind !== "slots"
       ? [

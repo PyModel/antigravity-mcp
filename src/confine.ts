@@ -498,6 +498,14 @@ export async function probeConfinement(
       (err: { code?: unknown; killed?: boolean; signal?: unknown }) =>
         err.code === 1 && !err.killed && !err.signal,
     );
+    if (opts.signal?.aborted) {
+      return unavailableConfinement("confinement probe aborted");
+    }
+    // Fail closed if the probe directory vanished mid-run (touch exits 1 on ENOENT
+    // for a missing parent dir, which must never be mistaken for a sandbox denial).
+    if (!existsSync(root)) {
+      return unavailableConfinement("confinement probe directory removed during check");
+    }
     if (!refused || existsSync(target)) {
       return unavailableConfinement(`${SANDBOX_EXEC} did not block a write in its probe`);
     }

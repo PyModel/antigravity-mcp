@@ -6,12 +6,7 @@ import {
   type ClientCapabilities,
 } from "@modelcontextprotocol/server";
 import { probeCapabilities, type Capabilities } from "./capabilities.js";
-import {
-  cleanupConfinementProbes,
-  probeConfinement,
-  unavailableConfinement,
-  type Confinement,
-} from "./confine.js";
+import { probeConfinement, unavailableConfinement, type Confinement } from "./confine.js";
 import { loadConfig, type Config } from "./config.js";
 import { cacheDir, FileCooldownStore, legacyCacheDir } from "./cooldown-store.js";
 import type { DaemonRuntimeSummary } from "./daemon-protocol.js";
@@ -199,7 +194,6 @@ export function createServerRuntime(
     stopped = true;
     unregisterShutdown();
     probeAbort.abort();
-    cleanupConfinementProbes();
     updateMonitor.stop();
     activeDelegator?.shutdown();
     removeLogDir();

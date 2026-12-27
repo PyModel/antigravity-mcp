@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import {
   serveStdio,
   StdioServerTransport,
@@ -20,6 +21,7 @@ import {
   MAX_DAEMON_CLIENTS,
   readDaemonMeta,
   readOneNdjsonLine,
+  resolveAgyExecutable,
   sweepStaleDaemonFiles,
   verifyDaemonToken,
   writeDaemonMeta,
@@ -129,7 +131,15 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Runn
     }
   }
 
-  const runtime: ServerRuntime = createServerRuntime(env, { installSignalHandlers: false });
+  // Pin AGY_PATH to the exact canonical binary that defined this daemon partition so
+  // attaching clients with different PATH orderings or explicit AGY_PATH never hit
+  // ENOENT or resolve a different agy binary via req.client.env.PATH.
+  const resolvedAgy = resolveAgyExecutable(cfg.agyPath, env);
+  const runtimeEnv =
+    path.isAbsolute(resolvedAgy) && resolvedAgy !== env.AGY_PATH
+      ? { ...env, AGY_PATH: resolvedAgy }
+      : env;
+  const runtime: ServerRuntime = createServerRuntime(runtimeEnv, { installSignalHandlers: false });
   const ignoreSighup = () => {};
   if (process.platform !== "win32") process.on("SIGHUP", ignoreSighup);
   const clients = new Map<net.Socket, StdioServerHandle>();

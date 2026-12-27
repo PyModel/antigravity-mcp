@@ -61,14 +61,18 @@ function safeRealpath(p: string): string | null {
   }
 }
 
+const MAX_STAMP_BYTES = 4096;
+const SEMVER_STAMP_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?(?:\+[0-9A-Za-z.-]{1,32})?$/;
+
 function readStampVersion(stampPath: string): string | null {
   try {
     const st = statSync(stampPath);
+    if (!st.isFile() || st.size > MAX_STAMP_BYTES) return null;
     const hit = stampCache.get(stampPath);
     if (hit && sameStat(hit.stat, st)) return hit.version;
     const raw = JSON.parse(readFileSync(stampPath, "utf8")) as { version?: unknown };
-    const version =
-      typeof raw.version === "string" && raw.version.trim() ? raw.version.trim() : null;
+    const candidate = typeof raw.version === "string" ? raw.version.trim() : "";
+    const version = SEMVER_STAMP_RE.test(candidate) ? candidate : null;
     if (stampCache.size > 64) stampCache.clear();
     stampCache.set(stampPath, {
       stat: { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size },

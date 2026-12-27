@@ -23,6 +23,7 @@ import {
   entryFileHash,
   isProcessAlive,
   MAX_DAEMON_LOG_BYTES,
+  readAnySupportedDaemonMeta,
   readDaemonMeta,
   readOneNdjsonLine,
   sweepStaleDaemonFiles,
@@ -83,6 +84,20 @@ export function normalizeDaemonEnv(
     if (executable !== env.AGY_PATH) {
       copy ??= { ...env };
       copy.AGY_PATH = executable;
+    }
+  }
+  const pathKey =
+    process.platform === "win32" && env.PATH === undefined && env.Path !== undefined
+      ? "Path"
+      : "PATH";
+  const rawPath = env[pathKey];
+  if (rawPath) {
+    const segs = rawPath.split(path.delimiter);
+    if (segs.some((seg) => seg !== "" && !path.isAbsolute(seg))) {
+      copy ??= { ...env };
+      copy[pathKey] = segs
+        .map((seg) => (seg !== "" && !path.isAbsolute(seg) ? path.resolve(baseCwd, seg) : seg))
+        .join(path.delimiter);
     }
   }
   const roots = parseRoots(env.AGY_ALLOWED_ROOTS);
@@ -278,30 +293,37 @@ function spawnDetachedDaemon(
 }
 
 /**
- * Tells a daemon of the previous protocol that a newer version took over. No client
- * attaches to it any more, and only an attach says so: an idle one exits at once, a
- * busy one after its last client and run. Without this it stays for its idle time,
- * which `AGY_DAEMON_IDLE_SEC=0` makes endless.
+ * Tells daemons of earlier protocols that a newer version took over. No client
+ * attaches to them any more, and only an attach says so: an idle one exits at
+ * once, a busy one after its last client and run. Without this it stays for its
+ * idle time, which `AGY_DAEMON_IDLE_SEC=0` makes endless.
  */
 async function retirePreviousDaemon(
   env: Record<string, string | undefined>,
   entryPath: string,
 ): Promise<void> {
-  const proto = DAEMON_PROTO_VERSION - 1;
-  const configDigest = daemonConfigDigest(loadConfig(env), env, proto);
-  const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
-  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) return;
-  const { socket } = await sendControl(meta, {
-    type: "attach",
-    proto,
-    token: meta.token,
-    version: VERSION,
-    configDigest,
-    clientDepth: 0,
-    entryHash: entryFileHash(entryPath, VERSION),
-    clientCwd: process.cwd(),
-  });
-  socket.destroy();
+  const cfg = loadConfig(env);
+  const entryHash = entryFileHash(entryPath, VERSION);
+  for (let proto = DAEMON_PROTO_VERSION - 1; proto >= 1; proto -= 1) {
+    try {
+      const configDigest = daemonConfigDigest(cfg, env, proto);
+      const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
+      if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
+      const { socket } = await sendControl(meta, {
+        type: "attach",
+        proto,
+        token: meta.token,
+        version: VERSION,
+        configDigest,
+        clientDepth: 0,
+        entryHash,
+        clientCwd: process.cwd(),
+      });
+      socket.destroy();
+    } catch {
+      // Best-effort retirement of each prior protocol generation.
+    }
+  }
 }
 
 export interface AttachDaemonOptions {
@@ -583,9 +605,7 @@ export async function listLiveDaemons(
     if (!m) continue;
     const key16 = m[1]!;
     const metaFile = path.join(metaDir, name);
-    const meta =
-      readDaemonMeta(metaFile, DAEMON_PROTO_VERSION) ??
-      readDaemonMeta(metaFile, DAEMON_PROTO_VERSION - 1);
+    const meta = readAnySupportedDaemonMeta(metaFile);
     if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
     const status = await queryStatusForMeta(meta);
     found.push({
@@ -676,19 +696,21 @@ export async function stopDaemon(
 ): Promise<StopDaemonResult> {
   const normalized = normalizeDaemonEnv(env, cwd);
   const cfg = loadConfig(normalized);
-  const digest = daemonConfigDigest(cfg, normalized);
-  const paths = daemonPaths(digest, normalized);
-  const meta = readDaemonMeta(paths.metaFile);
-  if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) {
-    return {
-      status: "stopped",
-      stopped: true,
-      inFlight: 0,
-      queued: 0,
-      message: "No running daemon for this config.",
-    };
+  for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
+    const digest = daemonConfigDigest(cfg, normalized, proto);
+    const paths = daemonPaths(digest, normalized);
+    const meta = readDaemonMeta(paths.metaFile, proto);
+    if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+      return stopDaemonMeta(meta, mode);
+    }
   }
-  return stopDaemonMeta(meta, mode);
+  return {
+    status: "stopped",
+    stopped: true,
+    inFlight: 0,
+    queued: 0,
+    message: "No running daemon for this config.",
+  };
 }
 
 export async function stopAllDaemons(
@@ -769,10 +791,13 @@ export async function runDaemonCli(
 
   if (sub === "status") {
     const all = await listLiveDaemons(env);
-    const matching = all.find((d) => d.matchesCurrentConfig && d.status);
+    const matching = all.find((d) => d.matchesCurrentConfig);
     const others = all.filter((d) => !d.matchesCurrentConfig);
-    if (matching?.status) {
-      out(`${SERVER_NAME} daemon: running (${formatStatusLine(matching.status)})`);
+    if (matching) {
+      const detail = matching.status
+        ? formatStatusLine(matching.status)
+        : `pid ${matching.meta.pid}, v${matching.meta.version}, status=unresponsive`;
+      out(`${SERVER_NAME} daemon: running (${detail})`);
     } else if (others.length === 0) {
       out(`${SERVER_NAME} daemon: not running`);
       return 0;
@@ -784,7 +809,7 @@ export async function runDaemonCli(
     for (const o of others) {
       const detail = o.status
         ? formatStatusLine(o.status)
-        : `pid ${o.meta.pid}, v${o.meta.version}`;
+        : `pid ${o.meta.pid}, v${o.meta.version}, status=unresponsive`;
       out(`  other partition ${o.key16}: ${detail}`);
     }
     if (others.length > 0) {
