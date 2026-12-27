@@ -18,7 +18,7 @@ import path from "node:path";
 import type { Config } from "./config.js";
 import { cacheDir, renameAtomicSync } from "./cooldown-store.js";
 import { configDir } from "./preferences.js";
-import { readProcessStartToken } from "./process-identity.js";
+import { currentProcessStartToken, readProcessStartToken } from "./process-identity.js";
 import { runsDir } from "./run-store.js";
 
 /**
@@ -488,11 +488,80 @@ const HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
 const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
 const META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
 
+type PartitionLockKind = "startup" | "sweep";
+
+interface PartitionLockOwner {
+  pid?: number;
+  pidStart?: string;
+  kind?: PartitionLockKind;
+  token?: string;
+  at?: number;
+}
+
+function writePartitionLockOwner(
+  lockDir: string,
+  kind: PartitionLockKind,
+  requireOwner: boolean,
+): (() => void) | null {
+  const ownerFile = path.join(lockDir, "owner.json");
+  const token = randomBytes(8).toString("hex");
+  const pidStart = currentProcessStartToken();
+  const tmp = path.join(lockDir, `owner.${process.pid}.${token}.tmp`);
+  let wroteOwner = false;
+  try {
+    writeFileSync(
+      tmp,
+      JSON.stringify({
+        pid: process.pid,
+        ...(pidStart ? { pidStart } : {}),
+        kind,
+        token,
+        at: Date.now(),
+      }),
+      { encoding: "utf8", mode: 0o600 },
+    );
+    renameAtomicSync(tmp, ownerFile);
+    wroteOwner = true;
+  } catch {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // ignore
+    }
+    if (requireOwner) {
+      try {
+        rmSync(lockDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+  }
+  return () => {
+    if (wroteOwner) {
+      try {
+        const current = JSON.parse(readFileSync(ownerFile, "utf8")) as { token?: unknown };
+        if (typeof current.token === "string" && current.token !== token) return;
+      } catch {
+        // unreadable or already removed
+      }
+    }
+    try {
+      rmSync(lockDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  };
+}
+
 /**
  * Acquires the per-partition startup lock directory with bounded waiting and
  * stale-lock recovery. Shared by detached launcher startup and foreground
  * `startDaemonServer` so neither can race with `sweepStaleDaemonFiles` or a
  * concurrent replacement startup.
+ *
+ * A live `sweep` lock is never reclaimed by age alone so a slow or paused sweep
+ * cannot wake up and unlink a newly started replacement daemon's files.
  */
 export async function acquireStartupLock(
   lockDir: string,
@@ -505,33 +574,26 @@ export async function acquireStartupLock(
   while (true) {
     try {
       mkdirSync(lockDir, { mode: 0o700 });
-      try {
-        writeFileSync(
-          path.join(lockDir, "owner.json"),
-          JSON.stringify({ pid: process.pid, at: Date.now() }),
-          { mode: 0o600 },
-        );
-      } catch {
-        // best effort owner note
-      }
-      return () => {
-        try {
-          rmSync(lockDir, { recursive: true, force: true });
-        } catch {
-          // ignore
-        }
-      };
+      return writePartitionLockOwner(lockDir, "startup", false)!;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       let stale = false;
       try {
         const ownerRaw = readFileSync(path.join(lockDir, "owner.json"), "utf8");
-        const owner = JSON.parse(ownerRaw) as { pid?: number; at?: number };
-        if (
-          (typeof owner.pid === "number" && !isProcessAlive(owner.pid)) ||
-          (typeof owner.at === "number" && Date.now() - owner.at > staleMs)
+        const owner = JSON.parse(ownerRaw) as PartitionLockOwner;
+        const hasPid =
+          typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0;
+        if (hasPid && !isProcessAlive(owner.pid!, owner.pidStart)) {
+          stale = true;
+        } else if (
+          !(owner.kind === "sweep" && hasPid) &&
+          typeof owner.at === "number" &&
+          Date.now() - owner.at > staleMs
         ) {
           stale = true;
+        } else if (!hasPid && typeof owner.at !== "number") {
+          const st = lstatSync(lockDir);
+          if (Date.now() - st.mtimeMs > staleMs) stale = true;
         }
       } catch {
         try {
@@ -560,30 +622,15 @@ export async function acquireStartupLock(
 /**
  * Acquires the per-partition startup lock directory without blocking. Returns a
  * release callback on success or `null` when a startup or another sweep already
- * holds the partition lock.
+ * holds the partition lock (or when owner metadata cannot be persisted).
  */
 function tryAcquirePartitionLockSync(lockDir: string): (() => void) | null {
   try {
     mkdirSync(lockDir, { mode: 0o700 });
-    try {
-      writeFileSync(
-        path.join(lockDir, "owner.json"),
-        JSON.stringify({ pid: process.pid, at: Date.now() }),
-        { mode: 0o600 },
-      );
-    } catch {
-      // best effort owner note
-    }
-    return () => {
-      try {
-        rmSync(lockDir, { recursive: true, force: true });
-      } catch {
-        // ignore
-      }
-    };
   } catch {
     return null;
   }
+  return writePartitionLockOwner(lockDir, "sweep", true);
 }
 
 /**
