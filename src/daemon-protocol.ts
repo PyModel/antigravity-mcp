@@ -446,30 +446,84 @@ export function readAnySupportedDaemonMeta(metaFile: string): DaemonMeta | null 
   return null;
 }
 
-/** True when `metaFile` records a daemon protocol newer than this binary understands. */
-function isNewerProtoMeta(metaFile: string): boolean {
+export interface UnsupportedNewerDaemonMeta {
+  proto: number;
+  pid?: number;
+  pidStart?: string;
+  version?: string;
+}
+
+/**
+ * Returns summary info when `metaFile` records a daemon protocol newer than
+ * this binary understands, so sweeps preserve it and CLI discovery reports it.
+ */
+export function readUnsupportedNewerDaemonMeta(
+  metaFile: string,
+): UnsupportedNewerDaemonMeta | null {
   try {
     const raw = JSON.parse(readFileSync(metaFile, "utf8")) as Record<string, unknown>;
-    return (
-      Boolean(raw) &&
-      typeof raw === "object" &&
-      typeof raw.proto === "number" &&
-      Number.isInteger(raw.proto) &&
-      raw.proto > DAEMON_PROTO_VERSION
-    );
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.proto !== "number" ||
+      !Number.isInteger(raw.proto) ||
+      raw.proto <= DAEMON_PROTO_VERSION
+    ) {
+      return null;
+    }
+    return {
+      proto: raw.proto,
+      ...(typeof raw.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0
+        ? { pid: raw.pid }
+        : {}),
+      ...(typeof raw.pidStart === "string" && raw.pidStart ? { pidStart: raw.pidStart } : {}),
+      ...(typeof raw.version === "string" && raw.version ? { version: raw.version } : {}),
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 
 const HEX16_META_RE = /^([0-9a-f]{16})\.json$/;
 const HEX16_LOG_RE = /^([0-9a-f]{16})\.log$/;
-const HEX16_LOCK_RE = /^([0-9a-f]{16})\.lock$/;
 const META_TMP_RE = /^[0-9a-f]{16}\.json\.\d+\.[0-9a-f]+\.tmp$/;
+
+/**
+ * Acquires the per-partition startup lock directory without blocking. Returns a
+ * release callback on success or `null` when a startup or another sweep already
+ * holds the partition lock.
+ */
+function tryAcquirePartitionLockSync(lockDir: string): (() => void) | null {
+  try {
+    mkdirSync(lockDir, { mode: 0o700 });
+    try {
+      writeFileSync(
+        path.join(lockDir, "owner.json"),
+        JSON.stringify({ pid: process.pid, at: Date.now() }),
+        { mode: 0o600 },
+      );
+    } catch {
+      // best effort owner note
+    }
+    return () => {
+      try {
+        rmSync(lockDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Best-effort cleanup of dead daemon metadata, stale POSIX sockets, empty
  * orphan logs, and aged non-empty orphan logs in `metaDir`.
+ *
+ * Acquires each partition's startup lock before unlinking stale files and
+ * re-verifies metadata under the lock so concurrent replacement startup cannot
+ * lose its newly published metadata, socket, or log.
  */
 export function sweepStaleDaemonFiles(
   metaDir: string,
@@ -488,17 +542,6 @@ export function sweepStaleDaemonFiles(
     entries = readdirSync(metaDir);
   } catch {
     return 0;
-  }
-  const activeLocks = new Set<string>();
-  for (const name of entries) {
-    const m = HEX16_LOCK_RE.exec(name);
-    if (!m) continue;
-    try {
-      const st = lstatSync(path.join(metaDir, name));
-      if (now - st.mtimeMs < lockStaleMs) activeLocks.add(m[1]!);
-    } catch {
-      // vanished
-    }
   }
   const liveKeys = new Set<string>();
   if (opts.skipKey16) liveKeys.add(opts.skipKey16);
@@ -521,36 +564,57 @@ export function sweepStaleDaemonFiles(
     const m = HEX16_META_RE.exec(name);
     if (!m) continue;
     const key16 = m[1]!;
-    if (key16 === opts.skipKey16 || activeLocks.has(key16) || isNewerProtoMeta(full)) {
+    if (key16 === opts.skipKey16 || readUnsupportedNewerDaemonMeta(full)) {
       liveKeys.add(key16);
       continue;
     }
-    const meta = readAnySupportedDaemonMeta(full);
-    if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+    const preMeta = readAnySupportedDaemonMeta(full);
+    if (preMeta && isProcessAlive(preMeta.pid, preMeta.pidStart)) {
+      liveKeys.add(key16);
+      continue;
+    }
+    const release = tryAcquirePartitionLockSync(path.join(metaDir, `${key16}.lock`));
+    if (!release) {
       liveKeys.add(key16);
       continue;
     }
     try {
-      rmSync(full, { force: true });
-      removed += 1;
-    } catch {
-      // ignore
-    }
-    if (process.platform !== "win32" && meta?.socketPath && meta.socketPath.endsWith(".sock")) {
+      // Re-verify under the partition startup lock so a replacement daemon
+      // published before we acquired the lock is never disturbed.
+      if (!lstatSync(full, { throwIfNoEntry: false })) continue;
+      if (readUnsupportedNewerDaemonMeta(full)) {
+        liveKeys.add(key16);
+        continue;
+      }
+      const meta = readAnySupportedDaemonMeta(full);
+      if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+        liveKeys.add(key16);
+        continue;
+      }
       try {
-        const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
-        if (
-          sockSt &&
-          !sockSt.isSymbolicLink() &&
-          (sockSt.isSocket() || sockSt.isFile()) &&
-          (!process.getuid || sockSt.uid === process.getuid())
-        ) {
-          rmSync(meta.socketPath, { force: true });
-          removed += 1;
-        }
+        rmSync(full, { force: true });
+        removed += 1;
       } catch {
         // ignore
       }
+      if (process.platform !== "win32" && meta?.socketPath && meta.socketPath.endsWith(".sock")) {
+        try {
+          const sockSt = lstatSync(meta.socketPath, { throwIfNoEntry: false });
+          if (
+            sockSt &&
+            !sockSt.isSymbolicLink() &&
+            (sockSt.isSocket() || sockSt.isFile()) &&
+            (!process.getuid || sockSt.uid === process.getuid())
+          ) {
+            rmSync(meta.socketPath, { force: true });
+            removed += 1;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      release();
     }
   }
 
@@ -558,17 +622,24 @@ export function sweepStaleDaemonFiles(
     const m = HEX16_LOG_RE.exec(name);
     if (!m) continue;
     const key16 = m[1]!;
-    if (liveKeys.has(key16) || activeLocks.has(key16)) continue;
-    const full = path.join(metaDir, name);
+    if (liveKeys.has(key16)) continue;
+    const release = tryAcquirePartitionLockSync(path.join(metaDir, `${key16}.lock`));
+    if (!release) continue;
     try {
-      const st = lstatSync(full);
-      if (!st.isFile()) continue;
-      if (st.size === 0 || now - st.mtimeMs >= orphanLogAgeMs) {
-        rmSync(full, { force: true });
-        removed += 1;
+      if (lstatSync(path.join(metaDir, `${key16}.json`), { throwIfNoEntry: false })) continue;
+      const full = path.join(metaDir, name);
+      try {
+        const st = lstatSync(full);
+        if (!st.isFile()) continue;
+        if (st.size === 0 || now - st.mtimeMs >= orphanLogAgeMs) {
+          rmSync(full, { force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    } finally {
+      release();
     }
   }
   return removed;

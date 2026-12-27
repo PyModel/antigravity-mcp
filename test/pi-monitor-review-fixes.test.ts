@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -5,6 +6,7 @@ import {
   mkdtempSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
@@ -14,7 +16,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseNonceHeader } from "../hooks/parser.js";
 import { probeConfinement } from "../src/confine.js";
 import { loadConfig } from "../src/config.js";
-import { normalizeDaemonEnv, runDaemonCli, stopDaemon } from "../src/daemon-client.js";
+import {
+  inspectDaemonPartitions,
+  normalizeDaemonEnv,
+  runDaemonCli,
+  stopDaemon,
+} from "../src/daemon-client.js";
 import {
   DAEMON_PROTO_VERSION,
   daemonConfigDigest,
@@ -27,10 +34,13 @@ import {
   writeNdjsonLine,
 } from "../src/daemon-protocol.js";
 import { startDaemonServer, type RunningDaemon } from "../src/daemon-server.js";
-import { prepareWorkspace } from "../src/pi/workspace.js";
+import type { Delegator } from "../src/delegation.js";
+import { prepareWorkspace, pruneSessionArtifacts } from "../src/pi/workspace.js";
 import { renderDelegation, renderDetachedRun, renderFanout } from "../src/render.js";
 import type { RunRecord } from "../src/run-store.js";
+import { sweepStaleLogs } from "../src/runner-args.js";
 import { VERSION } from "../src/server.js";
+import { createToolHandler } from "../src/server-handlers.js";
 import {
   defaultCanonicalSkillsDir,
   formatSkillsStatusLine,
@@ -38,6 +48,7 @@ import {
   inspectInstalledSkills,
   SKILL_VERSION_FILE,
 } from "../src/skills-status.js";
+import { TOOLS } from "../src/tools.js";
 import { testConfig } from "./support.js";
 
 const ENTRY_PATH = path.resolve("dist/index.js");
@@ -458,5 +469,345 @@ echo '{"status":"SUCCESS","conversation_id":"s-other","response":"WRONG_AGY","nu
       `running (pid ${process.pid}, v${VERSION}, status=unresponsive)`,
     );
     expect(out.join("\n")).not.toContain("not running");
+  });
+
+  it("CR1 & CR7: installer retains Cursor when Claude plugin shares dir and honors USERPROFILE when HOME is unset", () => {
+    const installScript = path.resolve("scripts/install-skills.mjs");
+    // CR1: CLAUDE_CONFIG_DIR=$HOME/.cursor with active Claude plugin skips Claude Code but retains Cursor.
+    const home1 = makeTemp("agy-cr1-");
+    const cursorDir = path.join(home1, ".cursor");
+    mkdirSync(path.join(cursorDir, "plugins"), { recursive: true });
+    writeFileSync(
+      path.join(cursorDir, "plugins", "installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: { "antigravity-mcp@pymodel-antigravity-mcp": [{ scope: "user" }] },
+      }),
+    );
+    writeFileSync(
+      path.join(cursorDir, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "antigravity-mcp@pymodel-antigravity-mcp": true } }),
+    );
+    const out1 = execFileSync(process.execPath, [installScript, "--list"], {
+      env: {
+        ...process.env,
+        HOME: home1,
+        CLAUDE_CONFIG_DIR: cursorDir,
+        CODEX_HOME: path.join(home1, ".no-codex"),
+      },
+      encoding: "utf8",
+    });
+    expect(out1).toContain("Skipped Claude Code");
+    expect(out1).toContain(`${path.join(cursorDir, "skills")} (Cursor)`);
+
+    // CR7: When HOME is unset, installer falls back to USERPROFILE just like skills-status inspection.
+    const profileHome = makeTemp("agy-cr7-");
+    mkdirSync(path.join(profileHome, ".cursor"), { recursive: true });
+    const envNoHome: NodeJS.ProcessEnv = { ...process.env, USERPROFILE: profileHome };
+    delete envNoHome.HOME;
+    delete envNoHome.CLAUDE_CONFIG_DIR;
+    delete envNoHome.CODEX_HOME;
+    delete envNoHome.XDG_CONFIG_HOME;
+    const out7 = execFileSync(process.execPath, [installScript, "--list"], {
+      env: envNoHome,
+      encoding: "utf8",
+    });
+    expect(out7).toContain(path.join(profileHome, ".agents", "skills"));
+    expect(out7).toContain(`${path.join(profileHome, ".cursor", "skills")} (Cursor)`);
+  });
+
+  it("CR2: stopDaemon preserves original relative PATH for pre-upgrade proto-2 digest lookups", async () => {
+    const dir = makeTemp("agy-cr2-relpath-");
+    const relPath = `./bin${path.delimiter}/usr/bin`;
+    const env = {
+      HOME: dir,
+      XDG_CACHE_HOME: path.join(dir, "cache"),
+      XDG_CONFIG_HOME: path.join(dir, "config"),
+      AGY_RUN_STORE_DIR: path.join(dir, "runs"),
+      PATH: relPath,
+    };
+    // Pre-upgrade proto-2 daemon hashed literal relative PATH.
+    const digest2 = daemonConfigDigest(loadConfig(env), env, 2);
+    const paths2 = daemonPaths(digest2, env);
+    ensureSafeOwnerDir(path.dirname(paths2.socketPath));
+    const received: unknown[] = [];
+    const srv = net.createServer((sock) => {
+      sock.on("error", () => {});
+      void readOneNdjsonLine(sock).then(async ({ line }) => {
+        received.push(JSON.parse(line));
+        await writeNdjsonLine(sock, {
+          ok: true,
+          kind: "stopping",
+          mode: "drain",
+          inFlight: 1,
+          queued: 0,
+        });
+        sock.end();
+      });
+    });
+    await new Promise<void>((r) => srv.listen(paths2.socketPath, r));
+    writeDaemonMeta(paths2.metaFile, {
+      proto: 2 as typeof DAEMON_PROTO_VERSION,
+      pid: process.pid,
+      bootId: "pre-upgrade-relpath",
+      version: "2.15.2",
+      entryHash: "bbbbbbbbbbbbbbbb",
+      configDigest: digest2,
+      socketPath: paths2.socketPath,
+      token: "e".repeat(64),
+      startedAt: Date.now(),
+    });
+    try {
+      const res = await stopDaemon("drain", env, dir);
+      expect(res.status).toBe("draining");
+      expect(res.pid).toBe(process.pid);
+      expect(received).toHaveLength(1);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+
+  it("CR3: sweepStaleDaemonFiles serializes removals behind the partition startup lock", () => {
+    const dir = makeTemp("agy-cr3-lock-");
+    const metaDir = path.join(dir, "daemon");
+    mkdirSync(metaDir, { recursive: true });
+    const key16 = "1111111111111111";
+    const metaFile = path.join(metaDir, `${key16}.json`);
+    const logFile = path.join(metaDir, `${key16}.log`);
+    const lockDir = path.join(metaDir, `${key16}.lock`);
+    const sockFile = path.join(dir, "111111111111.sock");
+    writeFileSync(sockFile, "");
+    writeFileSync(logFile, "");
+    writeDaemonMeta(metaFile, {
+      proto: DAEMON_PROTO_VERSION,
+      pid: 999_999_993,
+      bootId: "dead-boot",
+      version: VERSION,
+      entryHash: "aaaaaaaaaaaaaaaa",
+      configDigest: "1".repeat(64),
+      socketPath: sockFile,
+      token: "f".repeat(64),
+      startedAt: Date.now() - 10_000,
+    });
+    // Hold the partition startup lock (even with an old timestamp): sweep must skip.
+    mkdirSync(lockDir, { mode: 0o700 });
+    const oldTime = new Date(Date.now() - 60_000);
+    utimesSync(lockDir, oldTime, oldTime);
+    expect(sweepStaleDaemonFiles(metaDir)).toBe(0);
+    expect(existsSync(metaFile)).toBe(true);
+    expect(existsSync(logFile)).toBe(true);
+    expect(existsSync(sockFile)).toBe(true);
+
+    // Once released, sweep acquires lock, removes stale files, and releases lock.
+    rmSync(lockDir, { recursive: true, force: true });
+    expect(sweepStaleDaemonFiles(metaDir)).toBeGreaterThanOrEqual(2);
+    expect(existsSync(metaFile)).toBe(false);
+    expect(existsSync(logFile)).toBe(false);
+    if (process.platform !== "win32") expect(existsSync(sockFile)).toBe(false);
+    expect(existsSync(lockDir)).toBe(false);
+  });
+
+  it("CR4: pruneSessionArtifacts refuses to traverse symlinked artifact parent directories", () => {
+    if (process.platform === "win32") return;
+    const root = makeTemp("agy-cr4-symlink-");
+    const home = path.join(root, "pi-home");
+    const app = path.join(home, "antigravity-cli");
+    const external = path.join(root, "external-target");
+    mkdirSync(app, { recursive: true });
+    mkdirSync(path.join(external, "brain", "sess-a"), { recursive: true });
+    mkdirSync(path.join(external, "conversations"), { recursive: true });
+    mkdirSync(path.join(external, "implicit"), { recursive: true });
+    const extBrainFile = path.join(external, "brain", "sess-a", "keep.txt");
+    const extConvFile = path.join(external, "conversations", "sess-a.db");
+    const extImplicitFile = path.join(external, "implicit", "sess-a.pb");
+    writeFileSync(extBrainFile, "keep");
+    writeFileSync(extConvFile, "keep");
+    writeFileSync(extImplicitFile, "keep");
+    symlinkSync(path.join(external, "brain"), path.join(app, "brain"));
+    symlinkSync(path.join(external, "conversations"), path.join(app, "conversations"));
+    symlinkSync(path.join(external, "implicit"), path.join(app, "implicit"));
+
+    pruneSessionArtifacts(home, "sess-a");
+    expect(existsSync(extBrainFile)).toBe(true);
+    expect(existsSync(extConvFile)).toBe(true);
+    expect(existsSync(extImplicitFile)).toBe(true);
+  });
+
+  it("CR5: sweepStaleLogs preserves legacy probe directories whose probe entry is a subdirectory", () => {
+    if (process.platform === "win32" || !process.getuid) return;
+    const tmp = makeTemp("agy-cr5-probe-");
+    const uid = process.getuid();
+    const oldTime = new Date(Date.now() - 10 * 60_000);
+
+    const dirWithProbeSubdir = path.join(tmp, "agy-confine-probe-dir1");
+    mkdirSync(path.join(dirWithProbeSubdir, "probe"), { recursive: true });
+    const keepFile = path.join(dirWithProbeSubdir, "probe", "keep.txt");
+    writeFileSync(keepFile, "precious");
+    utimesSync(dirWithProbeSubdir, oldTime, oldTime);
+
+    const dirWithProbeFile = path.join(tmp, "agy-confine-probe-file1");
+    mkdirSync(dirWithProbeFile, { recursive: true });
+    writeFileSync(path.join(dirWithProbeFile, "probe"), "");
+    utimesSync(dirWithProbeFile, oldTime, oldTime);
+
+    sweepStaleLogs(tmp, () => uid, Date.now());
+    expect(existsSync(keepFile)).toBe(true);
+    expect(existsSync(dirWithProbeFile)).toBe(false);
+  });
+
+  it("CR6 & Arch2: defers one-time skills notice on terminal saved replay and qualifies external run ownership", async () => {
+    const delegateTool = TOOLS.find((t) => t.name === "delegate")!;
+    let noticeDelivered = false;
+    const completedSaved: RunRecord = {
+      runId: "run_saved_done",
+      pid: process.pid,
+      bootId: "other-boot",
+      state: "completed",
+      tool: "delegate",
+      lane: "read",
+      priority: "normal",
+      cwd: "/repo",
+      timeoutSec: 60,
+      enqueuedAt: 1_000,
+      startedAt: 1_100,
+      finishedAt: 1_500,
+      output: "done",
+    };
+    const runningExternal: RunRecord = {
+      runId: "run_saved_ext",
+      pid: 42424,
+      bootId: "direct-stdio-boot",
+      state: "running",
+      tool: "delegate",
+      lane: "read",
+      priority: "normal",
+      cwd: "/repo",
+      timeoutSec: 60,
+      enqueuedAt: 1_000,
+      startedAt: 1_100,
+    };
+    const runningOwned: RunRecord = {
+      ...runningExternal,
+      runId: "run_saved_owned",
+      pid: process.pid,
+      bootId: "daemon-boot-1",
+    };
+    const dispatches = [
+      { kind: "saved" as const, record: completedSaved, deduplicated: true as const },
+      { kind: "saved" as const, record: runningExternal, deduplicated: true as const },
+      { kind: "saved" as const, record: runningOwned, deduplicated: true as const },
+    ];
+    let idx = 0;
+    const fakeDelegator = {
+      dispatch: async () => dispatches[idx++]!,
+      recentRuns: () => [],
+      peekRun: () => undefined,
+      waitForRun: async (id: string) =>
+        [completedSaved, runningExternal, runningOwned].find((r) => r.runId === id),
+    } as unknown as Delegator;
+
+    const handler = createToolHandler(delegateTool, testConfig, fakeDelegator, {
+      daemonInfo: () => ({
+        mode: "daemon",
+        pid: process.pid,
+        bootId: "daemon-boot-1",
+        clients: 1,
+        idleSec: 300,
+        startedAt: 1_000,
+      }),
+      consumeSkillsNotice: () => {
+        if (noticeDelivered) return undefined;
+        noticeDelivered = true;
+        return "skills stale: run antigravity-mcp-install-skills";
+      },
+    });
+
+    const textOf = (res: Awaited<ReturnType<typeof handler>>): string => {
+      if (!("content" in res) || !Array.isArray(res.content)) return "";
+      const first = res.content[0] as { type?: string; text?: string } | undefined;
+      return first?.type === "text" && typeof first.text === "string" ? first.text : "";
+    };
+
+    // 1. Terminal saved-run replay must NOT consume the pending notice.
+    const r1 = await handler({ prompt: "hi", cwd: "/repo" });
+    expect(noticeDelivered).toBe(false);
+    expect(textOf(r1)).not.toContain("skills stale");
+
+    // 2. Non-terminal saved run owned by another process consumes notice and must NOT promise daemon hosting.
+    const r2 = await handler({ prompt: "hi", cwd: "/repo", background: true });
+    const text2 = textOf(r2);
+    expect(noticeDelivered).toBe(true);
+    expect(text2).toContain("skills stale");
+    expect(text2).toContain("Running in another antigravity-mcp process (pid 42424)");
+    expect(text2).not.toContain("Hosted by the shared antigravity-mcp daemon");
+
+    // 3. Non-terminal saved run owned by THIS daemon still renders the daemon-hosted banner.
+    const r3 = await handler({ prompt: "hi", cwd: "/repo", background: true });
+    const text3 = textOf(r3);
+    expect(text3).toContain("Hosted by the shared antigravity-mcp daemon");
+  });
+
+  it("Arch3: daemon status and stop --all report newer-protocol partitions and directory read failures", async () => {
+    const dir = makeTemp("agy-arch3-");
+    const env = {
+      HOME: dir,
+      XDG_CACHE_HOME: path.join(dir, "cache"),
+      XDG_CONFIG_HOME: path.join(dir, "config"),
+      AGY_RUN_STORE_DIR: path.join(dir, "runs"),
+      PATH: "/usr/bin:/bin",
+    };
+    const metaDir = path.join(dir, "cache", "antigravity-mcp", "daemon");
+    mkdirSync(metaDir, { recursive: true });
+    writeFileSync(
+      path.join(metaDir, "0000000000000099.json"),
+      JSON.stringify({
+        proto: DAEMON_PROTO_VERSION + 1,
+        pid: process.pid,
+        version: "9.0.0",
+      }),
+    );
+
+    const inv = await inspectDaemonPartitions(env, dir);
+    expect(inv.unsupported).toHaveLength(1);
+    expect(inv.unsupported[0]?.proto).toBe(DAEMON_PROTO_VERSION + 1);
+
+    const statusOut: string[] = [];
+    const statusCode = await runDaemonCli(["status"], {
+      entryPath: ENTRY_PATH,
+      env,
+      out: (l) => statusOut.push(l),
+      errOut: () => {},
+    });
+    expect(statusCode).toBe(0);
+    expect(statusOut.join("\n")).toContain(`unsupported protocol v${DAEMON_PROTO_VERSION + 1}`);
+    expect(statusOut.join("\n")).not.toMatch(/daemon: not running$/m);
+
+    const stopOut: string[] = [];
+    const stopErr: string[] = [];
+    const stopCode = await runDaemonCli(["stop", "--all"], {
+      entryPath: ENTRY_PATH,
+      env,
+      out: (l) => stopOut.push(l),
+      errOut: (l) => stopErr.push(l),
+    });
+    expect(stopCode).toBe(1);
+    expect(stopErr.join("\n")).toContain("cannot stop unsupported protocol");
+    expect(stopOut.join("\n")).not.toContain("No running daemons");
+
+    // Non-ENOENT directory read failure (metaDir is a regular file -> ENOTDIR) fails closed.
+    const badCache = path.join(dir, "bad-cache");
+    mkdirSync(path.join(badCache, "antigravity-mcp"), { recursive: true });
+    writeFileSync(path.join(badCache, "antigravity-mcp", "daemon"), "not-a-dir");
+    const badEnv = { ...env, XDG_CACHE_HOME: badCache };
+    const badErr: string[] = [];
+    expect(
+      await runDaemonCli(["stop", "--all"], {
+        entryPath: ENTRY_PATH,
+        env: badEnv,
+        out: () => {},
+        errOut: (l) => badErr.push(l),
+      }),
+    ).toBe(1);
+    expect(badErr.join("\n")).toContain("failed to inspect daemon directory");
   });
 });

@@ -495,6 +495,7 @@ export function renderDetachedRun(
     deduplicated?: boolean;
     updateNotice?: string;
     daemonMode?: boolean;
+    externalOwner?: boolean;
     redact?: boolean;
   } = {},
 ): string {
@@ -552,9 +553,11 @@ export function renderDetachedRun(
         ]
       : []),
     ...renderFanoutSummaryLines(rec, nonce, redactOut),
-    opts.daemonMode
-      ? `[${SERVER_NAME} ${nonce}] Hosted by the shared antigravity-mcp daemon; queued and active work continues if this client disconnects. Use list_runs to inspect saved progress.`
-      : `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
+    opts.externalOwner
+      ? `[${SERVER_NAME} ${nonce}] Running in another antigravity-mcp process (pid ${rec.pid}); it continues independently of this client while that owner stays running. Use list_runs to inspect saved progress.`
+      : opts.daemonMode
+        ? `[${SERVER_NAME} ${nonce}] Hosted by the shared antigravity-mcp daemon; queued and active work continues if this client disconnects. Use list_runs to inspect saved progress.`
+        : `[${SERVER_NAME} ${nonce}] Keep this MCP server running. A restart interrupts queued and active work. Use list_runs to inspect saved progress.`,
     `[${SERVER_NAME} ${nonce}] Call \`get_run\` with run_id="${rec.runId}" (optionally with \`wait_sec\`) to fetch progress or final output, or \`cancel_run\` to stop/dequeue it.`,
   ];
   if (rec.partialOutput?.trim()) {

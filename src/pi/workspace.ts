@@ -25,6 +25,15 @@ function owned(file: Stats) {
   return !process.getuid || process.getuid() === file.uid;
 }
 
+function isOwnedRealDir(dir: string): boolean {
+  try {
+    const info = lstatSync(dir, { throwIfNoEntry: false });
+    return Boolean(info && info.isDirectory() && !info.isSymbolicLink() && owned(info));
+  } catch {
+    return false;
+  }
+}
+
 function removeOwnedIfExists(target: string, recursive = false): void {
   try {
     const info = lstatSync(target, { throwIfNoEntry: false });
@@ -42,23 +51,33 @@ function removeOwnedIfExists(target: string, recursive = false): void {
 /**
  * Best-effort removal of ephemeral per-session artifacts written by `agy acp`
  * inside `AGY_PI_HOME/antigravity-cli/` once the child is confirmed stopped.
- * Strictly scoped to this session's validated `sessionId` and `childPid` so
- * concurrent Pi sessions sharing the login home are never disturbed.
+ * Strictly scoped to this session's validated `sessionId` and `childPid`, and
+ * verifies every parent directory is a real owned directory (never a symlink)
+ * so concurrent Pi sessions and external targets are never disturbed.
  */
 export function pruneSessionArtifacts(home: string, sessionId?: string, childPid?: number): void {
   const app = join(home, APP_DIR);
+  if (!isOwnedRealDir(home) || !isOwnedRealDir(app)) return;
   if (sessionId && SAFE_SESSION_ID_RE.test(sessionId) && !sessionId.includes("..")) {
-    for (const suffix of [".db", ".db-wal", ".db-shm", ".pb"]) {
-      removeOwnedIfExists(join(app, "conversations", `${sessionId}${suffix}`));
+    const convDir = join(app, "conversations");
+    if (isOwnedRealDir(convDir)) {
+      for (const suffix of [".db", ".db-wal", ".db-shm", ".pb"]) {
+        removeOwnedIfExists(join(convDir, `${sessionId}${suffix}`));
+      }
     }
-    removeOwnedIfExists(join(app, "brain", sessionId), true);
-    removeOwnedIfExists(join(app, "implicit", `${sessionId}.pb`));
+    const brainDir = join(app, "brain");
+    if (isOwnedRealDir(brainDir)) {
+      removeOwnedIfExists(join(brainDir, sessionId), true);
+    }
+    const implicitDir = join(app, "implicit");
+    if (isOwnedRealDir(implicitDir)) {
+      removeOwnedIfExists(join(implicitDir, `${sessionId}.pb`));
+    }
   }
   if (childPid !== undefined && Number.isInteger(childPid) && childPid > 0) {
     try {
       const logDir = join(app, "log");
-      const logInfo = lstatSync(logDir, { throwIfNoEntry: false });
-      if (logInfo && logInfo.isDirectory() && !logInfo.isSymbolicLink() && owned(logInfo)) {
+      if (isOwnedRealDir(logDir)) {
         const suffix = `-${childPid}.log`;
         for (const name of readdirSync(logDir)) {
           if (name.startsWith("acp-server-") && name.endsWith(suffix)) {
@@ -71,13 +90,7 @@ export function pruneSessionArtifacts(home: string, sessionId?: string, childPid
     }
     try {
       const daemonDir = join(app, "daemon");
-      const daemonInfo = lstatSync(daemonDir, { throwIfNoEntry: false });
-      if (
-        daemonInfo &&
-        daemonInfo.isDirectory() &&
-        !daemonInfo.isSymbolicLink() &&
-        owned(daemonInfo)
-      ) {
+      if (isOwnedRealDir(daemonDir)) {
         for (const name of readdirSync(daemonDir)) {
           if (!name.startsWith("cli_") || !name.endsWith(".json")) continue;
           try {

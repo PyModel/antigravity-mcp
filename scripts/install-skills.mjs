@@ -49,6 +49,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.join(HERE, "..", "skills");
 const SKILL_VERSION_FILE = ".antigravity-mcp-version";
+const effectiveHome = (e = process.env) => e.HOME || e.USERPROFILE || homedir();
 
 async function packageMeta() {
   try {
@@ -71,7 +72,8 @@ async function packageMeta() {
  * Antigravity CLI (`agy`) directories under `~/.gemini/` are intentionally
  * omitted because `agy` itself must ignore these delegation skills.
  */
-export function buildAgentCatalog(home = homedir(), env = process.env, cwd = process.cwd()) {
+export function buildAgentCatalog(home, env = process.env, cwd = process.cwd()) {
+  home ??= effectiveHome(env);
   const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, ".config");
   const claudeRoot = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
   const codexRoot = env.CODEX_HOME || path.join(home, ".codex");
@@ -240,7 +242,8 @@ function parseInlineEnabled(rhs) {
 }
 
 /** Read-only check for active native antigravity-mcp plugins in Claude Code and Codex. */
-export async function detectActivePlugins(home = homedir(), env = process.env) {
+export async function detectActivePlugins(home, env = process.env) {
+  home ??= effectiveHome(env);
   const active = { claude: null, codex: null };
 
   // Claude Code: ~/.claude/plugins/installed_plugins.json + settings.json enabledPlugins
@@ -726,7 +729,7 @@ function formatHelp(catalog) {
   ].join("\n");
 }
 
-async function resolveTargets(options, catalog, activePlugins) {
+async function resolveTargets(options, catalog, activePlugins, home = effectiveHome()) {
   if (options.explicit) {
     return {
       mode: "explicit",
@@ -771,7 +774,7 @@ async function resolveTargets(options, catalog, activePlugins) {
 
   const canonicalBase = options.project
     ? path.join(process.cwd(), ".agents", "skills")
-    : path.join(homedir(), ".agents", "skills");
+    : path.join(home, ".agents", "skills");
   const codexPluginBlocksCanonical =
     !options.project && Boolean(activePlugins.codex) && !options.force;
   const realCanonicalBase = codexPluginBlocksCanonical ? await safeRealpath(canonicalBase) : null;
@@ -783,7 +786,6 @@ async function resolveTargets(options, catalog, activePlugins) {
     const dir = options.project ? entry.projectDir : entry.globalDir;
     const resolvedDir = path.resolve(dir);
     if (seenTargetDirs.has(resolvedDir)) continue;
-    seenTargetDirs.add(resolvedDir);
     const activePluginId =
       !options.project && entry.pluginHost ? activePlugins[entry.pluginHost] : null;
     if (activePluginId && !options.force && options.agents.length === 0) {
@@ -797,6 +799,7 @@ async function resolveTargets(options, catalog, activePlugins) {
         continue;
       }
     }
+    seenTargetDirs.add(resolvedDir);
     filtered.push({ ...entry, dir });
   }
 
@@ -812,7 +815,7 @@ async function resolveTargets(options, catalog, activePlugins) {
 }
 
 async function main() {
-  const home = homedir();
+  const home = effectiveHome(process.env);
   const catalog = buildAgentCatalog(home, process.env, process.cwd());
   let options;
   try {
@@ -829,7 +832,7 @@ async function main() {
   const activePlugins = await detectActivePlugins(home, process.env);
   let plan;
   try {
-    plan = await resolveTargets(options, catalog, activePlugins);
+    plan = await resolveTargets(options, catalog, activePlugins, home);
   } catch (error) {
     console.error(`install-skills: ${error.message}`);
     process.exit(2);

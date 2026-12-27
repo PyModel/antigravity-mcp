@@ -366,7 +366,10 @@ daemon with `antigravity-mcp daemon stop --drain`, which drains every session.
 agy gets the environment variables of the session that asked for the run, not those of
 the daemon. The temp directory is the exception: it is the daemon's. The model list, the
 account quota and the model choice that depends on it use the daemon's own environment,
-and all its sessions share them. Sessions with another `HOME` or `PATH` get another daemon.
+and all its sessions share them. Sessions with another `HOME`, or whose `PATH` or
+`AGY_PATH` resolves to a different `agy` executable, get another daemon; sessions whose
+`PATH` strings differ only in order or unrelated directories share one daemon and pin its
+`agy` binary to that resolved executable.
 An `idempotency_key` does not cover the environment: the same request with the same key
 returns the saved run, also from a session with other variables.
 

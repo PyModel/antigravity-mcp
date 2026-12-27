@@ -13,7 +13,7 @@ import { redactDeep } from "./egress.js";
 import { InvalidRequestError } from "./failure.js";
 import type { FaultLog } from "./fault-log.js";
 import { completedFromRunRecord } from "./live-runs.js";
-import { isTerminalState, type RunRecord } from "./run-store.js";
+import { isTerminalState, PROCESS_BOOT_ID, type RunRecord } from "./run-store.js";
 import {
   formatToolFailureResponse,
   makeFailedToolResult,
@@ -192,6 +192,17 @@ export function createToolHandler(
         ]
           .filter(Boolean)
           .join("; ") || undefined;
+  /** Determines persistence guidance from the actual owner of `rec`, not just the responding server. */
+  const detachedHostOpts = (
+    rec: RunRecord,
+    ownedLocally: boolean,
+  ): { daemonMode?: boolean; externalOwner?: boolean } => {
+    const daemon = options.daemonInfo?.();
+    if (ownedLocally) return { daemonMode: Boolean(daemon) };
+    if (daemon && rec.bootId && rec.bootId === daemon.bootId) return { daemonMode: true };
+    if (rec.bootId && rec.bootId === PROCESS_BOOT_ID) return { daemonMode: false };
+    return { externalOwner: true };
+  };
 
   const handle = async (
     args: Record<string, unknown>,
@@ -646,7 +657,6 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const dispatch = outcome.value;
-          const updateNotice = headerNotice();
           if (dispatch.kind === "detached") {
             return {
               content: [
@@ -657,8 +667,8 @@ export function createToolHandler(
                     queueLoad: dispatch.queueLoad,
                     queueBlocker: dispatch.queueBlocker,
                     deduplicated: dispatch.deduplicated,
-                    updateNotice,
-                    daemonMode: Boolean(options.daemonInfo),
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(dispatch.record, true),
                     redact: cfg.redact,
                   }),
                 },
@@ -674,8 +684,8 @@ export function createToolHandler(
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice,
-                      daemonMode: Boolean(options.daemonInfo),
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact,
                     }),
                   },
@@ -713,7 +723,7 @@ export function createToolHandler(
                   delegation,
                   effectiveTimeoutSec,
                   nonce,
-                  updateNotice,
+                  headerNotice(),
                   cfg.redact,
                 ),
               },
@@ -743,7 +753,6 @@ export function createToolHandler(
           );
           if (outcome.kind === "input") return outcome.result;
           const fanout = outcome.value;
-          const updateNotice = headerNotice();
           if (fanout.kind === "detached") {
             return {
               content: [
@@ -751,8 +760,8 @@ export function createToolHandler(
                   type: "text",
                   text: renderDetachedRun(fanout.record, nonce, {
                     deduplicated: fanout.deduplicated,
-                    updateNotice,
-                    daemonMode: Boolean(options.daemonInfo),
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(fanout.record, true),
                     redact: cfg.redact,
                   }),
                 },
@@ -771,8 +780,8 @@ export function createToolHandler(
                     type: "text",
                     text: renderDetachedRun(saved, nonce, {
                       deduplicated: true,
-                      updateNotice,
-                      daemonMode: Boolean(options.daemonInfo),
+                      updateNotice: headerNotice(),
+                      ...detachedHostOpts(saved, false),
                       redact: cfg.redact,
                     }),
                   },
@@ -796,7 +805,7 @@ export function createToolHandler(
           }
           const results = fanout.results;
           const parentRecord = delegator.recentRuns().find((r) => r.runId === fanout.runId);
-          const text = renderFanout(results, timeoutSec, nonce, cfg, updateNotice, fanout.runId);
+          const text = renderFanout(results, timeoutSec, nonce, cfg, headerNotice(), fanout.runId);
           const meta = parentRecord
             ? buildDelegationPluginMeta(parentRecord, cfg.redact)
             : undefined;
@@ -818,7 +827,6 @@ export function createToolHandler(
         );
         if (outcome.kind === "input") return outcome.result;
         const dispatch = outcome.value;
-        const updateNotice = headerNotice();
         if (dispatch.kind === "detached") {
           return {
             content: [
@@ -829,8 +837,8 @@ export function createToolHandler(
                   queueLoad: dispatch.queueLoad,
                   queueBlocker: dispatch.queueBlocker,
                   deduplicated: dispatch.deduplicated,
-                  updateNotice,
-                  daemonMode: Boolean(options.daemonInfo),
+                  updateNotice: headerNotice(),
+                  ...detachedHostOpts(dispatch.record, true),
                   redact: cfg.redact,
                 }),
               },
@@ -846,8 +854,8 @@ export function createToolHandler(
                   type: "text",
                   text: renderDetachedRun(saved, nonce, {
                     deduplicated: true,
-                    updateNotice,
-                    daemonMode: Boolean(options.daemonInfo),
+                    updateNotice: headerNotice(),
+                    ...detachedHostOpts(saved, false),
                     redact: cfg.redact,
                   }),
                 },
@@ -879,7 +887,7 @@ export function createToolHandler(
           content: [
             {
               type: "text",
-              text: renderDelegation(delegation, timeoutSec, nonce, updateNotice, cfg.redact),
+              text: renderDelegation(delegation, timeoutSec, nonce, headerNotice(), cfg.redact),
             },
           ],
           ...(structured ? { structuredContent: structured } : {}),

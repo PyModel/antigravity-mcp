@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -123,8 +123,14 @@ export function sweepStaleLogs(
         if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid) continue;
         if (now - st.mtimeMs < LEGACY_PROBE_STALE_MS) continue;
         const inner = readdirSync(full);
-        if (inner.length > 0 && !(inner.length === 1 && inner[0] === "probe")) continue;
-        rmSync(full, { recursive: true, force: true });
+        if (inner.length > 0) {
+          if (inner.length !== 1 || inner[0] !== "probe") continue;
+          const probePath = path.join(full, "probe");
+          const probeSt = lstatSync(probePath);
+          if (!probeSt.isFile() || probeSt.isSymbolicLink() || probeSt.uid !== uid) continue;
+          unlinkSync(probePath);
+        }
+        rmdirSync(full);
       } catch {
         // Gone already, or not ours to remove.
       }

@@ -26,6 +26,7 @@ import {
   readAnySupportedDaemonMeta,
   readDaemonMeta,
   readOneNdjsonLine,
+  readUnsupportedNewerDaemonMeta,
   sweepStaleDaemonFiles,
   writeNdjsonLine,
   type DaemonClientEnv,
@@ -293,6 +294,23 @@ function spawnDetachedDaemon(
 }
 
 /**
+ * Restores the caller's original PATH on top of a normalized daemon environment
+ * so protocol-1 and protocol-2 digest lookups still match pre-upgrade daemons
+ * launched with relative PATH entries (which hashed literal PATH).
+ */
+function legacyDaemonEnv(
+  normalized: Record<string, string | undefined>,
+  rawEnv: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  if (rawEnv.PATH === normalized.PATH && rawEnv.Path === normalized.Path) return normalized;
+  return {
+    ...normalized,
+    PATH: rawEnv.PATH,
+    Path: rawEnv.Path,
+  };
+}
+
+/**
  * Tells daemons of earlier protocols that a newer version took over. No client
  * attaches to them any more, and only an attach says so: an idle one exits at
  * once, a busy one after its last client and run. Without this it stays for its
@@ -301,27 +319,35 @@ function spawnDetachedDaemon(
 async function retirePreviousDaemon(
   env: Record<string, string | undefined>,
   entryPath: string,
+  rawEnv: Record<string, string | undefined> = env,
 ): Promise<void> {
   const cfg = loadConfig(env);
   const entryHash = entryFileHash(entryPath, VERSION);
+  const legacyEnv = legacyDaemonEnv(env, rawEnv);
+  const envs = legacyEnv === env ? [env] : [legacyEnv, env];
   for (let proto = DAEMON_PROTO_VERSION - 1; proto >= 1; proto -= 1) {
-    try {
-      const configDigest = daemonConfigDigest(cfg, env, proto);
-      const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
-      if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
-      const { socket } = await sendControl(meta, {
-        type: "attach",
-        proto,
-        token: meta.token,
-        version: VERSION,
-        configDigest,
-        clientDepth: 0,
-        entryHash,
-        clientCwd: process.cwd(),
-      });
-      socket.destroy();
-    } catch {
-      // Best-effort retirement of each prior protocol generation.
+    const seen = new Set<string>();
+    for (const candidateEnv of envs) {
+      try {
+        const configDigest = daemonConfigDigest(cfg, candidateEnv, proto);
+        if (seen.has(configDigest)) continue;
+        seen.add(configDigest);
+        const meta = readDaemonMeta(daemonPaths(configDigest, env).metaFile, proto);
+        if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
+        const { socket } = await sendControl(meta, {
+          type: "attach",
+          proto,
+          token: meta.token,
+          version: VERSION,
+          configDigest,
+          clientDepth: 0,
+          entryHash,
+          clientCwd: process.cwd(),
+        });
+        socket.destroy();
+      } catch {
+        // Best-effort retirement of each prior protocol generation.
+      }
     }
   }
 }
@@ -351,7 +377,8 @@ export interface AttachedDaemon {
 export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<AttachedDaemon> {
   const clientCwd = path.resolve(opts.clientCwd ?? process.cwd());
   const entryPath = path.resolve(clientCwd, opts.entryPath);
-  const env = normalizeDaemonEnv(opts.env ?? process.env, clientCwd);
+  const rawEnv = opts.env ?? process.env;
+  const env = normalizeDaemonEnv(rawEnv, clientCwd);
   const cfg = opts.cfg
     ? {
         ...opts.cfg,
@@ -463,7 +490,12 @@ export async function connectOrStartDaemon(opts: AttachDaemonOptions): Promise<A
     const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const attempt = await tryAttach();
-      if (attempt.ok) return attempt.attached;
+      if (attempt.ok) {
+        if (rawEnv.PATH !== env.PATH || rawEnv.Path !== env.Path) {
+          await retirePreviousDaemon(env, entryPath, rawEnv).catch(() => {});
+        }
+        return attempt.attached;
+      }
       if (attempt.error) throw new Error(`Daemon attach refused (${attempt.error}).`);
       await sleep(50);
     }
@@ -579,15 +611,28 @@ export async function queryDaemonStatus(
   return queryStatusForMeta(meta);
 }
 
+export interface UnsupportedDaemonPartition {
+  key16: string;
+  proto: number;
+  pid?: number;
+  version?: string;
+}
+
+export interface DaemonPartitionInventory {
+  daemons: DiscoveredDaemon[];
+  unsupported: UnsupportedDaemonPartition[];
+  readError?: string;
+}
+
 /**
- * Lists all live daemons registered under `cacheDir(env)/daemon/`, across both
- * the current config partition and any other partitions (e.g. different roots,
- * limits, or pre-upgrade partitions), and sweeps dead metadata files.
+ * Inspects all daemon partitions under `cacheDir(env)/daemon/`, returning
+ * live supported daemons, live/unverified newer-protocol partitions that this
+ * CLI cannot control, and any non-ENOENT directory read failure.
  */
-export async function listLiveDaemons(
+export async function inspectDaemonPartitions(
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
-): Promise<DiscoveredDaemon[]> {
+): Promise<DaemonPartitionInventory> {
   const normalized = normalizeDaemonEnv(env, cwd);
   const cfg = loadConfig(normalized);
   const currentDigest = daemonConfigDigest(cfg, normalized);
@@ -596,15 +641,31 @@ export async function listLiveDaemons(
   let names: string[];
   try {
     names = readdirSync(metaDir);
-  } catch {
-    return [];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { daemons: [], unsupported: [] };
+    }
+    return { daemons: [], unsupported: [], readError: (err as Error).message };
   }
   const found: DiscoveredDaemon[] = [];
+  const unsupported: UnsupportedDaemonPartition[] = [];
   for (const name of names) {
     const m = /^([0-9a-f]{16})\.json$/.exec(name);
     if (!m) continue;
     const key16 = m[1]!;
     const metaFile = path.join(metaDir, name);
+    const newer = readUnsupportedNewerDaemonMeta(metaFile);
+    if (newer) {
+      if (newer.pid === undefined || isProcessAlive(newer.pid, newer.pidStart)) {
+        unsupported.push({
+          key16,
+          proto: newer.proto,
+          ...(newer.pid !== undefined ? { pid: newer.pid } : {}),
+          ...(newer.version ? { version: newer.version } : {}),
+        });
+      }
+      continue;
+    }
     const meta = readAnySupportedDaemonMeta(metaFile);
     if (!meta || !isProcessAlive(meta.pid, meta.pidStart)) continue;
     const status = await queryStatusForMeta(meta);
@@ -622,7 +683,19 @@ export async function listLiveDaemons(
       Number(b.matchesCurrentConfig) - Number(a.matchesCurrentConfig) ||
       a.meta.startedAt - b.meta.startedAt,
   );
-  return found;
+  return { daemons: found, unsupported };
+}
+
+/**
+ * Lists all live supported daemons registered under `cacheDir(env)/daemon/`,
+ * across both the current config partition and any other partitions, and sweeps
+ * dead metadata files.
+ */
+export async function listLiveDaemons(
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): Promise<DiscoveredDaemon[]> {
+  return (await inspectDaemonPartitions(env, cwd)).daemons;
 }
 
 export interface StopDaemonResult {
@@ -695,13 +768,21 @@ export async function stopDaemon(
   cwd = process.cwd(),
 ): Promise<StopDaemonResult> {
   const normalized = normalizeDaemonEnv(env, cwd);
+  const legacyEnv = legacyDaemonEnv(normalized, env);
   const cfg = loadConfig(normalized);
   for (let proto = DAEMON_PROTO_VERSION; proto >= 1; proto -= 1) {
-    const digest = daemonConfigDigest(cfg, normalized, proto);
-    const paths = daemonPaths(digest, normalized);
-    const meta = readDaemonMeta(paths.metaFile, proto);
-    if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
-      return stopDaemonMeta(meta, mode);
+    const candidateEnvs =
+      proto >= 3 || legacyEnv === normalized ? [normalized] : [legacyEnv, normalized];
+    const seen = new Set<string>();
+    for (const candidateEnv of candidateEnvs) {
+      const digest = daemonConfigDigest(cfg, candidateEnv, proto);
+      if (seen.has(digest)) continue;
+      seen.add(digest);
+      const paths = daemonPaths(digest, normalized);
+      const meta = readDaemonMeta(paths.metaFile, proto);
+      if (meta && isProcessAlive(meta.pid, meta.pidStart)) {
+        return stopDaemonMeta(meta, mode);
+      }
     }
   }
   return {
@@ -735,6 +816,13 @@ function formatStatusLine(st: DaemonStatusPayload): string {
   );
 }
 
+function formatUnsupportedLine(u: UnsupportedDaemonPartition): string {
+  const parts = [`unsupported protocol v${u.proto}`];
+  if (u.pid !== undefined) parts.push(`pid ${u.pid}`);
+  if (u.version) parts.push(`v${u.version}`);
+  return `${parts.join(", ")} (use a newer ${SERVER_NAME} CLI to manage it)`;
+}
+
 export async function runDaemonCli(
   args: readonly string[],
   opts: {
@@ -746,7 +834,8 @@ export async function runDaemonCli(
 ): Promise<number> {
   const out = opts.out ?? console.log;
   const errOut = opts.errOut ?? console.error;
-  const env = normalizeDaemonEnv(opts.env ?? process.env);
+  const rawEnv = opts.env ?? process.env;
+  const env = normalizeDaemonEnv(rawEnv);
   const [sub, ...rest] = args;
 
   if (!sub || sub === "--help" || sub === "-h" || sub === "help") {
@@ -774,7 +863,7 @@ export async function runDaemonCli(
       entryPath: opts.entryPath,
       onStopped: () => resolveStop(),
     });
-    void retirePreviousDaemon(env, opts.entryPath).catch(() => {});
+    void retirePreviousDaemon(env, opts.entryPath, rawEnv).catch(() => {});
     const stopNow = () => {
       void running.close({ force: true });
     };
@@ -790,20 +879,25 @@ export async function runDaemonCli(
   }
 
   if (sub === "status") {
-    const all = await listLiveDaemons(env);
+    const { daemons: all, unsupported, readError } = await inspectDaemonPartitions(rawEnv);
+    if (readError) {
+      errOut(`${SERVER_NAME} daemon: failed to inspect daemon directory: ${readError}`);
+      return 1;
+    }
     const matching = all.find((d) => d.matchesCurrentConfig);
     const others = all.filter((d) => !d.matchesCurrentConfig);
+    const otherTotal = others.length + unsupported.length;
     if (matching) {
       const detail = matching.status
         ? formatStatusLine(matching.status)
         : `pid ${matching.meta.pid}, v${matching.meta.version}, status=unresponsive`;
       out(`${SERVER_NAME} daemon: running (${detail})`);
-    } else if (others.length === 0) {
+    } else if (otherTotal === 0) {
       out(`${SERVER_NAME} daemon: not running`);
       return 0;
     } else {
       out(
-        `${SERVER_NAME} daemon: not running for this config (${others.length} running in other config partition(s))`,
+        `${SERVER_NAME} daemon: not running for this config (${otherTotal} running in other config partition(s))`,
       );
     }
     for (const o of others) {
@@ -812,6 +906,9 @@ export async function runDaemonCli(
         : `pid ${o.meta.pid}, v${o.meta.version}, status=unresponsive`;
       out(`  other partition ${o.key16}: ${detail}`);
     }
+    for (const u of unsupported) {
+      out(`  other partition ${u.key16}: ${formatUnsupportedLine(u)}`);
+    }
     if (others.length > 0) {
       out(`  hint: run \`${SERVER_NAME} daemon stop --all\` to stop all partitions`);
     }
@@ -819,7 +916,7 @@ export async function runDaemonCli(
   }
 
   if (sub === "start") {
-    const attached = await connectOrStartDaemon({ env, entryPath: opts.entryPath });
+    const attached = await connectOrStartDaemon({ env: rawEnv, entryPath: opts.entryPath });
     attached.socket.destroy();
     out(`${SERVER_NAME} daemon: running (pid ${attached.pid}, v${attached.version})`);
     return 0;
@@ -830,35 +927,52 @@ export async function runDaemonCli(
     const stopAll = rest.includes("--all");
     const mode = force ? "force" : "drain";
     if (stopAll) {
-      const outcomes = await stopAllDaemons(mode, env);
-      if (outcomes.length === 0) {
+      const { daemons, unsupported, readError } = await inspectDaemonPartitions(rawEnv);
+      if (readError) {
+        errOut(`${SERVER_NAME} daemon: failed to inspect daemon directory: ${readError}`);
+        return 1;
+      }
+      if (daemons.length === 0 && unsupported.length === 0) {
         out(`${SERVER_NAME} daemon: No running daemons.`);
         return 0;
       }
       let failed = false;
-      for (const { key16, result } of outcomes) {
+      for (const d of daemons) {
+        const result = await stopDaemonMeta(d.meta, mode);
         if (result.status === "failed") {
           failed = true;
-          errOut(`${SERVER_NAME} daemon [${key16}]: ${result.message}`);
+          errOut(`${SERVER_NAME} daemon [${d.key16}]: ${result.message}`);
         } else {
-          out(`${SERVER_NAME} daemon [${key16}]: ${result.message}`);
+          out(`${SERVER_NAME} daemon [${d.key16}]: ${result.message}`);
         }
+      }
+      for (const u of unsupported) {
+        failed = true;
+        errOut(`${SERVER_NAME} daemon [${u.key16}]: cannot stop ${formatUnsupportedLine(u)}`);
       }
       return failed ? 1 : 0;
     }
-    const res = await stopDaemon(mode, env);
+    const res = await stopDaemon(mode, rawEnv);
     if (res.status === "failed") {
       errOut(`${SERVER_NAME} daemon: ${res.message}`);
       return 1;
     }
     out(`${SERVER_NAME} daemon: ${res.message}`);
     if (res.pid === undefined) {
-      const others = (await listLiveDaemons(env)).filter((d) => !d.matchesCurrentConfig);
+      const inv = await inspectDaemonPartitions(rawEnv);
+      if (inv.readError) {
+        errOut(`${SERVER_NAME} daemon: failed to inspect other partitions: ${inv.readError}`);
+        return 1;
+      }
+      const others = inv.daemons.filter((d) => !d.matchesCurrentConfig);
       if (others.length > 0) {
         out(
           `${SERVER_NAME} daemon: ${others.length} daemon(s) running in other config partition(s) ` +
             `(pids: ${others.map((o) => o.meta.pid).join(", ")}); pass \`--all\` to stop them.`,
         );
+      }
+      for (const u of inv.unsupported) {
+        errOut(`${SERVER_NAME} daemon [${u.key16}]: ${formatUnsupportedLine(u)}`);
       }
     }
     return 0;
