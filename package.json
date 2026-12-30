@@ -12,7 +12,7 @@
   },
   "files": [
     "dist",
-    "pi/extension.mjs",
+    "pi/*.mjs",
     "roam/README.md",
     "roam/*.ts",
     "roam/*.tsx",

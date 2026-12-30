@@ -17,7 +17,14 @@ import { catalog, select } from "./catalog.js";
 import { PiError, PiCleanupError, recoveryMessage, type CleanupIssue } from "./errors.js";
 import { checkedPrompt, transcript, type Host } from "./transcript.js";
 
-export { recoveryMessage };
+export { recoveryMessage, redact };
+export { assertWithinRoots } from "../egress.js";
+export { parseRoots } from "../config.js";
+export { registerCommit } from "./commit.js";
+export { registerLocal } from "./local.js";
+export { registerForge } from "./forge.js";
+export { registerServices } from "./services.js";
+export { panel, question, objectives } from "./panel.js";
 export { withSignIn } from "./login.js";
 
 const label = "Antigravity";

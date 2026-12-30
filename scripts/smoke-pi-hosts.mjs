@@ -77,6 +77,8 @@ try {
     project,
   ];
   assert.equal(pi(["--version"]), version);
+  env.PI_AGY_SESSION = "1";
+  env.PI_AGY_WORKSPACE = "1";
   pi([...flags, "--offline", "--list-models", "antigravity"]);
   assert(!existsSync(env.AGY_PI_HOME), "offline startup must not launch agy");
   const rows = pi([...flags, "--list-models", "antigravity"]);

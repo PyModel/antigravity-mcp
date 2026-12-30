@@ -8,14 +8,16 @@ import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemo
 import { isBenignDisconnectError } from "./daemon-protocol.js";
 import { FileFaultLog, faultsFile } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { workspaceTools, trustedWorkspace } from "./pi/mcp-tools.js";
 import { piMcpConfig } from "./pi/mcp-config.js";
 import { terminalSignIn } from "./pi/login.js";
 import { createServerRuntime, VERSION } from "./server.js";
 
 const ENTRY_PATH = fileURLToPath(import.meta.url);
 
-function startDirectStdio(): void {
-  const runtime = createServerRuntime();
+function startDirectStdio(workspace?: string): void {
+  const register = workspace ? workspaceTools(workspace) : undefined;
+  const runtime = createServerRuntime(process.env, { workspace: Boolean(register) });
   const transport = new StdioServerTransport();
   let closing = false;
   let handle: ReturnType<typeof serveStdio> | undefined;
@@ -31,17 +33,24 @@ function startDirectStdio(): void {
   // `serveStdio` speaks MCP 2026-07-28 (`server/discover`, stateless core,
   // MRTR `input_required`) and backward-compatible 2025-11-25 (`initialize`)
   // from one factory, and tears down cleanly when stdin reaches EOF.
-  handle = serveStdio(({ era }) => runtime.createMcpServer(era), {
-    transport,
-    onerror: (err) => {
-      if (closing || process.stdout.destroyed || isBenignDisconnectError(err)) {
-        onPipeClose();
-        return;
-      }
-      const detail = err instanceof Error ? err.message : String(err);
-      console.error(`${SERVER_NAME} transport error: ${detail}`);
+  handle = serveStdio(
+    ({ era }) => {
+      const server = runtime.createMcpServer(era);
+      register?.(server, era);
+      return server;
     },
-  });
+    {
+      transport,
+      onerror: (err) => {
+        if (closing || process.stdout.destroyed || isBenignDisconnectError(err)) {
+          onPipeClose();
+          return;
+        }
+        const detail = err instanceof Error ? err.message : String(err);
+        console.error(`${SERVER_NAME} transport error: ${detail}`);
+      },
+    },
+  );
   process.stdin.once("end", onPipeClose);
   process.stdin.once("close", onPipeClose);
   process.stdout.on("error", (err) => {
@@ -77,18 +86,42 @@ async function main(): Promise<void> {
       process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
       return;
     }
+    if (cmd === "workspace" && rest.length === 1) {
+      try {
+        startDirectStdio(trustedWorkspace(rest[0], loadConfig().allowedRoots));
+      } catch {
+        console.error("Specify an absolute, accessible workspace within the configured roots.");
+        process.exitCode = 2;
+      }
+      return;
+    }
     if (cmd === "pi-mcp-config") {
-      const [host] = rest;
-      if (rest.length !== 1 || (host !== "cli" && host !== "roam")) {
-        console.error(`Usage: ${SERVER_NAME} pi-mcp-config <cli|roam>`);
+      const [host, option, directory] = rest;
+      if (
+        (rest.length !== 1 && !(rest.length === 3 && option === "--workspace")) ||
+        (host !== "cli" && host !== "roam")
+      ) {
+        console.error(`Usage: ${SERVER_NAME} pi-mcp-config <cli|roam> [--workspace absolute-dir]`);
         process.exitCode = 2;
         return;
       }
       try {
-        console.log(JSON.stringify(piMcpConfig(host, ENTRY_PATH), null, 2));
+        console.log(
+          JSON.stringify(
+            piMcpConfig(
+              host,
+              ENTRY_PATH,
+              directory === undefined
+                ? undefined
+                : trustedWorkspace(directory, loadConfig().allowedRoots),
+            ),
+            null,
+            2,
+          ),
+        );
       } catch {
         console.error(
-          "Check that agy is executable on PATH or set AGY_PATH. Use paths without variable references.",
+          "Check agy on PATH or AGY_PATH, the absolute workspace and allowed roots. Use paths without variable references.",
         );
         process.exitCode = 1;
       }

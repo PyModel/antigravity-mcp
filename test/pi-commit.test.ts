@@ -1,0 +1,107 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { registerCommit } from "../src/pi/commit.js";
+
+type Tool = Parameters<Parameters<typeof registerCommit>[0]["registerTool"]>[0];
+let cwd: string;
+const confirm = vi.fn(async (_title: string, _message: string) => true);
+const editor = vi.fn(async (_title: string, initial?: string) => initial);
+const trusted = vi.fn(() => true);
+
+function git(...args: string[]) {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
+}
+function load() {
+  let tool: Tool | undefined;
+  registerCommit({
+    registerTool(t) {
+      tool = t;
+    },
+  });
+  return tool;
+}
+function run(hasUI = true, signal?: AbortSignal) {
+  return load()!.execute("id", { subject: "fix: draft", body: "One change." }, signal, undefined, {
+    cwd,
+    hasUI,
+    isProjectTrusted: trusted,
+    ui: { editor, confirm },
+  });
+}
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), "pi-staged-"));
+  for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) vi.stubEnv(k, undefined);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(cwd, "empty"));
+  vi.stubEnv("PI_AGY_COMMIT", "1");
+  git("init", "-q", "-b", "topic");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "core.hooksPath", join(cwd, "hooks"));
+  git("commit", "--allow-empty", "-qm", "Base");
+  writeFileSync(join(cwd, "sample"), "staged\n");
+  git("add", "sample");
+  writeFileSync(join(cwd, "sample"), "working\n");
+  confirm.mockReset().mockResolvedValue(true);
+  trusted.mockReset().mockReturnValue(true);
+  editor.mockClear();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(cwd, { force: true, recursive: true });
+});
+
+it("shows the approved staged content, preserves working changes and uses the edited message", async () => {
+  const tree = git("write-tree");
+  editor.mockResolvedValueOnce("fix: reviewed\n\nApproved body.");
+  await run();
+  expect(editor).toHaveBeenCalledWith("Edit commit message", "fix: draft\n\nOne change.");
+  const preview = confirm.mock.calls[0]![1];
+  for (const value of [tree, cwd, "topic", "sample", "hooks", "signing", "Approved body."])
+    expect(preview).toContain(value);
+  expect(git("show", "HEAD:sample")).toBe("staged");
+  expect(git("log", "-1", "--format=%B")).toBe("fix: reviewed\n\nApproved body.");
+  expect(git("diff")).toContain("+working");
+});
+it("requires opt-in, project trust, interaction and approval", async () => {
+  const head = git("rev-parse", "HEAD");
+  vi.stubEnv("PI_AGY_COMMIT", undefined);
+  expect(load()).toBeUndefined();
+  vi.stubEnv("PI_AGY_COMMIT", "1");
+  trusted.mockReturnValueOnce(false);
+  await expect(run()).rejects.toThrow(/trusted/);
+  await expect(run(false)).rejects.toThrow(/interactive/);
+  await expect(run(true, AbortSignal.abort())).rejects.toThrow();
+  editor.mockResolvedValueOnce(undefined);
+  await run();
+  expect(confirm).not.toHaveBeenCalled();
+  confirm.mockResolvedValueOnce(false);
+  await run();
+  expect(git("rev-parse", "HEAD")).toBe(head);
+});
+it.each(["branch", "tree", "head"])(
+  "rejects a changed %s after the confirmation",
+  async (change) => {
+    confirm.mockImplementationOnce(async () => {
+      if (change === "branch") git("switch", "-q", "-c", "elsewhere");
+      if (change === "tree") git("add", "sample");
+      if (change === "head") {
+        git("commit", "--allow-empty", "--only", "-qm", "Other");
+      }
+      return true;
+    });
+    await expect(run()).rejects.toThrow(/changed/);
+    expect(git("log", "-1", "--format=%s")).not.toContain("draft");
+  },
+);
+it("honors hooks and reports a rejected commit", async () => {
+  const head = git("rev-parse", "HEAD");
+  mkdirSync(join(cwd, "hooks"));
+  writeFileSync(join(cwd, "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  await expect(run()).rejects.toThrow(/failed/);
+  expect(git("rev-parse", "HEAD")).toBe(head);
+});

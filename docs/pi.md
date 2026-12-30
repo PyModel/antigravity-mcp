@@ -51,6 +51,81 @@ Repeat while `structuredContent.state` is `queued` or `running`. Check `isError`
 Use `include_output: false` to skip the answer while polling. Fetch the answer with the same ID.
 If a call disconnects before you get an ID, check `list_runs` before submitting more work.
 
+## Workspace tools
+
+Start one stdio process per trusted project. Use a real, absolute directory inside `AGY_ALLOWED_ROOTS`.
+Workspace mode adds tools to the normal bridge and uses its own process. Each client needs its own configuration.
+
+```bash
+antigravity-mcp workspace "$PWD"
+# Or print the Pi connection for this directory
+antigravity-mcp pi-mcp-config cli --workspace "$PWD"
+```
+
+The directory fixes the scope for local workspace tools. Existing delegation tools still take their own
+`cwd` and use the normal root policy. Set `AGY_ALLOWED_ROOTS` on the server to restrict them.
+Use a trusted client with interactive form elicitation for changes. The client must show the exact preview
+and return the user's decision. A client without elicitation can still use read operations.
+
+| Tool              | Example arguments                                                                                                        | Result                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_history` | `{"action":"staged"}`                                                                                                    | Staged diff. Also supports branch, status, log and diff. Use changes or staged_changes to hide unchanged lines.                                       |
+| `project_symbols` | `{"action":"affected","file":"src/index.ts"}`                                                                            | Files that may depend on the target. Use outline, dependencies, dependents, search, source, callers, callees, impact, files or status to investigate. |
+| `project_notes`   | `{"action":"save","key":"contract","text":"Keep the existing response shape","phase":"review","files":["src/index.ts"]}` | Stores local text with file digests. Use search, drift, remove or health across sessions.                                                             |
+| `model_consult`   | `{"objective":"critique","text":"Review the proposed contract","models":["primary","secondary"]}`                        | Requests independent text replies through client sampling. The client controls model selection, access and charges.                                   |
+
+The symbol scan reads bounded, tracked source files on demand. It estimates calls and dependencies from text.
+Runtime imports and custom aliases can be absent. A partial scan reports its limit.
+Notes persist under the local configuration directory, scoped by canonical path. Limit each project to
+128 notes and each note to 20 files. Store only material suitable for the client and its model.
+
+Use `design`, `challenge` and `reconcile` in separate calls to draft, check and revise a specification.
+Pass only the evidence needed for each step. Save the approved result as a note and check `drift` when code changes.
+Other objectives include `bootstrap`, `explore`, `troubleshoot`, `consult` and `critique`.
+Sampling needs a compatible client. It can incur provider charges. A list accepts up to four distinct model hints.
+Each reply reports the model chosen by the host. A failed participant has a null result.
+
+### Optional connections and local changes
+
+Set these variables only in the intended server or Pi process. Restart to change the tool inventory.
+Keep tokens in the host's private environment. A tool can read data with the configured account's access.
+The client and its model can see returned material. Treat messages, files and model replies as untrusted.
+Check the destination and preview before every write. Inspect remote state after an interrupted write.
+
+| Tool             | Configuration                                                | Operations                                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_commit` | `PI_AGY_COMMIT=1`                                            | Supply a subject and optional body. Review the branch, staged file list, tree ID and message. Pi also opens an editor. Configured hooks and signing run during this local commit and can change it. |
+| `project_forge`  | `AGY_PI_REPO=owner/repository`, optional `AGY_PI_REPO_TOKEN` | Inspect issues and pull requests. Use a scoped token to post comments, create or update records, review a specific revision and participate in discussions.                                         |
+| `agy_tasks`      | `AGY_PI_TASKS_TOKEN`                                         | Find projects, work items and custom fields. Manage tasks, comments and attachments.                                                                                                                |
+| `agy_chat`       | `AGY_PI_CHAT_TOKEN`                                          | Search channels, read threads, send messages and manage files.                                                                                                                                      |
+| `agy_support`    | `AGY_PI_SUPPORT_TENANT` and `AGY_PI_SUPPORT_TOKEN`           | Use a tenant slug. Read cases and queues, add private notes, reply publicly or change status.                                                                                                       |
+| `agy_search`     | `AGY_PI_SEARCH_TOKEN`                                        | Approve each web query and its potential cost.                                                                                                                                                      |
+
+Use interactive Pi for uploads. Select the file yourself and review the destination. Downloads use a private temporary directory.
+The file limit is 8 MiB. Set `PI_OFFLINE=1` to suppress service tools and consultations.
+The existing bridge tools have their own network and quota controls.
+
+### Native Pi controls
+
+Enable `PI_AGY_WORKSPACE=1` when launching Pi CLI with the installed package and a trusted project.
+Choose one registration for shared tools to avoid duplicates. Native Pi uses the current project directory.
+Its `agy_work` tool uses Pi's existing MCP connection for delegated work, run controls, review and lookup.
+Use the default server name `antigravity` for this connection.
+
+- Set `PI_AGY_MODELS` to a comma-separated list of up to four available `provider/model` identifiers.
+  Use `/agy-panel` to select an objective, text and models. Use `/agy-design` to edit the draft, challenge and revision between calls. Each step asks for approval. Save the result as a local draft if needed. Use `/agy-review` to inspect a staged or unstaged patch.
+  Check the preview before sending text. The first model receives independent answers for synthesis.
+  The `agy_panel` tool supports list, ask, check and stop. Set `background: true` for a job ID.
+  Pi keeps up to three active jobs and twelve entries in memory. Session shutdown cancels pending jobs.
+- Set `PI_AGY_SESSION=1` to enable `/agy-session` and the host indicator.
+  Use `preset balanced`, `preset exact` or `preset lean` to change how tool results and image history reach the model.
+  Use `status`, `route`, `think` or `report week` to inspect settings, choose a provider, adjust effort or compare usage.
+  The menu also controls repeated call reminders and reasoning options.
+- Set `PI_AGY_LEDGER=1` with session controls to store daily usage under `~/.pi/agy-usage`.
+  The ledger records model IDs and usage counters. Reports default to the current session.
+  `PI_AGY_RATES` accepts four comma-separated USD prices per million tokens for input, output, cache reads and cache writes.
+  The comparison estimates equivalent cost. Confirm actual charges with your provider.
+
 ## Pi CLI model picker
 
 Use Pi 1.12.0 with Node.js 22.19 or later. The provider requires the `agy acp` command and

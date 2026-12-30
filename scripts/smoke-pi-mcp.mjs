@@ -2,15 +2,79 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { McpClient, StdioTransport } from "@earendil-works/pi-mcp";
 // Exercise the pinned Roam plugin's file parser and code-mode result adapter without a live server.
 import { parseMachineFile } from "./file-config.ts";
 import { answerOf } from "./code-mode-tools.ts";
 
 const [entry, cwd] = process.argv.slice(2);
-const config = (host) =>
-  execFileSync(process.execPath, [entry, "pi-mcp-config", host], { encoding: "utf8" });
+const { registerWorkspace } = await import(join(dirname(entry), "../pi/workspace.mjs"));
+const tools = new Map();
+const events = new Map();
+const commands = new Map();
+const displayed = [];
+process.env.PI_AGY_MODELS = "fixture/first,fixture/second";
+process.env.PI_OFFLINE = "0";
+registerWorkspace({
+  sendMessage: (message) => displayed.push(message),
+  registerTool: (t) => tools.set(t.name, t),
+  on: (event, fn) => events.set(event, fn),
+  registerCommand: (name, c) => commands.set(name, c),
+});
+assert(commands.has("agy-review"));
+assert(commands.has("agy-panel"));
+assert(tools.has("agy_work"));
+let calls = 0;
+const ctx = {
+  cwd,
+  hasUI: true,
+  isProjectTrusted: () => true,
+  ui: { confirm: async () => false, notify() {} },
+  modelRegistry: {
+    getAvailable: () => ["first", "second"].map((id) => ({ provider: "fixture", id })),
+    streamSimple() {
+      calls++;
+      return {
+        result: async () => ({
+          stopReason: "stop",
+          content: [{ type: "text", text: "Opinion " + calls }],
+        }),
+      };
+    },
+  },
+};
+const invoke = (args) =>
+  tools
+    .get("agy_panel")
+    .execute("test", args, undefined, undefined, ctx)
+    .then((r) => r.content[0].text);
+const ask = { action: "ask", text: "Evaluate the public API" };
+await assert.rejects(invoke(ask), /approval/);
+assert.equal(calls, 0);
+ctx.ui.confirm = async () => true;
+assert.match(await invoke(ask), /Opinion 3/);
+assert.equal(calls, 3);
+const job = await invoke({ ...ask, background: true });
+await new Promise((resolve) => setImmediate(resolve));
+assert.match(await invoke({ action: "check", id: job }), /Opinion 6/);
+
+const design = commands.get("agy-design");
+assert(design);
+ctx.ui.editor = async (_, draft) => draft;
+ctx.ui.input = async () => undefined;
+ctx.ui.notify = (text) => assert.fail(text);
+await design.handler("Draft a small contract", ctx);
+assert.equal(calls, 9);
+assert.equal(displayed[0].content, "Opinion 9");
+ctx.ui.editor = async () => undefined;
+await design.handler("Cancel after the first draft", ctx);
+assert.equal(calls, 10);
+assert.equal(displayed.length, 1);
+events.get("session_shutdown")();
+await assert.rejects(invoke({ action: "check", id: job }), /Unknown/);
+const config = (host, ...flags) =>
+  execFileSync(process.execPath, [entry, "pi-mcp-config", host, ...flags], { encoding: "utf8" });
 for (const [args, agy, status] of [
   [[], process.env.AGY_PATH, 2],
   [["unknown"], process.env.AGY_PATH, 2],
@@ -29,6 +93,8 @@ for (const [args, agy, status] of [
 const cli = config("cli");
 const roam = config("roam");
 const cliServer = JSON.parse(cli).mcpServers.antigravity;
+const expanded = JSON.parse(config("cli", "--workspace", cwd)).mcpServers.antigravity;
+assert.deepEqual(expanded.args, [realpathSync(entry), "workspace", realpathSync(cwd)]);
 const { exposure, toolExposure, ...server } = cliServer;
 assert.equal(exposure, "deferred");
 assert.deepEqual(toolExposure, { delegate: "direct", get_run: "direct" });
@@ -43,6 +109,16 @@ const [{ name, transport, timeoutMs }] = servers;
 assert.equal(name, "antigravity");
 assert.equal(transport.kind, "stdio");
 assert.equal(timeoutMs, 3_660_000);
+const project = new McpClient({ name: "pi-workspace", version: "1", requestTimeoutMs: 15000 });
+try {
+  await project.connect(new StdioTransport({ ...transport, args: expanded.args, cwd }));
+  const inventory = await project.listTools();
+  assert(inventory.some((t) => t.name === "project_notes"));
+  const health = await project.callTool("project_notes", { action: "health" });
+  assert.match(JSON.stringify(health), /128 notes/);
+} finally {
+  await project.close();
+}
 writeFileSync(join(process.env.PI_CODING_AGENT_DIR, "mcp.json"), cli);
 const client = new McpClient({ name: "pi-host-smoke", version: "1", requestTimeoutMs: 15000 });
 async function call(name, args) {

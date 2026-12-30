@@ -1,7 +1,12 @@
 import * as ai from "@earendil-works/pi-ai";
 import { createProvider, discoverModels, withSignIn } from "../dist/pi-runtime.js";
 
+import { registerWorkspace } from "./workspace.mjs";
+import { registerSession } from "./session.mjs";
+
 export default async function antigravity(pi) {
+  if (process.env.PI_AGY_WORKSPACE === "1") registerWorkspace(pi);
+  registerSession(pi);
   let models;
   let failure;
   try {
