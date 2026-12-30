@@ -74,7 +74,8 @@ and return the user's decision. A client without elicitation can still use read 
 | `project_notes`   | `{"action":"save","key":"contract","text":"Keep the existing response shape","phase":"review","files":["src/index.ts"]}` | Stores local text with file digests. Use search, drift, remove or health across sessions.                                                             |
 | `model_consult`   | `{"objective":"critique","text":"Review the proposed contract","models":["primary","secondary"]}`                        | Requests independent text replies through client sampling. The client controls model selection, access and charges.                                   |
 
-The symbol scan reads bounded, tracked source files on demand. It estimates calls and dependencies from text.
+The symbol scan includes tracked source files and untracked source files that Git does not ignore.
+It reads files on demand within file and byte limits. It estimates calls and dependencies from text.
 Runtime imports and custom aliases can be absent. A partial scan reports its limit.
 Notes persist under the local configuration directory, scoped by canonical path. Limit each project to
 128 notes and each note to 20 files. Store only material suitable for the client and its model.
