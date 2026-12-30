@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.16.0](https://github.com/PyModel/antigravity-mcp/compare/v2.15.3...v2.16.0) (2026-12-30)
+
+### Features
+
+* add opt-in project tools and model consultations to MCP and Pi ([#217](https://github.com/PyModel/antigravity-mcp/pull/217))
+* configure Pi MCP hosts and track background runs by ID ([#215](https://github.com/PyModel/antigravity-mcp/pull/215))
+
 ## [2.15.3](https://github.com/PyModel/antigravity-mcp/compare/v2.15.2...v2.15.3) (2026-12-27)
 
 ### Bug Fixes
