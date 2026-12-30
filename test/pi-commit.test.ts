@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
@@ -237,4 +237,51 @@ it("publishes a readable index when hooks edit a split index", async () => {
   await run();
   expect(git("show", ":sample")).toBe("working");
   expect(git("diff", "--cached")).toBe("");
+});
+
+function conditionalConfig(contents: string) {
+  const dir = realpathSync(join(cwd, ".git"));
+  const file = join(dir, "identity");
+  writeFileSync(file, contents);
+  git("config", `includeIf.gitdir:${dir}.path`, file);
+}
+
+it("preserves the identity and hook settings selected by an exact gitdir rule", async () => {
+  conditionalConfig("[user]\nname = Project Author\n[project]\nmode = strict\n");
+  expect(git("config", "user.name")).toBe("Project Author");
+  hook('test "$(git config project.mode)" = strict');
+  await run();
+  expect(git("show", "-s", "--format=%an")).toBe("Project Author");
+});
+
+it("never commits unsigned when a gitdir rule requires a signature", async () => {
+  const parent = git("rev-parse", "HEAD");
+  conditionalConfig("[commit]\ngpgsign = true\n[gpg]\nprogram = /bin/false\n");
+  expect(git("config", "--bool", "commit.gpgsign")).toBe("true");
+  await expect(run()).rejects.toThrow(/failed/);
+  expect(git("rev-parse", "HEAD")).toBe(parent);
+});
+
+it("rejects a configuration rule active only in the private directory", async () => {
+  const parent = git("rev-parse", "HEAD");
+  const dir = realpathSync(join(cwd, ".git"));
+  const other = join(dir, "other");
+  writeFileSync(other, "[user]\nname = Other\n");
+  git("config", `includeIf.gitdir:${dir}/pi-approved-*.path`, other);
+  expect(git("config", "user.name")).toBe("Fixture");
+  await expect(run()).rejects.toThrow(/failed/);
+  expect(git("rev-parse", "HEAD")).toBe(parent);
+});
+
+it("leaves automatic maintenance to the repository with the full reflogs", async () => {
+  const trace = join(cwd, ".git", "trace");
+  git("config", "maintenance.auto", "true");
+  git("config", "gc.auto", "1");
+  vi.stubEnv("GIT_TRACE2_EVENT", trace);
+  await run();
+  const events = readFileSync(trace, "utf8");
+  expect(events).toMatch(/"event":"cmd_name".*"name":"commit"/);
+  expect(events).not.toMatch(/"(maintenance|gc)".*"--auto"/);
+  expect(git("config", "gc.auto")).toBe("1");
+  expect(git("config", "maintenance.auto")).toBe("true");
 });

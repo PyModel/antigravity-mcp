@@ -1,10 +1,17 @@
 import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { mkdir, copyFile, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, parse } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { redact } from "../egress.js";
-import { SAFE_DIFF, safeContentGit, safeGitEnv } from "../git-safe.js";
+import {
+  type GitConfigEntry,
+  listGitConfig,
+  SAFE_DIFF,
+  safeContentGit,
+  safeGitEnv,
+  withGitEnv,
+} from "../git-safe.js";
 
 interface Draft {
   subject: string;
@@ -178,6 +185,54 @@ async function copyRepositoryState(before: Approved, dir: string) {
   }
 }
 
+function settings(entries: GitConfigEntry[]) {
+  const values = new Map<string, (string | undefined)[]>();
+  for (const { key, value } of entries) {
+    // The private repository supplies these explicitly and expands its own includes.
+    if (
+      /^(include(if\..+)?\.path|core\.(hooksPath|repositoryformatversion)|extensions\.(objectformat|worktreeconfig))$/i.test(
+        key,
+      )
+    )
+      continue;
+    if (!values.has(key)) values.set(key, []);
+    values.get(key)!.push(value);
+  }
+  return values;
+}
+
+// An exact includeIf.gitdir condition stops matching in the private directory.
+// Reference the files selected by Git instead of copying values or credentials.
+// Reject ambiguous ordering or private-only rules before running hooks or signing.
+async function preserveIncludes(before: Approved, env: NodeJS.ProcessEnv, config: string) {
+  const { root } = before;
+  const live = await listGitConfig(root);
+  if (!Array.isArray(live)) throw new Error("Cannot read repository settings.");
+  if (!live.some(({ key }) => key.startsWith("includeif."))) return;
+  const expected = settings(live);
+  const files = (entries: GitConfigEntry[]) =>
+    new Set(
+      entries.flatMap(({ origin }) =>
+        origin?.startsWith("file:") ? [resolve(root, origin.slice(5))] : [],
+      ),
+    );
+  const sources = files(live);
+  for (;;) {
+    const local = await withGitEnv(env, () => listGitConfig(root));
+    if (!Array.isArray(local)) throw new Error("Cannot read private settings.");
+    if (isDeepStrictEqual(settings(local), expected)) return;
+    const present = files(local);
+    const missing = [...sources].find((file) => !present.has(file));
+    if (!missing) throw new Error("Cannot preserve conditional Git settings.");
+    sources.delete(missing);
+    await run("git", ["config", "--file", config, "--add", "include.path", missing], {
+      cwd: root,
+      env,
+      timeout: 10_000,
+    });
+  }
+}
+
 // A private copy of the approved branch and index let ordinary Git run hooks and signing
 // without consulting or replacing the user's live index. Publish only to the
 // named branch, with Git checking the expected parent under its own ref lock.
@@ -214,8 +269,20 @@ async function commitApproved(before: Approved, message: string) {
       join(commonDir, "config"),
     );
     if (before.perWorktree && existsSync(join(gitDir, "config.worktree")))
-      await copyFile(join(gitDir, "config.worktree"), join(dir, "config.worktree"));
+      await isolated(
+        "config",
+        "--file",
+        join(dir, "config.worktree"),
+        "include.path",
+        join(gitDir, "config.worktree"),
+      );
     await isolated("config", "--file", join(dir, "config"), "core.hooksPath", before.hooks);
+    await preserveIncludes(before, env, join(dir, "config"));
+    if (
+      (await isolated("rev-parse", "--path-format=absolute", "--git-path", "hooks")) !==
+      before.hooks
+    )
+      throw new Error("Git hooks changed.");
     // A tree alone loses skip-worktree flags. Find the backing file for this
     // exact copy, even if another client has since replaced the live index.
     await copyFile(index, env.GIT_INDEX_FILE);
@@ -230,7 +297,17 @@ async function commitApproved(before: Approved, message: string) {
     }
     if ((await isolated("rev-parse", "HEAD")) !== head || (await isolated("write-tree")) !== tree)
       throw new Error("Repository changed.");
-    await isolated("commit", "--cleanup=verbatim", "-m", message);
+    // Only the live repository has all the reflogs and worktrees needed for GC.
+    await isolated(
+      "-c",
+      "gc.auto=0",
+      "-c",
+      "maintenance.auto=false",
+      "commit",
+      "--cleanup=verbatim",
+      "-m",
+      message,
+    );
     const revision = await isolated("rev-parse", "--verify", "HEAD");
     if ((await isolated("rev-parse", "HEAD^")) !== head)
       throw new Error("Unexpected commit parent.");
