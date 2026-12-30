@@ -1,6 +1,6 @@
 {
   "name": "@pymodel/antigravity-mcp",
-  "version": "2.15.3",
+  "version": "2.16.0",
   "description": "Connect coding agents to Antigravity models for research, code review, and implementation over MCP.",
   "mcpName": "io.github.PyModel/antigravity-mcp",
   "type": "module",
@@ -12,7 +12,7 @@
   },
   "files": [
     "dist",
-    "pi/extension.mjs",
+    "pi/*.mjs",
     "roam/README.md",
     "roam/*.ts",
     "roam/*.tsx",

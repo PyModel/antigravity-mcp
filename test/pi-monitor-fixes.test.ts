@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -704,6 +704,11 @@ describe.skipIf(process.platform === "win32")(
       }
       writeFileSync(path.join(app, "antigravity-oauth-token"), "keep-token");
       writeFileSync(path.join(app, "settings.json"), '{"toolPermission":"strict"}');
+      // A fixed PID can belong to a live runner process, which pruning must protect.
+      const child = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+      expect(child.status).toBe(0);
+      const stoppedLog = `log/acp-server-20261226_100000-${child.pid}.log`;
+      const liveLog = `log/acp-server-20261226_100000-${process.pid}.log`;
       for (const f of [
         "conversations/sess-a.db",
         "conversations/sess-a.db-wal",
@@ -713,27 +718,27 @@ describe.skipIf(process.platform === "win32")(
         "brain/sess-b/note.md",
         "implicit/sess-a.pb",
         "implicit/sess-b.pb",
-        "log/acp-server-20261226_100000-4242.log",
-        "log/acp-server-20261226_100000-9999.log",
+        stoppedLog,
+        liveLog,
       ]) {
         writeFileSync(path.join(app, f), "data");
       }
       writeFileSync(path.join(app, "daemon/cli_0_corrupt.json"), "{broken");
-      writeFileSync(path.join(app, "daemon/cli_a.json"), JSON.stringify({ pid: 4242 }));
-      writeFileSync(path.join(app, "daemon/cli_b.json"), JSON.stringify({ pid: 9999 }));
+      writeFileSync(path.join(app, "daemon/cli_a.json"), JSON.stringify({ pid: child.pid }));
+      writeFileSync(path.join(app, "daemon/cli_b.json"), JSON.stringify({ pid: process.pid }));
 
       // Traversal sessionId must be ignored safely.
       writeFileSync(path.join(app, "keep.db"), "safe");
-      pruneSessionArtifacts(home, "../keep", 4242);
+      pruneSessionArtifacts(home, "../keep", process.pid);
       expect(existsSync(path.join(app, "keep.db"))).toBe(true);
 
-      pruneSessionArtifacts(home, "sess-a", 4242);
+      pruneSessionArtifacts(home, "sess-a", child.pid);
       expect(existsSync(path.join(app, "conversations/sess-a.db"))).toBe(false);
       expect(existsSync(path.join(app, "conversations/sess-a.db-wal"))).toBe(false);
       expect(existsSync(path.join(app, "conversations/sess-a.db-shm"))).toBe(false);
       expect(existsSync(path.join(app, "brain/sess-a"))).toBe(false);
       expect(existsSync(path.join(app, "implicit/sess-a.pb"))).toBe(false);
-      expect(existsSync(path.join(app, "log/acp-server-20261226_100000-4242.log"))).toBe(false);
+      expect(existsSync(path.join(app, stoppedLog))).toBe(false);
       expect(existsSync(path.join(app, "daemon/cli_a.json"))).toBe(false);
 
       // Concurrent session, malformed daemon metadata, and auth/settings files remain untouched.
@@ -742,7 +747,7 @@ describe.skipIf(process.platform === "win32")(
       expect(existsSync(path.join(app, "conversations/sess-b.db"))).toBe(true);
       expect(existsSync(path.join(app, "brain/sess-b/note.md"))).toBe(true);
       expect(existsSync(path.join(app, "implicit/sess-b.pb"))).toBe(true);
-      expect(existsSync(path.join(app, "log/acp-server-20261226_100000-9999.log"))).toBe(true);
+      expect(existsSync(path.join(app, liveLog))).toBe(true);
       expect(existsSync(path.join(app, "daemon/cli_0_corrupt.json"))).toBe(true);
       expect(existsSync(path.join(app, "daemon/cli_b.json"))).toBe(true);
     });

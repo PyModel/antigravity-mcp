@@ -578,6 +578,8 @@ describe("A9: delegate_many supports background and wait_sec via parent run reco
     const fetched = asCall(await getHandler({ run_id: parentId!, wait_sec: 5 }));
     expect(fetched.isError).toBeUndefined();
     const fetchedText = textOf(fetched);
+    expect(asCall(detached as ToolResponse).structuredContent).toMatchObject({ run_id: parentId });
+    expect(fetched.structuredContent).toMatchObject({ run_id: parentId, state: "completed" });
     expect(fetchedText).toContain("state: completed");
     expect(fetchedText).toContain("bg-answer-gemini-3.8-flash-high");
     expect(fetchedText).toContain("bg-answer-gemini-3.1-pro-high");

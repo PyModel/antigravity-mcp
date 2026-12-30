@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  writeFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -52,7 +53,7 @@ function sandbox() {
   mkdirSync(work, { recursive: true });
   const inherited: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.startsWith("AGY_")) inherited[k] = v;
+    if (v !== undefined && !k.startsWith("AGY_") && !k.startsWith("GIT_")) inherited[k] = v;
   }
   const env: Record<string, string> = {
     ...inherited,
@@ -95,8 +96,11 @@ type ConnectOptions = {
       ? V
       : never
     : never;
-  elicitAnswer?: { action: "accept"; content: Record<string, string> } | { action: "decline" };
-  onElicit?: () => void;
+  workspace?: string;
+  sample?: (prompt: string) => string;
+  elicitAnswer?:
+    { action: "accept"; content: Record<string, string | boolean> } | { action: "decline" };
+  onElicit?: (message: string) => void;
 };
 
 async function withSession<T>(
@@ -116,20 +120,31 @@ async function withSession<T>(
       { name: "e2e", version: "0" },
       {
         ...(opts.versionNegotiation ? { versionNegotiation: opts.versionNegotiation } : {}),
-        ...(opts.elicitAnswer ? { capabilities: { elicitation: { form: {} } } } : {}),
+        capabilities: {
+          ...(opts.elicitAnswer ? { elicitation: { form: {} } } : {}),
+          ...(opts.sample ? { sampling: {} } : {}),
+        },
       },
     );
+    if (opts.sample) {
+      const sample = opts.sample;
+      client.setRequestHandler("sampling/createMessage", async ({ params }) => ({
+        model: "fixture",
+        role: "assistant",
+        content: { type: "text", text: sample(JSON.stringify(params)) },
+      }));
+    }
     if (opts.elicitAnswer) {
       const answer = opts.elicitAnswer;
       const onElicit = opts.onElicit;
-      client.setRequestHandler("elicitation/create", async () => {
-        onElicit?.();
+      client.setRequestHandler("elicitation/create", async ({ params }) => {
+        onElicit?.(params.message);
         return answer;
       });
     }
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [SERVER],
+      args: opts.workspace ? [SERVER, "workspace", opts.workspace] : [SERVER],
       env,
       stderr: "ignore",
     });
@@ -190,6 +205,164 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
       expect(call.isError).toBeFalsy();
       expect(textOf(call)).toContain("session: conv-e2e-1");
     }));
+
+  it.each(["modern", "legacy"] as const)(
+    "scopes workspace tools and confirms note changes over %s stdio",
+    async (era) =>
+      withSession(async ({ s, connect }) => {
+        let approvals = 0;
+        const client = await connect(
+          { ...s.env, AGY_ALLOWED_ROOTS: s.work, PI_AGY_COMMIT: "1", PI_OFFLINE: "0" },
+          {
+            workspace: s.work,
+            versionNegotiation:
+              era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
+            elicitAnswer: { action: "accept", content: { approve: true } },
+            onElicit: () => approvals++,
+            sample: (prompt) =>
+              prompt.includes("Check assumptions") ? "Fixture opinion" : "Missing material",
+          },
+        );
+        const { tools } = await client.listTools();
+        expect(tools.find((t) => t.name === "project_history")?.annotations?.readOnlyHint).toBe(
+          true,
+        );
+        expect(tools.find((t) => t.name === "project_commit")?.annotations?.readOnlyHint).toBe(
+          false,
+        );
+        expect(tools.find((t) => t.name === "project_notes")?.annotations?.destructiveHint).toBe(
+          true,
+        );
+        const names = tools.map((t) => t.name);
+        expect(names).toEqual(
+          expect.arrayContaining([
+            "delegate",
+            "project_history",
+            "project_symbols",
+            "project_notes",
+          ]),
+        );
+        const opinion = await client.callTool({
+          name: "model_consult",
+          arguments: { objective: "critique", text: "Check assumptions" },
+        });
+        expect(textOf(opinion)).toBe("Fixture opinion");
+        const single = await client.callTool({
+          name: "model_consult",
+          arguments: { objective: "critique", text: "Check assumptions", models: ["primary"] },
+        });
+        expect(JSON.parse(textOf(single))).toEqual([{ model: "fixture", text: "Fixture opinion" }]);
+        const panel = await client.callTool({
+          name: "model_consult",
+          arguments: {
+            objective: "design",
+            text: "Check assumptions",
+            models: ["primary", "secondary"],
+          },
+        });
+        expect(JSON.parse(textOf(panel))).toEqual(
+          Array(2).fill({ model: "fixture", text: "Fixture opinion" }),
+        );
+        const note = (action: string) =>
+          client.callTool({
+            name: "project_notes",
+            arguments: { action, key: "scope", text: "Inspect task boundaries" },
+          });
+        const saved = await note("save");
+        expect(textOf(saved)).toContain("Saved.");
+        expect(approvals).toBe(1);
+        expect(textOf(await note("search"))).toContain("Inspect task boundaries");
+        const headless = await connect(s.env, {
+          workspace: s.work,
+          versionNegotiation: { mode: "legacy" },
+        });
+        expect(
+          (
+            await headless.callTool({
+              name: "project_notes",
+              arguments: { action: "remove", key: "scope" },
+            })
+          ).isError,
+        ).toBe(true);
+        expect(textOf(await note("search"))).toContain("Inspect task boundaries");
+        expect((await note("remove")).isError).toBeFalsy();
+        expect(approvals).toBe(2);
+        const git = (...args: string[]) =>
+          execFileSync("git", args, {
+            cwd: s.work,
+            env: {
+              ...s.env,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: path.join(s.work, "empty"),
+              GIT_AUTHOR_NAME: "Fixture",
+              GIT_AUTHOR_EMAIL: "test@example.invalid",
+              GIT_COMMITTER_NAME: "Fixture",
+              GIT_COMMITTER_EMAIL: "test@example.invalid",
+            },
+            encoding: "utf8",
+          });
+        git("init", "-q", "-b", "topic");
+        git("config", "user.name", "Fixture");
+        git("config", "user.email", "test@example.invalid");
+        git("config", "commit.gpgsign", "false");
+        git("config", "core.hooksPath", path.join(s.work, "hooks"));
+        git("commit", "--allow-empty", "-qm", "First");
+        mkdirSync(path.join(s.work, "example"));
+        writeFileSync(path.join(s.work, "example", "data"), "fixture");
+        git("add", "example");
+        const commit = await client.callTool({
+          name: "project_commit",
+          arguments: { subject: "Add fixture" },
+        });
+        expect(textOf(commit)).toContain("committed");
+        expect(approvals).toBe(3);
+        expect(git("log", "-1", "--format=%s").trim()).toBe("Add fixture");
+      }),
+  );
+
+  it.each(["modern", "legacy"] as const)(
+    "previews both complete notes before replacement over %s stdio",
+    async (era) =>
+      withSession(async ({ s, connect }) => {
+        const previews: string[] = [];
+        const client = await connect(
+          { ...s.env, AGY_ALLOWED_ROOTS: s.work },
+          {
+            workspace: s.work,
+            versionNegotiation:
+              era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
+            elicitAnswer: { action: "accept", content: { approve: true } },
+            onElicit: (message) => previews.push(message),
+          },
+        );
+        const save = (text: string) =>
+          client.callTool({
+            name: "project_notes",
+            arguments: { action: "save", key: "draft", text },
+          });
+        const first = "a".repeat(8192);
+        const second = "b".repeat(8192);
+        expect(textOf(await save(first))).toBe("Saved.");
+        expect(textOf(await save(second))).toBe("Saved.");
+        expect(previews).toHaveLength(2);
+        expect(previews[1]).toContain(first);
+        expect(previews[1]).toContain(second);
+
+        // JSON escaping can make the combined preview too large even for valid inputs.
+        const escaped = "\u0001".repeat(8192);
+        expect(textOf(await save(escaped))).toBe("Saved.");
+        const refused = await save("\u0002".repeat(8192));
+        expect(refused.isError).toBe(true);
+        expect(textOf(refused)).toMatch(/preview is too large/i);
+        expect(previews).toHaveLength(3);
+        const removed = await client.callTool({
+          name: "project_notes",
+          arguments: { action: "remove", key: "draft" },
+        });
+        expect(textOf(removed)).toBe("Removed.");
+        expect(previews[3]).toContain(JSON.stringify(escaped));
+      }),
+  );
 
   it.each(["modern", "legacy"] as const)(
     "completes model-choice elicitation over stdio on %s era",

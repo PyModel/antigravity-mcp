@@ -103,7 +103,7 @@ export interface ServerRuntime {
 
 export function createServerRuntime(
   env: Record<string, string | undefined> = process.env,
-  runtimeOpts: { installSignalHandlers?: boolean } = {},
+  runtimeOpts: { installSignalHandlers?: boolean; workspace?: boolean } = {},
 ): ServerRuntime {
   const cfg = loadConfig(env);
   const faultLog = new FileFaultLog(faultsFile(env));
@@ -223,6 +223,7 @@ export function createServerRuntime(
     createMcpServer: (era?: "modern" | "legacy", clientCtx?: McpClientContext) => {
       const server = createMcpServerWithTools(cfg, ready, {
         era,
+        workspace: runtimeOpts.workspace,
         updateMonitor,
         versionDrift,
         inspectSkills,
@@ -287,6 +288,7 @@ export function installShutdown(stop: () => void, proc: NodeJS.Process = process
 }
 
 export interface BuildServerOptions {
+  workspace?: boolean;
   era?: "modern" | "legacy";
   updateMonitor?: UpdateMonitor;
   versionDrift?: VersionDriftMonitor;
@@ -344,7 +346,8 @@ function createMcpServerWithTools(
     { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
     {
       capabilities: { resources: { subscribe: true, listChanged: true } },
-      cacheHints: SERVER_CACHE_HINTS,
+      // The workspace inventory depends on private, per-process configuration.
+      cacheHints: options.workspace ? undefined : SERVER_CACHE_HINTS,
       instructions: SERVER_INSTRUCTIONS,
     },
   );

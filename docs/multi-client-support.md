@@ -9,7 +9,7 @@ it is not an official Google MCP server. Pi, OpenCode, Codex, and Claude Code ca
 launch it as a local process. Other hosts need an MCP stdio client or can use the
 bundled CLI relay described in the [README](../README.md#bundled-skills).
 
-Install `@pymodel/antigravity-mcp@2.15.3` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
+Install `@pymodel/antigravity-mcp@2.16.0` via a [native plugin](#native-plugins-claude-code-and-codex), the [npm instructions](#npm-installation), or a local build. The GitHub repository has been renamed to <!-- x-release-please-version -->
 [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). Existing
 checkouts can update their remote using the
 [migration instructions](../README.md#migration-from-claude-agy-mcp).
@@ -164,38 +164,9 @@ the project to analyze.
 
 ## Pi
 
-For Pi CLI and Pi Roam 1.12.0, see [Antigravity in Pi](pi.md) for the optional model picker,
-the separate account setup, and Roam MCP configuration. This section covers Pi CLI tool delegation.
-
-Pi added MCP support as a **built-in extension in version 0.99.0 on
-September 29, 2026**. Use a current Pi release for the configuration below; older
-releases require an upgrade or a separately installed adapter with its own setup.
-See the [official changelog](https://pi.dev/changelog) and
-[MCP guide](https://docs.earendil.com/pi/latest/mcp).
-
-Merge this into `~/.pi/agent/mcp.json` for user scope, or `.pi/mcp.json` for a
-trusted project:
-
-```json
-{
-  "mcpServers": {
-    "antigravity": {
-      "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/antigravity-mcp/dist/index.js"],
-      "exposure": "direct",
-      "timeout": 3660
-    }
-  }
-}
-```
-
-Pi's `timeout` is in **seconds**, defaults to 60, and resets on progress
-notifications (this bridge sends periodic progress heartbeats every 15s when a
-`progressToken` is attached). Recent Pi releases (`pi 1.8.0+`) default `pi mcp add`
-to `--exposure codemode`, which hides MCP tools inside a JavaScript sandbox; pass
-`--exposure direct` (or `--exposure deferred`) so Pi exposes `delegate`,
-`analyze_files`, `adversarial_review`, and `agy_status` directly. Check connections
-with `pi mcp list` or `/mcp`. Run `/reload` after changing the file during a session.
+Pi CLI and Pi Roam 1.12.0 both support stdio MCP. Follow the [Pi setup guide](pi.md#project-work-over-mcp)
+for host-specific configuration, background jobs and account access. See the [Pi MCP reference](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/mcp.md)
+and [Roam MCP plugin](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/mcp/README.md).
 
 Current Pi does not require a third-party MCP adapter. An installed extension
 that registers `/mcp`, such as `pi-mcp-adapter`, replaces the built-in integration

@@ -25,7 +25,7 @@
 
 Choose Gemini 4 Neon or another model in your account's live inventory. The bridge resolves model IDs, preserves conversation sessions, reports usage and partial failures, and returns bounded results. This is an independently maintained integration with Antigravity.
 
-**Package:** `@pymodel/antigravity-mcp@2.15.3`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
+**Package:** `@pymodel/antigravity-mcp@2.16.0`. Install from [npm](#npm-installation) or use the [source build](#build). Existing users should read the [migration notes](#migration-from-claude-agy-mcp). The GitHub repository has been renamed to [PyModel/antigravity-mcp](https://github.com/PyModel/antigravity-mcp). <!-- x-release-please-version -->
 
 **Before starting an upgraded bridge**, check your cache layout. Use real directories for `antigravity-mcp` and its `cooldowns.d` subdirectory under `XDG_CACHE_HOME` (default `~/.cache`). Normal operation can follow directory links, but downgrade preparation refuses them. See [linked caches and rollback](#linked-caches-and-rollback) before first use.
 
@@ -236,14 +236,17 @@ curl -fsSL https://pi.dev/roam/install.sh | sh   # Pi Roam, alpha (the npm packa
 
 #### MCP tools for project work
 
-These tools use your normal `agy` login. Register the server in Pi CLI, then check the connection:
+Install the bridge once on the machine that runs the agents. Print the configuration for your host:
 
 ```bash
-pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
-pi mcp list
+npm install -g @pymodel/antigravity-mcp
+antigravity-mcp pi-mcp-config cli    # Pi CLI
+antigravity-mcp pi-mcp-config roam   # Pi Roam
 ```
 
-Then add `"timeout": 3660` (seconds) to the `antigravity` entry in `~/.pi/agent/mcp.json`, because the default of 60 seconds can stop a long delegation. Pi Roam does not read that file. Put the server in `~/.config/pi/mcp.json` on the machine where the agents work. The [Pi guide](docs/pi.md#pi-roam) has the exact file.
+Merge the `antigravity` entry into `mcpServers` in `~/.pi/agent/mcp.json` (CLI) or `~/.config/pi/mcp.json` (Roam).
+Run `pi mcp list` in the CLI. In Roam, check the tools with `api("mcp__antigravity")` in code mode.
+Use a private host. MCP uses the machine's normal `agy` login. Enable [workspace tools](docs/pi.md#workspace-tools) for local notes, code navigation, Git, model consultations and configured services. See [Pi setup and background jobs](docs/pi.md#project-work-over-mcp).
 
 #### Sign in for the model picker
 
@@ -260,7 +263,7 @@ Open the link, sign in with Google, then paste the authorization code. Do not ru
 pi install npm:@pymodel/antigravity-mcp
 ```
 
-Restart Pi and run `/login antigravity`. Then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
+Restart Pi and run `/login antigravity`. Run `/agy-models`, then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
 
 #### Pi Roam plugin
 
@@ -329,7 +332,7 @@ antigravity-mcp daemon status           # inspect the persistent local daemon (P
 antigravity-mcp daemon stop --drain     # drain in-flight runs, then stop the local daemon (--force stops immediately)
 ```
 
-**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.15.3` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
+**Zero-install (`npx`):** use this canonical command as the host's stdio process (append `@2.16.0` to pin an exact version in locked-down environments): <!-- x-release-please-version -->
 
 ```bash
 npx -y @pymodel/antigravity-mcp

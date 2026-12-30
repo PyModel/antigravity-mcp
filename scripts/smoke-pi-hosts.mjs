@@ -18,6 +18,9 @@ const env = {
   PI_CODING_AGENT_DIR: join(sandbox, "agent"),
   PI_SKIP_VERSION_CHECK: "1",
   AGY_UPDATE_CHECK: "off",
+  AGY_DAEMON: "off",
+  AGY_WARM_SESSIONS: "false",
+  AGY_ASK_MODEL: "false",
   AGY_PI_HOME: join(sandbox, "login"),
   AGY_PATH: join(root, "test", "fixtures", "fake-acp.mjs"),
 };
@@ -35,7 +38,7 @@ try {
   mkdirSync(sandbox, { mode: 0o700 });
   writeFileSync(
     join(temp, "package.json"),
-    JSON.stringify({ name: "pi-host-smoke", private: true }),
+    JSON.stringify({ name: "pi-host-smoke", private: true, type: "module" }),
   );
   const version = "1.12.0";
   run(
@@ -74,8 +77,15 @@ try {
     project,
   ];
   assert.equal(pi(["--version"]), version);
+  env.PI_AGY_SESSION = "1";
+  env.PI_AGY_WORKSPACE = "1";
   pi([...flags, "--offline", "--list-models", "antigravity"]);
   assert(!existsSync(env.AGY_PI_HOME), "offline startup must not launch agy");
+  pi([...flags, "--models", "openai/*,other/antigravity/foo", "--list-models", "deepseek"]);
+  pi([...flags, "--list-models"]);
+  assert(!existsSync(env.AGY_PI_HOME), "ordinary startup must not launch agy");
+  const scoped = pi([...flags, "--models", "openai/*,antigravity/*", "--list-models"]);
+  assert.match(scoped, /antigravity\s+gemini-4-neon/);
   const rows = pi([...flags, "--list-models", "antigravity"]);
   assert.match(rows, /antigravity\s+gemini-4-neon/);
   assert.match(rows, /antigravity\s+gpt-oss-120b-medium/);
@@ -90,19 +100,23 @@ try {
     project,
     { env: process.env },
   );
-  pi([
-    "mcp",
-    "add",
-    "antigravity",
-    "--exposure",
-    "direct",
-    "--",
-    process.execPath,
-    join(project, "dist", "index.js"),
-  ]);
+  const smoke = "smoke-pi-mcp.mjs";
+  cpSync(join(root, "scripts", smoke), join(temp, smoke));
+  // Node strips types outside node_modules only.
+  for (const file of ["file-config.ts", "file-entries.ts", "code-mode-tools.ts"])
+    cpSync(join(temp, "node_modules/@earendil-works/pi-roam/plugins/mcp", file), join(temp, file));
+  run(process.execPath, [smoke, join(project, "dist", "index.js"), sandbox], temp, {
+    env: {
+      ...env,
+      AGY_PATH: join(root, "test", "fixtures", "fake-agy.mjs"),
+      AGY_ALLOWED_ROOTS: sandbox,
+      AGY_DEFAULT_MODEL: "gemini-flash@latest-high",
+    },
+  });
   const { servers, errors } = JSON.parse(pi(["mcp", "list", "--json"]));
   assert.deepEqual(errors, []);
   assert.equal(servers[0].state, "connected");
+  assert.equal(servers[0].exposure, "deferred");
   for (const name of ["agy_status", "delegate", "get_run", "cancel_run"])
     assert(servers[0].tools.includes(name));
   console.log(
