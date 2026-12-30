@@ -187,7 +187,7 @@ export async function terminalSignIn(): Promise<number> {
       child = agy.child;
       if ((await agy.closed) !== 0) refuse();
     });
-    console.log("Signed in. Run /reload in Pi CLI, or choose Refresh models in Pi Roam.");
+    console.log("Signed in. Run /agy-models in Pi CLI, or choose Refresh models in Pi Roam.");
     return 0;
   } catch (error) {
     console.error(error instanceof PiError ? error.message : REFUSED);

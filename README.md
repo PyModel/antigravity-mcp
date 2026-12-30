@@ -246,7 +246,7 @@ antigravity-mcp pi-mcp-config roam   # Pi Roam
 
 Merge the `antigravity` entry into `mcpServers` in `~/.pi/agent/mcp.json` (CLI) or `~/.config/pi/mcp.json` (Roam).
 Run `pi mcp list` in the CLI. In Roam, check the tools with `api("mcp__antigravity")` in code mode.
-Use a private host. MCP uses the machine's normal `agy` login. See [Pi setup and background jobs](docs/pi.md#project-work-over-mcp).
+Use a private host. MCP uses the machine's normal `agy` login. Enable [workspace tools](docs/pi.md#workspace-tools) for local notes, code navigation, Git, model consultations and configured services. See [Pi setup and background jobs](docs/pi.md#project-work-over-mcp).
 
 #### Sign in for the model picker
 
@@ -263,7 +263,7 @@ Open the link, sign in with Google, then paste the authorization code. Do not ru
 pi install npm:@pymodel/antigravity-mcp
 ```
 
-Restart Pi and run `/login antigravity`. Then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
+Restart Pi and run `/login antigravity`. Run `/agy-models`, then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
 
 #### Pi Roam plugin
 

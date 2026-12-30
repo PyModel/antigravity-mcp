@@ -54,6 +54,7 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
     let update: (() => void) | undefined;
     const ctx: ai.RefreshModelsContext = {
       allowNetwork: true,
+      force: true,
       signal: new AbortController().signal,
       publish: async (entry) => {
         update = entry.update;
@@ -61,7 +62,12 @@ describe.skipIf(process.platform === "win32")("Pi through a real stdio process",
       },
     };
     await provider.refreshModels!({ ...ctx, allowNetwork: false });
+    await provider.refreshModels!({ ...ctx, force: false });
+    await provider.refreshModels!({ ...ctx, force: undefined });
+    vi.stubEnv("PI_OFFLINE", "1");
+    await provider.refreshModels!(ctx);
     expect(update).toBeUndefined();
+    vi.stubEnv("PI_OFFLINE", "0");
     await provider.refreshModels!(ctx);
     expect(provider.getModels()).toHaveLength(0);
     update!();
