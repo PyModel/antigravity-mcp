@@ -34,10 +34,9 @@ export function dispatchArgs(args, cwd) {
       return { cwd, prompt: text, ...(args.models ? { models: args.models } : {}) };
     case "continue":
       return {
+        ...routing,
         session_id: id,
         question: text,
-        ...(model ? { model } : {}),
-        ...(background ? { background } : {}),
       };
     case "resume":
       return {

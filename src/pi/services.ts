@@ -112,6 +112,10 @@ function get(path: string, params: Record<string, string | number | undefined> =
   return { path: path + (search.size ? "?" + search : ""), method: "GET" };
 }
 
+function assignee(value: string | undefined) {
+  return value === "me" ? "me" : number(value, "assignee");
+}
+
 function tasks(p: Params): Operation {
   const fields = "name,completed,due_on,assignee.name,permalink_url";
   const list = { limit: 20, offset: p.cursor };
@@ -147,7 +151,7 @@ function tasks(p: Params): Operation {
         });
       return get("tasks", {
         workspace: number(p.workspace, "workspace"),
-        assignee: number(p.assignee, "assignee"),
+        assignee: assignee(p.assignee),
         ...list,
         opt_fields: fields,
       });
@@ -193,8 +197,7 @@ function tasks(p: Params): Operation {
       if (p.text !== undefined) data.notes = p.text;
       if (p.done !== undefined) data.completed = p.done;
       if (p.due !== undefined) data.due_on = p.due;
-      if (p.assignee !== undefined)
-        data.assignee = p.assignee === "me" ? "me" : number(p.assignee, "assignee");
+      if (p.assignee !== undefined) data.assignee = assignee(p.assignee);
       if (p.fields) data.custom_fields = p.fields;
       if (p.action === "update") {
         if (!Object.keys(data).length) throw new Error("No task changes.");
@@ -723,6 +726,58 @@ async function run(
   }
 }
 
+const outputLimit = 48_000;
+
+function render(result: unknown, token: string, redact: Redact) {
+  const scrub = (text: string) =>
+    stripVTControlCharacters(redact(text.replaceAll(token, "[redacted]")).text);
+  const encode = (value: unknown) =>
+    scrub(
+      JSON.stringify(value, (key, item) =>
+        /^(download_url|url_private.*|content_url|thumb_\d+|access_token)$/i.test(key)
+          ? undefined
+          : item,
+      ),
+    );
+  const text = encode(result);
+  if (text.length <= outputLimit) return text;
+
+  // Keep continuation fields apart from the content budget, even on pages with large rich-text blocks.
+  const page = result as {
+    response_metadata?: { next_cursor?: string };
+    next_page?: { offset?: string };
+    messages?: unknown[];
+  };
+  const continuation = {
+    response_metadata: page.response_metadata?.next_cursor
+      ? { next_cursor: page.response_metadata.next_cursor }
+      : undefined,
+    next_page: page.next_page?.offset ? { offset: page.next_page.offset } : undefined,
+  };
+  if (Array.isArray(page.messages)) {
+    const messages = page.messages.map((item) => {
+      const { ts, user, thread_ts, text } = (item ?? {}) as Record<string, unknown>;
+      const body = typeof text === "string" ? scrub(text) : "";
+      return {
+        ts,
+        user,
+        thread_ts,
+        text: body.length > 2400 ? body.slice(0, 2400) + " [truncated]" : body,
+      };
+    });
+    const limited = encode({ ...continuation, messages, truncated: true });
+    if (limited.length <= outputLimit) return limited;
+  }
+  // JSON escaping can double backslashes and quotes from the already-sanitized result.
+  const pageInfo = { ...continuation, truncated: true };
+  const previewLength = Math.floor((outputLimit - encode(pageInfo).length - 16) / 2);
+  if (previewLength > 0) {
+    const summary = encode({ ...pageInfo, preview: text.slice(0, previewLength) });
+    if (summary.length <= outputLimit) return summary;
+  }
+  return text.slice(0, outputLimit - 12) + "\n[truncated]";
+}
+
 export function registerServices(
   pi: { registerTool(tool: ServiceTool): void },
   redact: Redact = scrub,
@@ -753,13 +808,7 @@ export function registerServices(
       async execute(_id, args, signal, _update, ctx) {
         const params = args as unknown as Params;
         const result = await run(name, base, token, params, signal, ctx, redact);
-        const json = JSON.stringify(result, (key, value) =>
-          /^(download_url|url_private.*|content_url|thumb_\d+|access_token)$/i.test(key)
-            ? undefined
-            : value,
-        );
-        const safe = stripVTControlCharacters(redact(json.replaceAll(token, "[redacted]")).text);
-        const text = safe.length > 48000 ? safe.slice(0, 48000) + "\n[truncated]" : safe;
+        const text = render(result, token, redact);
         return { content: [{ type: "text", text }], details: { action: params.action } };
       },
     });

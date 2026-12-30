@@ -67,7 +67,7 @@ async function usageFile(dir, date, reading) {
 async function saveUsage(data) {
   const file = await usageFile(await usageDirectory(), day(new Date()), false);
   try {
-    await file.appendFile(JSON.stringify(data) + "\n");
+    await file.appendFile(data.map((row) => JSON.stringify(row) + "\n").join(""));
   } finally {
     await file.close();
   }
@@ -314,6 +314,16 @@ function loopTracker(pi, settings) {
   });
 }
 
+function userText(content) {
+  if (typeof content === "string") return content;
+  if (
+    !Array.isArray(content) ||
+    !content.every((part) => part?.type === "text" && typeof part.text === "string")
+  )
+    return;
+  return content.map((part) => part.text).join("");
+}
+
 // Restrict wire changes to compatible, explicitly selected chat models. Pi still owns
 // credential lookup, routing and effort clamping for every normal request.
 function reasoningHooks(pi, settings) {
@@ -337,11 +347,9 @@ function reasoningHooks(pi, settings) {
     )
       return;
     const last = payload.messages.at(-1);
-    const light =
-      settings.adaptive &&
-      last?.role === "user" &&
-      typeof last.content === "string" &&
-      last.content.trim().length < 80;
+    const text =
+      settings.adaptive && last?.role === "user" ? userText(last.content)?.trim() : undefined;
+    const light = Boolean(text && text.length < 80);
     if (!light && !settings.clear) return;
     const request = { ...payload };
     if (light && /^glm-5\.2(?:-|$)/i.test(model.id)) {
@@ -426,18 +434,13 @@ export function registerSession(pi) {
     status(ctx);
   });
   pi.on("turn_end", async ({ message, toolResults }, ctx) => {
-    if (!message.usage) return;
-    const row = record(message);
-    for (const result of toolResults) {
-      if (!result.usage) continue;
-      const nested = record(result);
-      for (const key of [...fields, "tokens", "usd", "reasoning"]) row[key] += nested[key];
-    }
-    tokens += row.tokens;
+    const rows = [message, ...toolResults].filter((item) => item.usage).map(record);
+    if (!rows.length) return;
+    for (const row of rows) tokens += row.tokens;
     status(ctx);
     if (ledger && !writeFailed) {
       try {
-        await saveUsage(row);
+        await saveUsage(rows);
       } catch {
         writeFailed = true;
         ctx.ui.notify("Cannot save usage history. Check ~/.pi/agy-usage permissions.", "warning");

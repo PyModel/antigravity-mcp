@@ -361,3 +361,54 @@ test("MCP advertises search with required inputs and refuses headless requests",
     await server.close();
   }
 });
+
+test("task-list filters support the current user and numeric assignees", async () => {
+  for (const assignee of ["me", "451"]) {
+    fetcher.mockResolvedValueOnce(Response.json({ data: [] }));
+    await call("tasks", { action: "list", workspace: "42", assignee });
+    const url = new URL(String(fetcher.mock.calls.at(-1)![0]));
+    expect(url.searchParams.get("assignee")).toBe(assignee);
+  }
+  await expect(
+    call("tasks", { action: "list", workspace: "42", assignee: "somebody" }),
+  ).rejects.toThrow("Invalid assignee");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+test("a long history page keeps all timestamps and a usable continuation cursor", async () => {
+  const messages = Array.from({ length: 15 }, (_, i) => ({
+    ts: `123.${i}`,
+    text: "x".repeat(4000) + "dummy-chat-token",
+  }));
+  fetcher
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, messages, response_metadata: { next_cursor: "continue+here=" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ ok: true, messages: [] }));
+  const result = await call("chat", { action: "history", channel: "C2" });
+  const text = result.content[0].text;
+  expect(text.length).toBeLessThanOrEqual(48000);
+  expect(text).not.toContain("dummy-chat-token");
+  const page = JSON.parse(text);
+  expect(page.response_metadata.next_cursor).toBe("continue+here=");
+  expect(page.messages.map((item: { ts: string }) => item.ts)).toEqual(
+    messages.map(({ ts }) => ts),
+  );
+  expect(page.messages[0].text).toContain("[truncated]");
+  await call("chat", {
+    action: "history",
+    channel: "C2",
+    cursor: page.response_metadata.next_cursor,
+  });
+  expect(new URL(String(fetcher.mock.calls[1]![0])).searchParams.get("cursor")).toBe(
+    "continue+here=",
+  );
+});
+
+test("a long project result keeps the next offset", async () => {
+  fetcher.mockResolvedValueOnce(
+    Response.json({ data: [{ name: "a".repeat(50_000) }], next_page: { offset: "page2" } }),
+  );
+  const result = await call("tasks", { action: "list", project: "77" });
+  expect(JSON.parse(result.content[0].text).next_page.offset).toBe("page2");
+});

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, join, parse } from "node:path";
+import { constants, existsSync, realpathSync } from "node:fs";
+import { mkdir, copyFile, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, parse } from "node:path";
 import { promisify } from "node:util";
 import { redact } from "../egress.js";
 import { SAFE_DIFF, safeContentGit, safeGitEnv } from "../git-safe.js";
@@ -99,18 +100,105 @@ async function snapshot(root: string, signal?: AbortSignal) {
   const branch = await read("symbolic-ref", "HEAD");
   if (!branch.startsWith("refs/heads/")) throw new Error("Select a local branch.");
   const head = await read("rev-parse", "--verify", "HEAD");
+  const commonDir = await read("rev-parse", "--path-format=absolute", "--git-common-dir");
+  const hooks = await read("rev-parse", "--path-format=absolute", "--git-path", "hooks");
+  await read("check-ref-format", branch);
   const tree = await read("write-tree");
   if (tree === (await read("rev-parse", "HEAD^{tree}"))) throw new Error("No staged changes.");
   const summary = await read(
     "diff",
-    "--cached",
+    head,
+    tree,
     ...SAFE_DIFF,
     "--no-renames",
     "--name-status",
     "--",
   );
   if (!summary || summary.length > 6000) throw new Error("Cannot preview staged changes in full.");
-  return { root, gitDir, branch, head, tree, summary };
+  return { root, gitDir, commonDir, hooks, branch, head, tree, summary };
+}
+
+type Approved = Awaited<ReturnType<typeof snapshot>>;
+
+// A private copy of the approved branch and index let ordinary Git run hooks and signing
+// without consulting or replacing the user's live index. Publish only to the
+// named branch, with Git checking the expected parent under its own ref lock.
+async function commitApproved(before: Approved, message: string) {
+  const { root, gitDir, commonDir, head, branch, tree } = before;
+  const dir = await mkdtemp(join(gitDir, "pi-approved-"));
+  const index = join(gitDir, "index");
+  const lock = index + ".lock";
+  let locked = false;
+  const options = { cwd: root, timeout: 120_000, maxBuffer: 1024 * 1024 };
+  const env = {
+    ...process.env,
+    GIT_DIR: dir,
+    GIT_WORK_TREE: root,
+    GIT_INDEX_FILE: join(dir, "index"),
+    GIT_OBJECT_DIRECTORY: join(commonDir, "objects"),
+  };
+  async function isolated(...args: string[]) {
+    const { stdout } = await run("git", args, { ...options, env });
+    return stdout.trimEnd();
+  }
+  try {
+    // A private symbolic HEAD keeps onbranch configuration and branch guards
+    // active. Common objects are shared, but no live branch is mutable here.
+    await mkdir(dirname(join(dir, branch)), { recursive: true });
+    await writeFile(join(dir, branch), head + "\n");
+    await writeFile(join(dir, "HEAD"), "ref: " + branch + "\n");
+    await isolated(
+      "config",
+      "--file",
+      join(dir, "config"),
+      "include.path",
+      join(commonDir, "config"),
+    );
+    if (existsSync(join(gitDir, "config.worktree")))
+      await copyFile(join(gitDir, "config.worktree"), join(dir, "config.worktree"));
+    await isolated("config", "--file", join(dir, "config"), "core.hooksPath", before.hooks);
+    await isolated("read-tree", tree);
+    await isolated("commit", "--cleanup=verbatim", "-m", message);
+    const revision = await isolated("rev-parse", "--verify", "HEAD");
+    if ((await isolated("rev-parse", "HEAD^")) !== head)
+      throw new Error("Unexpected commit parent.");
+    // A hook can edit the private index. Publish that index only if the live
+    // staged tree still matches the one the user saw. Preserve later staging.
+    const changed = (await isolated("rev-parse", "HEAD^{tree}")) !== tree;
+    if (changed) {
+      await copyFile(env.GIT_INDEX_FILE, lock, constants.COPYFILE_EXCL);
+      locked = true;
+    }
+    const state = await snapshot(root);
+    if (
+      state.branch !== branch ||
+      state.gitDir !== gitDir ||
+      state.head !== head ||
+      state.commonDir !== commonDir ||
+      (changed && state.tree !== tree)
+    )
+      throw new Error("Repository changed.");
+    await run(
+      "git",
+      [
+        "update-ref",
+        "--no-deref",
+        "-m",
+        "commit: " + message.split("\n")[0],
+        branch,
+        revision,
+        head,
+      ],
+      options,
+    );
+    if (locked) {
+      await rename(lock, index);
+      locked = false;
+    }
+  } finally {
+    if (locked) await unlink(lock);
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 function previewable(text: string) {
@@ -179,11 +267,7 @@ export function registerCommit(pi: { registerTool(tool: Tool): void }) {
       // Once the commit begins, wait for its outcome. Cancelling a hook or
       // signing process mid-flight would leave the user uncertain about HEAD.
       try {
-        await run("git", ["commit", "--cleanup=verbatim", "-m", message], {
-          cwd: root,
-          timeout: 120_000,
-          maxBuffer: 1024 * 1024,
-        });
+        await commitApproved(before, message);
       } catch {
         throw new Error(
           "Git commit failed or timed out. Check HEAD, hooks and signing before retrying.",

@@ -1,8 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fsPromises from "node:fs/promises";
+import { configDir } from "../src/preferences.js";
 import { registerLocal } from "../src/pi/local.js";
 
 type Tool = Parameters<Parameters<typeof registerLocal>[0]["registerTool"]>[0];
@@ -224,5 +235,76 @@ it("resolves local Python imports and package initializers", async () => {
   expect(JSON.parse(await call("symbols", "affected", { file: "base.py" })).matches).toEqual([
     "tool.py",
     "main.py",
+  ]);
+});
+
+it("uses the selected workspace even if the parent exported Git location overrides", async () => {
+  const foreign = join(root, "unrelated");
+  execFileSync("git", ["init", "-q", "-b", "different", foreign]);
+  writeFileSync(join(foreign, "other.ts"), "");
+  writeFileSync(join(cwd, "sample.ts"), "");
+  vi.stubEnv("GIT_DIR", join(foreign, ".git"));
+  vi.stubEnv("GIT_WORK_TREE", foreign);
+  vi.stubEnv("GIT_INDEX_FILE", join(foreign, ".git", "index"));
+  expect(await call("symbols", "files")).toBe("sample.ts");
+  expect(await call("history", "status")).toContain("sample.ts");
+  expect(await call("history", "branch")).not.toBe("different");
+});
+
+it("does not consume files when a parent turns into a symlink after validation", async () => {
+  const folder = join(cwd, "nested");
+  const outside = join(root, "elsewhere");
+  mkdirSync(folder);
+  mkdirSync(outside);
+  writeFileSync(join(folder, "example.ts"), "const publicText = 1;");
+  writeFileSync(join(outside, "example.ts"), "const privateText = 1;");
+  const original = fsPromises.open;
+  const opened = vi.spyOn(fsPromises, "open").mockImplementationOnce(async (...args) => {
+    renameSync(folder, join(cwd, "original"));
+    symlinkSync(outside, folder, "dir");
+    return original(...args);
+  });
+  try {
+    const result = await call("symbols", "source", { query: "privateText", file: "nested/" });
+    expect(opened).toHaveBeenCalled();
+    expect(result).not.toContain("privateText");
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+it("blocks both note edits and removals during another process's exclusive save", async () => {
+  const entry = { key: "Design", text: "Original" };
+  await call("notes", "save", entry);
+  const folder = join(configDir(), "pi-notes");
+  const store = readdirSync(folder).find((n) => n.endsWith(".json"))!;
+  const lock = join(folder, store + ".lock");
+  writeFileSync(lock, "other writer", { flag: "wx" });
+  await expect(call("notes", "save", { ...entry, text: "Other" })).rejects.toThrow(/busy/);
+  await expect(call("notes", "remove", { key: "Design" })).rejects.toThrow(/busy/);
+  expect(await call("notes", "search")).toContain("Original");
+  unlinkSync(lock);
+  await call("notes", "remove", { key: "Design" });
+  expect(await call("notes", "search")).toBe("[]");
+});
+
+it("excludes multiline Python examples from both directions of the import graph", async () => {
+  writeFileSync(join(cwd, "core.py"), "def live(): pass");
+  writeFileSync(
+    join(cwd, "doc.py"),
+    [
+      '"""Example:',
+      "import core",
+      '"""',
+      "# ''' escaped",
+      "value = r'''example",
+      "from core import live",
+      "'''",
+    ].join("\n"),
+  );
+  writeFileSync(join(cwd, "app.py"), '"""Example:\nimport core\n"""\nfrom core import live');
+  expect(JSON.parse(await call("symbols", "dependencies", { file: "doc.py" })).matches).toEqual([]);
+  expect(JSON.parse(await call("symbols", "dependents", { file: "core.py" })).matches).toEqual([
+    "app.py",
   ]);
 });

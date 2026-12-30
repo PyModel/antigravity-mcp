@@ -11,6 +11,8 @@ function requested(args) {
     if (flag === "--") break;
     const value = args[i + 1]?.toLowerCase();
     if (flag === "--model" && value?.startsWith("antigravity/")) return true;
+    if (flag === "--models" && value?.split(",").some((id) => id.trim().startsWith("antigravity/")))
+      return true;
     if ((flag === "--provider" || flag === "--list-models") && value === "antigravity") return true;
   }
   return false;

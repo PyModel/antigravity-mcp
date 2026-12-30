@@ -27,6 +27,20 @@ function models() {
   ].slice(0, 4);
 }
 
+// A consultation can return 8,000 characters plus its excerpt marker.
+// Reserve both replies and the section headings before asking for a draft.
+const responsePrefix = (objective) => "\n\n" + objective + " response:\n";
+const replySize = 8000 + "\n[excerpt]".length;
+const reviewBudget = replySize + responsePrefix("challenge").length;
+const briefBudget = 32000 - reviewBudget - replySize - responsePrefix("design").length;
+
+async function fit(ctx, title, text, limit) {
+  while (text && text.length > limit) {
+    text = await ctx.ui.editor(`${title}: shorten to ${limit} characters or cancel`, text);
+  }
+  return text?.trim() ? text : undefined;
+}
+
 function advisors(pi, allowed, history, notes) {
   const jobs = new Map();
   const clear = () => {
@@ -160,8 +174,9 @@ function advisors(pi, allowed, history, notes) {
       const brief = args.trim() || (await ctx.ui.editor("Requirements", ""));
       if (!brief) return;
       const [lead, reviewer = lead] = allowed;
-      let material = brief;
       try {
+        let material = await fit(ctx, "Requirements", brief, briefBudget);
+        if (!material) return;
         for (const [objective, model] of [
           ["design", lead],
           ["challenge", reviewer],
@@ -191,7 +206,12 @@ function advisors(pi, allowed, history, notes) {
               ctx.ui.notify(saved.content[0].text, "info");
             }
           } else {
-            material += "\n\n" + objective + " response:\n" + draft;
+            const prefix = responsePrefix(objective);
+            const reserve = objective === "design" ? reviewBudget : 0;
+            const limit = 32000 - reserve - material.length - prefix.length;
+            const edited = await fit(ctx, "Review " + objective + " response", draft, limit);
+            if (!edited) return;
+            material += prefix + edited;
           }
         }
       } catch (error) {

@@ -106,14 +106,28 @@ it("shows session history, context size and optional price comparison without wr
 it("records usage across sessions without text or raw requests and filters reports", async () => {
   vi.stubEnv("PI_AGY_LEDGER", "1");
   const { emit } = host();
-  await emit("turn_end", { message, toolResults: [message] });
+  await emit("turn_end", { message, toolResults: [{ ...tool, usage: message.usage }] });
   const dir = join(home, ".pi", "agy-usage");
   const stored = readFileSync(join(dir, readdirSync(dir)[0]), "utf8");
   expect(stored).not.toContain("never persist this");
-  expect(JSON.parse(stored)).toMatchObject({ model: "local/sample", tokens: 17000, usd: 0.02 });
+  expect(
+    stored
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  ).toMatchObject([
+    { model: "local/sample", tokens: 8500, usd: 0.01 },
+    { model: "Other", tokens: 8500, usd: 0.01 },
+  ]);
   const resumed = host();
   await resumed.command("report week sample");
-  expect(resumed.ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("17000 tokens"));
+  expect(resumed.ctx.ui.notify).toHaveBeenCalledWith(
+    expect.stringContaining("Total · 1 calls · 8500 tokens"),
+  );
+  await resumed.command("report all");
+  expect(resumed.ctx.ui.notify).toHaveBeenCalledWith(
+    expect.stringContaining("Total · 2 calls · 17000 tokens"),
+  );
   await resumed.command("report month other");
   expect(resumed.ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("No matching usage"));
 });
@@ -216,6 +230,17 @@ it("changes compatible reasoning only when selected, preserving Pi's original pa
   Object.assign(ctx, { model });
   expect(emit("before_provider_request", { payload })).toBeUndefined();
   await command("adaptive");
+  const effort = (content: unknown) =>
+    emit("before_provider_request", {
+      payload: { ...payload, messages: [{ role: "user", content }] },
+    })?.reasoning_effort;
+  const short = { type: "text", text: "brief prompt" };
+  expect(effort([short])).toBe("low");
+  expect(effort([short, short])).toBe("low");
+  expect(
+    effort([short, { type: "image_url", image_url: { url: "data:image/png;base64,a" } }]),
+  ).toBeUndefined();
+  expect(effort([short, { type: "text", text: "x".repeat(70) }])).toBeUndefined();
   await command("clear");
   expect(emit("before_provider_request", { payload })).toEqual({
     ...payload,

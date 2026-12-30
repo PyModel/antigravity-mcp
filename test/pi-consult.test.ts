@@ -11,14 +11,18 @@ it("validates each nested operation with the server's current schema and scopes 
   const registerTool = vi.fn();
   registerDispatch({ registerTool });
   const tool = registerTool.mock.calls[0]![0];
-  const executeTool = vi.fn(async (name: string, args: unknown) => {
+  const executeTool = vi.fn(async (name: string, args: Record<string, unknown>) => {
     expect(name).toMatch(/^mcp__antigravity__/);
     const spec = TOOLS_BY_NAME.get(name.split("__")[2]!);
     expect(spec, name).toBeDefined();
+    if (name.endsWith("__follow_up")) {
+      if (Object.hasOwn(args, "session_id")) expect(args).toHaveProperty("cwd", ctx.cwd);
+      else expect(args).not.toHaveProperty("cwd");
+    }
     expect(spec!.schema.parse(args)).toEqual(args);
     return { result: { content: [] }, isError: false };
   });
-  const ctx = { executeTool, cwd: process.cwd(), isProjectTrusted: () => true };
+  const ctx = { executeTool, cwd: resolve("test"), isProjectTrusted: () => true };
   for (const action of tool.parameters.properties.action.enum)
     await tool.execute(
       "",

@@ -135,19 +135,39 @@ async function discussions(repo: string, p: Params, send: Send) {
       },
     });
   }
-  const result = await query(
-    "discussion(number:$number){id number title url body comments(first:30){nodes{id body url replies(first:10){nodes{id body url}}}}}",
-    id(p.number),
-  );
-  const discussion = object(result.discussion);
-  if (p.action === "discussion") return discussion;
-  const comments = object(discussion.comments).nodes;
-  if (
-    !discussion.id ||
-    (p.parent !== undefined &&
-      (!Array.isArray(comments) || !comments.some((c) => c?.id === p.parent)))
-  )
-    throw new Error("Unknown discussion or parent.");
+  const number = id(p.number);
+  if (p.action === "discussion") {
+    const result = await query(
+      "discussion(number:$number){id number title url body comments(first:30){nodes{id body url replies(first:10){nodes{id body url}}}}}",
+      number,
+    );
+    return object(result.discussion);
+  }
+  let discussion: Record<string, unknown>;
+  if (p.parent === undefined) {
+    discussion = object((await query("discussion(number:$number){id}", number)).discussion);
+  } else {
+    // Resolve the parent independently of the comments page and bind it to the approved thread.
+    const response = await send("/graphql", "POST", {
+      query: `query($owner:String!,$name:String!,$number:Int!,$parent:ID!){
+        repository(owner:$owner,name:$name){discussion(number:$number){id}}
+        node(id:$parent){... on DiscussionComment{id discussion{id} replyTo{id}}}
+      }`,
+      variables: { ...base, number, parent: p.parent },
+    });
+    const data = object(object(response).data);
+    discussion = object(object(data.repository).discussion);
+    const parent = data.node ? object(data.node) : undefined;
+    if (
+      !parent ||
+      parent.id !== p.parent ||
+      parent.replyTo !== null ||
+      !parent.discussion ||
+      object(parent.discussion).id !== discussion.id
+    )
+      throw new Error("Unknown discussion or parent.");
+  }
+  if (!discussion.id) throw new Error("Unknown discussion.");
   return send("/graphql", "POST", {
     query:
       "mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{url}}}",

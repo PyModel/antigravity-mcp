@@ -105,3 +105,36 @@ it("honors hooks and reports a rejected commit", async () => {
   await expect(run()).rejects.toThrow(/failed/);
   expect(git("rev-parse", "HEAD")).toBe(head);
 });
+
+function hook(script: string) {
+  mkdirSync(join(cwd, "hooks"));
+  writeFileSync(join(cwd, "hooks", "pre-commit"), "#!/bin/sh\nset -e\n" + script + "\n", {
+    mode: 0o700,
+  });
+}
+
+it("uses the approved index while another Git client stages the same file", async () => {
+  hook(
+    'test "$(git branch --show-current)" = topic\n(unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR; git add sample)',
+  );
+  await run();
+  expect(git("show", "HEAD:sample")).toBe("staged");
+  expect(git("show", ":sample")).toBe("working");
+  expect(git("diff", "--cached")).toContain("+working");
+});
+it("does not publish on a replacement branch", async () => {
+  const original = git("rev-parse", "HEAD");
+  git("branch", "elsewhere");
+  hook(
+    "(unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR; git symbolic-ref HEAD refs/heads/elsewhere)",
+  );
+  await expect(run()).rejects.toThrow(/failed/);
+  expect(git("rev-parse", "elsewhere")).toBe(original);
+  expect(git("rev-parse", "topic")).toBe(original);
+});
+it("preserves the named branch for hooks and carries approved hook edits into the index", async () => {
+  hook('test "$(git symbolic-ref HEAD)" = refs/heads/topic\ngit add sample');
+  await run();
+  expect(git("show", "HEAD:sample")).toBe("working");
+  expect(git("diff", "--cached")).toBe("");
+});

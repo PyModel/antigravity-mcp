@@ -112,19 +112,50 @@ it("checks author ownership and current head before making a change", async () =
   expect(remote.mock.calls.map(([, options]) => options?.method)).toEqual(["GET", "GET", "GET"]);
 });
 
-it("checks discussion membership and binds variables before publishing", async () => {
-  const data = {
-    data: { repository: { discussion: { id: "thread", comments: { nodes: [{ id: "local" }] } } } },
-  };
-  reply(data);
-  const params = { action: "respond", number: 34, parent: "stranger", body: "A message" };
-  await expect(run(params)).rejects.toThrow(/parent/);
-  expect(remote).toHaveBeenCalledOnce();
-  reply(data);
+it("resolves parents by ID regardless of position and binds the configured discussion", async () => {
+  const params = { action: "respond", number: 34, parent: "comment-31", body: "A message" };
+  reply({
+    data: {
+      repository: { discussion: { id: "thread" } },
+      node: { id: params.parent, discussion: { id: "thread" }, replyTo: null },
+    },
+  });
   reply({ data: { addDiscussionComment: { comment: { url: "example" } } } });
-  await run({ ...params, parent: "local" });
-  expect(remote.mock.calls[2]![0]).toBe("https://api.github.com/graphql");
-  expect(JSON.parse(String(remote.mock.calls[2]![1]!.body)).variables).toEqual({
-    input: { discussionId: "thread", body: params.body, replyToId: "local" },
+  await run(params);
+  const request = JSON.parse(String(remote.mock.calls[0]![1]!.body));
+  expect(request.query).toContain("node(id:$parent)");
+  expect(request.query).toContain("discussion(number:$number)");
+  expect(request.variables).toEqual({
+    owner: "sample",
+    name: "project",
+    number: 34,
+    parent: "comment-31",
+  });
+  expect(JSON.parse(String(remote.mock.calls[1]![1]!.body)).variables).toEqual({
+    input: { discussionId: "thread", body: params.body, replyToId: params.parent },
+  });
+});
+
+it.each([
+  null,
+  { id: "stranger", discussion: { id: "other" }, replyTo: null },
+  { id: "stranger", discussion: { id: "thread" }, replyTo: { id: "nested" } },
+  { id: "wrong", discussion: { id: "thread" }, replyTo: null },
+])("rejects nonmembers and nested comments before sending the mutation", async (node) => {
+  reply({ data: { repository: { discussion: { id: "thread" } }, node } });
+  await expect(
+    run({ action: "respond", number: 34, parent: "stranger", body: "Message" }),
+  ).rejects.toThrow(/parent/);
+  expect(remote).toHaveBeenCalledOnce();
+});
+
+it("top-level replies resolve the configured discussion without a parent lookup", async () => {
+  reply({ data: { repository: { discussion: { id: "thread" } } } });
+  reply({ data: { addDiscussionComment: { comment: { url: "example" } } } });
+  await run({ action: "respond", number: 34, body: "Message" });
+  expect(JSON.parse(String(remote.mock.calls[0]![1]!.body)).query).not.toContain("node(");
+  expect(JSON.parse(String(remote.mock.calls[1]![1]!.body)).variables.input).toEqual({
+    discussionId: "thread",
+    body: "Message",
   });
 });

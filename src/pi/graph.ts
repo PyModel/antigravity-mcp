@@ -9,10 +9,35 @@ const maxBytes = 8 * 1024 * 1024;
 
 // Match only relative literals. Skip quoted strings and comments so a code
 // example in a string does not create an edge in the graph.
+function* pythonStatements(source: string) {
+  let quote = "";
+  for (const line of source.split("\n")) {
+    let end = quote ? 0 : line.length;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]!;
+      if (quote) {
+        if (ch === "\\") i++;
+        else if (line.startsWith(quote, i)) {
+          i += quote.length - 1;
+          quote = "";
+        }
+      } else if (ch === "#") {
+        end = Math.min(end, i);
+        break;
+      } else if (ch === "'" || ch === '"') {
+        end = Math.min(end, i);
+        quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+        i += quote.length - 1;
+      }
+    }
+    yield line.slice(0, end);
+  }
+}
+
 function* modulePaths(name: string, source: string) {
   const parent = posix.dirname(name);
   if (name.endsWith(".py")) {
-    for (const line of source.split("\n")) {
+    for (const line of pythonStatements(source)) {
       const match = /^\s*(?:from\s+([.\w]+)\s+import\s+|import\s+)([^#]+)/.exec(line);
       if (!match) continue;
       const mod = match[1] ?? "";

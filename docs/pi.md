@@ -83,7 +83,9 @@ Use `design`, `challenge` and `reconcile` in separate calls to draft, check and 
 Pass only the evidence needed for each step. Save the approved result as a note and check `drift` when code changes.
 Other objectives include `bootstrap`, `explore`, `troubleshoot`, `consult` and `critique`.
 Sampling needs a compatible client. It can incur provider charges. A list accepts up to four distinct model hints.
-Each reply reports the model chosen by the host. A failed participant has a null result.
+Each reply reports the model chosen by the host. Legacy clients return `null` for a failed participant when another succeeds.
+Modern clients can reject the entire batch if one sampling request fails.
+Make separate single-model calls to retain successful opinions independently.
 
 ### Optional connections and local changes
 
@@ -122,7 +124,8 @@ Use the default server name `antigravity` for this connection.
   Use `status`, `route`, `think` or `report week` to inspect settings, choose a provider, adjust effort or compare usage.
   The menu also controls repeated call reminders and reasoning options.
 - Set `PI_AGY_LEDGER=1` with session controls to store daily usage under `~/.pi/agy-usage`.
-  The ledger records model IDs and usage counters. Reports default to the current session.
+  The ledger records model IDs and usage counters. Reports include recorded turns from all sessions while the ledger is enabled.
+  With the ledger disabled, reports use the current session. Both modes default to today in UTC.
   `PI_AGY_RATES` accepts four comma-separated USD prices per million tokens for input, output, cache reads and cache writes.
   The comparison estimates equivalent cost. Confirm actual charges with your provider.
 

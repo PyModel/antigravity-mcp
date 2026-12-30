@@ -1,7 +1,10 @@
 import { declaration, projectGraph } from "./graph.js";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
+  constants,
+  closeSync,
+  openSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -10,13 +13,18 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import fsPromises, { readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { redact } from "../egress.js";
-import { SAFE_DIFF, NO_SUBMODULE_GIT, safeContentGit, safeGitEnv } from "../git-safe.js";
+import {
+  SAFE_DIFF,
+  NO_SUBMODULE_GIT,
+  safeContentGit,
+  safeGitEnv,
+  withGitEnv,
+} from "../git-safe.js";
 import { configDir } from "../preferences.js";
-import { readRegular } from "../regular-file.js";
 
 interface Context {
   cwd: string;
@@ -53,13 +61,22 @@ interface Tool {
 const run = promisify(execFile);
 async function git(cwd: string, args: string[], signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const flags = await safeContentGit(cwd);
+  const env = safeGitEnv();
+  for (const key of Object.keys(env)) {
+    if (
+      /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX|SHALLOW_FILE|GRAFT_FILE|REPLACE_REF_BASE|QUARANTINE_PATH|CONFIG|CONFIG_COUNT|CONFIG_PARAMETERS|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i.test(
+        key,
+      )
+    )
+      delete env[key];
+  }
+  const flags = await withGitEnv(env, () => safeContentGit(cwd));
   if (!flags) throw new Error("Cannot inspect repository configuration.");
   const { stdout } = await run("git", [...flags, ...args], {
     cwd,
     signal,
     encoding: "utf8",
-    env: safeGitEnv(),
+    env,
     timeout: 10_000,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -104,11 +121,30 @@ async function workspaceFile(root: string, file: string) {
     return;
   const full = path.join(root, file);
   if ((await realpath(full).catch(() => undefined)) !== full) return;
-  const st = await lstat(full).catch(() => undefined);
-  if (!st?.isFile() || st.size > 512 * 1024 || st.nlink !== 1) return;
-  const data = await readRegular(full);
-  if (data && data !== "unreadable" && data.st.ino === st.ino && data.st.dev === st.dev)
-    return data.content;
+  // Darwin's O_NOFOLLOW_ANY rejects symlinks in every component at open.
+  // Linux exposes the actual open file through procfs, even if a parent moved.
+  const noLinks = process.platform === "darwin" ? 0x20000000 : constants.O_NOFOLLOW;
+  const handle = await fsPromises
+    .open(full, constants.O_RDONLY | constants.O_NONBLOCK | noLinks)
+    .catch(() => undefined);
+  if (!handle) return;
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > 512 * 1024 || st.nlink !== 1) return;
+    if (process.platform === "linux") {
+      if ((await readlink("/proc/self/fd/" + handle.fd).catch(() => undefined)) !== full) return;
+    } else if (process.platform !== "darwin") {
+      const final = await realpath(full).catch(() => undefined);
+      if (final !== full) return;
+      const info = lstatSync(final, { throwIfNoEntry: false });
+      if (!info || info.ino !== st.ino || info.dev !== st.dev) return;
+    }
+    const buffer = Buffer.alloc(st.size + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead === st.size) return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
 }
 
 const phases = ["idea", "draft", "review", "accepted", "resolved"];
@@ -145,17 +181,35 @@ function readNotes(store: string): Note[] {
   return rows;
 }
 
-function persist(store: string, rows: Note[]) {
+function persist(store: string, expected: Note[], rows: Note[]) {
   const content = JSON.stringify(rows);
   if (rows.length > 128 || Buffer.byteLength(content) > 2 * 1024 * 1024)
     throw new Error("Notes limit exceeded.");
   mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 });
-  const temp = store + "." + randomUUID();
-  writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+  // The exclusive lock is also the replacement file. Never remove a lock
+  // held by another writer, even if it looks stale during a slow write.
+  const lock = store + ".lock";
+  let fd;
   try {
-    renameSync(temp, store);
+    fd = openSync(lock, "wx", 0o600);
   } catch (error) {
-    unlinkSync(temp);
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      throw new Error(
+        "Notes busy. Retry after the current write. If a writer crashed, verify all writers stopped before removing the workspace .json.lock file in pi-notes.",
+      );
+    throw error;
+  }
+  try {
+    try {
+      if (JSON.stringify(expected) !== JSON.stringify(readNotes(store)))
+        throw new Error("Notes changed. Retry.");
+      writeFileSync(fd, content);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(lock, store);
+  } catch (error) {
+    unlinkSync(lock);
     throw error;
   }
 }
@@ -256,10 +310,7 @@ async function notes(
   )
     return "Cancelled.";
   signal?.throwIfAborted();
-  // A second tool may have completed while the approval dialog was open.
-  if (JSON.stringify(rows) !== JSON.stringify(readNotes(store)))
-    throw new Error("Notes changed. Retry.");
-  persist(store, next);
+  persist(store, rows, next);
   return action === "remove" ? "Removed." : "Saved.";
 }
 
