@@ -270,7 +270,8 @@ export function createProvider(host: Host, initial: Model<Api>[] = []): Provider
     },
     getModels: () => rows,
     async refreshModels(ctx) {
-      if (!ctx.allowNetwork) return;
+      // Pi refreshes every registered provider in the background on startup.
+      if (!ctx.allowNetwork || !ctx.force || process.env.PI_OFFLINE === "1") return;
       const next = await discoverModels(ctx.signal);
       ctx.signal.throwIfAborted();
       await ctx.publish({

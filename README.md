@@ -263,7 +263,7 @@ Open the link, sign in with Google, then paste the authorization code. Do not ru
 pi install npm:@pymodel/antigravity-mcp
 ```
 
-Restart Pi and run `/login antigravity`. Then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
+Restart Pi and run `/login antigravity`. Run `/agy-models`, then select an Antigravity model with `/model`. To update, run `pi update npm:@pymodel/antigravity-mcp`.
 
 #### Pi Roam plugin
 

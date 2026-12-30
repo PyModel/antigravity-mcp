@@ -81,6 +81,9 @@ try {
   env.PI_AGY_WORKSPACE = "1";
   pi([...flags, "--offline", "--list-models", "antigravity"]);
   assert(!existsSync(env.AGY_PI_HOME), "offline startup must not launch agy");
+  pi([...flags, "--list-models", "deepseek"]);
+  pi([...flags, "--list-models"]);
+  assert(!existsSync(env.AGY_PI_HOME), "ordinary startup must not launch agy");
   const rows = pi([...flags, "--list-models", "antigravity"]);
   assert.match(rows, /antigravity\s+gemini-4-neon/);
   assert.match(rows, /antigravity\s+gpt-oss-120b-medium/);

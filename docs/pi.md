@@ -147,9 +147,9 @@ stop it. Check `"${AGY_PATH:-agy}" acp --help` first.
 2. Run `/login antigravity` and choose **Sign in with Google**. Pi opens the browser.
    After you sign in, paste the authorization code in Pi. This needs version 2.15.1 or later.
    You can also run `npx -y @pymodel/antigravity-mcp pi-login` in a terminal. After that command,
-   run `/reload` in an open Pi.
+   run `/agy-models` in an open Pi.
 
-3. Select a model with `/model`. From a shell, list the models or start with one.
+3. Run `/agy-models` to load the catalog, then select a model with `/model`. From a shell, list the models or start with one.
 
    ```sh
    pi --list-models antigravity
@@ -163,6 +163,8 @@ stop it. Check `"${AGY_PATH:-agy}" acp --help` first.
    pi -e npm:@pymodel/antigravity-mcp --model "antigravity/<id>"
    ```
 
+   Ordinary startup and background refresh skip Antigravity discovery. On macOS the CLI
+   can ask for Keychain access when it starts. Only request discovery when you need this provider.
    Offline startup skips discovery.
    Missing models never cause this adapter to substitute another model or effort.
 
@@ -175,8 +177,8 @@ with `"toolPermission": "strict"` when absent. If the dedicated file exists, che
 this setting. The adapter rejects invalid settings and leaves existing files unchanged.
 
 The sign-in and each session run `agy` with their own temporary home directory. They share only the
-private directory above. On macOS, `agy` then cannot reach your Keychain and keeps the token there. Your normal `agy` login
-stays unchanged. On Linux and Windows, `agy` can use the system credential store of your user, so
+private directory above. On macOS, the temporary home can cause a missing Keychain prompt.
+Cancel that prompt to keep your existing Keychain settings. On Linux and Windows, `agy` can use the system credential store of your user, so
 both logins can be the same one.
 
 Do not run `agy acp --login --gemini-dir` yourself, as the 2.15.0 guide told you to. On macOS that
@@ -254,7 +256,7 @@ Refreshing the model list or restarting Roam cannot clear either condition.
    the host's temporary directories for leftover private session data.
 3. If the adapter could not save a marker, only the affected process can block this login.
    Check all clients, fix the directory permissions and restart them only after you confirm exit.
-4. Choose **Refresh models** in Roam or run `/reload` in Pi CLI. A directory warning on its own
+4. Choose **Refresh models** in Roam or run `/agy-models` in Pi CLI. A directory warning on its own
    does not require shutdown confirmation.
 
 ## Verification
