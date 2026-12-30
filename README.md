@@ -236,14 +236,17 @@ curl -fsSL https://pi.dev/roam/install.sh | sh   # Pi Roam, alpha (the npm packa
 
 #### MCP tools for project work
 
-These tools use your normal `agy` login. Register the server in Pi CLI, then check the connection:
+Install the bridge once on the machine that runs the agents. Print the configuration for your host:
 
 ```bash
-pi mcp add antigravity --exposure direct -- npx -y @pymodel/antigravity-mcp
-pi mcp list
+npm install -g @pymodel/antigravity-mcp
+antigravity-mcp pi-mcp-config cli    # Pi CLI
+antigravity-mcp pi-mcp-config roam   # Pi Roam
 ```
 
-Then add `"timeout": 3660` (seconds) to the `antigravity` entry in `~/.pi/agent/mcp.json`, because the default of 60 seconds can stop a long delegation. Pi Roam does not read that file. Put the server in `~/.config/pi/mcp.json` on the machine where the agents work. The [Pi guide](docs/pi.md#pi-roam) has the exact file.
+Merge the `antigravity` entry into `mcpServers` in `~/.pi/agent/mcp.json` (CLI) or `~/.config/pi/mcp.json` (Roam).
+Run `pi mcp list` in the CLI. In Roam, check the tools with `api("mcp__antigravity")` in code mode.
+Use a private host. MCP uses the machine's normal `agy` login. See [Pi setup and background jobs](docs/pi.md#project-work-over-mcp).
 
 #### Sign in for the model picker
 

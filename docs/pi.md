@@ -2,10 +2,10 @@
 
 Choose the integration that matches the task. Both can coexist on a personal machine.
 
-| Task                                                                 | Integration      | How to start                                                                                                                |
-| -------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Work on a project, review files, run tests or keep a long job        | MCP delegation   | Keep your usual Pi agent. [Configure MCP](multi-client-support.md#pi) and ask it to call `delegate` with an explicit `cwd`. |
-| Ask the Antigravity agent a question about the supplied conversation | ACP consultation | Select Antigravity in the [CLI](#pi-cli) or [Roam](../roam/README.md) model picker.                                         |
+| Task                                                                 | Integration      | How to start                                                                                                            |
+| -------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Work on a project, review files, run tests or keep a long job        | MCP delegation   | Keep your usual Pi agent. [Configure MCP](#project-work-over-mcp) and ask it to call `delegate` with an explicit `cwd`. |
+| Ask the Antigravity agent a question about the supplied conversation | ACP consultation | Select Antigravity in the [CLI](#pi-cli-model-picker) or [Roam](../roam/README.md) model picker.                        |
 
 The picker opens an isolated Antigravity agent for a complete text turn. It has no project access through Pi.
 It cannot execute Pi tools, continue a pending tool call, or use a tool request as an answer.
@@ -17,7 +17,41 @@ Use your own account. Review [Google’s terms](https://antigravity.google/terms
 delegated tasks. It prohibits pooling individual accounts and using the harness as a raw model proxy for another agent loop.
 This independent integration uses the unmodified CLI. Google has not certified it.
 
-## Pi CLI
+## Project work over MCP
+
+Use your regular tool-capable model. Install the bridge globally on the machine that runs the agent.
+Run one command below from a trusted shell with `agy` on `PATH` or set `AGY_PATH` to its executable.
+
+```bash
+npm install -g @pymodel/antigravity-mcp
+antigravity-mcp pi-mcp-config cli    # Pi CLI
+antigravity-mcp pi-mcp-config roam   # Pi Roam
+```
+
+The command prints JSON. Review the paths and merge the `antigravity` entry into the file's `mcpServers` object.
+Keep your other entries. The command uses absolute paths to Node, the installed bridge and `agy`.
+This avoids an npm lookup on startup and works when the desktop app skips your shell profile.
+Regenerate the entry if you move any of these executables. The request timeout is 3,660 seconds.
+
+- **Pi CLI** reads `~/.pi/agent/mcp.json`. Run `pi mcp list` and use `/reload` in an open session.
+  The [CLI settings](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/mcp.md#control-tool-exposure)
+  declare only `delegate` and `get_run` up front. Use `tool_search` for the rest, including `cancel_run`.
+  For a model without tool search, set `exposure` to `direct` to declare the full set.
+- **Pi Roam** reads `~/.config/pi/mcp.json` on the worker machine. Use the
+  [MCP plugin](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/mcp/README.md)
+  in code mode. Inspect `api("mcp__antigravity")` for available tools. The worker can use the machine's
+  ordinary `agy` account. Limit access to its owner. The model picker's access checks apply only to that provider.
+
+In Roam code mode, call `tools.mcp__antigravity__delegate` and `tools.mcp__antigravity__get_run`.
+Read the MCP reply from `structuredOutput` and check the outer `isError` flag.
+
+Pass the project's absolute `cwd` to `delegate`. For a long task, set `background: true` and save
+`structuredContent.run_id`. Call `get_run` with that ID and `wait_sec: 30` to wait up to 30 seconds for completion.
+Repeat while `structuredContent.state` is `queued` or `running`. Check `isError` before using the answer.
+Use `include_output: false` to skip the answer while polling. Fetch the answer with the same ID.
+If a call disconnects before you get an ID, check `list_runs` before submitting more work.
+
+## Pi CLI model picker
 
 Use Pi 1.12.0 with Node.js 22.19 or later. The provider requires the `agy acp` command and
 its model configuration options. If `agy` is outside `PATH`, export `AGY_PATH` with its absolute executable
@@ -84,28 +118,7 @@ Follow the [Roam plugin guide](../roam/README.md) for the experimental Pi Roam 1
 Use a single-user Pi. Only the owner can create the provider. Granting another person access anywhere
 on that Pi blocks new provider requests. The server and worker need the same dedicated local account.
 
-For separate MCP delegation, use a trusted machine's `~/.config/pi/mcp.json` or enable the project's
-`.pi/mcp.json` in Roam. Roam does not read the Pi CLI file `~/.pi/agent/mcp.json`. This example uses
-the package from `npm install -g @pymodel/antigravity-mcp`. The desktop app does not load your shell
-profile, so give absolute paths. Print them with `command -v node`, `npm root -g` and `command -v agy`.
-
-```json
-{
-  "mcpServers": {
-    "antigravity": {
-      "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/node_modules/@pymodel/antigravity-mcp/dist/index.js"],
-      "env": { "AGY_PATH": "/absolute/path/to/agy" },
-      "timeout": 3660
-    }
-  }
-}
-```
-
-The `timeout` is in seconds. The default can stop a long delegation. Ask the agent to pass an explicit
-`cwd` for each task. Restrict access to the account owner. The MCP process uses the machine's
-ordinary `agy` login. Prefer asynchronous calls for long tasks and use `get_run` to check the result.
-See the [Roam handbook](https://docs.earendil.com/pi/latest/roam).
+For MCP delegation, use the [Roam machine configuration](#project-work-over-mcp).
 
 ## Privacy and failure handling
 
@@ -172,7 +185,6 @@ Refreshing the model list or restarting Roam cannot clear either condition.
 ## Verification
 
 Run `npm run build`, `npm test` and `npm run test:pi-hosts`. The last command requires Node.js 26.15.1+
-and installs the pinned CLI and Roam test versions into a temporary directory. It checks the npm
-tarball against both hosts using a simulated ACP process. It does not sign in or spend model quota.
+and installs the pinned CLI and Roam test versions into a temporary directory. It checks CLI discovery, Roam file parsing, background delegation, retrieval and replay through the hosts’ MCP client. It uses simulated `agy` and ACP processes. It does not sign in or spend model quota.
 See the [Pi provider contract](https://docs.earendil.com/pi/latest/custom-provider) and
 [Antigravity ACP guide](https://antigravity.google/docs/acp/).

@@ -667,7 +667,13 @@ describe("createToolHandler", () => {
     expect(runId).toBeDefined();
     release();
     const getRun = createToolHandler(toolNamed("get_run"), cfg, delegator);
-    await getRun({ run_id: runId!, wait_sec: 5 });
+    const result = await getRun({ run_id: runId!, wait_sec: 5 });
+    expect(asCall(res).structuredContent).toMatchObject({
+      run_id: runId,
+      state: expect.stringMatching(/^(queued|running)$/),
+      record_text: textOf(res),
+    });
+    expect(asCall(result).structuredContent).toMatchObject({ run_id: runId, state: "completed" });
     await new Promise((r) => setTimeout(r, 80));
     expect(notes.length).toBe(answeredWith);
   });
