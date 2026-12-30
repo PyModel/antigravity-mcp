@@ -127,7 +127,8 @@ function advisors(pi, allowed, history, notes) {
         const stream = registry.streamSimple(
           chosen.get(key),
           { messages: [{ role: "user", content: text, timestamp: Date.now() }] },
-          { signal, maxTokens: 2048 },
+          // Pi derives provider session headers from this ID. Keep each transcript isolated.
+          { signal, maxTokens: 2048, sessionId: randomUUID() },
         );
         const message = await stream.result();
         if (!["stop", "length"].includes(message.stopReason))

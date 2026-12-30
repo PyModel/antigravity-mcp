@@ -122,6 +122,17 @@ it("uses the approved index while another Git client stages the same file", asyn
   expect(git("show", ":sample")).toBe("working");
   expect(git("diff", "--cached")).toContain("+working");
 });
+it("refuses to replace concurrent staging with hook changes", async () => {
+  const head = git("rev-parse", "HEAD");
+  hook(
+    "git add sample\n(unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR; git add sample)",
+  );
+  await expect(run()).rejects.toThrow(/failed/);
+  expect(git("rev-parse", "HEAD")).toBe(head);
+  expect(git("show", ":sample")).toBe("working");
+  git("add", "sample");
+});
+
 it("does not publish on a replacement branch", async () => {
   const original = git("rev-parse", "HEAD");
   git("branch", "elsewhere");

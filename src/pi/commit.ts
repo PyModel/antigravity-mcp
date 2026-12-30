@@ -68,7 +68,7 @@ function trustedRoot(ctx: Context) {
   return root;
 }
 
-async function snapshot(root: string, signal?: AbortSignal) {
+async function snapshot(root: string, signal?: AbortSignal, approvedTree?: string) {
   signal?.throwIfAborted();
   const flags = await safeContentGit(root);
   if (!flags) throw new Error("Cannot inspect repository configuration.");
@@ -103,7 +103,20 @@ async function snapshot(root: string, signal?: AbortSignal) {
   const commonDir = await read("rev-parse", "--path-format=absolute", "--git-common-dir");
   const hooks = await read("rev-parse", "--path-format=absolute", "--git-path", "hooks");
   await read("check-ref-format", branch);
-  const tree = await read("write-tree");
+  // Older Git always acquires index.lock for write-tree. While publishing hook
+  // edits we already own that lock, so compare the live index without writing.
+  if (approvedTree)
+    await read(
+      "diff-index",
+      "--cached",
+      "--quiet",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--ignore-submodules=none",
+      approvedTree,
+      "--",
+    );
+  const tree = approvedTree ?? (await read("write-tree"));
   if (tree === (await read("rev-parse", "HEAD^{tree}"))) throw new Error("No staged changes.");
   const summary = await read(
     "diff",
@@ -169,13 +182,12 @@ async function commitApproved(before: Approved, message: string) {
       await copyFile(env.GIT_INDEX_FILE, lock, constants.COPYFILE_EXCL);
       locked = true;
     }
-    const state = await snapshot(root);
+    const state = await snapshot(root, undefined, changed ? tree : undefined);
     if (
       state.branch !== branch ||
       state.gitDir !== gitDir ||
       state.head !== head ||
-      state.commonDir !== commonDir ||
-      (changed && state.tree !== tree)
+      state.commonDir !== commonDir
     )
       throw new Error("Repository changed.");
     await run(

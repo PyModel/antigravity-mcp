@@ -26,6 +26,7 @@ assert(commands.has("agy-review"));
 assert(commands.has("agy-panel"));
 assert(tools.has("agy_work"));
 let calls = 0;
+const sessions = new Set();
 const ctx = {
   cwd,
   hasUI: true,
@@ -33,7 +34,10 @@ const ctx = {
   ui: { confirm: async () => false, notify() {} },
   modelRegistry: {
     getAvailable: () => ["first", "second"].map((id) => ({ provider: "fixture", id })),
-    streamSimple() {
+    streamSimple(_model, _context, { sessionId }) {
+      assert.match(sessionId, /^[a-f0-9-]{36}$/);
+      assert(!sessions.has(sessionId), "each provider request needs a fresh session");
+      sessions.add(sessionId);
       calls++;
       return {
         result: async () => ({
