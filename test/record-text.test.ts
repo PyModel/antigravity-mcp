@@ -11,8 +11,8 @@ interface Reply {
   isError?: boolean;
 }
 
-function bridge(response: FakeAgyOptions, env: Record<string, string> = {}) {
-  const { delegator, cfg } = makeDelegator({ spawn: fakeAgy(response).spawn, env });
+function bridge(response: FakeAgyOptions, overrides: { onFailure?: "strict" | "fallback" } = {}) {
+  const { delegator, cfg } = makeDelegator({ spawn: fakeAgy(response).spawn, cfg: overrides });
   const call = async (name: string, args: Record<string, unknown>) =>
     (await createToolHandler(toolNamed(name), cfg, delegator)(args)) as Reply;
   return { delegator, call };
@@ -79,6 +79,37 @@ describe("replies for hosts that read only structuredContent", () => {
       }
     },
   );
+
+  it("keeps one receipt across background dispatch, failure and strict replay", async () => {
+    const { delegator, call } = bridge(
+      {
+        envelope: { response: "partial answer", status: "ERROR", error: "upstream broke" },
+        exitCode: 1,
+      },
+      { onFailure: "strict" },
+    );
+    try {
+      const task = { prompt: "test", cwd, background: true, idempotency_key: "pi-replay" };
+      const receipt = await call("delegate", task);
+      const run_id = receipt.structuredContent?.run_id;
+      expect(run_id).toMatch(/^run_/);
+      const fetched = await call("get_run", { run_id, wait_sec: 5 });
+      const replay = await call("delegate", task);
+      for (const reply of [fetched, replay]) {
+        expect(reply.isError).toBe(true);
+        expect(reply.structuredContent).toMatchObject({
+          run_id,
+          state: "failed",
+          complete: false,
+          record_text: reply.content[0]!.text,
+        });
+        expect(seenByModel(reply)).toContain("partial answer");
+      }
+      expect(seenByModel(replay)).toContain("strict mode");
+    } finally {
+      delegator.shutdown();
+    }
+  });
 
   it("keeps the first finished answer of a wait on several runs", async () => {
     const { delegator, call } = bridge({ envelope: { response: "finished answer" } });

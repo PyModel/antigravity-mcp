@@ -8,6 +8,7 @@ import { bridgeStdioToSocket, connectOrStartDaemon, runDaemonCli } from "./daemo
 import { isBenignDisconnectError } from "./daemon-protocol.js";
 import { FileFaultLog, faultsFile } from "./fault-log.js";
 import { SERVER_NAME } from "./identity.js";
+import { piMcpConfig } from "./pi/mcp-config.js";
 import { terminalSignIn } from "./pi/login.js";
 import { createServerRuntime, VERSION } from "./server.js";
 
@@ -74,6 +75,23 @@ async function main(): Promise<void> {
     }
     if (cmd === "update") {
       process.exitCode = await runUpdateCli(rest, { currentVersion: VERSION });
+      return;
+    }
+    if (cmd === "pi-mcp-config") {
+      const [host] = rest;
+      if (rest.length !== 1 || (host !== "cli" && host !== "roam")) {
+        console.error(`Usage: ${SERVER_NAME} pi-mcp-config <cli|roam>`);
+        process.exitCode = 2;
+        return;
+      }
+      try {
+        console.log(JSON.stringify(piMcpConfig(host, ENTRY_PATH), null, 2));
+      } catch {
+        console.error(
+          "Check that agy is executable on PATH or set AGY_PATH. Use paths without variable references.",
+        );
+        process.exitCode = 1;
+      }
       return;
     }
     if (cmd === "pi-login" && rest.length === 0) {
