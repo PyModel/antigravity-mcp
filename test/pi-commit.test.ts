@@ -169,6 +169,28 @@ git branch -D base`);
   expect(git("show", "HEAD:sample")).toBe("staged");
 });
 
+it("preserves the symbolic remote default branch for hooks", async () => {
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  hook('test "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main');
+  await run();
+  expect(git("show", "HEAD:sample")).toBe("staged");
+});
+
+it("respects local excludes and attributes when hooks stage files", async () => {
+  const info = join(cwd, ".git", "info");
+  mkdirSync(info, { recursive: true });
+  writeFileSync(join(info, "exclude"), "hooks/\nlocal-only\n");
+  writeFileSync(join(info, "attributes"), "sample text eol=lf\n");
+  writeFileSync(join(cwd, "local-only"), "local");
+  writeFileSync(join(cwd, "sample"), "formatted\r\nsecond\r\n");
+  hook("git add -A");
+  await run();
+  expect(git("ls-tree", "-r", "--name-only", "HEAD")).toBe("sample");
+  expect(git("ls-files")).toBe("sample");
+  expect(git("show", "HEAD:sample")).toBe("formatted\nsecond");
+});
+
 it("uses the repository object format for SHA-256 commits", async () => {
   const original = cwd;
   try {

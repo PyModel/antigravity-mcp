@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { mkdir, copyFile, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, join, parse } from "node:path";
+import { basename, dirname, isAbsolute, join, parse } from "node:path";
 import { promisify } from "node:util";
 import { redact } from "../egress.js";
 import { SAFE_DIFF, safeContentGit, safeGitEnv } from "../git-safe.js";
@@ -138,6 +138,46 @@ async function snapshot(root: string, signal?: AbortSignal, approvedTree?: strin
 
 type Approved = Awaited<ReturnType<typeof snapshot>>;
 
+// Give hooks their own refs and repository-local staging rules. A symbolic
+// ref such as origin/HEAD must retain its target, not just the current commit.
+async function copyRepositoryState(before: Approved, dir: string) {
+  const { root, gitDir, commonDir } = before;
+  const { stdout } = await run(
+    "git",
+    ["for-each-ref", "--format=%(objectname) %(refname) %(symref)"],
+    {
+      cwd: root,
+      encoding: "buffer",
+      timeout: 10_000,
+      maxBuffer: 16 * 1024 * 1024,
+      env: safeGitEnv(),
+    },
+  );
+  const refs = stdout.toString();
+  if (!Buffer.from(refs).equals(stdout)) throw new Error("Cannot copy Git ref names safely.");
+  await mkdir(join(dir, "refs"));
+  const packed = [];
+  for (const row of refs.split("\n")) {
+    if (!row) continue;
+    const [oid, ref, target] = row.split(" ");
+    if (!ref?.startsWith("refs/") || ref.includes("..") || ref.includes("\\"))
+      throw new Error("Invalid Git ref.");
+    if (target) {
+      const path = join(dir, ref);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "ref: " + target + "\n", { flag: "wx" });
+    } else packed.push(oid + " " + ref + "\n");
+  }
+  await writeFile(join(dir, "packed-refs"), packed.join(""));
+  await writeFile(join(dir, "HEAD"), "ref: " + before.branch + "\n");
+
+  await mkdir(join(dir, "info"));
+  for (const name of ["exclude", "attributes", "sparse-checkout"]) {
+    const source = join(name === "sparse-checkout" ? gitDir : commonDir, "info", name);
+    if (existsSync(source)) await copyFile(source, join(dir, "info", name));
+  }
+}
+
 // A private copy of the approved branch and index let ordinary Git run hooks and signing
 // without consulting or replacing the user's live index. Publish only to the
 // named branch, with Git checking the expected parent under its own ref lock.
@@ -160,17 +200,7 @@ async function commitApproved(before: Approved, message: string) {
     return stdout.trimEnd();
   }
   try {
-    // Resolve loose and packed refs into a private snapshot. Hook ref edits must
-    // never target live refs. Preserve raw bytes for non-UTF-8 ref names.
-    const refs = await run("git", ["for-each-ref", "--format=%(objectname) %(refname)"], {
-      ...options,
-      encoding: "buffer",
-      maxBuffer: 16 * 1024 * 1024,
-      env: safeGitEnv(),
-    });
-    await mkdir(join(dir, "refs"));
-    await writeFile(join(dir, "packed-refs"), refs.stdout);
-    await writeFile(join(dir, "HEAD"), "ref: " + branch + "\n");
+    await copyRepositoryState(before, dir);
     // Git reads repository extensions before it expands config includes.
     await writeFile(
       join(dir, "config"),
@@ -186,11 +216,6 @@ async function commitApproved(before: Approved, message: string) {
     if (before.perWorktree && existsSync(join(gitDir, "config.worktree")))
       await copyFile(join(gitDir, "config.worktree"), join(dir, "config.worktree"));
     await isolated("config", "--file", join(dir, "config"), "core.hooksPath", before.hooks);
-    const patterns = join(gitDir, "info", "sparse-checkout");
-    if (existsSync(patterns)) {
-      await mkdir(join(dir, "info"));
-      await copyFile(patterns, join(dir, "info", "sparse-checkout"));
-    }
     // A tree alone loses skip-worktree flags. Find the backing file for this
     // exact copy, even if another client has since replaced the live index.
     await copyFile(index, env.GIT_INDEX_FILE);
