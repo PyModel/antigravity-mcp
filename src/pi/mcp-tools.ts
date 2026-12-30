@@ -69,6 +69,8 @@ function install(server: McpServer, cwd: string, era: "modern" | "legacy", tool:
   // Hints describe the most powerful action in each family. Approval stays in the handler.
   const readOnly = tool.name === "project_history" || tool.name === "project_symbols";
   const remote = tool.name === "project_forge" || tool.name.startsWith("agy_");
+  // Replacing a note shows both 8,192-character drafts, JSON escaping and both file lists.
+  const previewLimit = tool.name === "project_notes" ? 64 * 1024 : 16000;
   server.registerTool(
     tool.name,
     {
@@ -91,7 +93,10 @@ function install(server: McpServer, cwd: string, era: "modern" | "legacy", tool:
       }
       const confirm = async (title: string, preview: string) => {
         const message = stripVTControlCharacters(title + "\n" + preview);
-        if (message.length > 16000 || redact(message).count) return false;
+        if (message.length > previewLimit)
+          throw new Error("Approval preview is too large. Reduce the change and try again.");
+        if (redact(message).count)
+          throw new Error("Cannot display this request safely for review.");
         // Match approval to the exact preview even when the client changes arguments on retry.
         const key = createHash("sha256")
           .update(JSON.stringify([cwd, tool.name, args, message]))

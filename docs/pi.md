@@ -79,12 +79,16 @@ It reads files on demand within file and byte limits. It estimates calls and dep
 Runtime imports and custom aliases can be absent. A partial scan reports its limit.
 Notes persist under the local configuration directory, scoped by canonical path. Limit each project to
 128 notes and each note to 20 files. Store only material suitable for the client and its model.
+MCP shows both versions before replacing a note. If the complete approval preview exceeds 65,536
+UTF-16 code units after JSON escaping, MCP rejects the change and keeps the original note.
 
 Use `design`, `challenge` and `reconcile` in separate calls to draft, check and revise a specification.
 Pass only the evidence needed for each step. Save the approved result as a note and check `drift` when code changes.
 Other objectives include `bootstrap`, `explore`, `troubleshoot`, `consult` and `critique`.
 Sampling needs a compatible client. It can incur provider charges. A list accepts up to four distinct model hints.
-Each reply reports the model chosen by the host. Legacy clients return `null` for a failed participant when another succeeds.
+With `model` or no hint, the tool returns plain text. Use `models` (even `"models": ["primary"]`)
+to get a list of replies with the model ID chosen by the host and the reply text.
+Legacy clients return `null` for a failed participant when another succeeds.
 Modern clients can reject the entire batch if one sampling request fails.
 Make separate single-model calls to retain successful opinions independently.
 

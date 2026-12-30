@@ -100,7 +100,7 @@ type ConnectOptions = {
   sample?: (prompt: string) => string;
   elicitAnswer?:
     { action: "accept"; content: Record<string, string | boolean> } | { action: "decline" };
-  onElicit?: () => void;
+  onElicit?: (message: string) => void;
 };
 
 async function withSession<T>(
@@ -137,8 +137,8 @@ async function withSession<T>(
     if (opts.elicitAnswer) {
       const answer = opts.elicitAnswer;
       const onElicit = opts.onElicit;
-      client.setRequestHandler("elicitation/create", async () => {
-        onElicit?.();
+      client.setRequestHandler("elicitation/create", async ({ params }) => {
+        onElicit?.(params.message);
         return answer;
       });
     }
@@ -246,7 +246,12 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
           name: "model_consult",
           arguments: { objective: "critique", text: "Check assumptions" },
         });
-        expect(textOf(opinion)).toContain("Fixture opinion");
+        expect(textOf(opinion)).toBe("Fixture opinion");
+        const single = await client.callTool({
+          name: "model_consult",
+          arguments: { objective: "critique", text: "Check assumptions", models: ["primary"] },
+        });
+        expect(JSON.parse(textOf(single))).toEqual([{ model: "fixture", text: "Fixture opinion" }]);
         const panel = await client.callTool({
           name: "model_consult",
           arguments: {
@@ -312,6 +317,50 @@ describe.concurrent("the built server over stdio", { timeout: 20_000 }, () => {
         expect(textOf(commit)).toContain("committed");
         expect(approvals).toBe(3);
         expect(git("log", "-1", "--format=%s").trim()).toBe("Add fixture");
+      }),
+  );
+
+  it.each(["modern", "legacy"] as const)(
+    "previews both complete notes before replacement over %s stdio",
+    async (era) =>
+      withSession(async ({ s, connect }) => {
+        const previews: string[] = [];
+        const client = await connect(
+          { ...s.env, AGY_ALLOWED_ROOTS: s.work },
+          {
+            workspace: s.work,
+            versionNegotiation:
+              era === "modern" ? { mode: { pin: "2026-07-28" } } : { mode: "legacy" },
+            elicitAnswer: { action: "accept", content: { approve: true } },
+            onElicit: (message) => previews.push(message),
+          },
+        );
+        const save = (text: string) =>
+          client.callTool({
+            name: "project_notes",
+            arguments: { action: "save", key: "draft", text },
+          });
+        const first = "a".repeat(8192);
+        const second = "b".repeat(8192);
+        expect(textOf(await save(first))).toBe("Saved.");
+        expect(textOf(await save(second))).toBe("Saved.");
+        expect(previews).toHaveLength(2);
+        expect(previews[1]).toContain(first);
+        expect(previews[1]).toContain(second);
+
+        // JSON escaping can make the combined preview too large even for valid inputs.
+        const escaped = "\u0001".repeat(8192);
+        expect(textOf(await save(escaped))).toBe("Saved.");
+        const refused = await save("\u0002".repeat(8192));
+        expect(refused.isError).toBe(true);
+        expect(textOf(refused)).toMatch(/preview is too large/i);
+        expect(previews).toHaveLength(3);
+        const removed = await client.callTool({
+          name: "project_notes",
+          arguments: { action: "remove", key: "draft" },
+        });
+        expect(textOf(removed)).toBe("Removed.");
+        expect(previews[3]).toContain(JSON.stringify(escaped));
       }),
   );
 
