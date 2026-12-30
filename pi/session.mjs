@@ -350,19 +350,23 @@ function reasoningHooks(pi, settings) {
     const text =
       settings.adaptive && last?.role === "user" ? userText(last.content)?.trim() : undefined;
     const light = Boolean(text && text.length < 80);
-    if (!light && !settings.clear) return;
-    const request = { ...payload };
+
     if (light && /^glm-5\.2(?:-|$)/i.test(model.id)) {
-      request.thinking = { type: "disabled" };
+      const request = { ...payload, thinking: { type: "disabled" } };
       delete request.reasoning_effort;
       return request;
     }
-    if (light && model.thinkingLevelMap?.low === "low" && payload.thinking?.type === "enabled") {
-      request.thinking = { ...payload.thinking, type: "enabled" };
-      request.reasoning_effort = "low";
-    }
-    if (settings.clear && request.thinking?.type === "enabled")
-      request.thinking = { ...request.thinking, clear_thinking: true };
+    if (payload.thinking?.type !== "enabled") return;
+    // The provider can omit effort even when the model defines a low mapping.
+    const lower =
+      light &&
+      model.compat.supportsReasoningEffort !== false &&
+      model.thinkingLevelMap?.low === "low" &&
+      ["medium", "high", "xhigh", "max"].includes(payload.reasoning_effort);
+    if (!lower && !settings.clear) return;
+    const request = { ...payload };
+    if (lower) request.reasoning_effort = "low";
+    if (settings.clear) request.thinking = { ...payload.thinking, clear_thinking: true };
     return request;
   });
 }

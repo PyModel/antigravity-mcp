@@ -38,7 +38,14 @@ beforeEach(() => {
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   vi.stubEnv("GIT_CONFIG_GLOBAL", join(cwd, "empty"));
   vi.stubEnv("PI_AGY_COMMIT", "1");
-  git("init", "-q", "-b", "topic");
+  init();
+  confirm.mockReset().mockResolvedValue(true);
+  trusted.mockReset().mockReturnValue(true);
+  editor.mockClear();
+});
+
+function init(...args: string[]) {
+  git("init", "-q", "-b", "topic", ...args);
   git("config", "user.name", "Fixture");
   git("config", "user.email", "test@example.invalid");
   git("config", "core.hooksPath", join(cwd, "hooks"));
@@ -46,10 +53,7 @@ beforeEach(() => {
   writeFileSync(join(cwd, "sample"), "staged\n");
   git("add", "sample");
   writeFileSync(join(cwd, "sample"), "working\n");
-  confirm.mockReset().mockResolvedValue(true);
-  trusted.mockReset().mockReturnValue(true);
-  editor.mockClear();
-});
+}
 afterEach(() => {
   vi.unstubAllEnvs();
   rmSync(cwd, { force: true, recursive: true });
@@ -147,5 +151,68 @@ it("preserves the named branch for hooks and carries approved hook edits into th
   hook('test "$(git symbolic-ref HEAD)" = refs/heads/topic\ngit add sample');
   await run();
   expect(git("show", "HEAD:sample")).toBe("working");
+  expect(git("diff", "--cached")).toBe("");
+});
+
+it("exposes packed and loose refs to hooks without publishing hook ref writes", async () => {
+  const base = git("rev-parse", "HEAD");
+  git("branch", "base");
+  git("tag", "start");
+  git("pack-refs", "--all");
+  git("update-ref", "refs/remotes/origin/main", base);
+  hook(`for ref in refs/heads/base refs/tags/start refs/remotes/origin/main; do
+  test "$(git rev-parse --verify "$ref")" = "${base}"
+done
+git branch -D base`);
+  await run();
+  expect(git("rev-parse", "refs/heads/base")).toBe(base);
+  expect(git("show", "HEAD:sample")).toBe("staged");
+});
+
+it("uses the repository object format for SHA-256 commits", async () => {
+  const original = cwd;
+  try {
+    cwd = join(original, "sha256");
+    mkdirSync(cwd);
+    init("--object-format=sha256");
+    const parent = git("rev-parse", "HEAD");
+    await run();
+    expect(git("rev-parse", "HEAD^")).toBe(parent);
+    expect(git("rev-parse", "HEAD")).toHaveLength(64);
+    expect(git("show", "HEAD:sample")).toBe("staged");
+  } finally {
+    cwd = original;
+  }
+});
+
+it.each(["--sparse-index", "--no-sparse-index"])(
+  "keeps excluded tracked files when a hook stages a sparse checkout (%s)",
+  async (mode) => {
+    for (const folder of ["inside", "outside"]) {
+      mkdirSync(join(cwd, folder));
+      writeFileSync(join(cwd, folder, "data"), folder);
+      git("add", folder);
+    }
+    writeFileSync(join(cwd, ".gitignore"), "hooks/\n");
+    git("add", ".gitignore");
+    git("commit", "-qm", "Folders");
+    git("sparse-checkout", "set", "--cone", mode, "inside");
+    git("add", "sample");
+    writeFileSync(join(cwd, "inside", "data"), "formatted");
+    hook("git add -A");
+    await run();
+    expect(git("show", "HEAD:inside/data")).toBe("formatted");
+    expect(git("ls-files", "-t", "outside/data")).toBe("S outside/data");
+    expect(git("show", "HEAD:outside/data")).toBe("outside");
+    expect(git("show", ":outside/data")).toBe("outside");
+  },
+);
+
+it("publishes a readable index when hooks edit a split index", async () => {
+  git("config", "core.splitIndex", "true");
+  git("update-index", "--split-index");
+  hook("git add sample");
+  await run();
+  expect(git("show", ":sample")).toBe("working");
   expect(git("diff", "--cached")).toBe("");
 });

@@ -261,6 +261,45 @@ it("changes compatible reasoning only when selected, preserving Pi's original pa
   expect(emit("before_provider_request", { payload })).toBeUndefined();
 });
 
+it("respects the effort field serialized by the provider on short text-block prompts", async () => {
+  const { command, emit, ctx } = host();
+  const model = {
+    id: "custom",
+    api: "openai-completions",
+    compat: { thinkingFormat: "zai", supportsReasoningEffort: false },
+    reasoning: true,
+    thinkingLevelMap: { low: "low" },
+  };
+  Object.assign(ctx, { model });
+  const payload = {
+    model: model.id,
+    messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+    thinking: { type: "enabled", clear_thinking: false },
+  };
+  const request = (effort?: string) => {
+    const input = effort ? { ...payload, reasoning_effort: effort } : payload;
+    return emit("before_provider_request", { payload: input }) ?? input;
+  };
+  await command("adaptive");
+  expect(request()).toEqual(payload);
+  expect(request("high").reasoning_effort).toBe("high");
+  model.compat.supportsReasoningEffort = true;
+  expect(request()).toEqual(payload);
+  for (const effort of ["minimal", "low", "none", "custom"]) {
+    expect(request(effort).reasoning_effort).toBe(effort);
+  }
+  for (const effort of ["medium", "high", "xhigh", "max"]) {
+    expect(request(effort).reasoning_effort).toBe("low");
+  }
+  model.compat.supportsReasoningEffort = false;
+  await command("clear");
+  expect(request()).toEqual({
+    ...payload,
+    thinking: { type: "enabled", clear_thinking: true },
+  });
+  expect(payload.thinking.clear_thinking).toBe(false);
+});
+
 it("preserves system instructions when opting into budget guidance", async () => {
   const { command, emit, ctx } = host();
   const input = { systemPrompt: "Always ask before writing." };

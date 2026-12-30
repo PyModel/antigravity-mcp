@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { mkdir, copyFile, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, parse } from "node:path";
+import { basename, isAbsolute, join, parse } from "node:path";
 import { promisify } from "node:util";
 import { redact } from "../egress.js";
 import { SAFE_DIFF, safeContentGit, safeGitEnv } from "../git-safe.js";
@@ -101,6 +101,11 @@ async function snapshot(root: string, signal?: AbortSignal, approvedTree?: strin
   if (!branch.startsWith("refs/heads/")) throw new Error("Select a local branch.");
   const head = await read("rev-parse", "--verify", "HEAD");
   const commonDir = await read("rev-parse", "--path-format=absolute", "--git-common-dir");
+  const objectFormat = await read("rev-parse", "--show-object-format");
+  if (objectFormat !== "sha1" && objectFormat !== "sha256")
+    throw new Error("Unsupported Git object format.");
+  const perWorktree =
+    (await read("config", "--bool", "--default=false", "extensions.worktreeConfig")) === "true";
   const hooks = await read("rev-parse", "--path-format=absolute", "--git-path", "hooks");
   await read("check-ref-format", branch);
   // Older Git always acquires index.lock for write-tree. While publishing hook
@@ -128,7 +133,7 @@ async function snapshot(root: string, signal?: AbortSignal, approvedTree?: strin
     "--",
   );
   if (!summary || summary.length > 6000) throw new Error("Cannot preview staged changes in full.");
-  return { root, gitDir, commonDir, hooks, branch, head, tree, summary };
+  return { root, gitDir, commonDir, objectFormat, perWorktree, hooks, branch, head, tree, summary };
 }
 
 type Approved = Awaited<ReturnType<typeof snapshot>>;
@@ -155,11 +160,22 @@ async function commitApproved(before: Approved, message: string) {
     return stdout.trimEnd();
   }
   try {
-    // A private symbolic HEAD keeps onbranch configuration and branch guards
-    // active. Common objects are shared, but no live branch is mutable here.
-    await mkdir(dirname(join(dir, branch)), { recursive: true });
-    await writeFile(join(dir, branch), head + "\n");
+    // Resolve loose and packed refs into a private snapshot. Hook ref edits must
+    // never target live refs. Preserve raw bytes for non-UTF-8 ref names.
+    const refs = await run("git", ["for-each-ref", "--format=%(objectname) %(refname)"], {
+      ...options,
+      encoding: "buffer",
+      maxBuffer: 16 * 1024 * 1024,
+      env: safeGitEnv(),
+    });
+    await mkdir(join(dir, "refs"));
+    await writeFile(join(dir, "packed-refs"), refs.stdout);
     await writeFile(join(dir, "HEAD"), "ref: " + branch + "\n");
+    // Git reads repository extensions before it expands config includes.
+    await writeFile(
+      join(dir, "config"),
+      `[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = ${before.objectFormat}\n\tworktreeConfig = ${before.perWorktree}\n`,
+    );
     await isolated(
       "config",
       "--file",
@@ -167,10 +183,28 @@ async function commitApproved(before: Approved, message: string) {
       "include.path",
       join(commonDir, "config"),
     );
-    if (existsSync(join(gitDir, "config.worktree")))
+    if (before.perWorktree && existsSync(join(gitDir, "config.worktree")))
       await copyFile(join(gitDir, "config.worktree"), join(dir, "config.worktree"));
     await isolated("config", "--file", join(dir, "config"), "core.hooksPath", before.hooks);
-    await isolated("read-tree", tree);
+    const patterns = join(gitDir, "info", "sparse-checkout");
+    if (existsSync(patterns)) {
+      await mkdir(join(dir, "info"));
+      await copyFile(patterns, join(dir, "info", "sparse-checkout"));
+    }
+    // A tree alone loses skip-worktree flags. Find the backing file for this
+    // exact copy, even if another client has since replaced the live index.
+    await copyFile(index, env.GIT_INDEX_FILE);
+    const shared = await run("git", ["rev-parse", "--shared-index-path"], {
+      ...options,
+      env: { ...safeGitEnv(), GIT_INDEX_FILE: env.GIT_INDEX_FILE },
+    });
+    if (shared.stdout.trim()) {
+      const name = basename(shared.stdout.trimEnd());
+      if (!/^sharedindex\.[\da-f]+$/.test(name)) throw new Error("Unexpected shared index.");
+      await copyFile(join(gitDir, name), join(dir, name));
+    }
+    if ((await isolated("rev-parse", "HEAD")) !== head || (await isolated("write-tree")) !== tree)
+      throw new Error("Repository changed.");
     await isolated("commit", "--cleanup=verbatim", "-m", message);
     const revision = await isolated("rev-parse", "--verify", "HEAD");
     if ((await isolated("rev-parse", "HEAD^")) !== head)
@@ -179,6 +213,8 @@ async function commitApproved(before: Approved, message: string) {
     // staged tree still matches the one the user saw. Preserve later staging.
     const changed = (await isolated("rev-parse", "HEAD^{tree}")) !== tree;
     if (changed) {
+      // Hooks can re-enable a split index whose backing file will disappear.
+      await isolated("-c", "core.splitIndex=false", "update-index", "--no-split-index");
       await copyFile(env.GIT_INDEX_FILE, lock, constants.COPYFILE_EXCL);
       locked = true;
     }
